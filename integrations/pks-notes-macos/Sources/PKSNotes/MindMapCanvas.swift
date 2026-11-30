@@ -602,177 +602,160 @@ struct MindMapCanvas: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            HStack(spacing: 0) {
-                GeometryReader { viewport in
-                    ZStack {
-                        Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 3)
-                                    .updating($canvasDrag) { value, state, _ in
-                                        state = value.translation
-                                    }
-                                    .onEnded { value in
-                                        viewportOffset.width += value.translation.width
-                                        viewportOffset.height += value.translation.height
-                                    }
-                            )
-                            .onTapGesture { selectedID = nil }
+            GeometryReader { viewport in
+                ZStack {
+                    Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 3)
+                                .updating($canvasDrag) { value, state, _ in
+                                    state = value.translation
+                                }
+                                .onEnded { value in
+                                    viewportOffset.width += value.translation.width
+                                    viewportOffset.height += value.translation.height
+                                }
+                        )
+                        .onTapGesture { selectedID = nil }
 
-                        if !projectionReady || !projectionBelongsToSelectedDocument {
-                            VStack(spacing: 10) {
-                                ProgressView().controlSize(.small)
-                                Text(language.text("Preparing mind map…"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                    if !projectionReady || !projectionBelongsToSelectedDocument {
+                        VStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(language.text("Preparing mind map…"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if nodes.isEmpty {
+                        VStack(spacing: 14) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 36, weight: .ultraLight))
+                                .foregroundStyle(.secondary)
+                            Text(language.text("Start with a central topic"))
+                                .font(.headline)
+                            Text(language.text("The mind map is saved in the same Markdown note."))
+                                .foregroundStyle(.secondary)
+                            Button(language.text("Create Mind Map")) {
+                                source = MindMapOutline.createMap()
+                                startEditingNode(0, title: "New Mind Map")
                             }
-                        } else if nodes.isEmpty {
-                            VStack(spacing: 14) {
-                                Image(systemName: "point.3.connected.trianglepath.dotted")
-                                    .font(.system(size: 36, weight: .ultraLight))
-                                    .foregroundStyle(.secondary)
-                                Text(language.text("Start with a central topic"))
-                                    .font(.headline)
-                                Text(language.text("The mind map is saved in the same Markdown note."))
-                                    .foregroundStyle(.secondary)
-                                Button(language.text("Create Mind Map")) {
-                                    source = MindMapOutline.createMap()
-                                    startEditingNode(0, title: "New Mind Map")
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .accessibilityIdentifier("pks-mind-map-create")
-                            }
-                        } else {
-                            ZStack(alignment: .topLeading) {
-                                connectorViewportCanvas(mapLayout, viewport: viewport.size)
-                                if usesOverviewNodeRendering {
-                                    overviewNodeViewportCanvas(mapLayout, viewport: viewport.size)
-                                        .contentShape(Rectangle())
-                                        .onTapGesture(coordinateSpace: .local) { location in
-                                            focusNodeAtOverviewPoint(
-                                                location, layout: mapLayout, viewport: viewport.size
-                                            )
-                                        }
-                                        .allowsHitTesting(projectionIsCurrent)
-                                        .accessibilityHidden(!projectionIsCurrent)
-                                } else {
-                                    interactiveCanvas(mapLayout)
-                                        .allowsHitTesting(projectionIsCurrent)
-                                        .accessibilityHidden(!projectionIsCurrent)
-                                        .scaleEffect(zoom)
-                                        .position(
-                                            x: viewport.size.width / 2 + viewportOffset.width + canvasDrag.width,
-                                            y: viewport.size.height / 2 + viewportOffset.height + canvasDrag.height
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("pks-mind-map-create")
+                        }
+                    } else {
+                        ZStack(alignment: .topLeading) {
+                            connectorViewportCanvas(mapLayout, viewport: viewport.size)
+                            if usesOverviewNodeRendering {
+                                overviewNodeViewportCanvas(mapLayout, viewport: viewport.size)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture(coordinateSpace: .local) { location in
+                                        focusNodeAtOverviewPoint(
+                                            location, layout: mapLayout, viewport: viewport.size
                                         )
-                                }
+                                    }
+                                    .allowsHitTesting(projectionIsCurrent)
+                                    .accessibilityHidden(!projectionIsCurrent)
+                            } else {
+                                interactiveCanvas(mapLayout)
+                                    .allowsHitTesting(projectionIsCurrent)
+                                    .accessibilityHidden(!projectionIsCurrent)
+                                    .scaleEffect(zoom)
+                                    .position(
+                                        x: viewport.size.width / 2 + viewportOffset.width + canvasDrag.width,
+                                        y: viewport.size.height / 2 + viewportOffset.height + canvasDrag.height
+                                    )
                             }
-                            .frame(width: viewport.size.width, height: viewport.size.height)
                         }
+                        .frame(width: viewport.size.width, height: viewport.size.height)
                     }
-                    .frame(width: viewport.size.width, height: viewport.size.height)
-                    .clipped()
-                    .background {
-                        MindMapWheelCapture { delta in
-                            viewportOffset.width += delta.width
-                            viewportOffset.height += delta.height
-                        }
+                }
+                .frame(width: viewport.size.width, height: viewport.size.height)
+                .clipped()
+                .background {
+                    MindMapWheelCapture { delta in
+                        viewportOffset.width += delta.width
+                        viewportOffset.height += delta.height
                     }
-                    .accessibilityIdentifier("pks-mind-map-canvas")
-                    .simultaneousGesture(
-                        MagnifyGesture()
-                            .onChanged { value in
-                                if gestureBaseZoom == nil {
-                                    gestureBaseZoom = zoom
-                                    gestureBaseOffset = viewportOffset
-                                }
-                                let next = clampedZoom((gestureBaseZoom ?? zoom) * value.magnification)
-                                viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
-                                    gestureBaseOffset ?? viewportOffset,
-                                    from: gestureBaseZoom ?? zoom,
-                                    to: next,
-                                    anchor: CGPoint(
-                                        x: value.startAnchor.x * viewport.size.width,
-                                        y: value.startAnchor.y * viewport.size.height
-                                    ),
-                                    viewport: viewport.size
-                                )
-                                zoom = next
+                }
+                .accessibilityIdentifier("pks-mind-map-canvas")
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            if gestureBaseZoom == nil {
+                                gestureBaseZoom = zoom
+                                gestureBaseOffset = viewportOffset
                             }
-                            .onEnded { _ in
-                                gestureBaseZoom = nil
-                                gestureBaseOffset = nil
-                            }
-                    )
-                    .onAppear {
-                        viewportSize = viewport.size
-                        if projectionReady && !didInitializeViewport {
-                            didInitializeViewport = focusOnRoot(viewport: viewport.size)
-                        }
-                    }
-                    .onChange(of: viewport.size) { oldSize, size in
-                        // Refit only while the map is still at its untouched opening overview.
-                        // A manual pan, zoom or selection keeps its current content position.
-                        let shouldRefocus: Bool
-                        if let root = mapLayout.placements.first(where: { $0.parentID == nil }) {
-                            shouldRefocus = MindMapViewportGeometry.isAtInitialRootViewport(
-                                root: root,
-                                visiblePlacements: [root],
-                                mapSize: mapLayout.size,
-                                viewport: oldSize,
-                                zoom: zoom,
-                                offset: viewportOffset
+                            let next = clampedZoom((gestureBaseZoom ?? zoom) * value.magnification)
+                            viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
+                                gestureBaseOffset ?? viewportOffset,
+                                from: gestureBaseZoom ?? zoom,
+                                to: next,
+                                anchor: CGPoint(
+                                    x: value.startAnchor.x * viewport.size.width,
+                                    y: value.startAnchor.y * viewport.size.height
+                                ),
+                                viewport: viewport.size
                             )
-                        } else {
-                            shouldRefocus = false
+                            zoom = next
                         }
-                        viewportSize = size
-                        if shouldRefocus, projectionIsCurrent {
-                            _ = focusOnRoot(viewport: size)
+                        .onEnded { _ in
+                            gestureBaseZoom = nil
+                            gestureBaseOffset = nil
                         }
+                )
+                .onAppear {
+                    viewportSize = viewport.size
+                    if projectionReady && !didInitializeViewport {
+                        didInitializeViewport = focusOnRoot(viewport: viewport.size)
                     }
-                    .onChange(of: projectionReady) { _, ready in
-                        if ready && !didInitializeViewport {
-                            didInitializeViewport = focusOnRoot(viewport: viewport.size)
-                        }
+                }
+                .onChange(of: viewport.size) { oldSize, size in
+                    // Refit only while the map is still at its untouched opening overview.
+                    // A manual pan, zoom or selection keeps its current content position.
+                    let shouldRefocus: Bool
+                    if let root = mapLayout.placements.first(where: { $0.parentID == nil }) {
+                        shouldRefocus = MindMapViewportGeometry.isAtInitialRootViewport(
+                            root: root,
+                            visiblePlacements: [root],
+                            mapSize: mapLayout.size,
+                            viewport: oldSize,
+                            zoom: zoom,
+                            offset: viewportOffset
+                        )
+                    } else {
+                        shouldRefocus = false
                     }
-                    .onReceive(NotificationCenter.default.publisher(for: .pksMindMapFit)) { _ in
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                            _ = fitToContent(viewport: viewport.size)
-                        }
+                    viewportSize = size
+                    if shouldRefocus, projectionIsCurrent {
+                        _ = focusOnRoot(viewport: size)
                     }
-                    .onChange(of: selectedID) { _, selected in
-                        guard let selected,
-                              let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
-                        syncMarkdownCaretFromMap(selected)
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                            viewportOffset = MindMapViewportGeometry.centeredOffset(
-                                for: position.center, mapSize: mapLayout.size, zoom: zoom
-                            )
-                        }
+                }
+                .onChange(of: projectionReady) { _, ready in
+                    if ready && !didInitializeViewport {
+                        didInitializeViewport = focusOnRoot(viewport: viewport.size)
                     }
-                    .onChange(of: visible) { _, rows in
-                        guard let selected = editingNodeID ?? selectedID,
-                              rows.contains(where: { $0.id == selected }),
-                              let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .pksMindMapFit)) { _ in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        _ = fitToContent(viewport: viewport.size)
+                    }
+                }
+                .onChange(of: selectedID) { _, selected in
+                    guard let selected,
+                          let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
+                    syncMarkdownCaretFromMap(selected)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         viewportOffset = MindMapViewportGeometry.centeredOffset(
                             for: position.center, mapSize: mapLayout.size, zoom: zoom
                         )
                     }
                 }
-                if showingNodeDetails && !hidesNodeDetails,
-                   let selectedID,
-                   let node = nodes.first(where: { $0.id == selectedID }) {
-                    Divider()
-                        .transition(reduceMotion ? .identity : .opacity)
-                    nodeDetails(node)
-                        .frame(width: 270)
-                        .allowsHitTesting(projectionIsCurrent)
-                        .accessibilityHidden(!projectionIsCurrent)
-                        .transition(
-                            reduceMotion
-                                ? .identity
-                                : .move(edge: .trailing).combined(with: .opacity)
-                        )
+                .onChange(of: visible) { _, rows in
+                    guard let selected = editingNodeID ?? selectedID,
+                          rows.contains(where: { $0.id == selected }),
+                          let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
+                    viewportOffset = MindMapViewportGeometry.centeredOffset(
+                        for: position.center, mapSize: mapLayout.size, zoom: zoom
+                    )
                 }
             }
         }
@@ -1022,10 +1005,14 @@ struct MindMapCanvas: View {
         }
         .onChange(of: hidesNodeDetails) { _, sourceVisible in
             if sourceVisible {
+                showingNodeDetails = false
                 canvasFocused = false
             } else {
                 requestCanvasFocus()
             }
+        }
+        .onChange(of: selectedID) { _, selected in
+            if selected == nil { showingNodeDetails = false }
         }
         .onDisappear {
             // A draft placeholder may already have autosaved before the user
@@ -1060,6 +1047,26 @@ struct MindMapCanvas: View {
     }
 
     private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            fullToolbar
+            compactToolbar
+        }
+        .symbolRenderingMode(.hierarchical)
+        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .disabled(!projectionIsCurrent)
+        .popover(isPresented: $showingNodeDetails, arrowEdge: .bottom) {
+            if let selectedID, let node = nodes.first(where: { $0.id == selectedID }) {
+                nodeDetails(node)
+                    .frame(width: 320, height: 420)
+            } else {
+                EmptyView()
+            }
+        }
+    }
+
+    private var fullToolbar: some View {
         HStack(spacing: 8) {
             Text(language.text("Mind Map"))
                 .font(.headline)
@@ -1334,13 +1341,253 @@ struct MindMapCanvas: View {
                 shortcutHelp
             }
         }
-        .symbolRenderingMode(.hierarchical)
-        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-        .buttonStyle(.borderless)
-        .controlSize(.small)
         .padding(.horizontal, 14)
         .frame(height: 46)
-        .disabled(!projectionIsCurrent)
+    }
+
+    private var compactToolbar: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(language.text("Mind Map"))
+                    .font(.headline)
+                    .lineLimit(1)
+                if !projectionIsCurrent {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(language.text("Preparing mind map…"))
+                }
+                Spacer(minLength: 0)
+                compactNodeActionsMenu
+                compactImportExportMenu
+                Button {
+                    showingShortcuts.toggle()
+                } label: {
+                    Image(systemName: "keyboard")
+                        .frame(width: 30, height: 30)
+                }
+                .help(language.text("Mind Map Shortcuts"))
+                .accessibilityLabel(language.text("Mind Map Shortcuts"))
+                .accessibilityIdentifier("pks-mind-map-compact-shortcuts")
+                .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
+                    shortcutHelp
+                }
+            }
+            .frame(height: 36)
+
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Button {
+                    _ = performShortcut(.zoomOut)
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                        .frame(width: 30, height: 30)
+                }
+                .help("\(language.text("Zoom out")) · ⌘−")
+                .accessibilityLabel(language.text("Zoom out"))
+
+                Menu {
+                    ForEach([25, 50, 75, 100, 125, 150, 200], id: \.self) { percent in
+                        Button("\(percent)%") {
+                            zoomAboutCenter(to: CGFloat(percent) / 100)
+                        }
+                    }
+                } label: {
+                    Text("\(Int((zoom * 100).rounded()))%")
+                        .font(.caption.monospacedDigit())
+                        .frame(minWidth: 44)
+                }
+                .menuIndicator(.hidden)
+                .help(language.text("Zoom level"))
+                .accessibilityLabel(language.text("Zoom level"))
+                .accessibilityValue("\(Int((zoom * 100).rounded()))%")
+                .accessibilityIdentifier("pks-mind-map-compact-zoom-level")
+
+                Button {
+                    _ = performShortcut(.zoomIn)
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                        .frame(width: 30, height: 30)
+                }
+                .help("\(language.text("Zoom in")) · ⌘+")
+                .accessibilityLabel(language.text("Zoom in"))
+
+                Button {
+                    centerSelectedNode()
+                } label: {
+                    Image(systemName: "scope")
+                        .frame(width: 30, height: 30)
+                }
+                .disabled(selectedID == nil)
+                .help(language.text("Center Selected Node"))
+                .accessibilityLabel(language.text("Center Selected Node"))
+                .accessibilityIdentifier("pks-mind-map-compact-center-selected")
+
+                Button {
+                    _ = performShortcut(.fit)
+                } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .frame(width: 30, height: 30)
+                }
+                .help("\(language.text("Fit map to window")) · ⌘0")
+                .accessibilityLabel(language.text("Fit map to window"))
+                .accessibilityIdentifier("pks-mind-map-compact-fit")
+            }
+            .frame(height: 36)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 76)
+    }
+
+    private var compactNodeActionsMenu: some View {
+        Menu {
+            Button(language.text("Add Child"), systemImage: "plus") {
+                addChild()
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(nodes.isEmpty)
+            Button(language.text("Add Sibling"), systemImage: "plus.square.on.square") {
+                addSibling()
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(nodes.isEmpty)
+            Button(language.text("Rename node"), systemImage: "pencil") {
+                beginRename()
+            }
+            .disabled(selectedID == nil)
+            if !hidesNodeDetails {
+                Button(language.text("Node Details"), systemImage: "info.circle") {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                        showingNodeDetails.toggle()
+                    }
+                    restoreCanvasFocusAfterMenu()
+                }
+                .disabled(selectedID == nil)
+            }
+            Divider()
+            Button(language.text("Link Note"), systemImage: "doc.text") {
+                if let selectedID { connectNote(selectedID) }
+            }
+            .disabled(selectedID == nil)
+            Button(language.text("Link Section"), systemImage: "text.badge.plus") {
+                if let selectedID { connectSection(selectedID) }
+            }
+            .disabled(selectedID == nil)
+            Button(language.text("Create Linked Note"), systemImage: "doc.badge.plus") {
+                if let selectedID { createLinkedNote(selectedID) }
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(selectedID == nil)
+            Button(language.text("Show in Markdown"), systemImage: "text.cursor") {
+                if let selectedID { revealSource(selectedID) }
+            }
+            .disabled(selectedID == nil)
+            Divider()
+            Button(language.text("Move Up"), systemImage: "arrow.up") {
+                _ = performShortcut(.moveUp)
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(editingNodeID != nil || selectedID == nil || !canMoveUp)
+            Button(language.text("Move Down"), systemImage: "arrow.down") {
+                _ = performShortcut(.moveDown)
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(editingNodeID != nil || selectedID == nil || !canMoveDown)
+            Button(language.text("Promote node"), systemImage: "arrow.left") {
+                _ = performShortcut(.promote)
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(editingNodeID != nil || selectedID == nil || !canPromote)
+            Button(language.text("Make child of previous sibling"), systemImage: "arrow.right") {
+                shiftSelected(deeper: true)
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(selectedID == nil || !canDemote)
+            Divider()
+            Button(language.text("Bold node title"), systemImage: "bold") {
+                if let selectedID { toggleTitleEmphasis(nodeID: selectedID, marker: "**") }
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(selectedID == nil)
+            Button(language.text("Italic node title"), systemImage: "italic") {
+                if let selectedID { toggleTitleEmphasis(nodeID: selectedID, marker: "*") }
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(selectedID == nil)
+            Divider()
+            Button(language.text("Delete Leaf"), systemImage: "trash") {
+                _ = performShortcut(.deleteLeaf)
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(selectedID == nil || !canDeleteLeaf)
+            Button(language.text("Delete Branch"), systemImage: "trash.slash", role: .destructive) {
+                _ = performShortcut(.deleteBranch)
+            }
+            .disabled(selectedID.flatMap { MindMapOutline.deleteNodeSubtree(in: source, nodeID: $0) } == nil)
+            Divider()
+            Menu {
+                ForEach(MindMapVisualStyle.allCases) { style in
+                    Button {
+                        mapStyleID = style.rawValue
+                        restoreCanvasFocusAfterMenu()
+                    } label: {
+                        Label(language.text(style.label), systemImage: style.symbol)
+                        if mapStyle == style {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .accessibilityIdentifier("pks-mind-map-compact-style-\(style.rawValue)")
+                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: mapStyle == style))
+                }
+                Divider()
+                Text(language.text("Layout Density"))
+                ForEach(MindMapLayoutDensity.allCases) { density in
+                    Button {
+                        layoutDensityID = density.rawValue
+                        restoreCanvasFocusAfterMenu()
+                    } label: {
+                        Label(language.text(density.label), systemImage: density.symbol)
+                        if layoutDensity == density {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .accessibilityIdentifier("pks-mind-map-compact-density-\(density.rawValue)")
+                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: layoutDensity == density))
+                }
+            } label: {
+                Label(language.text("Appearance"), systemImage: "paintpalette")
+            }
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .frame(width: 30, height: 30)
+        }
+        .menuIndicator(.hidden)
+        .help(language.text("Node Actions"))
+        .accessibilityLabel(language.text("Node Actions"))
+        .accessibilityIdentifier("pks-mind-map-compact-node-actions")
+    }
+
+    private var compactImportExportMenu: some View {
+        Menu {
+            Button(language.text("Import XMind File…")) { importXMind() }
+            Button(language.text("Import MindNode Package…")) { importMindNode() }
+            Button(language.text("Export MindNode Using Template…")) { exportMindNode() }
+                .disabled(nodes.isEmpty)
+            Button(language.text("Import OPML from MindNode…")) { importOPML() }
+            Button(language.text("Export OPML for MindNode…")) { exportOPML() }
+                .disabled(nodes.isEmpty)
+            Divider()
+            Button(language.text("Export PNG Image…")) { exportPNG() }
+                .disabled(nodes.isEmpty)
+            Button(language.text("Export PDF…")) { exportPDF() }
+                .disabled(nodes.isEmpty)
+        } label: {
+            Image(systemName: "square.and.arrow.up.on.square")
+                .frame(width: 30, height: 30)
+        }
+        .menuIndicator(.hidden)
+        .help(language.text("Import/Export"))
+        .accessibilityLabel(language.text("Import/Export"))
+        .accessibilityIdentifier("pks-mind-map-compact-interchange")
     }
 
     private func nodeDetails(_ node: MindMapNode) -> some View {

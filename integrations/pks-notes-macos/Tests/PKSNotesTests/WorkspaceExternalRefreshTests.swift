@@ -18,6 +18,50 @@ final class WorkspaceExternalRefreshTests: XCTestCase {
         XCTAssertTrue(condition(), message)
     }
 
+    func testDeletedEventPathRemainsContainedAfterLeafDisappears() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanDeletedEventPath-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let deleted = canonicalRoot.appendingPathComponent("Deleted.md")
+        try "# Deleted\n".write(to: deleted, atomically: true, encoding: .utf8)
+
+        // FSEvents reports this temporary-directory subtree through /private/var
+        // while Foundation's Vault URL is /var (or vice versa).
+        let eventRootPath: String
+        if canonicalRoot.path.hasPrefix("/var/") {
+            eventRootPath = "/private" + canonicalRoot.path
+        } else if canonicalRoot.path.hasPrefix("/private/var/") {
+            eventRootPath = String(canonicalRoot.path.dropFirst("/private".count))
+        } else {
+            eventRootPath = canonicalRoot.path
+        }
+        let eventPath = URL(fileURLWithPath: eventRootPath, isDirectory: true)
+            .appendingPathComponent("Deleted.md").path
+
+        XCTAssertEqual(WorkspaceFiles.observedPath(eventPath, in: canonicalRoot), deleted.path)
+        try FileManager.default.removeItem(at: deleted)
+        XCTAssertEqual(
+            WorkspaceFiles.observedPath(eventPath, in: canonicalRoot),
+            deleted.path,
+            "A deleted FSEvents leaf must retain its workspace path across /var aliases."
+        )
+
+        let outside = canonicalRoot.deletingLastPathComponent().appendingPathComponent("Outside.md")
+        XCTAssertNil(WorkspaceFiles.observedPath(outside.path, in: canonicalRoot))
+
+        let target = canonicalRoot.appendingPathComponent("Target", isDirectory: true)
+        let linked = canonicalRoot.appendingPathComponent("Linked", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: target)
+        XCTAssertNil(
+            WorkspaceFiles.observedPath(linked.appendingPathComponent("Nested.md").path, in: canonicalRoot),
+            "An in-Vault symlink must not be accepted as an observed path."
+        )
+    }
+
     func testFSEventLossFlagsRequireFullRescan() {
         let lostHistoryFlags: [FSEventStreamEventFlags] = [
             FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs),
@@ -178,6 +222,72 @@ final class WorkspaceExternalRefreshTests: XCTestCase {
         try await awaitCondition {
             model.files.first(where: { $0.url == nested })?.children?.contains(where: { $0.url == added }) == true
         }
+    }
+
+    @MainActor
+    func testExternalDeletionPrunesRecentAndFavoriteNavigationEntries() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanExternalNavigationDelete-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let note = root.appendingPathComponent("Deleted.md")
+        try "# Deleted\n".write(to: note, atomically: true, encoding: .utf8)
+        defer {
+            NoteNavigationStore.removePath(note, in: root)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        XCTAssertTrue(model.isWorkspaceMonitoringActive, "Opening a vault must start its FSEvents monitor.")
+        try await awaitCondition { !model.loadingFiles }
+        model.openNote(note)
+        try await awaitCondition { model.selected == note && !model.loadingNote }
+        model.toggleFavorite()
+        XCTAssertTrue(model.recentNotes.contains(note))
+        XCTAssertTrue(model.favoriteNotes.contains(note))
+
+        try await Task.sleep(for: .milliseconds(350))
+        try FileManager.default.removeItem(at: note)
+
+        try await awaitCondition(
+            timeout: .seconds(5),
+            message: "Real FSEvents deletion must prune missing notes from Recent and Favorites."
+        ) {
+            !model.recentNotes.contains(note) && !model.favoriteNotes.contains(note)
+        }
+        XCTAssertFalse(NoteNavigationStore.recent(in: root).contains(note))
+        XCTAssertFalse(NoteNavigationStore.favorites(in: root).contains(note))
+    }
+
+    @MainActor
+    func testExplicitRefreshPrunesMissingRecentAndFavoriteNavigationEntries() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanManualNavigationRefresh-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let note = root.appendingPathComponent("Missing.md")
+        try "# Missing\n".write(to: note, atomically: true, encoding: .utf8)
+        defer {
+            NoteNavigationStore.removePath(note, in: root)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        try await awaitCondition { !model.loadingFiles }
+        model.openNote(note)
+        try await awaitCondition { model.selected == note && !model.loadingNote }
+        model.toggleFavorite()
+        XCTAssertTrue(model.recentNotes.contains(note))
+        XCTAssertTrue(model.favoriteNotes.contains(note))
+
+        try FileManager.default.removeItem(at: note)
+        model.refresh()
+        try await awaitCondition(timeout: .seconds(5)) { !model.loadingFiles }
+
+        XCTAssertFalse(model.recentNotes.contains(note))
+        XCTAssertFalse(model.favoriteNotes.contains(note))
+        XCTAssertFalse(NoteNavigationStore.recent(in: root).contains(note))
+        XCTAssertFalse(NoteNavigationStore.favorites(in: root).contains(note))
     }
 
     @MainActor

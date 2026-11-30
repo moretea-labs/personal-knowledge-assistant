@@ -1,10 +1,15 @@
 import Foundation
 import CoreServices
+import OSLog
 
 /// One macOS filesystem event stream per opened workspace. This is only an
 /// invalidation signal: NotesModel re-reads the filesystem as the sole authority.
 /// A single recursive stream avoids one watcher per expanded directory.
 final class WorkspaceChangeMonitor {
+    private static let logger = Logger(
+        subsystem: "com.moretea.pks.notes",
+        category: "WorkspaceChangeMonitor"
+    )
     private var stream: FSEventStreamRef?
     private let onChanges: ([String], Bool) -> Void
     private let startEventID: FSEventStreamEventId
@@ -23,20 +28,29 @@ final class WorkspaceChangeMonitor {
             guard let info else { return }
             let observer = Unmanaged<WorkspaceChangeMonitor>.fromOpaque(info).takeUnretainedValue()
             let values = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
-            let indices = (0..<Int(count)).filter { index in
-                let flags = eventFlags[index]
-                guard WorkspaceChangeMonitor.shouldDeliver(
-                    eventID: eventIDs[index], after: observer.startEventID, flags: flags
-                ) else { return false }
-                return WorkspaceChangeMonitor.changedAfterStart(
+            let idEligible = (0..<Int(count)).filter { index in
+                WorkspaceChangeMonitor.shouldDeliver(
+                    eventID: eventIDs[index], after: observer.startEventID, flags: eventFlags[index]
+                )
+            }
+            let indices = idEligible.filter { index in
+                WorkspaceChangeMonitor.changedAfterStart(
                     at: String(cString: values[index]), startDate: observer.startedAt
                 )
             }
-            guard !indices.isEmpty else { return }
+            guard !indices.isEmpty else {
+                WorkspaceChangeMonitor.logger.debug(
+                    "FSEvent batch filtered: events=\(count, privacy: .public), idEligible=\(idEligible.count, privacy: .public)"
+                )
+                return
+            }
             let changed = indices.map { String(cString: values[$0]) }
             let requiresFullRescan = indices.contains {
                 WorkspaceChangeMonitor.requiresFullRescan(for: eventFlags[$0])
             }
+            WorkspaceChangeMonitor.logger.info(
+                "FSEvent batch delivered: paths=\(changed.count, privacy: .public), fullRescan=\(requiresFullRescan, privacy: .public)"
+            )
             observer.onChanges(changed, requiresFullRescan)
         }
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents |
@@ -44,15 +58,20 @@ final class WorkspaceChangeMonitor {
         guard let created = FSEventStreamCreate(
             kCFAllocatorDefault, callback, &context, [root.path] as CFArray,
             startEventID, 0.25, flags
-        ) else { return nil }
+        ) else {
+            Self.logger.error("FSEventStreamCreate failed for workspace.")
+            return nil
+        }
         stream = created
         FSEventStreamSetDispatchQueue(created, .main)
         guard FSEventStreamStart(created) else {
+            Self.logger.error("FSEventStreamStart failed for workspace.")
             FSEventStreamInvalidate(created)
             FSEventStreamRelease(created)
             stream = nil
             return nil
         }
+        Self.logger.info("Workspace FSEvent stream started.")
     }
 
     /// FSEvents can deliver pre-open atomic-write notifications after stream creation.

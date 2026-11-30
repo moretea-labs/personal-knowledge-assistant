@@ -2,6 +2,8 @@ import Foundation
 import Darwin
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
+import OSLog
 
 struct SearchHit: Decodable, Identifiable, Sendable {
     let documentId: String
@@ -191,6 +193,59 @@ enum WorkspaceFiles {
             candidate,
             inCanonicalRootPath: root.standardizedFileURL.resolvingSymlinksInPath().path
         )
+    }
+
+    /// Resolve FSEvents paths through the Vault's directory identity rather than
+    /// lexical prefixes. macOS can report a deleted leaf through /private/var
+    /// while the selected Vault URL uses /var; the missing leaf cannot resolve
+    /// that alias itself. Match the nearest existing ancestor to the Vault by
+    /// device/inode, then preserve the remaining components and reject symlinks.
+    static func observedPath(_ path: String, in root: URL) -> String? {
+        let candidate = URL(fileURLWithPath: path).standardizedFileURL
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
+
+        var rootInfo = Darwin.stat()
+        guard canonicalRoot.path.withCString({ Darwin.lstat($0, &rootInfo) }) == 0,
+              (rootInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { return nil }
+
+        var ancestor = candidate
+        var relativeComponents: [String] = []
+        while true {
+            var ancestorInfo = Darwin.stat()
+            if ancestor.path.withCString({ Darwin.lstat($0, &ancestorInfo) }) == 0,
+               ancestorInfo.st_dev == rootInfo.st_dev,
+               ancestorInfo.st_ino == rootInfo.st_ino {
+                break
+            }
+
+            let parent = ancestor.deletingLastPathComponent()
+            guard parent != ancestor else { return nil }
+            relativeComponents.insert(ancestor.lastPathComponent, at: 0)
+            ancestor = parent
+        }
+
+        // Reject symlinks at the matched Vault root and in every relative component.
+        var ancestorInfo = Darwin.stat()
+        if ancestor.path.withCString({ Darwin.lstat($0, &ancestorInfo) }) == 0,
+           (ancestorInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+            return nil
+        }
+
+        var cursor = ancestor
+        for component in relativeComponents {
+            cursor.appendPathComponent(component)
+            var info = Darwin.stat()
+            let status = cursor.path.withCString { Darwin.lstat($0, &info) }
+            if status == 0 {
+                guard (info.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else { return nil }
+            } else if errno != ENOENT && errno != ENOTDIR {
+                return nil
+            }
+        }
+
+        return relativeComponents.reduce(canonicalRoot) {
+            $0.appendingPathComponent($1)
+        }.standardizedFileURL.path
     }
 
     /// Search walks one already-selected workspace snapshot. Resolve its root
@@ -1018,7 +1073,12 @@ struct MarkdownAnchorRequest: Equatable {
 
 @MainActor
 final class NotesModel: ObservableObject {
+    private static let workspaceLogger = Logger(
+        subsystem: "com.moretea.pks.notes",
+        category: "NotesModel"
+    )
     @Published private(set) var root: URL?
+    @Published private(set) var registeredVaults: [RegisteredVault] = []
     @Published private(set) var files: [NoteItem] = []
     @Published private(set) var loadingFiles = false
     @Published private(set) var globalQuickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
@@ -1029,6 +1089,10 @@ final class NotesModel: ObservableObject {
     @Published private(set) var globalFileIndexReady = false
     @Published private(set) var loadingNote = false
     @Published private(set) var selected: URL?
+    @Published private(set) var anonymousDraftID: UUID?
+    @Published private(set) var anonymousDraftTitleOverride: String?
+    @Published private(set) var lastPromotedAnonymousDraftID: UUID?
+    @Published private(set) var savedDrafts: [AnonymousDraftSummary] = []
     @Published private(set) var previewPDF: URL?
     @Published private(set) var previewPDFPage: Int?
     @Published private(set) var previewPDFAnchor: PDFSourceAnchor?
@@ -1092,6 +1156,12 @@ final class NotesModel: ObservableObject {
     }
 
     private var savedFileStamp: WorkspaceFileStamp?
+    private let anonymousDraftStore: AnonymousDraftStore
+    private let vaultRegistry: VaultRegistry
+    private static let activeAnonymousDraftDefaultsKey = "LeafspanActiveAnonymousDraftID"
+    private static let anonymousDraftFoldersDefaultsKey = "LeafspanAnonymousDraftFolders"
+    private static let anonymousDraftWorkspacesDefaultsKey = "LeafspanAnonymousDraftWorkspaces"
+    private var anonymousDraftFolder: URL?
     private var autoSaveTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
@@ -1126,12 +1196,34 @@ final class NotesModel: ObservableObject {
     private var markdownAnchorSequence: UInt64 = 0
     private var fileRefreshGeneration: UInt64 = 0
     private var workspaceMonitor: WorkspaceChangeMonitor?
+    var isWorkspaceMonitoringActive: Bool { workspaceMonitor != nil }
     private var externalRefreshTask: Task<Void, Never>?
     private var externalNoteTask: Task<Void, Never>?
     private var pendingExternalPaths: Set<String> = []
 
-    var isDirty: Bool { selected != nil && draft != baseline }
-    var title: String { externalTitle ?? previewPDF?.lastPathComponent ?? selected?.lastPathComponent ?? "Select a note" }
+    var isAnonymousDraft: Bool { anonymousDraftID != nil }
+    var anonymousDraftSuggestedFolder: URL? { anonymousDraftFolder }
+    var hasAnonymousDraftContent: Bool { isAnonymousDraft && AnonymousDraftStore.hasContent(draft) }
+    var hasActiveMarkdownDocument: Bool { selected != nil || isAnonymousDraft }
+
+    var documentIdentity: String {
+        selected?.path ?? anonymousDraftID.map { "draft:" + $0.uuidString } ?? previewSource?.documentId ?? ""
+    }
+    var displayTitle: String {
+        if isAnonymousDraft {
+            return anonymousDraftTitleOverride ?? AnonymousDraftStore.title(from: draft)
+        }
+        return externalTitle ?? previewPDF?.lastPathComponent
+            ?? selected?.deletingPathExtension().lastPathComponent ?? previewSource?.title ?? "Leafspan"
+    }
+    var isDirty: Bool { (selected != nil || isAnonymousDraft) && draft != baseline }
+    var title: String {
+        externalTitle ?? previewPDF?.lastPathComponent
+            ?? selected?.lastPathComponent
+            ?? (isAnonymousDraft
+                ? (anonymousDraftTitleOverride ?? AnonymousDraftStore.title(from: draft))
+                : "Select a note")
+    }
     var body: String { externalBody ?? draft }
     var openingNoteName: String? {
         guard loadingNote, let requestedNote else { return nil }
@@ -1159,32 +1251,42 @@ final class NotesModel: ObservableObject {
         favoriteNotes = NoteNavigationStore.favorites(in: root)
     }
 
-    /// The Markdown file remains the only writer/authority; the task only schedules save().
+    /// Named notes retain the single-file writer. Anonymous drafts use a plain
+    /// Markdown scratch file outside the workspace until the first explicit Save.
     private func scheduleAutoSave() {
         autoSaveTask?.cancel()
-        guard !loadingNote, let note = selected else {
+        guard !loadingNote, selected != nil || isAnonymousDraft, draft != baseline else {
             autoSavePending = false
             return
         }
         autoSavePending = true
         let revision = draftRevision
+        let note = selected
+        let draftID = anonymousDraftID
         autoSaveTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(650)) }
+            do { try await Task.sleep(for: .milliseconds(450)) }
             catch { return }
             guard !Task.isCancelled, let self,
-                  self.selected == note, self.draftRevision == revision else { return }
-            // Exact draft/baseline comparison is intentionally deferred until
-            // typing has gone idle, avoiding an O(document-size) comparison per key.
-            guard self.isDirty else {
-                self.autoSavePending = false
-                return
+                  self.selected == note, self.anonymousDraftID == draftID,
+                  self.draftRevision == revision, self.draft != self.baseline else { return }
+            if draftID != nil {
+                _ = self.persistAnonymousDraft()
+            } else {
+                self.save()
             }
-            self.save()
         }
     }
 
-    init(libraryProvider: any LibrarySearchProviding = EmbeddedPKSSearchProvider()) {
+    init(
+        libraryProvider: any LibrarySearchProviding = EmbeddedPKSSearchProvider(),
+        anonymousDraftStore: AnonymousDraftStore = AnonymousDraftStore(),
+        vaultRegistry: VaultRegistry = VaultRegistry()
+    ) {
         self.libraryProvider = libraryProvider
+        self.anonymousDraftStore = anonymousDraftStore
+        self.vaultRegistry = vaultRegistry
+        self.registeredVaults = vaultRegistry.all()
+        self.savedDrafts = anonymousDraftStore.summaries()
         let preferences = UserDefaults.standard
         if let bookmark = preferences.data(forKey: "PKSNotesWorkspaceBookmark") {
             var stale = false
@@ -1226,16 +1328,91 @@ final class NotesModel: ObservableObject {
         }
         if let previous = securityScopedFolder { previous.stopAccessingSecurityScopedResource() }
         securityScopedFolder = acquiredScope ? url : nil
-        // Store only the one user-selected folder grant, never note contents.
-        if let bookmark = try? url.bookmarkData(options: [.withSecurityScope],
-                                                 includingResourceValuesForKeys: nil,
-                                                 relativeTo: nil) {
+        let activeRoot = root ?? url
+        if let bookmark = securityScopedBookmark(for: url) {
             UserDefaults.standard.set(bookmark, forKey: "PKSNotesWorkspaceBookmark")
+            registerVault(activeRoot, bookmarkData: bookmark)
         } else {
             // An old bookmark must never silently reopen a different workspace.
             UserDefaults.standard.removeObject(forKey: "PKSNotesWorkspaceBookmark")
             message = AppLanguage.current.text("Folder opened, but macOS could not save permanent access. Choose it again next launch.")
         }
+    }
+
+    /// Register the already-open workspace on first app appearance after an upgrade.
+    /// No test-only model construction or direct path assignment grants a new bookmark.
+    func registerActiveWorkspaceIfNeeded() {
+        guard let root else { return }
+        let grantURL = securityScopedFolder ?? root
+        guard let bookmark = securityScopedBookmark(for: grantURL) else { return }
+        UserDefaults.standard.set(bookmark, forKey: "PKSNotesWorkspaceBookmark")
+        registerVault(root, bookmarkData: bookmark)
+    }
+
+    @discardableResult
+    func openRegisteredVault(_ vault: RegisteredVault) -> Bool {
+        var stale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: vault.bookmarkData,
+            options: [.withSecurityScope],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        ) else {
+            message = AppLanguage.current.text("This Vault is no longer available. Choose it again.")
+            return false
+        }
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let acquiredScope = url.startAccessingSecurityScopedResource()
+        let refreshedBookmark = securityScopedBookmark(for: url)
+        guard !stale || refreshedBookmark != nil else {
+            if acquiredScope { url.stopAccessingSecurityScopedResource() }
+            message = AppLanguage.current.text("Folder opened, but macOS could not save permanent access. Choose it again next launch.")
+            return false
+        }
+        let bookmark = refreshedBookmark ?? vault.bookmarkData
+        if root == resolved {
+            if acquiredScope {
+                if let previous = securityScopedFolder { previous.stopAccessingSecurityScopedResource() }
+                securityScopedFolder = url
+            }
+            UserDefaults.standard.set(bookmark, forKey: "PKSNotesWorkspaceBookmark")
+            if vault.path != resolved.path { vaultRegistry.remove(path: vault.path) }
+            registerVault(resolved, bookmarkData: bookmark)
+            return true
+        }
+
+        guard openWorkspace(url) else {
+            if acquiredScope { url.stopAccessingSecurityScopedResource() }
+            return false
+        }
+        if let previous = securityScopedFolder { previous.stopAccessingSecurityScopedResource() }
+        securityScopedFolder = acquiredScope ? url : nil
+        UserDefaults.standard.set(bookmark, forKey: "PKSNotesWorkspaceBookmark")
+        if vault.path != resolved.path { vaultRegistry.remove(path: vault.path) }
+        registerVault(resolved, bookmarkData: bookmark)
+        return true
+    }
+
+    func forgetRegisteredVault(_ vault: RegisteredVault) {
+        guard root?.standardizedFileURL.resolvingSymlinksInPath().path != vault.path else {
+            message = AppLanguage.current.text("Switch to another Vault before removing the current one.")
+            return
+        }
+        vaultRegistry.remove(path: vault.path)
+        registeredVaults = vaultRegistry.all()
+    }
+
+    private func registerVault(_ url: URL, bookmarkData: Data) {
+        vaultRegistry.register(url: url, bookmarkData: bookmarkData)
+        registeredVaults = vaultRegistry.all()
+    }
+
+    private func securityScopedBookmark(for url: URL) -> Data? {
+        try? url.bookmarkData(
+            options: [.withSecurityScope],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
     }
 
     @discardableResult
@@ -1267,6 +1444,11 @@ final class NotesModel: ObservableObject {
                 self?.noteExternalPaths(paths, in: resolved, requiresFullRescan: requiresFullRescan)
             }
         }
+        if workspaceMonitor == nil {
+            Self.workspaceLogger.error("Workspace file monitoring is unavailable.")
+        } else {
+            Self.workspaceLogger.info("Workspace file monitoring is active.")
+        }
         query = ""
         message = nil
         UserDefaults.standard.set(resolved.path, forKey: "PKSNotesWorkspace")
@@ -1290,31 +1472,58 @@ final class NotesModel: ObservableObject {
         activeMatch = nil
         draft = ""
         baseline = ""
-        restoreLastOpenedNote(in: resolved)
+        if !restoreActiveAnonymousDraftIfPresent() {
+            restoreLastOpenedNote(in: resolved)
+        }
         return true
     }
 
     /// Reopen only a previously selected Markdown file inside this exact workspace.
     /// The original file remains authoritative and reading still happens off-main.
     private func restoreLastOpenedNote(in root: URL) {
-        guard let path = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown") else { return }
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        guard WorkspaceFiles.contains(url, in: root) else { return }
-        guard ["md", "markdown"].contains(url.pathExtension.lowercased()) else { return }
+        let defaults = UserDefaults.standard
+        let legacyKey = "PKSNotesLastOpenedMarkdown"
+        let url: URL
+        if let saved = NoteNavigationStore.lastOpened(in: root, defaults: defaults) {
+            url = saved
+        } else if let legacyPath = defaults.string(forKey: legacyKey) {
+            let legacyURL = URL(fileURLWithPath: legacyPath).standardizedFileURL
+            guard WorkspaceFiles.contains(legacyURL, in: root),
+                  NoteNavigationStore.relativePath(legacyURL, in: root) != nil else { return }
+            url = legacyURL
+            NoteNavigationStore.recordLastOpened(url, in: root, defaults: defaults)
+        } else {
+            return
+        }
+
+        guard ["md", "markdown"].contains(url.pathExtension.lowercased()) else {
+            NoteNavigationStore.clearLastOpened(in: root, defaults: defaults)
+            if defaults.string(forKey: legacyKey) == url.path {
+                defaults.removeObject(forKey: legacyKey)
+            }
+            return
+        }
+
         var info = Darwin.stat()
         let status = url.path.withCString { Darwin.lstat($0, &info) }
         guard status == 0 else {
             if errno == ENOENT || errno == ENOTDIR {
-                UserDefaults.standard.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+                NoteNavigationStore.clearLastOpened(in: root, defaults: defaults)
+                if defaults.string(forKey: legacyKey) == url.path {
+                    defaults.removeObject(forKey: legacyKey)
+                }
                 message = AppLanguage.current.text("Last opened note is no longer available. Choose another note.")
             } else {
-                // Preserve the path for retry when the file exists but metadata access failed.
+                // Preserve the per-Vault path for retry when metadata access failed.
                 openNote(url, reportFailure: true)
             }
             return
         }
         guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
-            UserDefaults.standard.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+            NoteNavigationStore.clearLastOpened(in: root, defaults: defaults)
+            if defaults.string(forKey: legacyKey) == url.path {
+                defaults.removeObject(forKey: legacyKey)
+            }
             message = AppLanguage.current.text("Last opened note is no longer available. Choose another note.")
             return
         }
@@ -1370,6 +1579,7 @@ final class NotesModel: ObservableObject {
         files = scanned
         loadingFiles = false
         fileRefreshTask = nil
+        reloadNavigationPreferences()
         startPendingFolderLoad()
     }
 
@@ -1380,6 +1590,9 @@ final class NotesModel: ObservableObject {
         _ paths: [String], in observedRoot: URL, requiresFullRescan: Bool = false
     ) {
         guard let root, root == observedRoot else { return }
+        Self.workspaceLogger.info(
+            "Received external workspace batch: paths=\(paths.count, privacy: .public), fullRescan=\(requiresFullRescan, privacy: .public)"
+        )
         let base = root.standardizedFileURL.resolvingSymlinksInPath().path
         var pathsToRefresh = paths
         if requiresFullRescan {
@@ -1392,11 +1605,10 @@ final class NotesModel: ObservableObject {
                 pathsToRefresh.append(previewPDF.path)
             }
         }
-        pendingExternalPaths.formUnion(pathsToRefresh.map {
-            URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path
-        }.filter {
-            $0 == base || $0.hasPrefix(base + "/")
-        })
+        let normalizedPaths = pathsToRefresh.compactMap {
+            WorkspaceFiles.observedPath($0, in: root)
+        }
+        pendingExternalPaths.formUnion(normalizedPaths)
         guard !pendingExternalPaths.isEmpty else { return }
         externalRefreshTask?.cancel()
         externalRefreshTask = Task { [weak self] in
@@ -1407,6 +1619,8 @@ final class NotesModel: ObservableObject {
             self.externalRefreshTask = nil
             self.followExternallyRenamedCleanNote()
             self.discardMissingLoadedSubtrees()
+            self.reloadNavigationPreferences()
+            Self.workspaceLogger.info("Reconciled Recent/Favorites after external workspace batch.")
             if let previewPDF = self.previewPDF?.standardizedFileURL.resolvingSymlinksInPath(),
                changed.contains(where: {
                    URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() == previewPDF
@@ -1658,8 +1872,17 @@ final class NotesModel: ObservableObject {
         guard let root else { return }
         let rootPath = root.standardizedFileURL.path
         let normalized = folder.standardizedFileURL.path
-        guard normalized.hasPrefix(rootPath + "/"),
-              !loadedFolderPaths.contains(normalized) else { return }
+        guard normalized.hasPrefix(rootPath + "/") else { return }
+
+        // Re-expansion is also a lightweight filesystem reconciliation point.
+        // FSEvents is an invalidation hint, so a missed event must not leave stale
+        // directory rows in a cached, already-loaded subtree.
+        if loadedFolderPaths.contains(normalized) {
+            discardMissingLoadedSubtrees()
+            scheduleFilesystemMutationRefresh(parentFolders: [folder, folder.deletingLastPathComponent()])
+            return
+        }
+
         preferredFolderPath = normalized
         if pendingFolderPaths.insert(normalized).inserted {
             // Direct user disclosure is immediately eligible even before the
@@ -1813,6 +2036,21 @@ final class NotesModel: ObservableObject {
     /// Shared for quit, note switching, cross-source previews and workspace changes.
     /// Discard only authorizes the destination; the old draft is kept if opening fails.
     func confirmLeavingNote(decision: UnsavedNoteDecision? = nil) -> Bool {
+        if isAnonymousDraft {
+            if let decision {
+                switch decision {
+                case .save: return saveAs()
+                case .discard:
+                    discardAnonymousDraft()
+                    return true
+                case .cancel:
+                    return false
+                }
+            }
+            guard persistAnonymousDraft() else { return false }
+            detachActiveAnonymousDraft()
+            return true
+        }
         guard isDirty else { return true }
         // Ordinary navigation flushes pending autosave without a modal confirmation.
         // On an external edit conflict, keep the existing Save/Discard/Cancel guard.
@@ -1846,6 +2084,397 @@ final class NotesModel: ObservableObject {
         case .discard: return true
         case .cancel: return false
         }
+    }
+
+    func beginAnonymousDraft(
+        in parentFolder: URL? = nil,
+        initialContent: String = "# ",
+        navigationDecision: UnsavedNoteDecision? = nil
+    ) -> Bool {
+        guard let root else {
+            message = AppLanguage.current.text("Choose a notes folder before creating a note.")
+            return false
+        }
+        let folder = (parentFolder ?? selected?.deletingLastPathComponent() ?? root).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard (folder == root || WorkspaceFiles.contains(folder, in: root)),
+              FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            message = AppLanguage.current.text("Choose a folder inside the Markdown workspace.")
+            return false
+        }
+        guard confirmLeavingNote(decision: navigationDecision) else { return false }
+
+        cancelNoteLoad()
+        previewTask?.cancel()
+        cancelFilePrefetch()
+        backlinkTask?.cancel()
+        relatedTask?.cancel()
+        selected = nil
+        previewPDF = nil
+        previewPDFPage = nil
+        previewPDFAnchor = nil
+        externalTitle = nil
+        externalBody = nil
+        previewSource = nil
+        activeMatch = nil
+        markdownAnchorRequest = nil
+        backlinks = []
+        relatedHits = []
+        loadingBacklinks = false
+        loadingRelated = false
+        relatedError = nil
+        savedFileStamp = nil
+        lastPromotedAnonymousDraftID = nil
+        anonymousDraftID = UUID()
+        anonymousDraftTitleOverride = nil
+        anonymousDraftFolder = folder
+        if let anonymousDraftID {
+            rememberAnonymousDraftFolder(folder, id: anonymousDraftID)
+        }
+        baseline = "# "
+        autoSavePending = false
+        draft = initialContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "# "
+            : initialContent
+        if let anonymousDraftID {
+            UserDefaults.standard.set(
+                anonymousDraftID.uuidString,
+                forKey: Self.activeAnonymousDraftDefaultsKey
+            )
+        }
+        refreshSavedDrafts()
+        message = nil
+        return true
+    }
+
+    func openAnonymousDraft(_ id: UUID) -> Bool {
+        if anonymousDraftID == id { return true }
+        guard let content = try? anonymousDraftStore.load(id),
+              AnonymousDraftStore.hasContent(content) else {
+            try? anonymousDraftStore.remove(id)
+            forgetAnonymousDraftFolder(id)
+            refreshSavedDrafts()
+            message = AppLanguage.current.text("This draft is no longer available.")
+            return false
+        }
+        guard confirmLeavingNote() else { return false }
+        activateAnonymousDraft(id, content: content, folder: rememberedAnonymousDraftFolder(for: id))
+        return true
+    }
+
+    func confirmClosingNote(decision: UnsavedNoteDecision? = nil) -> Bool {
+        guard isAnonymousDraft else { return confirmLeavingNote(decision: decision) }
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard persistAnonymousDraft() else { return false }
+        guard hasAnonymousDraftContent else {
+            discardAnonymousDraft()
+            return true
+        }
+
+        let selectedDecision: UnsavedNoteDecision
+        if let decision {
+            selectedDecision = decision
+        } else {
+            let alert = NSAlert()
+            let language = AppLanguage.current
+            alert.messageText = language.text("Unsaved Markdown changes")
+            alert.informativeText = language.resolved == .simplifiedChinese
+                ? "保存这个未命名草稿，还是丢弃它？"
+                : "Save this unnamed draft to your workspace, or discard it?"
+            alert.addButton(withTitle: language.text("Save"))
+            alert.addButton(withTitle: language.text("Discard Changes"))
+            alert.addButton(withTitle: language.text("Cancel"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: selectedDecision = .save
+            case .alertSecondButtonReturn: selectedDecision = .discard
+            default: selectedDecision = .cancel
+            }
+        }
+        switch selectedDecision {
+        case .save: return saveAs()
+        case .discard:
+            discardAnonymousDraft()
+            return true
+        case .cancel:
+            return false
+        }
+    }
+
+    func saveAs() -> Bool {
+        guard let root, isAnonymousDraft, hasAnonymousDraftContent else { return false }
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        guard persistAnonymousDraft() else { return false }
+
+        let folder = anonymousDraftFolder.flatMap {
+            ($0 == root || WorkspaceFiles.contains($0, in: root)) ? $0 : nil
+        } ?? root
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.directoryURL = folder
+        panel.nameFieldStringValue = WorkspaceFiles.nextAvailableNoteName(
+            basedOn: displayTitle,
+            in: folder
+        ) ?? "Untitled.md"
+        panel.canCreateDirectories = false
+        panel.isExtensionHidden = false
+        panel.prompt = AppLanguage.current.text("Save")
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        return saveAnonymousDraft(to: url)
+    }
+
+    @discardableResult
+    func renameAnonymousDraft(_ id: UUID, to enteredName: String) -> Bool {
+        guard anonymousDraftID == id else { return false }
+        guard AnonymousDraftStore.normalizedDisplayName(enteredName) != nil else {
+            message = AppLanguage.current.text("Enter a filename without slashes or special path characters.")
+            return false
+        }
+        do {
+            anonymousDraftTitleOverride = try anonymousDraftStore.rename(id, to: enteredName)
+            refreshSavedDrafts()
+            message = nil
+            return true
+        } catch {
+            message = "\(AppLanguage.current.text("Save failed")): \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    @discardableResult
+    func saveAnonymousDraft(to url: URL) -> Bool {
+        guard let root, let id = anonymousDraftID else { return false }
+        var target = url.standardizedFileURL
+        if target.pathExtension.isEmpty { target.appendPathExtension("md") }
+        guard ["md", "markdown"].contains(target.pathExtension.lowercased()),
+              WorkspaceFiles.contains(target, in: root) else {
+            message = AppLanguage.current.text("Save the note inside the selected Markdown workspace.")
+            return false
+        }
+        guard !FileManager.default.fileExists(atPath: target.path) else {
+            message = AppLanguage.current.text("Cannot create note. The filename may already exist.")
+            return false
+        }
+
+        let content = AnonymousDraftStore.hasContent(draft) ? draft : ""
+        guard createNewMarkdownFile(at: target, initialContent: content) else { return false }
+        guard let stamp = WorkspaceFiles.fileStamp(target) else {
+            _ = rollbackNewNoteIfUnchanged(target, expectedContent: content)
+            message = AppLanguage.current.text("Save failed")
+            return false
+        }
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        anonymousDraftID = nil
+        anonymousDraftTitleOverride = nil
+        anonymousDraftFolder = nil
+        UserDefaults.standard.removeObject(forKey: Self.activeAnonymousDraftDefaultsKey)
+        forgetAnonymousDraftFolder(id)
+        try? anonymousDraftStore.remove(id)
+        lastPromotedAnonymousDraftID = id
+        selected = target
+        previewPDF = nil
+        previewPDFPage = nil
+        previewPDFAnchor = nil
+        externalTitle = nil
+        externalBody = nil
+        previewSource = nil
+        activeMatch = nil
+        backlinks = []
+        backlinkSkippedCloudFiles = 0
+        loadingBacklinks = false
+        relatedHits = []
+        loadingRelated = false
+        relatedError = nil
+        baseline = content
+        savedFileStamp = stamp
+        draft = content
+        cacheNote(target, content: content, stamp: stamp)
+        NoteNavigationStore.recordLastOpened(target, in: root)
+        UserDefaults.standard.set(target.path, forKey: "PKSNotesLastOpenedMarkdown")
+        refreshSavedDrafts()
+        message = nil
+        return true
+    }
+
+    private func persistAnonymousDraft() -> Bool {
+        guard let id = anonymousDraftID else { return true }
+        do {
+            if AnonymousDraftStore.hasContent(draft) {
+                try anonymousDraftStore.save(draft, id: id)
+            } else {
+                try anonymousDraftStore.remove(id)
+            }
+            baseline = draft
+            autoSavePending = false
+            refreshSavedDrafts()
+            return true
+        } catch {
+            autoSavePending = false
+            message = AppLanguage.current.text("Save failed") + ": " + error.localizedDescription
+            return false
+        }
+    }
+
+    private func detachActiveAnonymousDraft() {
+        guard let activeDraftID = anonymousDraftID else { return }
+        if !AnonymousDraftStore.hasContent(draft) {
+            forgetAnonymousDraftFolder(activeDraftID)
+        }
+        autoSaveTask?.cancel()
+        autoSaveTask = nil
+        anonymousDraftID = nil
+        anonymousDraftTitleOverride = nil
+        lastPromotedAnonymousDraftID = nil
+        anonymousDraftFolder = nil
+        UserDefaults.standard.removeObject(forKey: Self.activeAnonymousDraftDefaultsKey)
+        selected = nil
+        savedFileStamp = nil
+        baseline = ""
+        draft = ""
+        autoSavePending = false
+        refreshSavedDrafts()
+    }
+
+    private func discardAnonymousDraft() {
+        if let id = anonymousDraftID {
+            try? anonymousDraftStore.remove(id)
+            forgetAnonymousDraftFolder(id)
+        }
+        detachActiveAnonymousDraft()
+    }
+
+    private func activateAnonymousDraft(_ id: UUID, content: String, folder: URL?) {
+        cancelNoteLoad()
+        previewTask?.cancel()
+        cancelFilePrefetch()
+        selected = nil
+        previewPDF = nil
+        previewPDFPage = nil
+        previewPDFAnchor = nil
+        externalTitle = nil
+        externalBody = nil
+        previewSource = nil
+        activeMatch = nil
+        markdownAnchorRequest = nil
+        backlinkTask?.cancel()
+        relatedTask?.cancel()
+        backlinks = []
+        backlinkSkippedCloudFiles = 0
+        loadingBacklinks = false
+        relatedHits = []
+        loadingRelated = false
+        relatedError = nil
+        anonymousDraftID = id
+        anonymousDraftTitleOverride = anonymousDraftStore.displayNameOverride(for: id)
+        anonymousDraftFolder = folder
+        savedFileStamp = nil
+        baseline = content
+        draft = content
+        autoSavePending = false
+        UserDefaults.standard.set(id.uuidString, forKey: Self.activeAnonymousDraftDefaultsKey)
+        refreshSavedDrafts()
+        message = nil
+    }
+
+    private func restoreActiveAnonymousDraftIfPresent() -> Bool {
+        refreshSavedDrafts()
+        let defaults = UserDefaults.standard
+        guard let raw = defaults.string(forKey: Self.activeAnonymousDraftDefaultsKey),
+              let id = UUID(uuidString: raw) else {
+            defaults.removeObject(forKey: Self.activeAnonymousDraftDefaultsKey)
+            return false
+        }
+        guard let content = try? anonymousDraftStore.load(id),
+              AnonymousDraftStore.hasContent(content) else {
+            try? anonymousDraftStore.remove(id)
+            forgetAnonymousDraftFolder(id)
+            defaults.removeObject(forKey: Self.activeAnonymousDraftDefaultsKey)
+            refreshSavedDrafts()
+            return false
+        }
+        activateAnonymousDraft(id, content: content, folder: rememberedAnonymousDraftFolder(for: id))
+        return true
+    }
+
+    private func rememberAnonymousDraftFolder(_ folder: URL, id: UUID) {
+        guard let root else { return }
+        let workspace = root.standardizedFileURL
+        let target = folder.standardizedFileURL
+        guard target == workspace || WorkspaceFiles.contains(target, in: workspace) else { return }
+
+        let rootPath = workspace.path
+        let relativePath = target == workspace
+            ? ""
+            : String(target.path.dropFirst(rootPath.count + 1))
+        let key = id.uuidString.lowercased()
+        let defaults = UserDefaults.standard
+        var folders = defaults.dictionary(forKey: Self.anonymousDraftFoldersDefaultsKey) as? [String: String] ?? [:]
+        var workspaces = defaults.dictionary(forKey: Self.anonymousDraftWorkspacesDefaultsKey) as? [String: String] ?? [:]
+        folders[key] = relativePath
+        workspaces[key] = rootPath
+        defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
+        defaults.set(workspaces, forKey: Self.anonymousDraftWorkspacesDefaultsKey)
+    }
+
+    private func rememberedAnonymousDraftFolder(for id: UUID) -> URL? {
+        guard let root else { return nil }
+        let workspace = root.standardizedFileURL
+        let defaults = UserDefaults.standard
+        let key = id.uuidString.lowercased()
+        guard let folders = defaults.dictionary(forKey: Self.anonymousDraftFoldersDefaultsKey) as? [String: String],
+              let workspaces = defaults.dictionary(forKey: Self.anonymousDraftWorkspacesDefaultsKey) as? [String: String],
+              let relativePath = folders[key],
+              let recordedWorkspace = workspaces[key] else {
+            return workspace
+        }
+        guard recordedWorkspace == workspace.path else {
+            // A saved draft may outlive a Vault switch. Never reinterpret its
+            // relative folder inside a different Vault that happens to share
+            // the same directory name.
+            return workspace
+        }
+
+        let candidate = relativePath.isEmpty
+            ? workspace
+            : workspace.appendingPathComponent(relativePath, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard (candidate == workspace || WorkspaceFiles.contains(candidate, in: workspace)),
+              FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            forgetAnonymousDraftFolder(id)
+            return workspace
+        }
+        return candidate
+    }
+
+    private func forgetAnonymousDraftFolder(_ id: UUID) {
+        let defaults = UserDefaults.standard
+        let key = id.uuidString.lowercased()
+
+        if var folders = defaults.dictionary(forKey: Self.anonymousDraftFoldersDefaultsKey) as? [String: String] {
+            folders.removeValue(forKey: key)
+            if folders.isEmpty {
+                defaults.removeObject(forKey: Self.anonymousDraftFoldersDefaultsKey)
+            } else {
+                defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
+            }
+        }
+
+        if var workspaces = defaults.dictionary(forKey: Self.anonymousDraftWorkspacesDefaultsKey) as? [String: String] {
+            workspaces.removeValue(forKey: key)
+            if workspaces.isEmpty {
+                defaults.removeObject(forKey: Self.anonymousDraftWorkspacesDefaultsKey)
+            } else {
+                defaults.set(workspaces, forKey: Self.anonymousDraftWorkspacesDefaultsKey)
+            }
+        }
+    }
+
+    func refreshSavedDrafts() {
+        savedDrafts = anonymousDraftStore.summaries()
     }
 
     /// The one local-file dispatch path shared by the tree, Markdown links and search.
@@ -2137,11 +2766,12 @@ final class NotesModel: ObservableObject {
             matchJumpSequence &+= 1
         }
         cancelNoteLoad()
-        UserDefaults.standard.set(url.path, forKey: "PKSNotesLastOpenedMarkdown")
         if let root {
+            NoteNavigationStore.recordLastOpened(url, in: root)
             recentNotes = NoteNavigationStore.recordRecent(url, in: root)
             requestRecentHydration(excluding: url, in: root)
         }
+        UserDefaults.standard.set(url.path, forKey: "PKSNotesLastOpenedMarkdown")
         backlinkTask?.cancel()
         backlinks = []
         backlinkSkippedCloudFiles = 0
@@ -2367,7 +2997,13 @@ final class NotesModel: ObservableObject {
     }
 
     func save() {
-        guard !loadingNote, isDirty, let root, let selected else { return }
+        guard !loadingNote else { return }
+        if isAnonymousDraft {
+            guard hasAnonymousDraftContent else { return }
+            _ = saveAs()
+            return
+        }
+        guard isDirty, let root, let selected else { return }
         autoSaveTask?.cancel()
         autoSaveTask = nil
         defer { autoSavePending = false }
@@ -2587,61 +3223,31 @@ final class NotesModel: ObservableObject {
                        preservePDFPreview: true)
     }
 
-    /// A new note is immediately usable; the UI never asks for a filename.
-    /// Explicit names and automatic Untitled names share this one safe writer.
-    @discardableResult
-    func newNote(named name: String? = nil, in parentFolder: URL? = nil,
-                 navigationDecision: UnsavedNoteDecision? = nil,
-                 initialContent: String? = nil,
-                 importedImages: [MindNodePackage.ImportedImage] = [],
-                 importedPDFs: [MindNodePackage.ImportedPDF] = [],
-                 preservePDFPreview: Bool = false,
-                 activateAfterCreation: Bool = true) -> URL? {
-        guard let root else {
-            message = AppLanguage.current.text("Choose a notes folder before creating a note."); return nil
+    /// The sole writer for newly created workspace Markdown files. O_EXCL
+    /// closes the check/write race; attachment writes are rolled back on failure.
+    private func createNewMarkdownFile(
+        at url: URL,
+        initialContent: String,
+        importedImages: [MindNodePackage.ImportedImage] = [],
+        importedPDFs: [MindNodePackage.ImportedPDF] = []
+    ) -> Bool {
+        guard let root, WorkspaceFiles.contains(url, in: root) else {
+            message = AppLanguage.current.text("Invalid note path.")
+            return false
         }
-        // An explicit folder action takes precedence over the currently open note.
-        let folder = (parentFolder ?? selected?.deletingLastPathComponent() ?? root).standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard (folder == root || WorkspaceFiles.contains(folder, in: root)),
-              FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            message = AppLanguage.current.text("Choose a folder inside the Markdown workspace."); return nil
-        }
-        let filename: String
-        if let name {
-            guard let normalized = WorkspaceFiles.safeNewNoteName(name) else {
-                message = AppLanguage.current.text("Enter a simple note name without slashes."); return nil
-            }
-            filename = normalized
-        } else {
-            guard let available = WorkspaceFiles.nextUntitledName(in: folder) else {
-                message = AppLanguage.current.text("No available filename for a new note."); return nil
-            }
-            filename = available
-        }
-        let url = folder.appendingPathComponent(filename)
-        guard WorkspaceFiles.contains(url, in: root) else {
-            message = AppLanguage.current.text("Invalid note path."); return nil
-        }
-        if activateAfterCreation {
-            guard confirmLeavingNote(decision: navigationDecision) else { return nil }
-        }
-
-        // O_EXCL prevents overwriting an existing file even if another app
-        // creates the same name between the availability check and the write.
+        let folder = url.deletingLastPathComponent()
         let descriptor = url.path.withCString {
             Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
         }
         guard descriptor >= 0 else {
-            message = AppLanguage.current.text("Cannot create note. The filename may already exist."); return nil
+            message = AppLanguage.current.text("Cannot create note. The filename may already exist.")
+            return false
         }
+
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var createdAttachments: [(url: URL, data: Data)] = []
         do {
-            var content = initialContent ?? (name == nil ? "" : "# \(url.deletingPathExtension().lastPathComponent)\n\n")
-            // Imported files share the one workspace-local attachments writer.
-            // Resolve unique paths before committing the Markdown body.
+            var content = initialContent
             for image in importedImages {
                 guard content.contains(image.marker),
                       let relative = WorkspaceFiles.storeAttachment(
@@ -2665,22 +3271,79 @@ final class NotesModel: ObservableObject {
             try handle.write(contentsOf: Data(content.utf8))
             try handle.close()
             scheduleFilesystemMutationRefresh(parentFolders: [folder])
-            if activateAfterCreation {
-                loadNote(url, preservePDFPreview: preservePDFPreview)
-            }
-            return url
+            return true
         } catch {
             try? handle.close()
-            // Delete only imported files we created and only if unchanged.
             for attachment in createdAttachments {
                 if (try? Data(contentsOf: attachment.url)) == attachment.data {
                     try? FileManager.default.removeItem(at: attachment.url)
                 }
             }
             try? FileManager.default.removeItem(at: url)
-            message = "\(AppLanguage.current.text("Cannot create note")): \(error.localizedDescription)"
+            message = AppLanguage.current.text("Cannot create note") + ": " + error.localizedDescription
+            return false
+        }
+    }
+
+    /// Plain blank notes use beginAnonymousDraft. This path creates named,
+    /// imported or structured Markdown files through the shared O_EXCL writer.
+    @discardableResult
+    func newNote(named name: String? = nil, in parentFolder: URL? = nil,
+                 navigationDecision: UnsavedNoteDecision? = nil,
+                 initialContent: String? = nil,
+                 importedImages: [MindNodePackage.ImportedImage] = [],
+                 importedPDFs: [MindNodePackage.ImportedPDF] = [],
+                 preservePDFPreview: Bool = false,
+                 activateAfterCreation: Bool = true) -> URL? {
+        guard let root else {
+            message = AppLanguage.current.text("Choose a notes folder before creating a note."); return nil
+        }
+        // An explicit folder action takes precedence over the currently open note.
+        let folder = (parentFolder ?? selected?.deletingLastPathComponent() ?? root).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard (folder == root || WorkspaceFiles.contains(folder, in: root)),
+              FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            message = AppLanguage.current.text("Choose a folder inside the Markdown workspace."); return nil
+        }
+        if name == nil, initialContent == nil, importedImages.isEmpty, importedPDFs.isEmpty,
+           activateAfterCreation {
+            _ = beginAnonymousDraft(in: folder, navigationDecision: navigationDecision)
             return nil
         }
+        let filename: String
+        if let name {
+            guard let normalized = WorkspaceFiles.safeNewNoteName(name) else {
+                message = AppLanguage.current.text("Enter a simple note name without slashes."); return nil
+            }
+            filename = normalized
+        } else {
+            guard let available = WorkspaceFiles.nextUntitledName(in: folder) else {
+                message = AppLanguage.current.text("No available filename for a new note."); return nil
+            }
+            filename = available
+        }
+        let url = folder.appendingPathComponent(filename)
+        guard WorkspaceFiles.contains(url, in: root) else {
+            message = AppLanguage.current.text("Invalid note path."); return nil
+        }
+        if activateAfterCreation {
+            guard confirmLeavingNote(decision: navigationDecision) else { return nil }
+        }
+
+        let content = initialContent
+            ?? (name == nil ? "" : "# " + url.deletingPathExtension().lastPathComponent + "\n\n")
+        guard createNewMarkdownFile(
+            at: url,
+            initialContent: content,
+            importedImages: importedImages,
+            importedPDFs: importedPDFs
+        ) else { return nil }
+        if activateAfterCreation {
+            loadNote(url, preservePDFPreview: preservePDFPreview)
+        }
+        return url
+
     }
 
     /// Roll back a file created by this process only when it is still exactly

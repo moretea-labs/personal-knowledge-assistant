@@ -329,8 +329,10 @@ final class PKSNotesTests: XCTestCase {
         let pieces = await Task.detached {
             MarkdownPreviewParsing.prepare(source, match: hit)
         }.value
-        XCTAssertEqual(pieces.count, 2)
-        XCTAssertEqual(pieces.map(\.source.heading), ["Overview", "第二节"])
+        XCTAssertEqual(pieces.count, 3)
+        XCTAssertEqual(pieces.map(\.source.heading), ["Overview", nil, "第二节"])
+        XCTAssertTrue(pieces[0].isDocumentTitle)
+        XCTAssertEqual(pieces[1].id, 0)
         XCTAssertEqual(MarkdownSection.targetIndex(in: pieces.map(\.source),
                                                   headingPath: hit.headingPath,
                                                   snippet: hit.snippet, query: "Search"), 1)
@@ -342,8 +344,9 @@ final class PKSNotesTests: XCTestCase {
                 anchorFragment: "%E7%AC%AC%E4%BA%8C%E8%8A%82"
             )
         }.value
-        XCTAssertEqual(anchored.count, 2)
-        XCTAssertEqual(anchored.map(\.source.heading), ["Overview", "第二节"])
+        XCTAssertEqual(anchored.count, 3)
+        XCTAssertEqual(anchored.map(\.source.heading), ["Overview", nil, "第二节"])
+        XCTAssertTrue(anchored[0].isDocumentTitle)
     }
 
     @MainActor
@@ -701,7 +704,9 @@ final class PKSNotesTests: XCTestCase {
             identity: "/vault/one.md", revision: 7,
             matchID: nil, sections: blocks
         )
-        XCTAssertEqual(cache.sections.count, 1)
+        XCTAssertEqual(cache.sections.count, 2)
+        XCTAssertTrue(cache.sections[0].isDocumentTitle)
+        XCTAssertNil(cache.sections[1].source.heading)
         XCTAssertTrue(cache.matches(identity: "/vault/one.md", revision: 7, matchID: nil))
         // Theme and Edit/Split/Read mode intentionally do NOT participate in parse identity.
         for _ in NotesTheme.allCases {
@@ -1304,7 +1309,9 @@ final class PKSNotesTests: XCTestCase {
 
         // A missing file cannot become the active note on restore.
         let missing = folderA.appendingPathComponent("deleted.md")
-        defaults.set(missing.path, forKey: "PKSNotesLastOpenedMarkdown")
+        NoteNavigationStore.clearLastOpened(in: folderA)
+        defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+        NoteNavigationStore.recordLastOpened(missing, in: folderA)
         XCTAssertTrue(model.openWorkspace(folderA))
         XCTAssertNil(model.selected)
         XCTAssertFalse(model.loadingNote)
@@ -1677,63 +1684,314 @@ final class PKSNotesTests: XCTestCase {
     }
 
     @MainActor
-    func testOneClickNewNoteCreatesBlankEditorAndNeverOverwritesExistingFile() async throws {
+    func testNewNoteStartsAnonymousDraftAndAutosavesOutsideWorkspace() async throws {
         let defaults = UserDefaults.standard
         let previousRoot = defaults.string(forKey: "PKSNotesWorkspace")
+        let previousBookmark = defaults.data(forKey: "PKSNotesWorkspaceBookmark")
         let previousNote = defaults.string(forKey: "PKSNotesLastOpenedMarkdown")
+        let previousActiveDraft = defaults.string(forKey: "LeafspanActiveAnonymousDraftID")
+        let previousDraftFolders = defaults.dictionary(forKey: "LeafspanAnonymousDraftFolders")
+        let previousDraftWorkspaces = defaults.dictionary(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defaults.removeObject(forKey: "PKSNotesWorkspace")
+        defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark")
+        defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+        defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces")
         defer {
             if let previousRoot { defaults.set(previousRoot, forKey: "PKSNotesWorkspace") }
             else { defaults.removeObject(forKey: "PKSNotesWorkspace") }
+            if let previousBookmark { defaults.set(previousBookmark, forKey: "PKSNotesWorkspaceBookmark") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark") }
             if let previousNote { defaults.set(previousNote, forKey: "PKSNotesLastOpenedMarkdown") }
             else { defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown") }
+            if let previousActiveDraft { defaults.set(previousActiveDraft, forKey: "LeafspanActiveAnonymousDraftID") }
+            else { defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID") }
+            if let previousDraftFolders { defaults.set(previousDraftFolders, forKey: "LeafspanAnonymousDraftFolders") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders") }
+            if let previousDraftWorkspaces { defaults.set(previousDraftWorkspaces, forKey: "LeafspanAnonymousDraftWorkspaces") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces") }
         }
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let child = folder.appendingPathComponent("中文文件夹", isDirectory: true)
+        let draftDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: draftDirectory)
+        }
         let original = folder.appendingPathComponent("Untitled.md")
         try "# Do not overwrite me".write(to: original, atomically: true, encoding: .utf8)
 
-        let model = NotesModel()
+        let store = AnonymousDraftStore(directory: draftDirectory)
+        let model = NotesModel(anonymousDraftStore: store)
         XCTAssertTrue(model.openWorkspace(folder))
-        let first = model.newNote()
-        XCTAssertEqual(first?.lastPathComponent, "Untitled 2.md")
-        guard let first else { return XCTFail("Expected a new blank note") }
-        await waitForNote(model, first)
-        XCTAssertEqual(model.selected, first)
-        XCTAssertEqual(model.draft, "")
-        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "")
+        XCTAssertTrue(model.beginAnonymousDraft(in: folder))
+        let firstID = try XCTUnwrap(model.anonymousDraftID)
+        XCTAssertNil(model.selected)
+        XCTAssertEqual(model.draft, "# ")
+        XCTAssertEqual(AnonymousDraftStore.title(from: "# "), "Untitled Draft")
+        XCTAssertEqual(model.displayTitle, "Untitled Draft")
+        XCTAssertTrue(model.isAnonymousDraft)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Untitled 2.md").path))
         XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "# Do not overwrite me")
 
-        model.draft = "# Direct writing\n\nFirst paragraph"
+        let firstContent = "# Direct writing\n\nFirst paragraph"
+        model.draft = firstContent
         for _ in 0..<120 {
-            if !model.isDirty { break }
+            if (try? store.load(firstID)) == firstContent { break }
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertFalse(model.isDirty, "Typing into a one-click note must autosave.")
-        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8),
-                       "# Direct writing\n\nFirst paragraph")
+        XCTAssertEqual(try store.load(firstID), firstContent)
+        XCTAssertEqual(model.displayTitle, "Direct writing")
+        XCTAssertFalse(model.isDirty, "The private scratch Markdown should autosave after typing becomes idle.")
+        XCTAssertTrue(model.hasAnonymousDraftContent)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Untitled 2.md").path))
 
-        let second = model.newNote()
-        XCTAssertEqual(second?.lastPathComponent, "Untitled 3.md")
-        guard let second else { return XCTFail("Expected a collision-free second note") }
-        await waitForNote(model, second)
-        XCTAssertEqual(model.draft, "")
-        XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "")
+        XCTAssertTrue(model.beginAnonymousDraft(in: child), "Switching drafts should persist silently.")
+        let secondID = try XCTUnwrap(model.anonymousDraftID)
+        XCTAssertNotEqual(firstID, secondID)
+        XCTAssertEqual(Set(model.savedDrafts.map { $0.id }), Set([firstID]))
 
-        let nested = model.newNote(in: child)
-        XCTAssertEqual(nested?.lastPathComponent, "Untitled.md")
-        guard let nested else { return XCTFail("Expected a note in the chosen folder") }
-        await waitForNote(model, nested)
-        XCTAssertEqual(nested.deletingLastPathComponent(), child)
+        let secondContent = "# Nested draft\n\nChild content"
+        model.draft = secondContent
+        for _ in 0..<120 {
+            if (try? store.load(secondID)) == secondContent { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(model.confirmLeavingNote())
+        XCTAssertNil(model.anonymousDraftID)
+        XCTAssertEqual(Set(model.savedDrafts.map { $0.id }), Set([firstID, secondID]))
+        XCTAssertTrue(model.openAnonymousDraft(secondID))
+        XCTAssertEqual(model.draft, secondContent)
+        XCTAssertEqual(
+            model.anonymousDraftSuggestedFolder?.standardizedFileURL.path,
+            child.standardizedFileURL.path,
+            "Reopening a nested draft must preserve its Save As destination."
+        )
+        XCTAssertTrue(model.openAnonymousDraft(firstID))
+        XCTAssertEqual(model.draft, firstContent)
+        XCTAssertEqual(
+            model.anonymousDraftSuggestedFolder?.standardizedFileURL.path,
+            folder.standardizedFileURL.path
+        )
 
-        model.draft = "Unsaved but protected"
-        XCTAssertNil(model.newNote(navigationDecision: .cancel))
-        XCTAssertEqual(model.draft, "Unsaved but protected")
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: child.appendingPathComponent("Untitled 2.md").path
-        ))
+        let otherRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let misleadingSameName = otherRoot.appendingPathComponent("中文文件夹", isDirectory: true)
+        try FileManager.default.createDirectory(at: misleadingSameName, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: otherRoot) }
+
+        XCTAssertTrue(model.confirmLeavingNote())
+        XCTAssertTrue(model.openWorkspace(otherRoot))
+        XCTAssertTrue(model.openAnonymousDraft(secondID))
+        XCTAssertEqual(
+            model.anonymousDraftSuggestedFolder?.standardizedFileURL.path,
+            otherRoot.standardizedFileURL.path,
+            "A draft from another Vault must not reinterpret its relative folder in the active Vault."
+        )
+
+        XCTAssertTrue(model.confirmLeavingNote())
+        XCTAssertTrue(model.openWorkspace(folder))
+        XCTAssertTrue(model.openAnonymousDraft(secondID))
+        XCTAssertEqual(
+            model.anonymousDraftSuggestedFolder?.standardizedFileURL.path,
+            child.standardizedFileURL.path,
+            "Returning to the original Vault must restore the draft's original nested destination."
+        )
+
+        let mapTemplate = "# Mind Map\n\n## First branch"
+        XCTAssertTrue(model.beginAnonymousDraft(in: child, initialContent: mapTemplate))
+        XCTAssertTrue(model.autoSavePending, "A non-empty template must enter the autosave pipeline immediately.")
+        let mapID = try XCTUnwrap(model.anonymousDraftID)
+        for _ in 0..<120 {
+            if (try? store.load(mapID)) == mapTemplate { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(try store.load(mapID), mapTemplate)
+        XCTAssertFalse(model.autoSavePending)
+        XCTAssertEqual(model.displayTitle, "Mind Map")
+        XCTAssertTrue(model.hasAnonymousDraftContent)
+    }
+
+    @MainActor
+    func testFirstSavePromotesDraftAndNeverOverwritesAnExistingNote() throws {
+        let defaults = UserDefaults.standard
+        let previousRoot = defaults.string(forKey: "PKSNotesWorkspace")
+        let previousBookmark = defaults.data(forKey: "PKSNotesWorkspaceBookmark")
+        let previousNote = defaults.string(forKey: "PKSNotesLastOpenedMarkdown")
+        let previousActiveDraft = defaults.string(forKey: "LeafspanActiveAnonymousDraftID")
+        let previousDraftFolders = defaults.dictionary(forKey: "LeafspanAnonymousDraftFolders")
+        let previousDraftWorkspaces = defaults.dictionary(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defaults.removeObject(forKey: "PKSNotesWorkspace")
+        defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark")
+        defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+        defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defer {
+            if let previousRoot { defaults.set(previousRoot, forKey: "PKSNotesWorkspace") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspace") }
+            if let previousBookmark { defaults.set(previousBookmark, forKey: "PKSNotesWorkspaceBookmark") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark") }
+            if let previousNote { defaults.set(previousNote, forKey: "PKSNotesLastOpenedMarkdown") }
+            else { defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown") }
+            if let previousActiveDraft { defaults.set(previousActiveDraft, forKey: "LeafspanActiveAnonymousDraftID") }
+            else { defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID") }
+            if let previousDraftFolders { defaults.set(previousDraftFolders, forKey: "LeafspanAnonymousDraftFolders") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders") }
+            if let previousDraftWorkspaces { defaults.set(previousDraftWorkspaces, forKey: "LeafspanAnonymousDraftWorkspaces") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces") }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let draftDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: draftDirectory)
+        }
+        let existing = root.appendingPathComponent("Existing.md")
+        try "# Preserve existing".write(to: existing, atomically: true, encoding: .utf8)
+
+        let store = AnonymousDraftStore(directory: draftDirectory)
+        let model = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(model.openWorkspace(root))
+        XCTAssertTrue(model.beginAnonymousDraft())
+        let id = try XCTUnwrap(model.anonymousDraftID)
+        let content = "# Chosen title\n\nSaved body"
+        model.draft = content
+
+        XCTAssertFalse(model.saveAnonymousDraft(to: existing))
+        XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "# Preserve existing")
+        XCTAssertTrue(model.isAnonymousDraft)
+
+        let target = root.appendingPathComponent("Chosen title.md")
+        XCTAssertTrue(model.saveAnonymousDraft(to: target))
+        XCTAssertEqual(model.lastPromotedAnonymousDraftID, id)
+        XCTAssertEqual(model.selected, target)
+        XCTAssertFalse(model.isAnonymousDraft)
+        XCTAssertFalse(model.isDirty)
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), content)
+        XCTAssertThrowsError(try store.load(id))
+        XCTAssertTrue(model.savedDrafts.isEmpty)
+    }
+
+    @MainActor
+    func testClosingDraftOffersSaveDiscardCancelAndSilentlyDropsEmptyDraft() async throws {
+        let defaults = UserDefaults.standard
+        let previousRoot = defaults.string(forKey: "PKSNotesWorkspace")
+        let previousBookmark = defaults.data(forKey: "PKSNotesWorkspaceBookmark")
+        let previousNote = defaults.string(forKey: "PKSNotesLastOpenedMarkdown")
+        let previousActiveDraft = defaults.string(forKey: "LeafspanActiveAnonymousDraftID")
+        let previousDraftFolders = defaults.dictionary(forKey: "LeafspanAnonymousDraftFolders")
+        let previousDraftWorkspaces = defaults.dictionary(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defaults.removeObject(forKey: "PKSNotesWorkspace")
+        defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark")
+        defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+        defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defer {
+            if let previousRoot { defaults.set(previousRoot, forKey: "PKSNotesWorkspace") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspace") }
+            if let previousBookmark { defaults.set(previousBookmark, forKey: "PKSNotesWorkspaceBookmark") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark") }
+            if let previousNote { defaults.set(previousNote, forKey: "PKSNotesLastOpenedMarkdown") }
+            else { defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown") }
+            if let previousActiveDraft { defaults.set(previousActiveDraft, forKey: "LeafspanActiveAnonymousDraftID") }
+            else { defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID") }
+            if let previousDraftFolders { defaults.set(previousDraftFolders, forKey: "LeafspanAnonymousDraftFolders") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders") }
+            if let previousDraftWorkspaces { defaults.set(previousDraftWorkspaces, forKey: "LeafspanAnonymousDraftWorkspaces") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces") }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let draftDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: draftDirectory)
+        }
+        let store = AnonymousDraftStore(directory: draftDirectory)
+        let model = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(model.openWorkspace(root))
+        XCTAssertTrue(model.beginAnonymousDraft())
+        let id = try XCTUnwrap(model.anonymousDraftID)
+        model.draft = "# Keep or discard"
+        for _ in 0..<120 {
+            if (try? store.load(id)) == model.draft { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertFalse(model.confirmClosingNote(decision: .cancel))
+        XCTAssertTrue(model.isAnonymousDraft)
+        XCTAssertTrue(model.confirmClosingNote(decision: .discard))
+        XCTAssertFalse(model.isAnonymousDraft)
+        XCTAssertThrowsError(try store.load(id))
+
+        XCTAssertTrue(model.beginAnonymousDraft())
+        XCTAssertEqual(model.draft, "# ")
+        XCTAssertTrue(model.confirmClosingNote(decision: .cancel), "An empty placeholder draft closes without a prompt.")
+        XCTAssertFalse(model.isAnonymousDraft)
+        XCTAssertTrue(model.savedDrafts.isEmpty)
+    }
+
+    @MainActor
+    func testActiveAnonymousDraftRestoresAfterAbnormalExit() async throws {
+        let defaults = UserDefaults.standard
+        let previousRoot = defaults.string(forKey: "PKSNotesWorkspace")
+        let previousBookmark = defaults.data(forKey: "PKSNotesWorkspaceBookmark")
+        let previousNote = defaults.string(forKey: "PKSNotesLastOpenedMarkdown")
+        let previousActiveDraft = defaults.string(forKey: "LeafspanActiveAnonymousDraftID")
+        let previousDraftFolders = defaults.dictionary(forKey: "LeafspanAnonymousDraftFolders")
+        let previousDraftWorkspaces = defaults.dictionary(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defaults.removeObject(forKey: "PKSNotesWorkspace")
+        defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark")
+        defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+        defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders")
+        defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces")
+        defer {
+            if let previousRoot { defaults.set(previousRoot, forKey: "PKSNotesWorkspace") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspace") }
+            if let previousBookmark { defaults.set(previousBookmark, forKey: "PKSNotesWorkspaceBookmark") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark") }
+            if let previousNote { defaults.set(previousNote, forKey: "PKSNotesLastOpenedMarkdown") }
+            else { defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown") }
+            if let previousActiveDraft { defaults.set(previousActiveDraft, forKey: "LeafspanActiveAnonymousDraftID") }
+            else { defaults.removeObject(forKey: "LeafspanActiveAnonymousDraftID") }
+            if let previousDraftFolders { defaults.set(previousDraftFolders, forKey: "LeafspanAnonymousDraftFolders") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftFolders") }
+            if let previousDraftWorkspaces { defaults.set(previousDraftWorkspaces, forKey: "LeafspanAnonymousDraftWorkspaces") }
+            else { defaults.removeObject(forKey: "LeafspanAnonymousDraftWorkspaces") }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let draftDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: draftDirectory)
+        }
+        let store = AnonymousDraftStore(directory: draftDirectory)
+        let first = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(first.openWorkspace(root))
+        XCTAssertTrue(first.beginAnonymousDraft())
+        let id = try XCTUnwrap(first.anonymousDraftID)
+        let content = "# Recovered after restart\n\nDraft body"
+        first.draft = content
+        for _ in 0..<120 {
+            if (try? store.load(id)) == content { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(try store.load(id), content)
+
+        let restored = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(restored.openWorkspace(root))
+        XCTAssertEqual(restored.anonymousDraftID, id)
+        XCTAssertEqual(restored.draft, content)
     }
 
     @MainActor

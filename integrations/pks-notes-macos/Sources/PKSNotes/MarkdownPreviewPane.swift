@@ -2,10 +2,40 @@ import Foundation
 import SwiftUI
 import MarkdownUI
 
+/// A leading H1 is the document title. Its source remains an ordinary Markdown line.
+enum MarkdownDocumentTitle {
+    struct Split {
+        let markdown: String
+        let title: String
+    }
+
+    static func split(_ source: String) -> Split? {
+        let firstLine = source.components(separatedBy: "\n").first ?? ""
+        let indentation = firstLine.prefix { $0 == " " }.count
+        guard indentation <= 3,
+              let heading = MarkdownHeadingScanner.heading(in: String(firstLine.dropFirst(indentation))),
+              heading.level == 1 else { return nil }
+        return Split(markdown: firstLine, title: heading.title)
+    }
+
+    static func body(afterFirstLineOf markdown: String) -> String {
+        guard let newline = markdown.firstIndex(of: "\n") else { return "" }
+        return String(markdown[markdown.index(after: newline)...])
+    }
+}
+
 /// Parsed once per committed preview revision, never once per SwiftUI body evaluation.
 struct ParsedMarkdownSection: Identifiable {
     let source: MarkdownSection
     let content: MarkdownContent
+    let isDocumentTitle: Bool
+
+    init(source: MarkdownSection, content: MarkdownContent, isDocumentTitle: Bool = false) {
+        self.source = source
+        self.content = content
+        self.isDocumentTitle = isDocumentTitle
+    }
+
     var id: Int { source.id }
 }
 
@@ -18,15 +48,45 @@ enum MarkdownPreviewParsing {
         // A single giant Markdown view lays out the entire document on the main thread.
         // Large notes without shared reference definitions can be split at headings:
         // LazyVStack then constructs only the nearby section views. Keep whole-document
-        // parsing for reference links and footnotes (e.g. [ref]: or [^note]:) because
-        // their definitions may be used in another section.
+        // parsing for reference links and footnotes unless navigation requires sections.
         let lazySections = text.utf8.count >= 12_000 && !text.contains("]:")
-        let parts = match != nil || anchorFragment != nil || lazySections
+        let shouldSplit = match != nil || anchorFragment != nil || lazySections
+        let parts = shouldSplit
             ? MarkdownSection.sections(in: text)
             : [MarkdownSection(id: 0, heading: nil, markdown: text)]
-        return parts.map {
-            ParsedMarkdownSection(source: $0, content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown)))
+
+        guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
+              !(text.contains("]:") && !shouldSplit) else {
+            return parts.map {
+                ParsedMarkdownSection(
+                    source: $0,
+                    content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
+                )
+            }
         }
+
+        var result = [
+            ParsedMarkdownSection(
+                source: MarkdownSection(id: Int.min, heading: title.title, markdown: title.markdown),
+                content: MarkdownContent(title.markdown),
+                isDocumentTitle: true
+            )
+        ]
+        let firstBody = MarkdownDocumentTitle.body(afterFirstLineOf: first.markdown)
+        if !firstBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let bodySection = MarkdownSection(id: first.id, heading: nil, markdown: firstBody)
+            result.append(ParsedMarkdownSection(
+                source: bodySection,
+                content: MarkdownContent(MindMapOutline.previewMarkdown(in: bodySection.markdown))
+            ))
+        }
+        result.append(contentsOf: parts.dropFirst().map {
+            ParsedMarkdownSection(
+                source: $0,
+                content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
+            )
+        })
+        return result
     }
 }
 
@@ -129,8 +189,12 @@ struct MarkdownPreviewPane: View {
                         }
                         ForEach(rendered) { part in
                             MarkdownPreviewContentView(content: part.content)
-                                .markdownTheme(.pksReading(theme, fontAdjustment: fontAdjustment,
-                                                           lineAdjustment: lineAdjustment))
+                                .markdownTheme(.pksReading(
+                                theme,
+                                fontAdjustment: fontAdjustment,
+                                lineAdjustment: lineAdjustment,
+                                centerDocumentTitle: part.isDocumentTitle
+                            ))
                                 .font(.system(size: theme.typography.bodySize + fontAdjustment,
                                               design: theme.typography.design))
                                 .markdownImageProvider(LocalMarkdownImageProvider(note: model.selected, root: model.root))
@@ -221,16 +285,18 @@ struct MarkdownPreviewPane: View {
         if lastAnchorJumpSequence == request.sequence { return true }
         guard preparedAnchorSequence == request.sequence else { return true }
 
+        let matchedHeading = MarkdownOutline.heading(matchingFragment: request.fragment, in: source)
+        let documentTitle = rendered.first(where: { $0.isDocumentTitle })
         let sectionID: Int?
-        if let requestedSectionID = request.sectionID {
+        if let documentTitle,
+           matchedHeading?.title.localizedCaseInsensitiveCompare(documentTitle.source.heading ?? "") == .orderedSame {
+            sectionID = documentTitle.id
+        } else if let requestedSectionID = request.sectionID {
             sectionID = rendered.contains(where: { $0.id == requestedSectionID })
                 ? requestedSectionID
                 : nil
         } else {
-            sectionID = MarkdownOutline.heading(
-                matchingFragment: request.fragment,
-                in: source
-            )?.sectionID
+            sectionID = matchedHeading?.sectionID
         }
 
         guard let sectionID else {
@@ -262,7 +328,12 @@ struct MarkdownPreviewPane: View {
 extension Theme {
     /// A theme controls typography and block layout, not merely background color.
     /// Parsed MarkdownContent is unchanged when any appearance setting changes.
-    static func pksReading(_ theme: NotesTheme, fontAdjustment: Double, lineAdjustment: Double) -> Theme {
+    static func pksReading(
+        _ theme: NotesTheme,
+        fontAdjustment: Double,
+        lineAdjustment: Double,
+        centerDocumentTitle: Bool = false
+    ) -> Theme {
         let type = theme.typography
         let bodySize = type.bodySize + fontAdjustment
         let lineHeight = max(0.08, type.lineSpacing + lineAdjustment)
@@ -278,14 +349,23 @@ extension Theme {
                 ForegroundColor(theme.linkColor)
             }
             .heading1 { configuration in
-                configuration.label
+                let label = configuration.label
                     .fontDesign(theme.headingDesign)
                     .markdownTextStyle {
                         FontWeight(type.headingWeight)
                         FontSize(.em(type.heading1))
                     }
-                    .markdownMargin(top: .rem(type.headingSpacing * 1.05),
-                                    bottom: .rem(type.paragraphSpacing * 0.9))
+                if centerDocumentTitle {
+                    label
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .multilineTextAlignment(.center)
+                        .markdownMargin(top: .rem(type.headingSpacing * 1.05),
+                                        bottom: .rem(type.paragraphSpacing * 0.9))
+                } else {
+                    label
+                        .markdownMargin(top: .rem(type.headingSpacing * 1.05),
+                                        bottom: .rem(type.paragraphSpacing * 0.9))
+                }
             }
             .heading2 { configuration in
                 configuration.label

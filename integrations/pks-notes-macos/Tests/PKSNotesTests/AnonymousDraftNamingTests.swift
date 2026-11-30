@@ -1,0 +1,102 @@
+import Foundation
+import XCTest
+@testable import PKSNotes
+
+@MainActor
+final class AnonymousDraftNamingTests: XCTestCase {
+    func testDraftNameIsIndependentFromMarkdownHeadingAndSurvivesReopenAndSave() async throws {
+        let defaults = UserDefaults.standard
+        let keys = [
+            "PKSNotesWorkspace",
+            "PKSNotesWorkspaceBookmark",
+            "PKSNotesLastOpenedMarkdown",
+            "LeafspanActiveAnonymousDraftID",
+            "LeafspanAnonymousDraftFolders",
+            "LeafspanAnonymousDraftWorkspaces"
+        ]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        keys.forEach { defaults.removeObject(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Naming-\(UUID().uuidString)", isDirectory: true)
+        let draftDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Naming-Store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: draftDirectory)
+        }
+
+        let store = AnonymousDraftStore(directory: draftDirectory)
+        let model = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(model.openWorkspace(root))
+        XCTAssertTrue(model.beginAnonymousDraft())
+        let id = try XCTUnwrap(model.anonymousDraftID)
+
+        let initial = "# Markdown heading\n\nDraft body"
+        model.draft = initial
+        try await waitUntil { (try? store.load(id)) == initial }
+        XCTAssertEqual(model.displayTitle, "Markdown heading")
+
+        XCTAssertTrue(model.renameAnonymousDraft(id, to: "Independent draft name"))
+        XCTAssertEqual(model.displayTitle, "Independent draft name")
+        XCTAssertEqual(model.draft, initial, "Renaming a draft must not rewrite its Markdown body.")
+
+        let edited = "# Updated Markdown heading\n\nUpdated body"
+        model.draft = edited
+        try await waitUntil { (try? store.load(id)) == edited }
+        XCTAssertEqual(model.displayTitle, "Independent draft name",
+                       "The explicit draft name must not follow later H1 edits.")
+
+        XCTAssertTrue(model.confirmLeavingNote(), "Leaving a draft should persist it without a Save As prompt.")
+        XCTAssertNil(model.anonymousDraftID)
+        XCTAssertTrue(model.openAnonymousDraft(id))
+        XCTAssertEqual(model.draft, edited)
+        XCTAssertEqual(model.displayTitle, "Independent draft name",
+                       "The explicit name must survive reopening the saved draft.")
+
+        let target = root.appendingPathComponent("Independent draft name.md")
+        XCTAssertTrue(model.saveAnonymousDraft(to: target))
+        XCTAssertEqual(model.selected, target)
+        XCTAssertEqual(model.displayTitle, "Independent draft name")
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), edited)
+        XCTAssertThrowsError(try store.load(id), "Promotion should remove the private draft body.")
+        XCTAssertNil(store.displayNameOverride(for: id), "Promotion should remove draft-only metadata.")
+    }
+
+    func testDraftStoreKeepsLegacyHeadingFallbackUntilExplicitlyRenamed() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Metadata-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AnonymousDraftStore(directory: directory)
+        let id = UUID()
+        try store.save("# Existing heading\n\nBody", id: id)
+
+        XCTAssertEqual(store.summaries().first?.title, "Existing heading")
+        XCTAssertEqual(try store.rename(id, to: "Separate title.md"), "Separate title")
+        try store.save("# Changed heading\n\nUpdated body", id: id)
+
+        XCTAssertEqual(store.summaries().first?.title, "Separate title")
+        XCTAssertEqual(try store.load(id), "# Changed heading\n\nUpdated body")
+        XCTAssertNil(try? store.rename(id, to: "../outside"))
+        XCTAssertTrue(AnonymousDraftStore.normalizedDisplayName("../outside") == nil)
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(5),
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition() && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(condition(), "The anonymous draft operation did not settle before the timeout.")
+    }
+}

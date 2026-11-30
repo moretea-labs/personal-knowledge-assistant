@@ -6,6 +6,9 @@ enum NoteNavigationStore {
     static let recentLimit = 12
     private static let recentKey = "PKSNotesRecentByWorkspace"
     private static let favoritesKey = "PKSNotesFavoritesByWorkspace"
+    private static let lastOpenedKey = "PKSNotesLastOpenedByWorkspace"
+    private static let expandedFoldersKey = "PKSNotesExpandedFoldersByWorkspace"
+    private static let treeScrollAnchorKey = "PKSNotesTreeScrollAnchorByWorkspace"
 
     static func recent(in root: URL, defaults: UserDefaults = .standard) -> [URL] {
         load(key: recentKey, root: root, defaults: defaults)
@@ -13,6 +16,65 @@ enum NoteNavigationStore {
 
     static func favorites(in root: URL, defaults: UserDefaults = .standard) -> [URL] {
         load(key: favoritesKey, root: root, defaults: defaults)
+    }
+
+    static func lastOpened(in root: URL, defaults: UserDefaults = .standard) -> URL? {
+        guard let relative = storedLastOpenedPath(root: root, defaults: defaults) else { return nil }
+        let url = root.appendingPathComponent(relative).standardizedFileURL
+        guard relativePath(url, in: root) != nil,
+              WorkspaceFiles.contains(url, in: root),
+              ["md", "markdown"].contains(url.pathExtension.lowercased()) else { return nil }
+        return url
+    }
+
+    static func recordLastOpened(_ note: URL, in root: URL,
+                                 defaults: UserDefaults = .standard) {
+        guard let relative = relativePath(note, in: root),
+              ["md", "markdown"].contains(note.pathExtension.lowercased()) else { return }
+        writeLastOpened(relative, root: root, defaults: defaults)
+    }
+
+    static func clearLastOpened(in root: URL, defaults: UserDefaults = .standard) {
+        writeLastOpened(nil, root: root, defaults: defaults)
+    }
+
+    static func expandedFolders(in root: URL, defaults: UserDefaults = .standard) -> Set<String> {
+        Set(storedPaths(key: expandedFoldersKey, root: root, defaults: defaults).compactMap { relative in
+            let url = root.appendingPathComponent(relative, isDirectory: true).standardizedFileURL
+            guard relativePath(url, in: root) != nil,
+                  WorkspaceFiles.contains(url, in: root),
+                  isDirectory(url) else { return nil }
+            return url.path
+        })
+    }
+
+    static func setExpandedFolders(_ folders: Set<String>, in root: URL,
+                                   defaults: UserDefaults = .standard) {
+        let paths = folders.compactMap {
+            relativePath(URL(fileURLWithPath: $0, isDirectory: true), in: root)
+        }
+        write(deduplicated(paths).sorted(), key: expandedFoldersKey, root: root, defaults: defaults)
+    }
+
+    /// Stores a stable row identity rather than a pixel offset so layout changes
+    /// do not invalidate the user's place in a Vault's file tree.
+    static func treeScrollAnchor(in root: URL, defaults: UserDefaults = .standard) -> URL? {
+        guard let relative = storedPath(key: treeScrollAnchorKey, root: root, defaults: defaults) else {
+            return nil
+        }
+        let url = root.appendingPathComponent(relative).standardizedFileURL
+        guard relativePath(url, in: root) != nil,
+              WorkspaceFiles.contains(url, in: root),
+              isTreeItem(url) else { return nil }
+        return url
+    }
+
+    static func setTreeScrollAnchor(_ item: URL, in root: URL,
+                                    defaults: UserDefaults = .standard) {
+        guard let relative = relativePath(item, in: root),
+              WorkspaceFiles.contains(item, in: root),
+              isTreeItem(item) else { return }
+        writePath(relative, key: treeScrollAnchorKey, root: root, defaults: defaults)
     }
 
     @discardableResult
@@ -49,14 +111,26 @@ enum NoteNavigationStore {
                             defaults: UserDefaults = .standard) {
         guard let oldRelative = relativePath(old, in: root),
               let newRelative = relativePath(new, in: root) else { return }
-        for key in [recentKey, favoritesKey] {
-            let changed = storedPaths(key: key, root: root, defaults: defaults).map { path -> String in
-                if path == oldRelative { return newRelative }
-                let prefix = oldRelative + "/"
-                guard path.hasPrefix(prefix) else { return path }
-                return newRelative + String(path.dropFirst(oldRelative.count))
+
+        for key in [recentKey, favoritesKey, expandedFoldersKey] {
+            let changed = storedPaths(key: key, root: root, defaults: defaults).map {
+                rebased($0, from: oldRelative, to: newRelative)
             }
-            write(deduplicated(changed), key: key, root: root, defaults: defaults)
+            let normalized = key == expandedFoldersKey
+                ? Array(Set(changed)).sorted()
+                : deduplicated(changed)
+            write(normalized, key: key, root: root, defaults: defaults)
+        }
+
+        if let last = storedLastOpenedPath(root: root, defaults: defaults),
+           last == oldRelative || last.hasPrefix(oldRelative + "/") {
+            writeLastOpened(rebased(last, from: oldRelative, to: newRelative),
+                            root: root, defaults: defaults)
+        }
+        if let anchor = storedPath(key: treeScrollAnchorKey, root: root, defaults: defaults),
+           anchor == oldRelative || anchor.hasPrefix(oldRelative + "/") {
+            writePath(rebased(anchor, from: oldRelative, to: newRelative),
+                      key: treeScrollAnchorKey, root: root, defaults: defaults)
         }
     }
 
@@ -64,10 +138,18 @@ enum NoteNavigationStore {
                            defaults: UserDefaults = .standard) {
         guard let relative = relativePath(item, in: root) else { return }
         let prefix = relative + "/"
-        for key in [recentKey, favoritesKey] {
+        for key in [recentKey, favoritesKey, expandedFoldersKey] {
             let kept = storedPaths(key: key, root: root, defaults: defaults)
                 .filter { $0 != relative && !$0.hasPrefix(prefix) }
             write(kept, key: key, root: root, defaults: defaults)
+        }
+        if let last = storedLastOpenedPath(root: root, defaults: defaults),
+           last == relative || last.hasPrefix(prefix) {
+            clearLastOpened(in: root, defaults: defaults)
+        }
+        if let anchor = storedPath(key: treeScrollAnchorKey, root: root, defaults: defaults),
+           anchor == relative || anchor.hasPrefix(prefix) {
+            writePath(nil, key: treeScrollAnchorKey, root: root, defaults: defaults)
         }
     }
 
@@ -91,6 +173,45 @@ enum NoteNavigationStore {
         }
     }
 
+    private static func storedPath(key: String, root: URL, defaults: UserDefaults) -> String? {
+        guard let dictionary = defaults.dictionary(forKey: key),
+              let path = dictionary[root.standardizedFileURL.path] as? String,
+              !path.isEmpty else { return nil }
+        return path
+    }
+
+    private static func writePath(_ path: String?, key: String, root: URL, defaults: UserDefaults) {
+        var dictionary = defaults.dictionary(forKey: key) ?? [:]
+        let workspacePath = root.standardizedFileURL.path
+        if let path { dictionary[workspacePath] = path }
+        else { dictionary.removeValue(forKey: workspacePath) }
+        defaults.set(dictionary, forKey: key)
+    }
+
+    private static func isTreeItem(_ url: URL) -> Bool {
+        var info = Darwin.stat()
+        return url.path.withCString {
+            guard lstat($0, &info) == 0 else { return false }
+            let kind = info.st_mode & mode_t(S_IFMT)
+            return kind == mode_t(S_IFDIR) || kind == mode_t(S_IFREG)
+        }
+    }
+
+    private static func storedLastOpenedPath(root: URL, defaults: UserDefaults) -> String? {
+        guard let dictionary = defaults.dictionary(forKey: lastOpenedKey),
+              let path = dictionary[root.standardizedFileURL.path] as? String,
+              !path.isEmpty else { return nil }
+        return path
+    }
+
+    private static func writeLastOpened(_ relative: String?, root: URL, defaults: UserDefaults) {
+        var dictionary = defaults.dictionary(forKey: lastOpenedKey) ?? [:]
+        let key = root.standardizedFileURL.path
+        if let relative { dictionary[key] = relative }
+        else { dictionary.removeValue(forKey: key) }
+        defaults.set(dictionary, forKey: lastOpenedKey)
+    }
+
     private static func storedPaths(key: String, root: URL, defaults: UserDefaults) -> [String] {
         guard let dictionary = defaults.dictionary(forKey: key),
               let paths = dictionary[root.standardizedFileURL.path] as? [String] else { return [] }
@@ -101,6 +222,21 @@ enum NoteNavigationStore {
         var dictionary = defaults.dictionary(forKey: key) ?? [:]
         dictionary[root.standardizedFileURL.path] = paths
         defaults.set(dictionary, forKey: key)
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        var info = Darwin.stat()
+        return url.path.withCString {
+            Darwin.lstat($0, &info) == 0
+                && (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+        }
+    }
+
+    private static func rebased(_ path: String, from oldRelative: String, to newRelative: String) -> String {
+        if path == oldRelative { return newRelative }
+        let prefix = oldRelative + "/"
+        guard path.hasPrefix(prefix) else { return path }
+        return newRelative + String(path.dropFirst(oldRelative.count))
     }
 
     private static func deduplicated(_ values: [String]) -> [String] {

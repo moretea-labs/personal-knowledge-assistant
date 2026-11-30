@@ -27,7 +27,7 @@ final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model = notesModel else { return .terminateNow }
-        return model.confirmLeavingNote() ? .terminateNow : .terminateCancel
+        return model.confirmClosingNote() ? .terminateNow : .terminateCancel
     }
 }
 
@@ -65,8 +65,37 @@ struct PKSNotesApp: App {
                 .preferredColorScheme(appearance.colorScheme)
         }
         .commands {
-            // This single-window editor uses Cmd+N for a note, not another app window.
-            CommandGroup(replacing: .newItem) {}
+            // Notes, folders and workspace selection are native File-menu operations.
+            CommandGroup(replacing: .newItem) {
+                Button(language.text("New Note")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.newNote, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+                Button(language.text("New Folder…")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.newFolder, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                Divider()
+                Button(language.text("New Mind Map")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.newMindMap, object: nil)
+                }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+            }
+            // The workspace is the document boundary; Cmd+O chooses a Workspace.
+            CommandGroup(after: .newItem) {
+                Divider()
+                Button(language.text("Add Workspace…")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.changeVault, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: .command)
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button(language.text(model.isAnonymousDraft ? "Save As…" : "Save Markdown")) {
+                    model.save()
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!model.hasActiveMarkdownDocument)
+            }
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
             CommandGroup(replacing: .textFormatting) {}
@@ -129,10 +158,6 @@ struct PKSNotesApp: App {
                 Button(language.text("Insert Table")) { MarkdownNativeCommand.perform("table") }
             }
             CommandMenu("Leafspan") {
-                Button(language.text("New Markdown Note")) {
-                    NotificationCenter.default.post(name: NotesMenuEvent.newNote, object: nil)
-                }
-                .keyboardShortcut("n", modifiers: .command)
                 Button(language.text("Quick Open…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.quickOpen, object: nil)
                 }
@@ -150,8 +175,6 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 Divider()
-                Button(language.text("Save Markdown")) { model.save() }
-                    .keyboardShortcut("s", modifiers: .command)
                 Button(language.text("Find in Current File")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.findCurrentFile, object: nil)
                 }
@@ -162,11 +185,6 @@ struct PKSNotesApp: App {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button(language.text("Search")) { model.search() }
                     .keyboardShortcut(.return, modifiers: [.command, .shift])
-                Divider()
-                Button(language.text("Refresh Files")) { model.refresh() }
-                    .keyboardShortcut("r", modifiers: .command)
-                Button(language.text("Choose Folder…")) { model.chooseWorkspace() }
-                    .keyboardShortcut("o", modifiers: .command)
             }
         }
     }
@@ -212,16 +230,19 @@ private struct PKSNotesSettingsView: View {
 
             Divider()
 
-            if showingGlobalSearch {
-                GlobalSearchSettingsView()
-            } else if showingPro {
-                ProSettingsView()
-                    .environmentObject(purchases)
-            } else {
-                NotesAppearanceSettings()
+            Group {
+                if showingGlobalSearch {
+                    GlobalSearchSettingsView()
+                } else if showingPro {
+                    ProSettingsView()
+                        .environmentObject(purchases)
+                } else {
+                    NotesAppearanceSettings()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 470)
+        .frame(width: 470, height: 700)
     }
 
     private func settingsPaneButton(
@@ -277,8 +298,10 @@ enum NotesGeometry {
     static let workspacePanelRadius: CGFloat = 14
     static let workspacePanelInset: CGFloat = 9
     static let workspacePanelGap: CGFloat = 9
-    static let auxiliaryPanelWidth: CGFloat = 312
-    static let standardMainMinimumWidth: CGFloat = 700
+    // Keep the Outline/Backlinks side pane usable at the default 1220pt
+    // window width; study/PDF layouts retain their larger dedicated thresholds.
+    static let auxiliaryPanelWidth: CGFloat = 280
+    static let standardMainMinimumWidth: CGFloat = 520
     // Share the native window surface with the PDF reader's toolbar. Keep
     // document canvases theme-driven; only the study controls use app chrome.
     static let toolbarSurfaceColor = NSColor.windowBackgroundColor
@@ -646,6 +669,9 @@ final class PDFCitationDropTarget {
 enum NotesMenuEvent {
     static let quickOpen = Notification.Name("PKSNotesMenuQuickOpen")
     static let newNote = Notification.Name("PKSNotesMenuNewNote")
+    static let newFolder = Notification.Name("PKSNotesMenuNewFolder")
+    static let newMindMap = Notification.Name("PKSNotesMenuNewMindMap")
+    static let changeVault = Notification.Name("PKSNotesMenuChangeVault")
     static let findCurrentFile = Notification.Name("PKSNotesFindCurrentFile")
     static let search = Notification.Name("PKSNotesMenuSearch")
     static let toggleEdit = Notification.Name("PKSNotesToggleEditPreview")
@@ -826,16 +852,25 @@ struct NotesWindow: View {
     @State private var pendingBacklinkLine: Int?
     @State private var pendingBacklinkStamp: WorkspaceFileStamp?
     @State private var pendingMindMapOpen: URL?
+    @State private var activeAnonymousMindMapID: UUID?
     @State private var renameCandidate: URL?
     @State private var renameValue = ""
     @State private var showingRename = false
     @State private var newFolderParent: URL?
     @State private var newFolderValue = ""
     @State private var showingNewFolder = false
+    @State private var showingVaultManager = false
+    @State private var documentTitleDraftID: UUID?
+    @State private var documentTitleDraft = ""
+    @State private var editingDocumentTitle = false
+    @State private var hoveringDocumentTitle = false
+    @State private var cancellingDocumentTitleEdit = false
     @State private var folderTrashCandidate: URL?
     @State private var confirmingFolderTrash = false
     @State private var expandedFolderPaths: Set<String> = []
     @State private var treeCursorPath: String?
+    @State private var treeScrollAnchorPath: String?
+    @State private var pendingTreeScrollRestorePath: String?
     @State private var fileDropTargetPath: String?
     @State private var treeRevealRequest: String?
     @FocusState private var searchFieldFocused: Bool
@@ -843,6 +878,7 @@ struct NotesWindow: View {
     @FocusState private var quickOpenFocused: Bool
     @FocusState private var pdfCaptureCommentaryFocused: Bool
     @FocusState private var editorFocused: Bool
+    @FocusState private var documentTitleFocused: Bool
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -888,10 +924,17 @@ struct NotesWindow: View {
                 }
             }
         }
+        .background(WindowCloseGuard(model: model).frame(width: 0, height: 0))
         .toolbarBackground(NotesGeometry.workbenchColor, for: .windowToolbar)
         .toolbar {
+            if model.isAnonymousDraft {
+                ToolbarItem(placement: .principal) {
+                    documentTitleToolbar
+                }
+            }
+
             ToolbarItemGroup(placement: .primaryAction) {
-                if model.selected != nil && model.externalBody == nil && model.previewPDF == nil && !showingMindMap {
+                if model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewPDF == nil && !showingMindMap {
                     HStack(spacing: 2) {
                         ForEach(ReadingMode.allCases, id: \.self) { choice in
                             Button {
@@ -925,7 +968,7 @@ struct NotesWindow: View {
                     .padding(3)
                 }
 
-                if model.selected != nil && model.externalBody == nil && model.previewPDF == nil
+                if model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewPDF == nil
                     && !showingMindMap && mode != .read {
                     Toggle(isOn: $showMarkdownToolbar) {
                         toolbarSymbol("textformat")
@@ -938,7 +981,7 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-markdown-toolbar-toggle")
                 }
 
-                if model.selected != nil && model.externalBody == nil {
+                if model.hasActiveMarkdownDocument && model.externalBody == nil {
                     Toggle(isOn: mindMapToggleBinding) {
                         toolbarSymbol(showingMindMap ? "doc.text" : "point.3.connected.trianglepath.dotted")
                     }
@@ -1027,62 +1070,41 @@ struct NotesWindow: View {
                         .help("\(language.text("Updating files…")) \(path.lastPathComponent)")
                         .accessibilityLabel(language.text("Updating files…"))
                         .accessibilityIdentifier("pks-path-change-progress")
-                } else if model.autoSavePending && model.selected != nil {
+                } else if model.autoSavePending && model.hasActiveMarkdownDocument {
                     ProgressView()
                         .controlSize(.small)
                         .help(language.text("Saving Markdown automatically…"))
                         .accessibilityIdentifier("pks-autosave-progress")
                 }
 
-                // Keep the active document locator one click away even when
-                // the sidebar is showing search/recent items or is collapsed.
-                Button {
-                    revealCurrentFile()
-                } label: {
-                    toolbarSymbol("scope")
-                }
-                .buttonStyle(.plain)
-                .disabled(currentWorkspaceFile == nil)
-                .help(language.text("Reveal Current File"))
-                .accessibilityLabel(language.text("Reveal Current File"))
-                .accessibilityIdentifier("pks-reveal-current-file-button")
-
-                Menu {
-                    Button(language.text("Quick Open Note…"), systemImage: "doc.text.magnifyingglass") {
-                        openQuickPicker()
-                    }
-                    Button(language.text("Reveal Current File"), systemImage: "scope") {
-                        revealCurrentFile()
-                    }
-                    .disabled(currentWorkspaceFile == nil)
-                    .accessibilityIdentifier("pks-reveal-current-file-menu")
-                    Button(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted") {
-                        beginNewMindMap()
-                    }
-                    Divider()
-                    if let file = model.selected ?? model.previewPDF ?? model.previewSource?.localFileURL {
-                        fileActions(file)
-                        Divider()
-                    } else if let link = model.previewSource?.webURL {
-                        Button(language.text("Open Source in Browser"), systemImage: "globe") { model.openSourceLink(link) }
-                        Button(language.text("Copy Source Link"), systemImage: "link") { model.copySource(link.absoluteString) }
-                        Divider()
-                    }
-                    if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
-                        Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
-                            showingProUpsell = true
+                if model.selected != nil || model.previewPDF != nil || model.previewSource != nil
+                    || !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                    Menu {
+                        if let file = model.selected ?? model.previewPDF ?? model.previewSource?.localFileURL {
+                            fileActions(file)
+                            Divider()
+                        } else if let link = model.previewSource?.webURL {
+                            Button(language.text("Open Source in Browser"), systemImage: "globe") {
+                                model.openSourceLink(link)
+                            }
+                            Button(language.text("Copy Source Link"), systemImage: "link") {
+                                model.copySource(link.absoluteString)
+                            }
+                            Divider()
                         }
-                        Divider()
+                        if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                            Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
+                                showingProUpsell = true
+                            }
+                        }
+                    } label: {
+                        toolbarSymbol("ellipsis.circle")
                     }
-                    Button(language.text("Refresh Files"), systemImage: "arrow.clockwise") { model.refresh() }
-                    Button(language.text("Choose Folder…"), systemImage: "folder") { model.chooseWorkspace() }
-                } label: {
-                    toolbarSymbol("ellipsis.circle")
+                    .menuIndicator(.hidden)
+                    .accessibilityIdentifier("pks-file-actions-menu")
+                    .help(language.text("File Actions"))
+                    .accessibilityLabel(language.text("File Actions"))
                 }
-                .menuIndicator(.hidden)
-                .accessibilityIdentifier("pks-file-actions-menu")
-                .help(language.text("File actions and workspace options"))
-                .accessibilityLabel(language.text("File actions and workspace options"))
             }
         }
         .sheet(isPresented: $showingProUpsell) {
@@ -1095,6 +1117,14 @@ struct NotesWindow: View {
                 showingBacklinks = false
             }
         }
+        .onChange(of: documentTitleFocused) { _, focused in
+            guard !focused else { return }
+            if cancellingDocumentTitleEdit {
+                cancellingDocumentTitleEdit = false
+            } else {
+                commitDocumentTitleEditing()
+            }
+        }
         .onChange(of: showingMindMap) { _, visible in
             if !visible { showingMindMapSourcePane = false }
         }
@@ -1103,6 +1133,15 @@ struct NotesWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newNote)) { _ in
             beginNewNote()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newFolder)) { _ in
+            beginNewFolderInPreferredLocation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newMindMap)) { _ in
+            beginNewMindMap()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.changeVault)) { _ in
+            model.chooseWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.revealCurrentFile)) { notification in
             revealCurrentFile(notification.object as? URL)
@@ -1232,15 +1271,47 @@ struct NotesWindow: View {
         .onChange(of: model.indexingFiles) { _, indexing in
             if !indexing { requestGlobalQuickOpenIndexIfNeeded() }
         }
+        .onAppear {
+            model.registerActiveWorkspaceIfNeeded()
+            guard let root = model.root else { return }
+            let expanded = NoteNavigationStore.expandedFolders(in: root)
+            expandedFolderPaths = expanded
+            pendingTreeScrollRestorePath = NoteNavigationStore.treeScrollAnchor(in: root)?.path
+            if let anchor = pendingTreeScrollRestorePath,
+               visibleTreeRows.contains(where: { $0.id == anchor }) {
+                treeScrollAnchorPath = anchor
+                pendingTreeScrollRestorePath = nil
+            }
+            if !expanded.isEmpty { model.loadExpandedFolders(expanded) }
+        }
         .onChange(of: expandedFolderPaths) { _, expanded in
             visibleTreeRows = NoteTreePresentation.visibleRows(model.files, expandedPaths: expanded)
             model.loadExpandedFolders(expanded)
+            if let root = model.root {
+                NoteNavigationStore.setExpandedFolders(expanded, in: root)
+            }
         }
-        .onChange(of: model.root) { _, _ in
-            expandedFolderPaths.removeAll()
+        .onChange(of: model.root) { oldRoot, newRoot in
+            if let oldRoot {
+                if let path = treeScrollAnchorPath {
+                    NoteNavigationStore.setTreeScrollAnchor(URL(fileURLWithPath: path), in: oldRoot)
+                }
+                NoteNavigationStore.setExpandedFolders(expandedFolderPaths, in: oldRoot)
+            }
+            let restoredAnchor = newRoot.flatMap {
+                NoteNavigationStore.treeScrollAnchor(in: $0)?.path
+            }
+            treeScrollAnchorPath = nil
+            pendingTreeScrollRestorePath = restoredAnchor
+            expandedFolderPaths = newRoot.map {
+                NoteNavigationStore.expandedFolders(in: $0)
+            } ?? []
             treeCursorPath = nil
             treeRevealRequest = nil
             previewCache = nil
+            if !expandedFolderPaths.isEmpty {
+                model.loadExpandedFolders(expandedFolderPaths)
+            }
         }
         .onChange(of: model.previewPDF) { _, pdf in
             if showingBacklinks {
@@ -1276,11 +1347,24 @@ struct NotesWindow: View {
                 resetNativeEditorUndoBaseline()
             }
         }
-        .onChange(of: model.selected) { _, note in
+        .onChange(of: model.selected) { oldNote, note in
             showingMindMapSourcePane = false
             mindMapSelectionLine = nil
             let openAsMap = note != nil && note == pendingMindMapOpen
-            showingMindMap = openAsMap && ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
+            let promotedDraftID = model.lastPromotedAnonymousDraftID
+            let promotedAnonymousMap = oldNote == nil
+                && note != nil
+                && activeAnonymousMindMapID != nil
+                && promotedDraftID == activeAnonymousMindMapID
+            if openAsMap {
+                showingMindMap = ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
+            } else if promotedAnonymousMap {
+                showingMindMap = true
+                activeAnonymousMindMapID = nil
+            } else if note != nil || !model.isAnonymousDraft {
+                showingMindMap = false
+                activeAnonymousMindMapID = nil
+            }
             if openAsMap {
                 pendingMindMapOpen = nil
                 mode = .read
@@ -1327,6 +1411,23 @@ struct NotesWindow: View {
                 mode = .read
             }
         }
+        .onChange(of: model.anonymousDraftID) { oldID, newID in
+            guard let activeID = activeAnonymousMindMapID,
+                  oldID == activeID,
+                  newID != activeID else { return }
+            if newID != nil {
+                activeAnonymousMindMapID = nil
+                showingMindMap = false
+            } else {
+                Task { @MainActor in
+                    await Task.yield()
+                    guard activeAnonymousMindMapID == activeID,
+                          model.selected == nil else { return }
+                    activeAnonymousMindMapID = nil
+                    showingMindMap = false
+                }
+            }
+        }
         .sheet(isPresented: $showingQuickOpen) {
             quickOpenSheet
         }
@@ -1334,40 +1435,31 @@ struct NotesWindow: View {
         .alert(language.text("New Folder"), isPresented: $showingNewFolder) {
             TextField(language.text("Folder Name"), text: $newFolderValue)
                 .accessibilityIdentifier("pks-new-folder-field")
+                .onSubmit { createNewFolderFromPrompt() }
             Button(language.text("Create")) {
-                if let parent = newFolderParent,
-                   let created = model.newFolder(named: newFolderValue, in: parent) {
-                    if parent != model.root?.standardizedFileURL {
-                        expandedFolderPaths.insert(parent.path)
-                        model.loadExpandedFolder(parent)
-                    }
-                    treeCursorPath = created.path
-                }
-                newFolderParent = nil
-                newFolderValue = ""
+                createNewFolderFromPrompt()
             }
+            .keyboardShortcut(.defaultAction)
             Button(language.text("Cancel"), role: .cancel) {
                 newFolderParent = nil
                 newFolderValue = ""
             }
+            .keyboardShortcut(.cancelAction)
         } message: {
-            Text(language.text("Create a folder inside the current notes workspace."))
+            Text("\(language.text("Location")): \(newFolderParent?.lastPathComponent ?? language.text("Workspace"))")
+                .help(newFolderParent?.path ?? "")
         }
         .alert(language.text("Rename"), isPresented: $showingRename) {
             TextField(language.text("Name"), text: $renameValue)
                 .accessibilityIdentifier("pks-rename-field")
+                .onSubmit { commitRenamePrompt() }
             Button(language.text("Rename")) {
-                let item = renameCandidate
-                let value = renameValue
-                renameCandidate = nil
-                if let item {
-                    Task { @MainActor in
-                        _ = await model.renameItem(item, to: value)
-                    }
-                }
+                commitRenamePrompt()
             }
+            .keyboardShortcut(.defaultAction)
             .disabled(model.fileOperationInProgress != nil)
             Button(language.text("Cancel"), role: .cancel) { renameCandidate = nil }
+                .keyboardShortcut(.cancelAction)
         } message: {
             Text(language.text("Change the name without moving the item. File extensions are preserved."))
         }
@@ -1380,6 +1472,99 @@ struct NotesWindow: View {
             Button(language.text("Cancel"), role: .cancel) { folderTrashCandidate = nil }
         } message: {
             Text(language.text("The folder and all of its contents will move to the macOS Trash, where they can be restored."))
+        }
+    }
+
+    private var localizedDocumentTitle: String {
+        model.isAnonymousDraft && model.displayTitle == "Untitled Draft"
+            ? language.text("Untitled Draft")
+            : model.displayTitle
+    }
+
+    @ViewBuilder
+    private var documentTitleToolbar: some View {
+        if model.isAnonymousDraft, model.previewPDF == nil, model.externalBody == nil {
+            HStack(spacing: 6) {
+                if editingDocumentTitle, documentTitleDraftID == model.anonymousDraftID {
+                    TextField(language.text("Note Name"), text: $documentTitleDraft)
+                        .textFieldStyle(.plain)
+                        .frame(width: 190)
+                        .focused($documentTitleFocused)
+                        .onSubmit { commitDocumentTitleEditing() }
+                        .onExitCommand { cancelDocumentTitleEditing() }
+                        .accessibilityIdentifier("pks-document-title-field")
+                } else {
+                    Text(localizedDocumentTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) { beginDocumentTitleEditing() }
+                        .accessibilityAction(named: Text(language.text("Rename Note"))) {
+                            beginDocumentTitleEditing()
+                        }
+                        .help(language.text("Double-click to rename"))
+                }
+                Text(language.text("Draft"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                if hoveringDocumentTitle && !editingDocumentTitle {
+                    Button {
+                        beginDocumentTitleEditing()
+                    } label: {
+                        toolbarSymbol("pencil", size: 11, target: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.loadingNote)
+                    .help(language.text("Rename Note"))
+                    .accessibilityLabel(language.text("Rename Note"))
+                    .accessibilityIdentifier("pks-document-title-edit")
+                }
+            }
+            .frame(maxWidth: 280)
+            .onHover { hoveringDocumentTitle = $0 }
+            .accessibilityLabel("\(localizedDocumentTitle), \(language.text("Draft"))")
+            .accessibilityIdentifier("pks-document-title-control")
+        }
+    }
+
+    private func beginDocumentTitleEditing() {
+        guard !model.loadingNote,
+              model.fileOperationInProgress == nil,
+              model.isAnonymousDraft,
+              let draftID = model.anonymousDraftID else { return }
+        documentTitleDraftID = draftID
+        documentTitleDraft = model.displayTitle
+        editingDocumentTitle = true
+        Task { @MainActor in
+            await Task.yield()
+            documentTitleFocused = true
+        }
+    }
+
+    private func commitDocumentTitleEditing() {
+        guard editingDocumentTitle else { return }
+        let draftID = documentTitleDraftID
+        let name = documentTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingDocumentTitle = false
+        documentTitleFocused = false
+        documentTitleDraftID = nil
+        guard let draftID,
+              draftID == model.anonymousDraftID,
+              !name.isEmpty,
+              name != model.displayTitle else { return }
+        _ = model.renameAnonymousDraft(draftID, to: name)
+    }
+
+    private func cancelDocumentTitleEditing() {
+        guard editingDocumentTitle else { return }
+        cancellingDocumentTitleEdit = true
+        editingDocumentTitle = false
+        documentTitleFocused = false
+        documentTitleDraftID = nil
+        Task { @MainActor in
+            await Task.yield()
+            cancellingDocumentTitleEdit = false
         }
     }
 
@@ -1403,21 +1588,67 @@ struct NotesWindow: View {
     }
 
     private func switchReadingMode(to choice: ReadingMode) {
-        guard model.selected != nil, model.previewPDF == nil, model.externalBody == nil else { return }
+        guard model.hasActiveMarkdownDocument, model.previewPDF == nil, model.externalBody == nil else { return }
         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
             mode = choice
         }
         if choice == .edit {
-            Task { @MainActor in
-                await Task.yield()
-                editorFocused = true
+            if model.isAnonymousDraft {
+                focusEditorAtEnd()
+            } else {
+                Task { @MainActor in
+                    await Task.yield()
+                    editorFocused = true
+                }
             }
         }
     }
 
     private func toggleEditPreview() {
-        guard model.selected != nil, model.previewPDF == nil, model.externalBody == nil else { return }
+        guard model.hasActiveMarkdownDocument, model.previewPDF == nil, model.externalBody == nil else { return }
         switchReadingMode(to: mode == .edit ? .read : .edit)
+    }
+
+    private func focusEditorAtEnd() {
+        Task { @MainActor in
+            await Task.yield()
+            editorFocused = true
+            await Task.yield()
+            guard let textView = MarkdownNativeCommand.activeTextView() else { return }
+            let insertion = NSRange(location: textView.string.utf16.count, length: 0)
+            textView.setSelectedRange(insertion)
+            textView.scrollRangeToVisible(insertion)
+        }
+    }
+
+    private func beginNewFolderInPreferredLocation() {
+        if model.root == nil {
+            model.chooseWorkspace()
+        }
+        guard let parent = preferredCreationFolder else { return }
+        beginNewFolder(in: parent)
+    }
+
+    private func createNewFolderFromPrompt() {
+        guard let parent = newFolderParent,
+              let created = model.newFolder(named: newFolderValue, in: parent) else { return }
+        if parent != model.root?.standardizedFileURL {
+            expandedFolderPaths.insert(parent.path)
+            model.loadExpandedFolder(parent)
+        }
+        treeCursorPath = created.path
+        newFolderParent = nil
+        newFolderValue = ""
+    }
+
+    private func commitRenamePrompt() {
+        let item = renameCandidate
+        let value = renameValue
+        renameCandidate = nil
+        guard let item else { return }
+        Task { @MainActor in
+            _ = await model.renameItem(item, to: value)
+        }
     }
 
     private func beginNewFolder(in parent: URL) {
@@ -1457,7 +1688,7 @@ struct NotesWindow: View {
     private func findInCurrentFile() {
         // PDF owns its own native PDFKit match navigator and handles this event.
         if model.previewPDF != nil { return }
-        guard model.selected != nil, model.externalBody == nil else {
+        guard model.hasActiveMarkdownDocument, model.externalBody == nil else {
             focusKnowledgeSearch()
             return
         }
@@ -1483,6 +1714,28 @@ struct NotesWindow: View {
         return [model.selected, model.previewPDF, model.previewSource?.localFileURL]
             .compactMap { $0 }
             .first { WorkspaceFiles.contains($0, in: root) }
+    }
+
+    /// New items follow the folder the user has focused in the file tree.
+    /// Outside the Notes tab, use the current document's parent, then the vault root.
+    private var preferredCreationFolder: URL? {
+        guard let root = model.root else { return nil }
+        if sidebarTab == .notes,
+           let cursorPath = treeCursorPath,
+           let row = visibleTreeRows.first(where: { $0.id == cursorPath }),
+           row.item.isFolder {
+            let folder = row.item.url.standardizedFileURL
+            if folder == root.standardizedFileURL || WorkspaceFiles.contains(folder, in: root) {
+                return folder
+            }
+        }
+        if let file = currentWorkspaceFile {
+            let parent = file.deletingLastPathComponent().standardizedFileURL
+            if parent == root.standardizedFileURL || WorkspaceFiles.contains(parent, in: root) {
+                return parent
+            }
+        }
+        return root.standardizedFileURL
     }
 
     private func revealCurrentFile(_ requestedFile: URL? = nil) {
@@ -1542,12 +1795,23 @@ struct NotesWindow: View {
             model.chooseWorkspace()
             guard model.root != nil else { return }
         }
-        guard let created = model.newNote(in: folder) else { return }
-        pendingEditorFocus = created
+        let destination = folder ?? preferredCreationFolder ?? model.root
+        guard model.beginAnonymousDraft(in: destination) else { return }
+        sidebarTab = .notes
+        showingMindMap = false
+        activeAnonymousMindMapID = nil
+        pendingEditorFocus = nil
+        pendingMindMapOpen = nil
         mode = .edit
-        if model.selected == created {
-            pendingEditorFocus = nil
-            Task { @MainActor in editorFocused = true }
+        Task { @MainActor in
+            await Task.yield()
+            editorFocused = true
+            await Task.yield()
+            if let textView = MarkdownNativeCommand.activeTextView() {
+                let insertion = NSRange(location: textView.string.utf16.count, length: 0)
+                textView.setSelectedRange(insertion)
+                textView.scrollRangeToVisible(insertion)
+            }
         }
     }
 
@@ -1560,16 +1824,23 @@ struct NotesWindow: View {
             model.chooseWorkspace()
             guard model.root != nil else { return }
         }
-        guard let created = model.newNote(
-            in: folder, initialContent: MindMapOutline.createMap()
+        let destination = folder ?? preferredCreationFolder ?? model.root
+        guard model.beginAnonymousDraft(
+            in: destination,
+            initialContent: MindMapOutline.createMap()
         ) else { return }
+
+        sidebarTab = .notes
         pendingEditorFocus = nil
-        pendingMindMapOpen = created
-        if model.selected == created {
-            pendingMindMapOpen = nil
-            showingMindMap = true
-            mode = .read
-        }
+        pendingMindMapOpen = nil
+        activeAnonymousMindMapID = model.anonymousDraftID
+        showingMindMapSourcePane = false
+        showingBacklinks = false
+        showingOutline = false
+        mindMapSelectionLine = MindMapOutline.nodes(in: model.draft).first?.id
+        modeBeforeMindMap = .read
+        mode = .read
+        showingMindMap = true
     }
 
     private func rebuildQuickOpenMatches() {
@@ -1649,7 +1920,12 @@ struct NotesWindow: View {
     }
 
     private func beginMindMapLink(nodeID: Int, section: Bool = false) {
-        guard model.selected != nil else { return }
+        guard model.selected != nil else {
+            if model.isAnonymousDraft {
+                model.message = language.text("Save the mind map before using note links or source navigation.")
+            }
+            return
+        }
         pdfCaptureTask?.cancel()
         pdfCaptureTask = nil
         linkRepairRequest = nil
@@ -1699,7 +1975,12 @@ struct NotesWindow: View {
 
     private func beginLinkRepair(_ target: String) {
         guard let source = model.selected, model.externalBody == nil,
-              model.previewPDF == nil else { return }
+              model.previewPDF == nil else {
+            if model.isAnonymousDraft {
+                model.message = language.text("Save the mind map before using note links or source navigation.")
+            }
+            return
+        }
         pdfCaptureTask?.cancel()
         pdfCaptureTask = nil
         showingBacklinks = false
@@ -1925,7 +2206,9 @@ struct NotesWindow: View {
               sourceNote.pathExtension.lowercased() == "md"
                 || sourceNote.pathExtension.lowercased() == "markdown"
         else {
-            model.message = language.text("Could not create a linked note from this node.")
+            model.message = language.text(model.isAnonymousDraft
+                ? "Save the mind map before using note links or source navigation."
+                : "Could not create a linked note from this node.")
             return
         }
 
@@ -2529,6 +2812,14 @@ struct NotesWindow: View {
                                         treeFocused = true
                                     })
                                     .help(language.text("Double-click to expand or collapse"))
+                                    .accessibilityHint(language.text("Activate to expand or collapse"))
+                                    .accessibilityAddTraits(.isButton)
+                                    .accessibilityValue(language.text(
+                                        expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed"
+                                    ))
+                                    .accessibilityAction(.default) {
+                                        toggleFolder(row.item.url)
+                                    }
                             } else {
                                 Button {
                                     treeCursorPath = row.id
@@ -2565,6 +2856,7 @@ struct NotesWindow: View {
                         }
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
+                        .contentShape(Rectangle())
                         .contextMenu {
                             if row.item.isFolder {
                                 Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
@@ -2791,18 +3083,28 @@ struct NotesWindow: View {
                         .tracking(-0.25)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Button {
-                        beginNewNote()
+                    Menu {
+                        Button(language.text("New Note"), systemImage: "square.and.pencil") {
+                            beginNewNote()
+                        }
+                        Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
+                            beginNewFolderInPreferredLocation()
+                        }
+                        Divider()
+                        Button(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted") {
+                            beginNewMindMap()
+                        }
                     } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.system(size: 15))
+                        Image(systemName: "plus")
+                            .font(.system(size: 15, weight: .medium))
                             .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .menuStyle(.borderlessButton)
                     .foregroundStyle(.secondary)
-                    .help(language.text("New Markdown note (⌘N)"))
-                    .accessibilityLabel(language.text("New Markdown note (⌘N)"))
-                    .accessibilityIdentifier("pks-new-note-button")
+                    .help(language.text("Create"))
+                    .accessibilityLabel(language.text("Create"))
+                    .accessibilityIdentifier("pks-new-item-menu")
                 }
                 .padding(.leading, 17)
                 .padding(.trailing, 13)
@@ -2847,50 +3149,132 @@ struct NotesWindow: View {
             .padding(.bottom, 9)
 
             if sidebarTab == .notes {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .frame(width: 17)
-                        .foregroundStyle(.secondary)
-                    Text(NotesGeometry.workspaceTitle(model.root, language: language))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    if model.loadingFiles {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Menu {
-                        if let root = model.root {
-                            Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
-                                beginNewFolder(in: root)
+                HStack(spacing: 6) {
+                    if model.root == nil {
+                        Button {
+                            model.chooseWorkspace()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder.badge.plus")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(language.text("Choose Workspace…"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
                             }
-                            Divider()
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
                         }
-                        Button(language.text("Choose Notes Folder…"), systemImage: "folder") {
+                        .buttonStyle(.plain)
+                        .help(language.text("Choose Workspace…"))
+                        .accessibilityIdentifier("pks-workspace-choose")
+                    } else if model.registeredVaults.count > 1 {
+                        Menu {
+                            ForEach(model.registeredVaults) { vault in
+                                Button {
+                                    _ = model.openRegisteredVault(vault)
+                                } label: {
+                                    if model.root?.standardizedFileURL.path == vault.path {
+                                        Label(vault.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(vault.name)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(NotesGeometry.workspaceTitle(model.root, language: language))
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help(language.text("Switch Workspace"))
+                        .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
+                        .accessibilityIdentifier("pks-workspace-switcher")
+                    } else {
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text(NotesGeometry.workspaceTitle(model.root, language: language))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .foregroundStyle(.secondary)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
+                        .accessibilityIdentifier("pks-workspace-label")
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Menu {
+                        Button(language.text("Add Workspace…"), systemImage: "folder.badge.plus") {
                             model.chooseWorkspace()
                         }
+                        Button(language.text("Manage Workspaces…"), systemImage: "slider.horizontal.3") {
+                            showingVaultManager = true
+                        }
                         if let root = model.root {
+                            Divider()
                             Button(language.text("Show in Finder"), systemImage: "arrow.up.forward.app") {
                                 model.revealInFinder(root)
                             }
+                            Button(language.text("Refresh Files"), systemImage: "arrow.clockwise") {
+                                model.refresh()
+                            }
                         }
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .medium))
-                            .frame(width: 25, height: 25)
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
+                    .menuStyle(.borderlessButton)
                     .foregroundStyle(.secondary)
-                    .help(language.text("Current library folder"))
-                    .accessibilityLabel(language.text("Current library folder"))
-                    .accessibilityIdentifier("pks-workspace-menu")
+                    .help(language.text("Workspace Actions"))
+                    .accessibilityLabel(language.text("Workspace Actions"))
+                    .accessibilityIdentifier("pks-workspace-actions-menu")
+
+                    if currentWorkspaceFile != nil {
+                        Button {
+                            revealCurrentFile()
+                        } label: {
+                            Image(systemName: "scope")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(language.text("Reveal Current File"))
+                        .accessibilityLabel(language.text("Reveal Current File"))
+                        .accessibilityIdentifier("pks-reveal-current-file-button")
+                    }
+
+                    if model.loadingFiles {
+                        ProgressView().controlSize(.mini)
+                    }
                 }
                 .padding(.leading, 22)
                 .padding(.trailing, 12)
                 .frame(height: 34)
                 .padding(.bottom, 4)
+                .sheet(isPresented: $showingVaultManager) {
+                    VaultManagerView(
+                        vaults: model.registeredVaults,
+                        currentPath: model.root?.standardizedFileURL.path,
+                        onOpen: { model.openRegisteredVault($0) },
+                        onForget: { model.forgetRegisteredVault($0) }
+                    )
+                }
             } else if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(model.searchStatus)
                     .font(.system(size: 11))
@@ -2903,6 +3287,43 @@ struct NotesWindow: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
+                    if sidebarTab == .notes && !model.savedDrafts.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(language.text("Drafts"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 8)
+                            ForEach(model.savedDrafts) { savedDraft in
+                                Button {
+                                    guard model.openAnonymousDraft(savedDraft.id) else { return }
+                                    showingMindMap = false
+                                    mode = .edit
+                                    focusEditorAtEnd()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "doc.text")
+                                            .foregroundStyle(.secondary)
+                                        Text(savedDraft.title == "Untitled Draft"
+                                             ? language.text("Untitled Draft")
+                                             : savedDraft.title)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        Text(savedDraft.modifiedAt, style: .relative)
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .font(.system(size: 12))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("pks-saved-draft-" + savedDraft.id.uuidString)
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
                     switch sidebarTab {
                     case .search:
                         searchResultRows
@@ -2926,14 +3347,24 @@ struct NotesWindow: View {
                         }
                     }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 10)
                     .padding(.bottom, 16)
+                }
+                .scrollPosition(id: $treeScrollAnchorPath, anchor: .top)
+                .onDisappear {
+                    guard let root = model.root, let path = treeScrollAnchorPath else { return }
+                    NoteNavigationStore.setTreeScrollAnchor(URL(fileURLWithPath: path), in: root)
                 }
                 .onChange(of: treeRevealRequest) { _, path in
                     guard let path else { return }
                     revealTreeRowIfAvailable(path, using: proxy)
                 }
-                .onChange(of: visibleTreeRows.map(\.id)) { _, _ in
+                .onChange(of: visibleTreeRows.map(\.id)) { _, ids in
+                    if let pending = pendingTreeScrollRestorePath, ids.contains(pending) {
+                        treeScrollAnchorPath = pending
+                        pendingTreeScrollRestorePath = nil
+                    }
                     guard let path = treeRevealRequest else { return }
                     revealTreeRowIfAvailable(path, using: proxy)
                 }
@@ -3060,64 +3491,96 @@ struct NotesWindow: View {
 
     @ViewBuilder
     private func fileActions(_ url: URL) -> some View {
-        if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
-            Button(language.text("Import as Editable Mind Map"),
-                   systemImage: "point.3.connected.trianglepath.dotted") {
-                importAsEditableMindMap(url)
+        let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            && !WorkspaceFiles.isOpaqueDocumentPackage(url)
+
+        if isFolder {
+            Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
+                beginNewNote(in: url)
             }
-        }
-        Button(language.text("Show in Finder"), systemImage: "folder") {
-            model.revealInFinder(url)
-        }
-        Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
-            model.openInDefaultApp(url)
-        }
-        Button(language.text("Copy File Path"), systemImage: "doc.on.doc") {
-            model.copySource(url.path)
-        }
-        if model.selected == url, model.isDirty {
-            Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {
-                model.saveDraftCopy()
+            Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
+                beginNewFolder(in: url)
             }
-            .accessibilityIdentifier("pks-save-draft-copy")
-        }
-        if let root = model.root,
-           ["md", "markdown"].contains(url.pathExtension.lowercased()),
-           WorkspaceFiles.contains(url, in: root) {
-            Button(
-                language.text(model.favoriteNotes.contains(url.standardizedFileURL)
-                    ? "Remove from Favorites" : "Add to Favorites"),
-                systemImage: model.favoriteNotes.contains(url.standardizedFileURL) ? "star.slash" : "star"
-            ) {
-                model.toggleFavorite(url)
-            }
-        }
-        if model.canManage(url) {
             Divider()
-            if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-                && !WorkspaceFiles.isOpaqueDocumentPackage(url) {
-                Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
-                    beginNewFolder(in: url)
+            Button(language.text("Show in Finder"), systemImage: "folder") {
+                model.revealInFinder(url)
+            }
+            if model.canManage(url) {
+                Divider()
+                Button(language.text("Rename…"), systemImage: "pencil") {
+                    beginRename(url)
+                }
+                .disabled(model.fileOperationInProgress != nil)
+                Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
+                    chooseDestination(for: url, copying: false)
+                }
+                .disabled(model.fileOperationInProgress != nil)
+                Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
+                    chooseDestination(for: url, copying: true)
+                }
+                .disabled(model.fileOperationInProgress != nil)
+                Button(role: .destructive) {
+                    requestMoveToTrash(url)
+                } label: {
+                    Label(language.text("Move to Trash"), systemImage: "trash")
+                }
+                .disabled(model.fileOperationInProgress != nil)
+            }
+        } else {
+            if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
+                Button(language.text("Import as Editable Mind Map"),
+                       systemImage: "point.3.connected.trianglepath.dotted") {
+                    importAsEditableMindMap(url)
+                }
+                Divider()
+            }
+            Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
+                model.openFile(url)
+            }
+            Button(language.text("Show in Finder"), systemImage: "folder") {
+                model.revealInFinder(url)
+            }
+            Button(language.text("Copy File Path"), systemImage: "doc.on.doc") {
+                model.copySource(url.path)
+            }
+            if model.selected == url, model.isDirty {
+                Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {
+                    model.saveDraftCopy()
+                }
+                .accessibilityIdentifier("pks-save-draft-copy")
+            }
+            if let root = model.root,
+               ["md", "markdown"].contains(url.pathExtension.lowercased()),
+               WorkspaceFiles.contains(url, in: root) {
+                Button(
+                    language.text(model.favoriteNotes.contains(url.standardizedFileURL)
+                        ? "Remove from Favorites" : "Add to Favorites"),
+                    systemImage: model.favoriteNotes.contains(url.standardizedFileURL) ? "star.slash" : "star"
+                ) {
+                    model.toggleFavorite(url)
                 }
             }
-            Button(language.text("Rename…"), systemImage: "pencil") {
-                beginRename(url)
+            if model.canManage(url) {
+                Divider()
+                Button(language.text("Rename…"), systemImage: "pencil") {
+                    beginRename(url)
+                }
+                .disabled(model.fileOperationInProgress != nil)
+                Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
+                    chooseDestination(for: url, copying: false)
+                }
+                .disabled(model.fileOperationInProgress != nil)
+                Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
+                    chooseDestination(for: url, copying: true)
+                }
+                .disabled(model.fileOperationInProgress != nil)
+                Button(role: .destructive) {
+                    requestMoveToTrash(url)
+                } label: {
+                    Label(language.text("Move to Trash"), systemImage: "trash")
+                }
+                .disabled(model.fileOperationInProgress != nil)
             }
-            .disabled(model.fileOperationInProgress != nil)
-            Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
-                chooseDestination(for: url, copying: false)
-            }
-            .disabled(model.fileOperationInProgress != nil)
-            Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
-                chooseDestination(for: url, copying: true)
-            }
-            .disabled(model.fileOperationInProgress != nil)
-            Button(role: .destructive) {
-                requestMoveToTrash(url)
-            } label: {
-                Label(language.text("Move to Trash"), systemImage: "trash")
-            }
-            .disabled(model.fileOperationInProgress != nil)
         }
     }
 
@@ -3720,7 +4183,8 @@ struct NotesWindow: View {
 
     private var detail: some View {
         VStack(spacing: 0) {
-            if model.loadingNote && model.selected == nil && model.previewPDF == nil && model.externalBody == nil {
+            if model.loadingNote && model.selected == nil && !model.isAnonymousDraft
+                && model.previewPDF == nil && model.externalBody == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small)
                     Text(language.text("Opening note…"))
@@ -3728,7 +4192,8 @@ struct NotesWindow: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.selected == nil && model.previewPDF == nil && model.externalBody == nil {
+            } else if model.selected == nil && !model.isAnonymousDraft
+                && model.previewPDF == nil && model.externalBody == nil {
                 // A small reading desk rather than an empty dashboard or a promotional card.
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Leafspan")
@@ -3742,7 +4207,7 @@ struct NotesWindow: View {
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.bottom, 16)
-                        Button(language.text("Choose Folder")) { model.chooseWorkspace() }
+                        Button(language.text("Choose Workspace…")) { model.chooseWorkspace() }
                             .buttonStyle(.borderedProminent)
                     } else {
                         HStack {
@@ -3811,9 +4276,17 @@ struct NotesWindow: View {
                     Text(message).font(.caption).lineLimit(2)
                     Spacer()
                     if model.isDirty {
-                        Button(language.text("Save Draft Copy")) { model.saveDraftCopy() }
-                            .buttonStyle(.borderless)
-                            .accessibilityIdentifier("pks-recover-draft")
+                        if model.isAnonymousDraft {
+                            Button(language.text("Save As…")) {
+                                _ = model.saveAs()
+                            }
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("pks-save-anonymous-draft")
+                        } else {
+                            Button(language.text("Save Draft Copy")) { model.saveDraftCopy() }
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("pks-recover-draft")
+                        }
                     }
                     Button(language.text("Dismiss")) { model.message = nil }
                         .buttonStyle(.borderless)
@@ -3842,10 +4315,7 @@ struct NotesWindow: View {
                 .accessibilityIdentifier("pks-opening-note-indicator")
             }
         }
-        .navigationTitle(model.previewPDF?.lastPathComponent
-                         ?? model.selected?.deletingPathExtension().lastPathComponent
-                         ?? model.previewSource?.title
-                         ?? "Leafspan")
+        .navigationTitle(model.isAnonymousDraft ? "" : localizedDocumentTitle)
     }
 
     @ViewBuilder
@@ -3891,7 +4361,7 @@ struct NotesWindow: View {
                                 .accessibilityIdentifier("pks-study-compact-picker")
                                 Spacer(minLength: 0)
                                 Text(compactStudyShowsStudyPane
-                                     ? note.deletingPathExtension().lastPathComponent
+                                     ? language.text(showingMindMap ? "Mind Map" : "Study Note")
                                      : url.lastPathComponent)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -3915,10 +4385,10 @@ struct NotesWindow: View {
             }
         } else if showingMindMap
                     && ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
-                    && model.selected != nil && model.externalBody == nil {
+                    && model.hasActiveMarkdownDocument && model.externalBody == nil {
             HSplitView {
                 splitPane(
-                    title: model.selected?.deletingPathExtension().lastPathComponent ?? language.text("Mind Map"),
+                    title: language.text("Mind Map"),
                     subtitle: language.text("Mind Map"),
                     symbol: "point.3.connected.trianglepath.dotted",
                     identifier: "pks-mind-map-pane"
@@ -3931,7 +4401,7 @@ struct NotesWindow: View {
                 )
                 if showingMindMapSourcePane {
                     splitPane(
-                        title: model.selected?.deletingPathExtension().lastPathComponent ?? language.text("Edit"),
+                        title: language.text("Edit"),
                         subtitle: language.text("Edit"),
                         symbol: "square.and.pencil",
                         identifier: "pks-mind-map-source-pane"
@@ -3953,7 +4423,7 @@ struct NotesWindow: View {
         } else {
             HSplitView {
                 splitPane(
-                    title: model.selected?.deletingPathExtension().lastPathComponent ?? language.text("Edit"),
+                    title: language.text("Edit"),
                     subtitle: language.text("Edit"),
                     symbol: "square.and.pencil",
                     identifier: "pks-markdown-edit-pane"
@@ -3963,7 +4433,7 @@ struct NotesWindow: View {
                 .frame(minWidth: 270)
 
                 splitPane(
-                    title: model.selected?.deletingPathExtension().lastPathComponent ?? language.text("Read"),
+                    title: language.text("Read"),
                     subtitle: language.text("Read"),
                     symbol: "book",
                     identifier: "pks-markdown-read-pane"
@@ -3991,10 +4461,12 @@ struct NotesWindow: View {
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                if title != subtitle {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
@@ -4009,14 +4481,14 @@ struct NotesWindow: View {
     }
 
     private var mindMapCanvas: some View {
-        let sourceNote = model.selected?.standardizedFileURL
+        let sourceIdentity = model.documentIdentity
         return MindMapCanvas(
             source: $model.draft,
             selectedID: $mindMapSelectionLine,
             revision: model.draftRevision,
             validateSource: { expectedRevision, expectedSource in
-                guard let sourceNote else { return false }
-                return model.selected?.standardizedFileURL == sourceNote
+                model.documentIdentity == sourceIdentity
+                    && model.hasActiveMarkdownDocument
                     && model.draftRevision == expectedRevision
                     && model.draft == expectedSource
                     && !model.loadingNote
@@ -4037,7 +4509,13 @@ struct NotesWindow: View {
             connectNote: { nodeID in beginMindMapLink(nodeID: nodeID) },
             connectSection: { nodeID in beginMindMapLink(nodeID: nodeID, section: true) },
             createLinkedNote: { nodeID in createLinkedNoteFromMindMap(nodeID: nodeID) },
-            revealSource: { line in revealMarkdownLine(line) },
+            revealSource: { line in
+                if model.isAnonymousDraft {
+                    model.message = language.text("Save the mind map before using note links or source navigation.")
+                } else {
+                    revealMarkdownLine(line)
+                }
+            },
             importOutline: { markdown, name, images, pdfs in
                 // Import into a new note rather than overwriting the active note.
                 guard model.newNote(named: name, initialContent: markdown,
@@ -4049,7 +4527,7 @@ struct NotesWindow: View {
                 return true
             }
         )
-        .id(model.selected?.standardizedFileURL.path ?? "")
+        .id(model.documentIdentity)
     }
 
     private func pdfReader(_ url: URL) -> some View {
@@ -4121,14 +4599,9 @@ struct NotesWindow: View {
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
                     .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(note.deletingPathExtension().lastPathComponent)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                    Text(language.text(showingMindMap ? "Mind Map" : "Study Note"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text(language.text(showingMindMap ? "Mind Map" : "Study Note"))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
                 Spacer(minLength: 8)
                 if model.autoSavePending {
                     ProgressView()
@@ -4365,6 +4838,9 @@ struct NotesWindow: View {
         guard visible != showingMindMap else { return }
         if visible {
             modeBeforeMindMap = mode
+            if model.isAnonymousDraft {
+                activeAnonymousMindMapID = model.anonymousDraftID
+            }
             showingMindMapSourcePane = false
             if let textView = MarkdownNativeCommand.activeTextView()
                 ?? markdownTextView(in: NSApp.keyWindow?.contentView) {
@@ -4380,17 +4856,23 @@ struct NotesWindow: View {
                 compactStudyShowsStudyPane = true
             }
         } else if let line = mindMapSelectionLine {
-            if modeBeforeMindMap == .edit {
+            if modeBeforeMindMap == .edit && model.selected != nil {
                 revealMarkdownLineIndex(line)
             } else {
                 showingMindMap = false
                 showingMindMapSourcePane = false
+                activeAnonymousMindMapID = nil
                 mode = modeBeforeMindMap
-                model.requestMarkdownLineNavigation(line)
+                if model.selected != nil {
+                    model.requestMarkdownLineNavigation(line)
+                } else if mode == .edit {
+                    focusEditorAtEnd()
+                }
             }
         } else {
             showingMindMap = false
             showingMindMapSourcePane = false
+            activeAnonymousMindMapID = nil
             mode = modeBeforeMindMap
         }
     }
@@ -4471,7 +4953,7 @@ struct NotesWindow: View {
     private var renderedNote: some View {
         MarkdownPreviewPane(source: model.body, revision: model.bodyRevision,
                             live: mode == .split,
-                            identity: model.selected?.path ?? model.previewSource?.documentId ?? "",
+                            identity: model.documentIdentity,
                             theme: theme,
                             fontAdjustment: fontAdjustment,
                             lineAdjustment: lineAdjustment,
@@ -4479,9 +4961,9 @@ struct NotesWindow: View {
                             onRepairLink: { beginLinkRepair($0) },
                             cache: $previewCache)
             // A different note must never briefly display another file's parsed document.
-            .id(model.selected?.path ?? model.previewSource?.documentId ?? "empty")
+            .id(model.documentIdentity)
             .simultaneousGesture(TapGesture(count: 2).onEnded {
-                if mode == .read, model.selected != nil, model.externalBody == nil {
+                if mode == .read, model.hasActiveMarkdownDocument, model.externalBody == nil {
                     switchReadingMode(to: .edit)
                 }
             })

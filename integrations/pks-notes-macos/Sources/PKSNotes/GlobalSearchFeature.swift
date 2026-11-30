@@ -1504,8 +1504,10 @@ struct GlobalSearchSettingsView: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
-                            Spacer()
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            Spacer(minLength: 4)
                             if librarySettings.workingSourceID == source.id {
                                 ProgressView().controlSize(.small)
                             }
