@@ -1273,6 +1273,9 @@ struct NotesWindow: View {
         }
         .onAppear {
             model.registerActiveWorkspaceIfNeeded()
+            if model.hasActiveMarkdownDocument {
+                mode = DocumentReadingModeStore.mode(for: model.documentIdentity)
+            }
             guard let root = model.root else { return }
             let expanded = NoteNavigationStore.expandedFolders(in: root)
             expandedFolderPaths = expanded
@@ -1367,6 +1370,9 @@ struct NotesWindow: View {
             }
             if openAsMap {
                 pendingMindMapOpen = nil
+                if let note {
+                    modeBeforeMindMap = DocumentReadingModeStore.mode(for: note.path)
+                }
                 mode = .read
                 if model.previewPDF != nil {
                     compactStudyShowsStudyPane = true
@@ -1399,16 +1405,16 @@ struct NotesWindow: View {
                 revealMarkdownLineIndex(line)
             } else if note == pendingEditorFocus, note != nil {
                 pendingEditorFocus = nil
-                mode = .edit
+                setReadingMode(.edit)
                 Task { @MainActor in
                     await Task.yield()
                     editorFocused = true
                     applyPendingMarkdownReveal()
                 }
-            } else if note != nil && !openAsMap {
-                // Existing Markdown always opens in Preview. Edit is an explicit
-                // per-note action; only the New Note path carries editor intent.
-                mode = .read
+            } else if let note, !openAsMap {
+                // Reading mode is lightweight per-document UI state. A note that
+                // has never opted into Edit/Split still opens in Read by default.
+                mode = DocumentReadingModeStore.mode(for: note.path)
             }
         }
         .onChange(of: model.anonymousDraftID) { oldID, newID in
@@ -1587,10 +1593,15 @@ struct NotesWindow: View {
             : .milliseconds(140)
     }
 
+    private func setReadingMode(_ choice: ReadingMode, identity: String? = nil) {
+        mode = choice
+        DocumentReadingModeStore.set(choice, for: identity ?? model.documentIdentity)
+    }
+
     private func switchReadingMode(to choice: ReadingMode) {
         guard model.hasActiveMarkdownDocument, model.previewPDF == nil, model.externalBody == nil else { return }
         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
-            mode = choice
+            setReadingMode(choice)
         }
         if choice == .edit {
             if model.isAnonymousDraft {
@@ -1693,7 +1704,7 @@ struct NotesWindow: View {
             return
         }
         if showingMindMap { showingMindMap = false }
-        if mode == .read { mode = .edit }
+        if mode == .read { setReadingMode(.edit) }
         Task { @MainActor in
             editorFocused = true
             // A mode change may mount TextEditor on the next render pass.
@@ -1802,7 +1813,7 @@ struct NotesWindow: View {
         activeAnonymousMindMapID = nil
         pendingEditorFocus = nil
         pendingMindMapOpen = nil
-        mode = .edit
+        setReadingMode(.edit)
         Task { @MainActor in
             await Task.yield()
             editorFocused = true
@@ -2040,7 +2051,7 @@ struct NotesWindow: View {
             model.openStudyNote(studyNote)
             if model.selected == studyNote {
                 pendingEditorFocus = nil
-                mode = .edit
+                setReadingMode(.edit, identity: studyNote.path)
                 Task { @MainActor in
                     await Task.yield()
                     applyPendingMarkdownReveal()
@@ -2328,7 +2339,7 @@ struct NotesWindow: View {
             keepsMindMapVisible: false
         )
         pendingEditorFocus = created
-        mode = .edit
+        setReadingMode(.edit, identity: created.path)
     }
 
     @ViewBuilder
@@ -3298,7 +3309,7 @@ struct NotesWindow: View {
                                 Button {
                                     guard model.openAnonymousDraft(savedDraft.id) else { return }
                                     showingMindMap = false
-                                    mode = .edit
+                                    setReadingMode(.edit)
                                     focusEditorAtEnd()
                                 } label: {
                                     HStack(spacing: 8) {
@@ -4579,7 +4590,7 @@ struct NotesWindow: View {
                         )
                         showingMindMap = false
                         compactStudyShowsStudyPane = true
-                        mode = .edit
+                        setReadingMode(.edit, identity: note.path)
                         Task { @MainActor in
                             await Task.yield()
                             applyPendingMarkdownReveal()
@@ -4610,7 +4621,7 @@ struct NotesWindow: View {
                 }
                 if !showingMindMap {
                     Button {
-                        mode = mode == .read ? .edit : .read
+                        switchReadingMode(to: mode == .read ? .edit : .read)
                         if mode == .edit {
                             Task { @MainActor in editorFocused = true }
                         }
@@ -4625,7 +4636,7 @@ struct NotesWindow: View {
                 Button {
                     showingMindMap = false
                     model.closePDFPreview()
-                    mode = .edit
+                    setReadingMode(.edit)
                     Task { @MainActor in editorFocused = true }
                 } label: {
                     toolbarSymbol("arrow.up.right.square")
@@ -4907,7 +4918,7 @@ struct NotesWindow: View {
                 compactStudyShowsStudyPane = true
             }
         }
-        mode = .edit
+        setReadingMode(.edit)
         Task { @MainActor in
             await Task.yield()
             applyPendingMarkdownReveal()
