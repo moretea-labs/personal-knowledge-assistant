@@ -143,6 +143,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "No registered Workspaces": "暂无已注册的工作区",
         "Registered folders are local shortcuts. Removing a Workspace here never deletes its files.": "已注册的文件夹只是本地快捷入口。从这里移除工作区不会删除其中的文件。",
         "Remove Workspace?": "移除工作区？",
+        "Switch to another Workspace before removing the current one.": "请先切换到其他工作区，再移除当前工作区。",
+        "This Workspace is no longer available. Choose it again.": "此工作区已不可用，请重新选择。",
         "Change Vault…": "切换资料库…",
         "Choose Vault…": "选择资料库…",
         "Add Vault…": "添加资料库…",

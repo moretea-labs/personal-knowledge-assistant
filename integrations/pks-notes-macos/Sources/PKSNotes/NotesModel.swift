@@ -1179,6 +1179,7 @@ final class NotesModel: ObservableObject {
     private var cloudBacklinkCursor = 0
     private var relatedTask: Task<Void, Never>?
     private let libraryProvider: any LibrarySearchProviding
+    private let workspaceTreeLoader: @Sendable (URL, Bool) -> [NoteItem]
     private var fileRefreshTask: Task<Void, Never>?
     private var folderLoadTask: Task<Void, Never>?
     private var pendingFolderPaths: Set<String> = []
@@ -1280,10 +1281,14 @@ final class NotesModel: ObservableObject {
     init(
         libraryProvider: any LibrarySearchProviding = EmbeddedPKSSearchProvider(),
         anonymousDraftStore: AnonymousDraftStore = AnonymousDraftStore(),
-        vaultRegistry: VaultRegistry = VaultRegistry()
+        vaultRegistry: VaultRegistry = VaultRegistry(),
+        workspaceTreeLoader: @escaping @Sendable (URL, Bool) -> [NoteItem] = {
+            WorkspaceFiles.tree(in: $0, recursive: $1)
+        }
     ) {
         self.libraryProvider = libraryProvider
         self.anonymousDraftStore = anonymousDraftStore
+        self.workspaceTreeLoader = workspaceTreeLoader
         self.vaultRegistry = vaultRegistry
         self.registeredVaults = vaultRegistry.all()
         self.savedDrafts = anonymousDraftStore.summaries()
@@ -1358,7 +1363,7 @@ final class NotesModel: ObservableObject {
             relativeTo: nil,
             bookmarkDataIsStale: &stale
         ) else {
-            message = AppLanguage.current.text("This Vault is no longer available. Choose it again.")
+            message = AppLanguage.current.text("This Workspace is no longer available. Choose it again.")
             return false
         }
         let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
@@ -1395,7 +1400,7 @@ final class NotesModel: ObservableObject {
 
     func forgetRegisteredVault(_ vault: RegisteredVault) {
         guard root?.standardizedFileURL.resolvingSymlinksInPath().path != vault.path else {
-            message = AppLanguage.current.text("Switch to another Vault before removing the current one.")
+            message = AppLanguage.current.text("Switch to another Workspace before removing the current one.")
             return
         }
         vaultRegistry.remove(path: vault.path)
@@ -1567,8 +1572,9 @@ final class NotesModel: ObservableObject {
 
         // The sidebar only needs the current directory. Descendants are loaded
         // after disclosure, so a collapsed vault never pays recursive I/O.
+        let treeLoader = workspaceTreeLoader
         fileRefreshTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let shallow = WorkspaceFiles.tree(in: root, recursive: false)
+            let shallow = treeLoader(root, false)
             guard !Task.isCancelled else { return }
             await self?.publishFiles(shallow, root: root, generation: generation)
         }
