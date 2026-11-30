@@ -765,6 +765,7 @@ struct NotesWindow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var readingModeNamespace
     @State private var mode: ReadingMode = .read
+    @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
     @State private var showingMindMap = false
     @State private var showingMindMapSourcePane = false
     @State private var mindMapSelectionLine: Int?
@@ -1275,6 +1276,9 @@ struct NotesWindow: View {
             model.registerActiveWorkspaceIfNeeded()
             if model.hasActiveMarkdownDocument {
                 mode = DocumentReadingModeStore.mode(for: model.documentIdentity)
+                if mode != .read {
+                    scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
+                }
             }
             guard let root = model.root else { return }
             let expanded = NoteNavigationStore.expandedFolders(in: root)
@@ -1286,6 +1290,9 @@ struct NotesWindow: View {
                 pendingTreeScrollRestorePath = nil
             }
             if !expanded.isEmpty { model.loadExpandedFolders(expanded) }
+        }
+        .onDisappear {
+            editorPositionTracker.detach()
         }
         .onChange(of: expandedFolderPaths) { _, expanded in
             visibleTreeRows = NoteTreePresentation.visibleRows(model.files, expandedPaths: expanded)
@@ -1348,7 +1355,13 @@ struct NotesWindow: View {
         .onChange(of: model.loadingNote) { _, loading in
             if !loading, mode != .read {
                 resetNativeEditorUndoBaseline()
+                scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
             }
+        }
+        .onChange(of: model.documentIdentity) { _, newIdentity in
+            editorPositionTracker.detach()
+            guard model.hasActiveMarkdownDocument else { return }
+            scheduleEditorPositionTracking(expectedIdentity: newIdentity)
         }
         .onChange(of: model.selected) { oldNote, note in
             showingMindMapSourcePane = false
@@ -1415,6 +1428,9 @@ struct NotesWindow: View {
                 // Reading mode is lightweight per-document UI state. A note that
                 // has never opted into Edit/Split still opens in Read by default.
                 mode = DocumentReadingModeStore.mode(for: note.path)
+                if mode != .read {
+                    scheduleEditorPositionTracking(expectedIdentity: note.path)
+                }
             }
         }
         .onChange(of: model.anonymousDraftID) { oldID, newID in
@@ -1594,8 +1610,31 @@ struct NotesWindow: View {
     }
 
     private func setReadingMode(_ choice: ReadingMode, identity: String? = nil) {
+        let targetIdentity = identity ?? model.documentIdentity
+        if choice == .read {
+            editorPositionTracker.detach()
+        }
         mode = choice
-        DocumentReadingModeStore.set(choice, for: identity ?? model.documentIdentity)
+        DocumentReadingModeStore.set(choice, for: targetIdentity)
+        if choice != .read {
+            scheduleEditorPositionTracking(expectedIdentity: targetIdentity)
+        }
+    }
+
+    private func scheduleEditorPositionTracking(expectedIdentity: String) {
+        guard !expectedIdentity.isEmpty else { return }
+        Task { @MainActor in
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled,
+                  mode != .read,
+                  model.hasActiveMarkdownDocument,
+                  model.documentIdentity == expectedIdentity,
+                  !model.loadingNote,
+                  let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else { return }
+            NotesGeometry.configureMarkdownEditorTextView(textView)
+            editorPositionTracker.attach(to: textView, identity: expectedIdentity)
+        }
     }
 
     private func switchReadingMode(to choice: ReadingMode) {
@@ -4707,6 +4746,7 @@ struct NotesWindow: View {
                 .accessibilityIdentifier("pks-markdown-editor")
                 .onAppear {
                     resetNativeEditorUndoBaseline()
+                    scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
                     Task { @MainActor in
                         await Task.yield()
                         applyPendingMarkdownReveal()

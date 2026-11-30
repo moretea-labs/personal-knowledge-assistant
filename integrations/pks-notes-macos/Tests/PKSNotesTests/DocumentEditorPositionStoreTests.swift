@@ -1,0 +1,81 @@
+import Foundation
+import XCTest
+@testable import PKSNotes
+
+final class DocumentEditorPositionStoreTests: XCTestCase {
+    private func makeDefaults() throws -> UserDefaults {
+        let suite = "Leafspan.DocumentEditorPositionStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    func testPositionsAreIsolatedPerDocumentAndDraft() throws {
+        let defaults = try makeDefaults()
+        let noteA = "/tmp/Leafspan-Position/A.md"
+        let noteB = "/tmp/Leafspan-Position/B.md"
+        let draft = "draft:12345678-1234-1234-1234-123456789ABC"
+
+        DocumentEditorPositionStore.set(
+            .init(selectionLocation: 12, selectionLength: 3, scrollY: 240),
+            for: noteA, defaults: defaults
+        )
+        DocumentEditorPositionStore.set(
+            .init(selectionLocation: 4, selectionLength: 0, scrollY: 80),
+            for: noteB, defaults: defaults
+        )
+        DocumentEditorPositionStore.set(
+            .init(selectionLocation: 7, selectionLength: 1, scrollY: 30),
+            for: draft, defaults: defaults
+        )
+
+        XCTAssertEqual(
+            DocumentEditorPositionStore.position(for: noteA, defaults: defaults),
+            .init(selectionLocation: 12, selectionLength: 3, scrollY: 240)
+        )
+        XCTAssertEqual(
+            DocumentEditorPositionStore.position(for: noteB, defaults: defaults),
+            .init(selectionLocation: 4, selectionLength: 0, scrollY: 80)
+        )
+        XCTAssertEqual(
+            DocumentEditorPositionStore.position(for: draft, defaults: defaults),
+            .init(selectionLocation: 7, selectionLength: 1, scrollY: 30)
+        )
+    }
+
+    func testSelectionClampsToCurrentUTF16LengthAfterExternalEdit() {
+        let beyondEnd = DocumentEditorPosition(
+            selectionLocation: 50, selectionLength: 4, scrollY: 0
+        )
+        XCTAssertEqual(
+            beyondEnd.clampedSelection(utf16Length: 10),
+            NSRange(location: 10, length: 0)
+        )
+
+        let overlappingEnd = DocumentEditorPosition(
+            selectionLocation: 7, selectionLength: 20, scrollY: 0
+        )
+        XCTAssertEqual(
+            overlappingEnd.clampedSelection(utf16Length: 10),
+            NSRange(location: 7, length: 3)
+        )
+    }
+
+    func testNegativeAndMalformedValuesFailSafe() throws {
+        let defaults = try makeDefaults()
+        let note = "/tmp/Leafspan-Position/Safe.md"
+
+        DocumentEditorPositionStore.set(
+            .init(selectionLocation: -4, selectionLength: -2, scrollY: -90),
+            for: note, defaults: defaults
+        )
+        XCTAssertEqual(
+            DocumentEditorPositionStore.position(for: note, defaults: defaults),
+            .init(selectionLocation: 0, selectionLength: 0, scrollY: 0)
+        )
+
+        defaults.set([note: ["selectionLocation": "bad"]], forKey: DocumentEditorPositionStore.defaultsKey)
+        XCTAssertNil(DocumentEditorPositionStore.position(for: note, defaults: defaults))
+        XCTAssertNil(DocumentEditorPositionStore.position(for: "", defaults: defaults))
+    }
+}
