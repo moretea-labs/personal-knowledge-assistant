@@ -3584,8 +3584,15 @@ struct NotesWindow: View {
                 }
                 Divider()
             }
-            Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
-                model.openFile(url)
+            let extensionName = url.pathExtension.lowercased()
+            if ["md", "markdown", "pdf"].contains(extensionName) {
+                Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
+                    model.openFile(url)
+                }
+            } else {
+                Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
+                    model.openInDefaultApp(url)
+                }
             }
             Button(language.text("Show in Finder"), systemImage: "folder") {
                 model.revealInFinder(url)
