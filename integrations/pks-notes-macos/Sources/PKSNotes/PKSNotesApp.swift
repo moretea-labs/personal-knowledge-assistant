@@ -127,7 +127,7 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.selected == nil && model.previewPDF == nil
-                          && model.previewSource?.localFileURL == nil && !model.isAnonymousDraft)
+                          && model.previewSource?.localFileURL == nil)
 
                 Button(language.text("Copy Absolute Path")) {
                     post(NotesMenuEvent.copyAbsolutePath)
@@ -1894,13 +1894,7 @@ struct NotesWindow: View {
                         Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
                         in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                     )
-                Button { _ = model.saveAs() } label: { Image(systemName: "square.and.arrow.down") }
-                    .buttonStyle(.plain).help(language.text("Save As…"))
-                    .accessibilityLabel(language.text("Save As…"))
-                Button { draftToDiscard = model.anonymousDraftID } label: { Image(systemName: "trash") }
-                    .buttonStyle(.plain).help(language.text("Discard Draft…"))
-                    .accessibilityLabel(language.text("Discard Draft…"))
-                    .accessibilityIdentifier("pks-discard-active-draft")
+                    .help(language.text("Not saved as a file yet. Press ⌘S to save."))
             } else if hasActiveDocumentTitle {
                 Text(toolbarDocumentFileName)
                     .font(.system(size: 13, weight: .semibold))
@@ -1937,9 +1931,9 @@ struct NotesWindow: View {
             .frame(width: 20, height: 20)
             .foregroundStyle(copiedDocumentTitle || hoveringDocumentTitleCopy ? .primary : .secondary)
             .opacity(hoveringDocumentTitle && !editingDocumentTitle
-                     && (activeDocumentFileURL != nil || model.isAnonymousDraft) ? 1 : 0)
+                     && activeDocumentFileURL != nil ? 1 : 0)
             .allowsHitTesting(hoveringDocumentTitle && !editingDocumentTitle
-                              && (activeDocumentFileURL != nil || model.isAnonymousDraft))
+                              && activeDocumentFileURL != nil)
             .help(language.text("Copy File Name"))
             .accessibilityLabel(language.text("Copy File Name"))
             .accessibilityIdentifier("pks-document-title-copy")
@@ -1954,9 +1948,7 @@ struct NotesWindow: View {
     }
 
     private func copyCurrentFileName() {
-        let value = activeDocumentFileURL?.lastPathComponent
-            ?? (model.isAnonymousDraft ? model.displayTitle : nil)
-        guard let value else { return }
+        guard let value = activeDocumentFileURL?.lastPathComponent else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
     }

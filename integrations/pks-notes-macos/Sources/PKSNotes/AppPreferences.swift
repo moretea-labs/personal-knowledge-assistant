@@ -175,6 +175,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Location": "位置",
         "Activate to expand or collapse": "激活以展开或折叠",
         "Draft": "草稿",
+        "Not saved as a file yet. Press ⌘S to save.": "尚未保存为文件。按 ⌘S 保存。",
         "Drafts": "草稿",
         "Discard Draft…": "丢弃草稿…",
         "Discard Draft": "丢弃草稿",
