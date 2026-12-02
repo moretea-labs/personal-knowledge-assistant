@@ -302,21 +302,10 @@ enum NotesGeometry {
     static let toolbarTarget: CGFloat = 28
     static let railSymbolSize: CGFloat = 16
 
-    /// SF Symbols with the same point size do not occupy the same optical area.
-    /// Keep the rail visually even without stretching individual glyphs.
+    /// Primary rail navigation uses the circular SF Symbol family so every
+    /// destination shares the same native 20x20 optical geometry.
     static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
-        switch symbol {
-        case "note.text":
-            return 14
-        case "star":
-            return 15.25
-        case "magnifyingglass":
-            return 17
-        case "filemenu.and.selection":
-            return 15.25
-        default:
-            return railSymbolSize
-        }
+        railSymbolSize
     }
 
     static let documentInset: CGFloat = 32
@@ -3520,10 +3509,10 @@ struct NotesWindow: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 VStack(spacing: 5) {
-                    railButton(.notes, symbol: "note.text", title: language.text("All Notes"))
+                    railButton(.notes, symbol: "doc.circle", title: language.text("All Notes"))
                     railButton(.recent, symbol: "clock", title: language.text("Recent"))
-                    railButton(.favorites, symbol: "star", title: language.text("Favorites"))
-                    railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
+                    railButton(.favorites, symbol: "star.circle", title: language.text("Favorites"))
+                    railButton(.search, symbol: "magnifyingglass.circle", title: language.text("Search"))
                 }
                 .padding(.horizontal, 5)
                 // Align the first navigation control with the adjacent 48pt title row.
@@ -3532,7 +3521,7 @@ struct NotesWindow: View {
 
                 Spacer(minLength: 12)
                 Button(action: openQuickPicker) {
-                    sidebarRailIcon("filemenu.and.selection", hovered: hoveringSidebarQuickOpen)
+                    sidebarRailIcon("folder.circle", hovered: hoveringSidebarQuickOpen)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringSidebarQuickOpen = $0 }
@@ -4928,7 +4917,7 @@ struct NotesWindow: View {
                             Button {
                                 openQuickPicker()
                             } label: {
-                                Label(language.text("Quick Open…"), systemImage: "filemenu.and.selection")
+                                Label(language.text("Quick Open…"), systemImage: "folder.circle")
                                     .font(.system(size: 12, weight: .medium))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
