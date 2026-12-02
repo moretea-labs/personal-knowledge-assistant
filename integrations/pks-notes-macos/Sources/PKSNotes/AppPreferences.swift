@@ -569,6 +569,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Collapse": "折叠",
         "Expand": "展开",
         "matching sections": "个匹配段落",
+        "more match": "个其他匹配",
+        "more matches": "个其他匹配",
         "Match": "匹配",
         "Enter a name or words from a note.": "输入文件名或笔记中的文字。",
         "Open a notes folder": "打开笔记文件夹",

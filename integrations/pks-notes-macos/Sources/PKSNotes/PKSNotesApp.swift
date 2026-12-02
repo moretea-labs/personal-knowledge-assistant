@@ -3606,6 +3606,7 @@ struct NotesWindow: View {
                     Section(language.text("Search results")) {
                         ForEach(model.groupedHits) { group in
                             let hit = group.primary
+                            let additionalHits = Array(group.hits.dropFirst())
                             let isSelected = hit.localFileURL?.standardizedFileURL
                                 == model.selected?.standardizedFileURL
                             VStack(alignment: .leading, spacing: 6) {
@@ -3655,13 +3656,6 @@ struct NotesWindow: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .onHover { hovering in
-                                    if hovering {
-                                        hoveredSearchHitID = hit.id
-                                    } else if hoveredSearchHitID == hit.id {
-                                        hoveredSearchHitID = nil
-                                    }
-                                }
                                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 .accessibilityIdentifier("pks-result-\(hit.documentId)")
 
@@ -3676,18 +3670,31 @@ struct NotesWindow: View {
                                 .menuStyle(.borderlessButton)
                                 .menuIndicator(.hidden)
                                 .frame(width: NotesGeometry.toolbarTarget)
+                                .opacity(hoveredSearchHitID == hit.id ? 1 : 0)
+                                .allowsHitTesting(hoveredSearchHitID == hit.id)
                                 .help(language.text("Source actions"))
                                 .accessibilityLabel(language.text("Source actions"))
                             }
-                            if group.hits.count > 1 {
-                                DisclosureGroup("\(group.hits.count) " + language.text("matching sections")) {
-                                    ForEach(Array(group.hits.enumerated()), id: \.offset) { index, match in
+                            .onHover { hovering in
+                                if hovering {
+                                    hoveredSearchHitID = hit.id
+                                } else if hoveredSearchHitID == hit.id {
+                                    hoveredSearchHitID = nil
+                                }
+                            }
+                            if !additionalHits.isEmpty {
+                                DisclosureGroup(
+                                    "\(additionalHits.count) " + language.text(
+                                        additionalHits.count == 1 ? "more match" : "more matches"
+                                    )
+                                ) {
+                                    ForEach(Array(additionalHits.enumerated()), id: \.offset) { index, match in
                                         Button {
                                             model.openResult(match)
                                         } label: {
                                             VStack(alignment: .leading, spacing: 3) {
                                                 Text(match.headingPath?.isEmpty == false
-                                                     ? match.headingPath! : language.text("Match") + " \(index + 1)")
+                                                     ? match.headingPath! : language.text("Match") + " \(index + 2)")
                                                     .font(.caption)
                                                     .fontWeight(.medium)
                                                     .lineLimit(1)
