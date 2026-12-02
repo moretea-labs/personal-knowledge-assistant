@@ -112,6 +112,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Code": "代码",
         "Code Block": "代码块",
         "Link": "链接",
+        "Jump within this document": "跳转到当前文档章节",
+        "Open in browser": "在浏览器中打开",
         "Heading 1": "一级标题",
         "Heading 2": "二级标题",
         "Heading 3": "三级标题",

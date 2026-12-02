@@ -172,6 +172,181 @@ struct MarkdownPreviewContentView: View {
     }
 }
 
+private enum MarkdownHoverLinkPresentation {
+    case currentDocument
+    case leafspanDocument
+    case web
+
+    var systemImage: String {
+        switch self {
+        case .currentDocument: "number"
+        case .leafspanDocument: "doc.text"
+        case .web: "arrow.up.right"
+        }
+    }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .currentDocument:
+            language.text("Jump within this document")
+        case .leafspanDocument:
+            language.text("Open in Leafspan")
+        case .web:
+            language.text("Open in browser")
+        }
+    }
+}
+
+private struct MarkdownHoveredLink: Equatable {
+    let url: URL
+    let location: CGPoint
+}
+
+/// MarkdownUI renders inline links as attributed SwiftUI Text. This non-intercepting
+/// AppKit tracker asks the rendered accessibility tree which inline span is below the
+/// pointer, so hover affordances stay aligned with the exact link glyphs without
+/// replacing MarkdownUI or changing the document layout.
+private struct MarkdownLinkHoverTrackingView: NSViewRepresentable {
+    let acceptsURL: (URL) -> Bool
+    let onHover: (URL?, CGPoint) -> Void
+
+    func makeNSView(context: Context) -> MarkdownLinkHoverTrackingNSView {
+        let view = MarkdownLinkHoverTrackingNSView()
+        view.acceptsURL = acceptsURL
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ nsView: MarkdownLinkHoverTrackingNSView, context: Context) {
+        nsView.acceptsURL = acceptsURL
+        nsView.onHover = onHover
+    }
+
+    static func dismantleNSView(_ nsView: MarkdownLinkHoverTrackingNSView, coordinator: ()) {
+        nsView.clearHover()
+    }
+}
+
+private final class MarkdownLinkHoverTrackingNSView: NSView {
+    var acceptsURL: (URL) -> Bool = { _ in false }
+    var onHover: (URL?, CGPoint) -> Void = { _, _ in }
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoveredURL: URL?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setAccessibilityElement(false)
+    }
+
+    /// The tracker observes pointer movement but never owns clicks or text selection.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        updateHover(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHover(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHover()
+    }
+
+    func clearHover() {
+        guard hoveredURL != nil else { return }
+        hoveredURL = nil
+        NSCursor.arrow.set()
+        onHover(nil, .zero)
+    }
+
+    private func updateHover(with event: NSEvent) {
+        guard let window else {
+            clearHover()
+            return
+        }
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        let candidate = Self.linkURL(at: screenPoint, in: window).flatMap { url in
+            acceptsURL(url) ? url : nil
+        }
+
+        if candidate != nil {
+            NSCursor.pointingHand.set()
+        } else if hoveredURL != nil {
+            NSCursor.arrow.set()
+        }
+
+        guard candidate != hoveredURL else { return }
+        hoveredURL = candidate
+        let localPoint = convert(event.locationInWindow, from: nil)
+        onHover(candidate, CGPoint(x: localPoint.x, y: localPoint.y))
+    }
+
+    private static func linkURL(at screenPoint: NSPoint, in window: NSWindow) -> URL? {
+        var element = window.contentView?.accessibilityHitTest(screenPoint) as? NSObject
+        // SwiftUI may return either the link accessibility element itself or one of
+        // its inline text descendants, so walk a short parent chain.
+        for _ in 0..<6 {
+            guard let object = element else { return nil }
+            let urlSelector = NSSelectorFromString("accessibilityURL")
+            if object.responds(to: urlSelector),
+               let url = object.value(forKey: "accessibilityURL") as? URL {
+                return url
+            }
+
+            let parentSelector = NSSelectorFromString("accessibilityParent")
+            guard object.responds(to: parentSelector) else { return nil }
+            element = object.value(forKey: "accessibilityParent") as? NSObject
+        }
+        return nil
+    }
+}
+
+private struct MarkdownLinkHoverTip: View {
+    let presentation: MarkdownHoverLinkPresentation
+    let language: AppLanguage
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: presentation.systemImage)
+                .font(.system(size: 10.5, weight: .medium))
+            Text(presentation.title(language: language))
+                .font(.system(size: 11.5, weight: .medium))
+        }
+        .foregroundStyle(.primary.opacity(0.82))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+        .fixedSize()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Native preview uses a window-owned parsed snapshot, independent of view lifetime.
 struct MarkdownPreviewPane: View {
     @EnvironmentObject private var model: NotesModel
@@ -203,6 +378,7 @@ struct MarkdownPreviewPane: View {
     @State private var hoveringDocumentPath = false
     @State private var hoveringCopyPathButton = false
     @State private var copiedAbsolutePath = false
+    @State private var hoveredMarkdownLink: MarkdownHoveredLink?
 
     private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
     private var headingTitles: [Int: String] { cache?.headingTitles ?? [:] }
@@ -234,6 +410,33 @@ struct MarkdownPreviewPane: View {
               cache.canDisplay(identity: identity, matchID: model.activeMatch?.id)
         else { return false }
         return cache.revision != revision
+    }
+
+    private func linkPresentation(for url: URL) -> MarkdownHoverLinkPresentation? {
+        let raw = url.relativeString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+
+        if let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+            return .web
+        }
+        guard url.scheme == nil || url.isFileURL else { return nil }
+
+        if raw.hasPrefix("#") {
+            return .currentDocument
+        }
+
+        if let selected = model.selected,
+           let root = model.root,
+           let resolved = WorkspaceFiles.resolveLinkedTarget(raw, from: selected, in: root),
+           resolved.standardizedFileURL.resolvingSymlinksInPath()
+            == selected.standardizedFileURL.resolvingSymlinksInPath() {
+            return .currentDocument
+        }
+        return .leafspanDocument
+    }
+
+    private func isInteractiveMarkdownURL(_ url: URL) -> Bool {
+        linkPresentation(for: url) != nil
     }
 
     var body: some View {
@@ -380,6 +583,28 @@ struct MarkdownPreviewPane: View {
             }
             .onChange(of: model.markdownAnchorRequest?.sequence) { _, _ in
                 jumpToNavigation(scroll)
+            }
+        }
+        .overlay {
+            MarkdownLinkHoverTrackingView(
+                acceptsURL: isInteractiveMarkdownURL,
+                onHover: { url, location in
+                    if let url, linkPresentation(for: url) != nil {
+                        hoveredMarkdownLink = MarkdownHoveredLink(url: url, location: location)
+                    } else {
+                        hoveredMarkdownLink = nil
+                    }
+                }
+            )
+        }
+        .overlay(alignment: .topLeading) {
+            if let hoveredMarkdownLink,
+               let presentation = linkPresentation(for: hoveredMarkdownLink.url) {
+                MarkdownLinkHoverTip(presentation: presentation, language: language)
+                    .offset(
+                        x: min(max(8, hoveredMarkdownLink.location.x + 14), max(8, geometry.size.width - 190)),
+                        y: min(max(8, hoveredMarkdownLink.location.y + 18), max(8, geometry.size.height - 38))
+                    )
             }
         }
         }
