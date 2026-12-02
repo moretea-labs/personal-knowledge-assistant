@@ -717,6 +717,31 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertFalse(cache.matches(identity: "/vault/one.md", revision: 7, matchID: "new-hit"))
     }
 
+    func testMarkdownPreviewPreparationTracksWhetherAnchorNavigationNeedsReparse() {
+        let small = """
+        # Title
+
+        ## First
+        Body
+        ## Second
+        More
+        """
+        let ordinary = MarkdownPreviewParsing.preparation(small, match: nil)
+        XCTAssertFalse(ordinary.sectionedForNavigation)
+
+        let anchored = MarkdownPreviewParsing.preparation(
+            small,
+            match: nil,
+            anchorFragment: "second"
+        )
+        XCTAssertTrue(anchored.sectionedForNavigation)
+        XCTAssertGreaterThan(anchored.sections.count, ordinary.sections.count)
+
+        let largeSection = "## Section\n\n" + String(repeating: "Body line.\n", count: 900)
+        let large = MarkdownPreviewParsing.preparation("# Title\n\n" + largeSection, match: nil)
+        XCTAssertTrue(large.sectionedForNavigation)
+    }
+
     func testLargeMarkdownUsesLazySectionsWithoutBreakingDocumentReferences() {
         let section = "## Section\n\n" + String(repeating: "A normal paragraph with **bold** text.\n\n", count: 65)
         let source = "# Introduction\n\n" + String(repeating: section, count: 12)

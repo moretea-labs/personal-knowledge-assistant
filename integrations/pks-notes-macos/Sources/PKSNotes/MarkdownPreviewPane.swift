@@ -40,6 +40,11 @@ struct ParsedMarkdownSection: Identifiable {
     var id: Int { source.id }
 }
 
+struct MarkdownPreviewPreparation {
+    let sections: [ParsedMarkdownSection]
+    let sectionedForNavigation: Bool
+}
+
 enum MarkdownPreviewParsing {
     static func hasSharedDefinitions(
         _ text: String,
@@ -70,6 +75,20 @@ enum MarkdownPreviewParsing {
         anchorFragment: String? = nil,
         codeLines suppliedCodeLines: [Bool]? = nil
     ) -> [ParsedMarkdownSection] {
+        preparation(
+            text,
+            match: match,
+            anchorFragment: anchorFragment,
+            codeLines: suppliedCodeLines
+        ).sections
+    }
+
+    static func preparation(
+        _ text: String,
+        match: SearchHit?,
+        anchorFragment: String? = nil,
+        codeLines suppliedCodeLines: [Bool]? = nil
+    ) -> MarkdownPreviewPreparation {
         // A single giant Markdown view lays out the entire document on the main thread.
         // Large notes without shared reference/footnote definitions can be split at headings:
         // LazyVStack then constructs only the nearby section views. Keep whole-document
@@ -84,12 +103,15 @@ enum MarkdownPreviewParsing {
 
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
               !(hasSharedDefinitions && !shouldSplit) else {
-            return parts.map {
-                ParsedMarkdownSection(
-                    source: $0,
-                    content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
-                )
-            }
+            return MarkdownPreviewPreparation(
+                sections: parts.map {
+                    ParsedMarkdownSection(
+                        source: $0,
+                        content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
+                    )
+                },
+                sectionedForNavigation: shouldSplit
+            )
         }
 
         var result = [
@@ -113,7 +135,10 @@ enum MarkdownPreviewParsing {
                 content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
             )
         })
-        return result
+        return MarkdownPreviewPreparation(
+            sections: result,
+            sectionedForNavigation: shouldSplit
+        )
     }
 }
 
@@ -124,6 +149,7 @@ struct MarkdownPreviewSnapshot {
     let revision: UInt64
     let matchID: String?
     let sections: [ParsedMarkdownSection]
+    var sectionedForNavigation = false
     var scrollHeadings: [MarkdownOutlineHeading] = []
     var headingTitles: [Int: String] = [:]
 
@@ -369,9 +395,13 @@ struct MarkdownPreviewPane: View {
             let match = model.activeMatch
             let matchID = match?.id
             let anchor = anchorRequest
-            guard anchor != nil
-                    || cache?.matches(identity: identity, revision: revision, matchID: matchID) != true
-            else { return }
+            let cacheIsCurrent = cache?.matches(
+                identity: identity,
+                revision: revision,
+                matchID: matchID
+            ) == true
+            let needsAnchorSections = anchor != nil && cache?.sectionedForNavigation != true
+            guard !cacheIsCurrent || needsAnchorSections else { return }
 
             // Only debounce edits to the *same* open document. First preview has no artificial delay.
             if live, let old = cache, old.identity == identity, old.revision != revision {
@@ -386,7 +416,7 @@ struct MarkdownPreviewPane: View {
                 // Fenced/indented code recognition is the expensive structural scan used by
                 // preview splitting and outline extraction. Compute it once per revision.
                 let codeLines = MindMapOutline.blockCodeLineFlags(in: input)
-                let sections = MarkdownPreviewParsing.prepare(
+                let preparation = MarkdownPreviewParsing.preparation(
                     input,
                     match: match,
                     anchorFragment: anchor?.fragment,
@@ -396,15 +426,21 @@ struct MarkdownPreviewPane: View {
                 let titles = Dictionary(uniqueKeysWithValues: headings.map {
                     ($0.id, MarkdownScrollOutlineTracking.title(for: $0))
                 })
-                return (sections, headings, titles)
+                return (preparation, headings, titles)
             }
             defer { parser.cancel() }
-            let (sections, headings, titles) = await parser.value
+            let (preparation, headings, titles) = await parser.value
             guard !Task.isCancelled else { return }
             preparedAnchorSequence = anchor?.sequence
-            cache = MarkdownPreviewSnapshot(identity: documentID, revision: documentRevision,
-                                            matchID: matchID, sections: sections,
-                                            scrollHeadings: headings, headingTitles: titles)
+            cache = MarkdownPreviewSnapshot(
+                identity: documentID,
+                revision: documentRevision,
+                matchID: matchID,
+                sections: preparation.sections,
+                sectionedForNavigation: preparation.sectionedForNavigation,
+                scrollHeadings: headings,
+                headingTitles: titles
+            )
             renderedRevision &+= 1
         }
     }
@@ -418,7 +454,14 @@ struct MarkdownPreviewPane: View {
     private func jumpToAnchor(_ scroll: ScrollViewProxy) -> Bool {
         guard let request = anchorRequest else { return false }
         if lastAnchorJumpSequence == request.sequence { return true }
-        guard preparedAnchorSequence == request.sequence else { return true }
+        let currentCacheSupportsAnchor = cache?.matches(
+            identity: identity,
+            revision: revision,
+            matchID: model.activeMatch?.id
+        ) == true && cache?.sectionedForNavigation == true
+        guard currentCacheSupportsAnchor || preparedAnchorSequence == request.sequence else {
+            return true
+        }
 
         let matchedHeading = MarkdownOutline.heading(matchingFragment: request.fragment, in: source)
         let documentTitle = rendered.first(where: { $0.isDocumentTitle })
