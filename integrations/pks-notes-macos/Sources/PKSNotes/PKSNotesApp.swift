@@ -301,6 +301,24 @@ enum NotesGeometry {
     static let symbolSize: CGFloat = 14
     static let toolbarTarget: CGFloat = 28
     static let railSymbolSize: CGFloat = 16
+
+    /// SF Symbols with the same point size do not occupy the same optical area.
+    /// Keep the rail visually even without stretching individual glyphs.
+    static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
+        switch symbol {
+        case "square.stack":
+            return 14.5
+        case "star":
+            return 15.25
+        case "magnifyingglass":
+            return 17
+        case "doc.text.magnifyingglass":
+            return 14.75
+        default:
+            return railSymbolSize
+        }
+    }
+
     static let documentInset: CGFloat = 32
     static let markdownFormattingToolbarHeight: CGFloat = 32
     static let markdownFormattingToolbarTarget: CGFloat = 30
@@ -3837,7 +3855,7 @@ struct NotesWindow: View {
     private func sidebarRailIcon(_ symbol: String, selected: Bool = false, hovered: Bool) -> some View {
         Image(systemName: symbol)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: NotesGeometry.railSymbolSize, weight: .medium))
+            .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .medium))
             .foregroundStyle(selected || hovered ? Color.primary : Color.secondary)
             .frame(width: 36, height: 36)
             .background(
