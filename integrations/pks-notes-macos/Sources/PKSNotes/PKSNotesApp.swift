@@ -300,10 +300,11 @@ enum NotesGeometry {
     static let sidebarInset: CGFloat = 14
     static let symbolSize: CGFloat = 14
     static let toolbarTarget: CGFloat = 28
-    static let railSymbolSize: CGFloat = 16
+    static let railSymbolSize: CGFloat = 18
 
-    /// Primary rail navigation uses the circular SF Symbol family so every
-    /// destination shares the same native 20x20 optical geometry.
+    /// Rail icons share one visual weight and size while keeping each action's
+    /// native silhouette. This preserves recognition without shrinking glyphs
+    /// into a common enclosing shape.
     static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
         railSymbolSize
     }
@@ -3509,10 +3510,10 @@ struct NotesWindow: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 VStack(spacing: 5) {
-                    railButton(.notes, symbol: "doc.circle", title: language.text("All Notes"))
+                    railButton(.notes, symbol: "note.text", title: language.text("All Notes"))
                     railButton(.recent, symbol: "clock", title: language.text("Recent"))
-                    railButton(.favorites, symbol: "star.circle", title: language.text("Favorites"))
-                    railButton(.search, symbol: "magnifyingglass.circle", title: language.text("Search"))
+                    railButton(.favorites, symbol: "star", title: language.text("Favorites"))
+                    railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
                 }
                 .padding(.horizontal, 5)
                 // Align the first navigation control with the adjacent 48pt title row.
@@ -3521,7 +3522,7 @@ struct NotesWindow: View {
 
                 Spacer(minLength: 12)
                 Button(action: openQuickPicker) {
-                    sidebarRailIcon("folder.circle", hovered: hoveringSidebarQuickOpen)
+                    sidebarRailIcon("folder", hovered: hoveringSidebarQuickOpen)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringSidebarQuickOpen = $0 }
@@ -4917,7 +4918,7 @@ struct NotesWindow: View {
                             Button {
                                 openQuickPicker()
                             } label: {
-                                Label(language.text("Quick Open…"), systemImage: "folder.circle")
+                                Label(language.text("Quick Open…"), systemImage: "folder")
                                     .font(.system(size: 12, weight: .medium))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
