@@ -985,7 +985,7 @@ struct NotesWindow: View {
     @State private var hoveringDocumentTitle = false
     @State private var hoveringDocumentTitleCopy = false
     @State private var copiedDocumentTitle = false
-    @State private var hoveringOutlineButton = false
+    @State private var hoveringDocumentPanels = false
     @State private var hoveringMoreActions = false
     @State private var hoveredReadingMode: ReadingMode?
     @State private var hoveringSidebarQuickOpen = false
@@ -1104,32 +1104,6 @@ struct NotesWindow: View {
                     readingModePicker()
                         .frame(width: 112, height: 35)
                         .accessibilityElement(children: .contain)
-
-                    Button {
-                        showingOutline.toggle()
-                        if showingOutline { showingBacklinks = false }
-                    } label: {
-                        toolbarSymbol("list.bullet.indent")
-                            .foregroundStyle(showingOutline || hoveringOutlineButton ? Color.primary : Color.secondary)
-                            .background(
-                                showingOutline
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
-                                    : (hoveringOutlineButton
-                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                       : .clear),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hoveringOutlineButton = $0 }
-                    .frame(width: 28, height: 28)
-                    .disabled(outlineHeadings.isEmpty)
-                    .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .help(language.text("Document Outline"))
-                    .accessibilityLabel(language.text("Document Outline"))
-                    .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
-                    .accessibilityAddTraits(showingOutline ? .isSelected : [])
-                    .accessibilityIdentifier("pks-outline-menu")
                 }
 
                 if model.hasActiveMarkdownDocument && model.externalBody == nil {
@@ -1150,17 +1124,69 @@ struct NotesWindow: View {
 
                 if (model.hasActiveMarkdownDocument || model.previewPDF != nil)
                     && model.externalBody == nil {
-                    Button { toggleRelationships() } label: {
-                        toolbarSymbol("link")
-                            .foregroundStyle(showingBacklinks ? Color.primary : Color.secondary)
-                            .background(showingBacklinks ? Color.primary.opacity(0.09) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 7))
+                    Menu {
+                        if model.hasActiveMarkdownDocument && model.previewPDF == nil && !showingMindMap {
+                            Toggle(isOn: Binding(
+                                get: { showingOutline },
+                                set: { visible in
+                                    showingOutline = visible
+                                    if visible { showingBacklinks = false }
+                                }
+                            )) {
+                                Label(language.text("Document Outline"), systemImage: "list.bullet.indent")
+                            }
+                            .disabled(outlineHeadings.isEmpty)
+                            .keyboardShortcut("o", modifiers: [.command, .shift])
+                        }
+
+                        Toggle(isOn: Binding(
+                            get: { showingBacklinks },
+                            set: { visible in
+                                if visible {
+                                    guard ProAccess.allows(.relationships, unlocked: purchases.unlocked) else {
+                                        showingProUpsell = true
+                                        return
+                                    }
+                                    showingOutline = false
+                                    showingBacklinks = true
+                                    model.loadRelationships()
+                                } else {
+                                    showingBacklinks = false
+                                }
+                            }
+                        )) {
+                            Label(language.text("Links and related notes"), systemImage: "link")
+                        }
+                        .keyboardShortcut("l", modifiers: [.command, .shift])
+                    } label: {
+                        toolbarSymbol("sidebar.right")
+                            .foregroundStyle(
+                                showingOutline || showingBacklinks || hoveringDocumentPanels
+                                    ? Color.primary : Color.secondary
+                            )
+                            .background(
+                                showingOutline || showingBacklinks
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                    : (hoveringDocumentPanels
+                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                       : .clear),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
                     }
-                    .buttonStyle(.plain)
-                    .help(language.text("Links and related notes"))
-                    .accessibilityLabel(language.text("Links and related notes"))
-                    .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
-                    .accessibilityIdentifier("pks-relationships-menu")
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .onHover { hoveringDocumentPanels = $0 }
+                    .frame(width: 28, height: 28)
+                    .help(language.text("Document Panels"))
+                    .accessibilityLabel(language.text("Document Panels"))
+                    .accessibilityValue(
+                        language.text(
+                            showingOutline
+                                ? "Document Outline"
+                                : (showingBacklinks ? "Links and related notes" : "Off")
+                        )
+                    )
+                    .accessibilityIdentifier("pks-document-panels-menu")
                 }
 
                 toolbarProgressIndicator

@@ -585,6 +585,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Add to Favorites": "添加到收藏",
         "Remove from Favorites": "从收藏中移除",
         "Document Outline": "文档大纲",
+        "Document Panels": "文档面板",
         "No headings in this note.": "此笔记没有标题。",
         "Unsaved Markdown changes": "未保存的 Markdown 更改",
         "Discard Changes": "放弃更改",
