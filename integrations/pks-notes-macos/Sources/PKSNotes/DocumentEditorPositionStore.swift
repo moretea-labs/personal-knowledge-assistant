@@ -92,6 +92,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var pendingPersist: DispatchWorkItem?
     private var latestPosition: DocumentEditorPosition?
+    private var lastVisiblePositionScrollY: Double?
     private var isRestoring = false
     private var outlineScrollGate = MarkdownOutlineScrollGate()
 
@@ -110,7 +111,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
 
         restoreStoredPosition()
         latestPosition = snapshot()
-        updateVisiblePosition()
+        updateVisiblePosition(scrollY: latestPosition?.scrollY, force: true)
 
         let center = NotificationCenter.default
         observers.append(
@@ -146,6 +147,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         clipView = nil
         identity = ""
         latestPosition = nil
+        lastVisiblePositionScrollY = nil
         outlineActivity.visibleUTF16Offset = 0
         outlineActivity.scrollActivity = 0
         outlineScrollGate = MarkdownOutlineScrollGate()
@@ -153,30 +155,49 @@ final class MarkdownEditorPositionTracker: ObservableObject {
     }
 
     private func captureAndSchedulePersist() {
-        guard !isRestoring, !identity.isEmpty else { return }
-        let position = snapshot()
-        if position?.scrollY != latestPosition?.scrollY {
-            if let current = position?.scrollY, let previous = latestPosition?.scrollY,
-               outlineScrollGate.record(delta: CGFloat(current - previous)) {
+        guard !isRestoring, !identity.isEmpty, let position = snapshot() else { return }
+        guard position != latestPosition else { return }
+
+        if position.scrollY != latestPosition?.scrollY {
+            if let previous = latestPosition?.scrollY,
+               outlineScrollGate.record(delta: CGFloat(position.scrollY - previous)) {
                 outlineActivity.scrollActivity &+= 1
             }
-            updateVisiblePosition()
+            updateVisiblePosition(scrollY: position.scrollY)
         }
         latestPosition = position
-        pendingPersist?.cancel()
+        schedulePersistIfNeeded()
+    }
+
+    private func schedulePersistIfNeeded() {
+        guard pendingPersist == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            Task { @MainActor in self?.persistLatest() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.pendingPersist = nil
+                self.persistLatest()
+            }
         }
         pendingPersist = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
-    private func updateVisiblePosition() {
+    private func updateVisiblePosition(scrollY: Double? = nil, force: Bool = false) {
         guard let textView else { return }
         let visible = textView.visibleRect
-        outlineActivity.visibleUTF16Offset = textView.characterIndexForInsertion(
+        let currentScrollY = scrollY ?? Double(max(0, visible.minY))
+        if !force, let previous = lastVisiblePositionScrollY,
+           abs(currentScrollY - previous) < 8 {
+            return
+        }
+        lastVisiblePositionScrollY = currentScrollY
+
+        let offset = textView.characterIndexForInsertion(
             at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
         )
+        if outlineActivity.visibleUTF16Offset != offset {
+            outlineActivity.visibleUTF16Offset = offset
+        }
     }
 
     private func snapshot() -> DocumentEditorPosition? {
