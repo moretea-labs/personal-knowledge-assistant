@@ -15,95 +15,84 @@ struct MarkdownScrollOutline: View {
     @State private var recentlyScrolled = false
     @FocusState private var focusedID: Int?
 
-    private var expanded: Bool { hovering || focusedID != nil }
-
-    private func titleOpacity(at index: Int) -> Double {
-        guard let center = headings.firstIndex(where: { $0.id == (hoveredID ?? focusedID ?? activeID) }) else { return 0.68 }
-        switch abs(index - center) {
-        case 0: return 0.95
-        case 1: return 0.70
-        case 2: return 0.56
-        default: return 0.44
-        }
-    }
-
-    @State private var hoveredID: Int?
+    private var expanded: Bool { recentlyScrolled && (hovering || focusedID != nil) }
 
     var body: some View {
         GeometryReader { geometry in
-            HStack {
-                Spacer(minLength: 0)
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical) {
-                        VStack(alignment: .trailing, spacing: 0) {
-                            ForEach(Array(headings.enumerated()), id: \.element.id) { index, heading in
-                                Button {
-                                    onSelect(heading)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        if expanded {
-                                            Text(.init(heading.title))
-                                                .font(.system(size: 12, weight: heading.id == activeID ? .semibold : .regular))
-                                                .foregroundStyle(ink.opacity(titleOpacity(at: index)))
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.leading, heading.level == headings.map(\.level).min() ? 0 : 12)
-                                        }
-                                        Circle()
-                                            .fill(ink.opacity(heading.id == activeID ? 0.78 : (expanded ? titleOpacity(at: index) * 0.42 : 0.26)))
-                                            .frame(width: heading.id == activeID ? 7 : 4,
-                                                   height: heading.id == activeID ? 7 : 4)
-                                            .frame(width: 12, height: 24)
+            HStack(spacing: 0) {
+                if expanded {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(headings) { heading in
+                                    Button {
+                                        onSelect(heading)
+                                        hovering = false
+                                        focusedID = nil
+                                    } label: {
+                                        Text(.init(heading.title))
+                                            .font(.system(size: 12, weight: heading.id == activeID ? .semibold : .regular))
+                                            .foregroundStyle(ink.opacity(heading.id == activeID ? 0.95 : 0.68))
+                                            .lineLimit(1)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.leading, heading.level == headings.map(\.level).min() ? 0 : 10)
+                                            .padding(.vertical, 4)
+                                            .contentShape(Rectangle())
                                     }
-                                    .foregroundStyle(ink)
-                                    .padding(.horizontal, expanded ? 10 : 5)
-                                    .frame(minHeight: 24)
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                                    .focused($focusedID, equals: heading.id)
+                                    .accessibilityAddTraits(heading.id == activeID ? .isSelected : [])
+                                    .accessibilityIdentifier("pks-scroll-outline-heading-\(heading.id)")
+                                    .id(heading.id)
                                 }
-                                .buttonStyle(.plain)
-                                .onHover { inside in
-                                    if inside { hoveredID = heading.id }
-                                    else if hoveredID == heading.id { hoveredID = nil }
-                                }
-                                .focused($focusedID, equals: heading.id)
-                                .accessibilityLabel(Text(.init(heading.title)))
-                                .accessibilityAddTraits(heading.id == activeID ? .isSelected : [])
-                                .accessibilityIdentifier("pks-scroll-outline-heading-\(heading.id)")
-                                .id(heading.id)
                             }
+                            .padding(10)
                         }
-                        .padding(.vertical, 8)
-                        .opacity(recentlyScrolled || expanded ? 1 : 0)
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(width: expanded ? min(260, geometry.size.width - 32) : 24,
-                           height: min(CGFloat(headings.count) * 24 + 16, max(24, geometry.size.height - 48)))
-                    .background {
-                        if expanded {
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(.thinMaterial)
-                                .shadow(color: .black.opacity(0.045), radius: 5, y: 2)
+                        .scrollIndicators(.hidden)
+                        .frame(width: min(220, max(80, geometry.size.width - 60)),
+                               height: min(CGFloat(headings.count) * 26 + 20, max(40, min(260, geometry.size.height - 48))))
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .onAppear {
+                            if let activeID { proxy.scrollTo(activeID, anchor: .center) }
                         }
                     }
-                    .onChange(of: activeID) { _, value in
-                        guard !expanded, let value else { return }
-                        proxy.scrollTo(value, anchor: .center)
-                    }
-                    .contentShape(Rectangle())
-                    .background { MarkdownOutlineHoverRegion { hovering = $0 } }
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: recentlyScrolled)
                 }
-                .padding(.trailing, 12)
+                Button {
+                    hovering = true
+                } label: {
+                    Circle()
+                        .fill(ink.opacity(0.46))
+                        .frame(width: 5, height: 5)
+                        .frame(width: 24, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Document outline")
             }
-            .frame(maxHeight: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .opacity(recentlyScrolled || hovering || focusedID != nil ? 1 : 0)
+            .allowsHitTesting(recentlyScrolled || hovering || focusedID != nil)
+            .accessibilityHidden(!recentlyScrolled && !hovering && focusedID == nil)
+            .padding(.trailing, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: recentlyScrolled)
         }
         .task(id: activity) {
-            guard activity > 0 else { return }
+            guard activity > 0 else {
+                recentlyScrolled = false
+                hovering = false
+                focusedID = nil
+                return
+            }
             recentlyScrolled = true
-            do { try await Task.sleep(for: .seconds(1.8)) }
-            catch { return }
+            do {
+                try await Task.sleep(for: .seconds(1.4))
+                while hovering || focusedID != nil {
+                    try await Task.sleep(for: .milliseconds(200))
+                }
+            } catch { return }
             recentlyScrolled = false
         }
         .accessibilityElement(children: .contain)
@@ -111,36 +100,34 @@ struct MarkdownScrollOutline: View {
     }
 }
 
-/// NSScrollView can consume SwiftUI hover regions. Track the viewport without
-/// intercepting text selection, wheel events, or the heading buttons.
-private struct MarkdownOutlineHoverRegion: NSViewRepresentable {
-    let onHover: (Bool) -> Void
+/// Require a deliberate scroll burst, not minor reading adjustments.
+struct MarkdownOutlineScrollGate {
+    private static let burstGap: TimeInterval = 0.42
+    private static let revealDistance: CGFloat = 120
 
-    func makeNSView(context: Context) -> HoverView {
-        let view = HoverView()
-        view.onHover = onHover
-        return view
-    }
+    private var lastTime: TimeInterval?
+    private var travel: CGFloat = 0
+    private var sampleCount = 0
+    private var triggered = false
 
-    func updateNSView(_ view: HoverView, context: Context) {
-        view.onHover = onHover
-    }
+    mutating func record(delta: CGFloat, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        let distance = abs(delta)
+        guard distance > 0.5 else { return false }
 
-    final class HoverView: NSView {
-        var onHover: (Bool) -> Void = { _ in }
-
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                owner: self, userInfo: nil
-            ))
+        if lastTime.map({ now - $0 > Self.burstGap }) ?? true {
+            travel = 0
+            sampleCount = 0
+            triggered = false
         }
 
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func mouseEntered(with event: NSEvent) { onHover(true) }
-        override func mouseExited(with event: NSEvent) { onHover(false) }
+        lastTime = now
+        travel += distance
+        sampleCount += 1
+
+        if distance >= Self.revealDistance || (sampleCount >= 2 && travel >= Self.revealDistance) {
+            triggered = true
+        }
+        return triggered
     }
 }
 
@@ -180,6 +167,7 @@ struct MarkdownPreviewScrollOutline: View {
     let onSelect: (MarkdownOutlineHeading, UUID?) -> Void
     @State private var activity: UInt64 = 0
     @State private var activeID: Int?
+    @State private var scrollGate = MarkdownOutlineScrollGate()
 
     var body: some View {
         let targets = MarkdownScrollOutlineTracking.targets(headings: headings, titles: titles, locations: locations)
@@ -189,7 +177,9 @@ struct MarkdownPreviewScrollOutline: View {
         }
         .onChange(of: locations, initial: true) { old, new in
             let oldY = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0.y) })
-            if new.contains(where: { item in oldY[item.id].map { abs($0 - item.y) > 0.5 } ?? false }) {
+            if let common = new.first(where: { oldY[$0.id] != nil }),
+               let previous = oldY[common.id],
+               scrollGate.record(delta: previous - common.y) {
                 activity &+= 1
             }
             if let current = headings.last(where: {

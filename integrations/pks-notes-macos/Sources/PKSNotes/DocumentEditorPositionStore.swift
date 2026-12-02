@@ -93,6 +93,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
     private var pendingPersist: DispatchWorkItem?
     private var latestPosition: DocumentEditorPosition?
     private var isRestoring = false
+    private var outlineScrollGate = MarkdownOutlineScrollGate()
 
     func attach(to textView: NSTextView, identity: String) {
         guard !identity.isEmpty else {
@@ -147,6 +148,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         latestPosition = nil
         outlineActivity.visibleUTF16Offset = 0
         outlineActivity.scrollActivity = 0
+        outlineScrollGate = MarkdownOutlineScrollGate()
         isRestoring = false
     }
 
@@ -154,7 +156,10 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         guard !isRestoring, !identity.isEmpty else { return }
         let position = snapshot()
         if position?.scrollY != latestPosition?.scrollY {
-            outlineActivity.scrollActivity &+= 1
+            if let current = position?.scrollY, let previous = latestPosition?.scrollY,
+               outlineScrollGate.record(delta: CGFloat(current - previous)) {
+                outlineActivity.scrollActivity &+= 1
+            }
             updateVisiblePosition()
         }
         latestPosition = position
