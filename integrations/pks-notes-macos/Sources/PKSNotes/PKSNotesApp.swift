@@ -2271,6 +2271,25 @@ struct NotesWindow: View {
         searchFieldFocused = true
     }
 
+    private func clearKnowledgeSearch(keepingFocus: Bool = true) {
+        model.query = ""
+        model.search()
+        searchFieldFocused = keepingFocus
+    }
+
+    private func exitKnowledgeSearchField() {
+        if model.query.isEmpty {
+            searchFieldFocused = false
+        } else {
+            clearKnowledgeSearch()
+        }
+    }
+
+    private func openSearchResult(_ hit: SearchHit) {
+        searchFieldFocused = false
+        model.openResult(hit)
+    }
+
     private func findInCurrentFile() {
         // PDF owns its own native PDFKit match navigator and handles this event.
         if model.previewPDF != nil { return }
@@ -3612,7 +3631,7 @@ struct NotesWindow: View {
                             VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .top, spacing: 6) {
                                 Button {
-                                    model.openResult(hit)
+                                    openSearchResult(hit)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
                                         HStack(spacing: 6) {
@@ -3690,7 +3709,7 @@ struct NotesWindow: View {
                                 ) {
                                     ForEach(Array(additionalHits.enumerated()), id: \.offset) { index, match in
                                         Button {
-                                            model.openResult(match)
+                                            openSearchResult(match)
                                         } label: {
                                             VStack(alignment: .leading, spacing: 3) {
                                                 Text(match.headingPath?.isEmpty == false
@@ -3743,7 +3762,10 @@ struct NotesWindow: View {
     // The icon rail and file/search surface share one continuous native material;
     // selection is expressed on each control rather than a floating rail container.
     private var workspaceSelector: some View {
-        Button { showingWorkspaceSwitcher.toggle() } label: {
+        Button {
+            searchFieldFocused = false
+            showingWorkspaceSwitcher.toggle()
+        } label: {
             ZStack(alignment: .bottomTrailing) {
                 sidebarRailIcon(
                     model.root == nil ? "folder.badge.plus" : "folder",
@@ -3898,11 +3920,16 @@ struct NotesWindow: View {
                     .textFieldStyle(.plain)
                     .focused($searchFieldFocused)
                     .accessibilityIdentifier("pks-search-input")
-                    .onSubmit { model.search(); sidebarTab = .search }
+                    .onSubmit {
+                        sidebarTab = .search
+                        model.search()
+                    }
+                    .onExitCommand {
+                        exitKnowledgeSearchField()
+                    }
                 if !model.query.isEmpty {
                     Button {
-                        model.query = ""
-                        model.search()
+                        clearKnowledgeSearch()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -4151,6 +4178,11 @@ struct NotesWindow: View {
         let selected = sidebarTab == tab
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { sidebarTab = tab }
+            if tab == .search {
+                searchFieldFocused = true
+            } else if searchFieldFocused {
+                searchFieldFocused = false
+            }
         } label: {
             sidebarRailIcon(symbol, selected: selected, hovered: hoveredRailTab == tab)
         }
