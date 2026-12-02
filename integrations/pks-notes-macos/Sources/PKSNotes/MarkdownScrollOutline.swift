@@ -60,11 +60,19 @@ struct MarkdownScrollOutline: View {
                 Button {
                     hovering = true
                 } label: {
-                    Circle()
-                        .fill(ink.opacity(0.46))
-                        .frame(width: 5, height: 5)
-                        .frame(width: 24, height: 28)
-                        .contentShape(Rectangle())
+                    VStack(spacing: 3) {
+                        Circle()
+                            .fill(ink.opacity(0.28))
+                            .frame(width: 4, height: 4)
+                        Circle()
+                            .fill(ink.opacity(0.50))
+                            .frame(width: 5, height: 5)
+                        Circle()
+                            .fill(ink.opacity(0.28))
+                            .frame(width: 4, height: 4)
+                    }
+                    .frame(width: 30, height: 38)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Document outline")
