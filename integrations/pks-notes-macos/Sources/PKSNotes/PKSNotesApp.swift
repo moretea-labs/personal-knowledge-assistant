@@ -1009,7 +1009,7 @@ struct NotesWindow: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
-                .navigationSplitViewColumnWidth(min: 300, ideal: 348, max: 460)
+                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
         } detail: {
             GeometryReader { geometry in
                 let minimumMainWidth = model.previewPDF != nil && model.selected != nil
@@ -2695,41 +2695,38 @@ struct NotesWindow: View {
         let selectedPreview = pdfCapturePreviewText
         let linkingMindMapNode = mindMapLinkNodeID != nil
         let markdownOnly = pdfCaptureRequest != nil || linkingMindMapNode
+        let taskTitle = linkRepairRequest != nil
+            ? "Choose replacement file"
+            : (linkingMindMapNode
+               ? (mindMapLinkSectionMode ? "Link selected node to section" : "Link selected node to note")
+               : (pdfCaptureRequest != nil ? "Add PDF page to note" : "Quick Open…"))
+        let taskSymbol = linkRepairRequest != nil
+            ? "link"
+            : (linkingMindMapNode
+               ? "link.badge.plus"
+               : (pdfCaptureRequest != nil ? "note.text.badge.plus" : "magnifyingglass"))
         return VStack(alignment: .leading, spacing: 0) {
-            if linkRepairRequest == nil && !linkingMindMapNode && pdfCaptureRequest == nil {
-                HStack {
-                    Text(language.text("Quick Open…")).font(.headline)
-                    Spacer()
-                    Text(NotesGeometry.workspaceTitle(model.root, language: language))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }.padding(.horizontal, 20).padding(.top, 18)
+            HStack(spacing: 8) {
+                Label(language.text(taskTitle), systemImage: taskSymbol)
+                    .font(.headline)
+                if let capture = pdfCaptureRequest {
+                    Text("· \(capture.page)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                Text(NotesGeometry.workspaceTitle(model.root, language: language))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            if linkRepairRequest != nil {
-                Label(language.text("Choose replacement file"), systemImage: "link")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
-            }
-            if linkingMindMapNode {
-                Label(
-                    language.text(mindMapLinkSectionMode
-                                  ? "Link selected node to section"
-                                  : "Link selected node to note"),
-                    systemImage: "link.badge.plus"
-                )
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
-                    .padding(.bottom, 4)
-            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, pdfCaptureRequest == nil ? 4 : 0)
+
             if let capture = pdfCaptureRequest {
                 HStack(spacing: 10) {
-                    Label(
-                        "\(language.text("Add PDF page to note")) · \(capture.page)",
-                        systemImage: "note.text.badge.plus"
-                    )
-                    .font(.subheadline.weight(.semibold))
                     if pdfCaptureTask != nil {
                         ProgressView()
                             .controlSize(.small)
@@ -4451,11 +4448,6 @@ struct NotesWindow: View {
                 Label(model.title, systemImage: "doc.text")
                     .font(.subheadline.weight(.medium)).lineLimit(1)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                if let origin = model.backDestinationName {
-                    Button { model.navigateBack() } label: {
-                        Label(language.text("Back") + " · " + origin, systemImage: "arrow.uturn.backward")
-                    }.buttonStyle(.borderless).padding(.horizontal, 14).padding(.bottom, 10)
-                }
                 if model.previewPDF == nil {
                     relationshipSectionTitle(language.text("Outgoing"))
                     if outgoingLinks.isEmpty {
@@ -4531,8 +4523,16 @@ struct NotesWindow: View {
                 }
 
                 if model.previewPDF == nil {
-                    Color.clear.frame(height: 10)
+                    Divider()
+                        .opacity(0.42)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
                     relationshipSectionTitle(language.text("Related knowledge"))
+                    Text(language.text("Suggestions based on content; not direct links."))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 4)
                     if model.loadingRelated {
                         relationshipEmpty(language.text("Finding related knowledge…"))
                     } else if let error = model.relatedError {

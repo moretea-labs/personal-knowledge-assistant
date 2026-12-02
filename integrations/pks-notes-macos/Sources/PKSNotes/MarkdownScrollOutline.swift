@@ -15,9 +15,10 @@ struct MarkdownScrollOutline: View {
     @State private var recentlyScrolled = false
     @FocusState private var focusedID: Int?
 
-    private var expanded: Bool { recentlyScrolled && (hovering || focusedID != nil) }
+    private var expanded: Bool { hovering || focusedID != nil }
 
     var body: some View {
+        let minimumHeadingLevel = headings.map(\.level).min() ?? 1
         GeometryReader { geometry in
             HStack(spacing: 0) {
                 if expanded {
@@ -35,7 +36,7 @@ struct MarkdownScrollOutline: View {
                                             .foregroundStyle(ink.opacity(heading.id == activeID ? 0.95 : 0.68))
                                             .lineLimit(1)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.leading, heading.level == headings.map(\.level).min() ? 0 : 10)
+                                            .padding(.leading, heading.level == minimumHeadingLevel ? 0 : 10)
                                             .padding(.vertical, 4)
                                             .contentShape(Rectangle())
                                     }
@@ -79,9 +80,9 @@ struct MarkdownScrollOutline: View {
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .opacity(recentlyScrolled || hovering || focusedID != nil ? 1 : 0)
-            .allowsHitTesting(recentlyScrolled || hovering || focusedID != nil)
-            .accessibilityHidden(!recentlyScrolled && !hovering && focusedID == nil)
+            .opacity((recentlyScrolled || hovering || focusedID != nil) ? 1 : 0.32)
+            .allowsHitTesting(true)
+            .accessibilityHidden(false)
             .padding(.trailing, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
@@ -90,8 +91,6 @@ struct MarkdownScrollOutline: View {
         .task(id: activity) {
             guard activity > 0 else {
                 recentlyScrolled = false
-                hovering = false
-                focusedID = nil
                 return
             }
             recentlyScrolled = true

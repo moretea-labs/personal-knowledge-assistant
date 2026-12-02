@@ -246,6 +246,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Outgoing": "链接到",
         "Backlinks": "反向链接",
         "Related knowledge": "相关知识",
+        "Suggestions based on content; not direct links.": "基于内容的相关推荐，不代表存在直接链接。",
         "No links from this note.": "此笔记没有链接到其他笔记。",
         "Finding notes that link here…": "正在查找链接到此处的笔记…",
         "No backlinks in this workspace.": "此工作区没有反向链接。",
