@@ -4006,6 +4006,7 @@ struct NotesWindow: View {
                             ForEach(model.savedDrafts) { savedDraft in
                                 HStack(spacing: 2) {
                                     Button {
+                                        searchFieldFocused = false
                                         guard model.openAnonymousDraft(savedDraft.id) else { return }
                                         showingMindMap = false
                                         setReadingMode(.edit)
@@ -4058,6 +4059,11 @@ struct NotesWindow: View {
                                 .onHover { hovering in
                                     hoveredSavedDraftID = hovering ? savedDraft.id
                                         : (hoveredSavedDraftID == savedDraft.id ? nil : hoveredSavedDraftID)
+                                    if hovering {
+                                        NSCursor.pointingHand.set()
+                                    } else {
+                                        NSCursor.arrow.set()
+                                    }
                                 }
                                 .contextMenu {
                                     Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
@@ -4674,6 +4680,7 @@ struct NotesWindow: View {
         } else {
             ForEach(notes, id: \.path) { note in
                 Button {
+                    searchFieldFocused = false
                     model.openFile(note)
                 } label: {
                     HStack(spacing: 8) {
@@ -4709,8 +4716,12 @@ struct NotesWindow: View {
                     if hovering {
                         hoveredSavedNotePath = note.path
                         model.prefetchFile(note)
-                    } else if hoveredSavedNotePath == note.path {
-                        hoveredSavedNotePath = nil
+                        NSCursor.pointingHand.set()
+                    } else {
+                        if hoveredSavedNotePath == note.path {
+                            hoveredSavedNotePath = nil
+                        }
+                        NSCursor.arrow.set()
                     }
                 }
                 .contextMenu { fileActions(note) }
@@ -5063,6 +5074,7 @@ struct NotesWindow: View {
             } else {
                 ForEach(Array(model.recentNotes.prefix(6)), id: \.path) { note in
                     Button {
+                        searchFieldFocused = false
                         model.openFile(note)
                     } label: {
                         HStack(spacing: 12) {
@@ -5089,6 +5101,10 @@ struct NotesWindow: View {
                         .padding(.vertical, 9)
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        if hovering { NSCursor.pointingHand.set() }
+                        else { NSCursor.arrow.set() }
+                    }
                     .accessibilityIdentifier("pks-welcome-recent-\(note.lastPathComponent)")
                 }
             }
@@ -5105,6 +5121,7 @@ struct NotesWindow: View {
                         .padding(.bottom, 4)
                     ForEach(Array(model.favoriteNotes.prefix(5)), id: \.path) { note in
                         Button {
+                            searchFieldFocused = false
                             model.openFile(note)
                         } label: {
                             HStack(spacing: 8) {
@@ -5121,6 +5138,10 @@ struct NotesWindow: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering { NSCursor.pointingHand.set() }
+                            else { NSCursor.arrow.set() }
+                        }
                     }
                 }
             }
@@ -5133,6 +5154,7 @@ struct NotesWindow: View {
                         .padding(.bottom, 4)
                     ForEach(Array(model.savedDrafts.prefix(4))) { draft in
                         Button {
+                            searchFieldFocused = false
                             guard model.openAnonymousDraft(draft.id) else { return }
                             showingMindMap = false
                             setReadingMode(.edit)
@@ -5152,6 +5174,10 @@ struct NotesWindow: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            if hovering { NSCursor.pointingHand.set() }
+                            else { NSCursor.arrow.set() }
+                        }
                         .contextMenu {
                             Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
                                 draftToDiscard = draft.id
