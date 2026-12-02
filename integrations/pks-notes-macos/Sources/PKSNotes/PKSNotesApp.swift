@@ -2725,7 +2725,7 @@ struct NotesWindow: View {
             .padding(.top, 18)
             .padding(.bottom, pdfCaptureRequest == nil ? 4 : 0)
 
-            if let capture = pdfCaptureRequest {
+            if pdfCaptureRequest != nil {
                 HStack(spacing: 10) {
                     if pdfCaptureTask != nil {
                         ProgressView()
