@@ -2110,8 +2110,26 @@ struct NotesWindow: View {
             : .milliseconds(140)
     }
 
+    private func currentEditorVisibleUTF16Offset() -> Int? {
+        guard let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else { return nil }
+        let visible = textView.visibleRect
+        return textView.characterIndexForInsertion(
+            at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
+        )
+    }
+
     private func setReadingMode(_ choice: ReadingMode, identity: String? = nil) {
         let targetIdentity = identity ?? model.documentIdentity
+        if mode == .edit,
+           choice != .edit,
+           targetIdentity == model.documentIdentity,
+           let offset = currentEditorVisibleUTF16Offset(),
+           let section = MarkdownOutline.previewSectionID(
+               containingUTF16Offset: offset,
+               in: model.draft
+           ) {
+            model.navigationHistory.readingSections[targetIdentity] = section
+        }
         if choice == .read {
             editorPositionTracker.detach()
         }
@@ -2147,9 +2165,13 @@ struct NotesWindow: View {
             }
             setMindMapVisible(false)
         }
-        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84)) {
+
+        let previousMode = mode
+        let preserveEditorFocus = editorFocused && previousMode != .read && choice != .read
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             setReadingMode(choice)
         }
+
         if choice == .edit {
             if model.isAnonymousDraft {
                 focusEditorAtEnd()
@@ -2158,6 +2180,12 @@ struct NotesWindow: View {
                     await Task.yield()
                     editorFocused = true
                 }
+            }
+        } else if preserveEditorFocus {
+            Task { @MainActor in
+                await Task.yield()
+                guard mode == choice, model.hasActiveMarkdownDocument else { return }
+                editorFocused = true
             }
         }
     }

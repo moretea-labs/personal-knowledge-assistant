@@ -97,6 +97,27 @@ enum MarkdownOutline {
         return NSRange(location: location, length: (lines[lineIndex] as NSString).length)
     }
 
+    /// Map a UTF-16 editor position to the same lazy preview section identity used
+    /// by MarkdownPreviewPane. Mode switches use this to keep the reader near the
+    /// editor viewport without creating a second scroll-position authority.
+    static func previewSectionID(containingUTF16Offset offset: Int, in source: String) -> Int? {
+        let clamped = min(max(0, offset), (source as NSString).length)
+        let lines = source.components(separatedBy: "\n")
+        var lineIndex = 0
+        var cursor = 0
+
+        for index in lines.indices {
+            let lineLength = (lines[index] as NSString).length
+            let lineEnd = cursor + lineLength
+            if clamped <= lineEnd || index == lines.count - 1 {
+                lineIndex = index
+                break
+            }
+            cursor = lineEnd + 1
+        }
+        return previewSectionID(containingLineIndex: lineIndex, in: source)
+    }
+
     /// Map a canonical Markdown line to the lazy preview section that contains it.
     /// Section IDs are the same projection consumed by MarkdownPreviewPane.
     static func previewSectionID(containingLineIndex lineIndex: Int, in source: String) -> Int? {
