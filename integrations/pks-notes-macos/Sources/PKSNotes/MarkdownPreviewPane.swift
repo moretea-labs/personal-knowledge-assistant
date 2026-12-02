@@ -98,6 +98,8 @@ struct MarkdownPreviewSnapshot {
     let revision: UInt64
     let matchID: String?
     let sections: [ParsedMarkdownSection]
+    var scrollHeadings: [MarkdownOutlineHeading] = []
+    var headingTitles: [Int: String] = [:]
 
     func canDisplay(identity: String, matchID: String?) -> Bool {
         self.identity == identity && self.matchID == matchID
@@ -132,6 +134,7 @@ struct MarkdownPreviewPane: View {
     let lineAdjustment: Double
     let widthAdjustment: Double
     let onRepairLink: (String) -> Void
+    var onDoubleClick: () -> Void = {}
     @Binding var cache: MarkdownPreviewSnapshot?
 
     private struct RenderKey: Hashable {
@@ -148,6 +151,9 @@ struct MarkdownPreviewPane: View {
     @State private var hoveringDocumentPath = false
     @State private var hoveringCopyPathButton = false
     @State private var copiedAbsolutePath = false
+
+    private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
+    private var headingTitles: [Int: String] { cache?.headingTitles ?? [:] }
 
     private func copyAbsolutePath(_ url: URL) {
         NSPasteboard.general.clearContents()
@@ -242,7 +248,9 @@ struct MarkdownPreviewPane: View {
                                 theme,
                                 fontAdjustment: fontAdjustment,
                                 lineAdjustment: lineAdjustment,
-                                centerDocumentTitle: part.isDocumentTitle
+                                centerDocumentTitle: part.isDocumentTitle,
+                                headingSectionID: part.source.heading == nil ? nil : part.id,
+                                trackedHeadingLevels: Set(scrollHeadings.map(\.level))
                             ))
                                 .font(.system(size: theme.typography.bodySize + fontAdjustment,
                                               design: theme.typography.design))
@@ -264,10 +272,35 @@ struct MarkdownPreviewPane: View {
                                 .id(part.id)
                         }
                     }
+                    .scrollTargetLayout()
                     .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.horizontal, horizontalInset)
                     .padding(.vertical, NotesGeometry.documentInset)
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleClick() })
+                }
+            }
+            .modifier(ReadingPositionRestoration(
+                identity: identity, history: model.navigationHistory,
+                ready: !rendered.isEmpty,
+                hasExplicitTarget: model.activeMatch != nil
+                    || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity
+            ))
+            .coordinateSpace(.named("markdown-reading-viewport"))
+            .overlayPreferenceValue(MarkdownHeadingLocationsKey.self) { locations in
+                if !rendered.isEmpty, !scrollHeadings.isEmpty {
+                    MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
+                                                 locations: locations, ink: theme.ink,
+                                                 viewportHeight: geometry.size.height) { heading, targetID in
+                        if let targetID {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                scroll.scrollTo(targetID, anchor: .top)
+                            }
+                        } else {
+                            model.requestMarkdownHeadingNavigation(heading)
+                        }
+                    }
+                    .disabled(isPreparingReplacement)
                 }
             }
             .onAppear { jumpToNavigation(scroll) }
@@ -308,18 +341,24 @@ struct MarkdownPreviewPane: View {
             let documentID = identity
             let documentRevision = revision
             let parser = Task.detached(priority: .userInitiated) {
-                MarkdownPreviewParsing.prepare(
+                let sections = MarkdownPreviewParsing.prepare(
                     input,
                     match: match,
                     anchorFragment: anchor?.fragment
                 )
+                let headings = MarkdownOutline.scrollHeadings(in: input)
+                let titles = Dictionary(uniqueKeysWithValues: headings.map {
+                    ($0.id, MarkdownScrollOutlineTracking.title(for: $0))
+                })
+                return (sections, headings, titles)
             }
             defer { parser.cancel() }
-            let sections = await parser.value
+            let (sections, headings, titles) = await parser.value
             guard !Task.isCancelled else { return }
             preparedAnchorSequence = anchor?.sequence
             cache = MarkdownPreviewSnapshot(identity: documentID, revision: documentRevision,
-                                            matchID: matchID, sections: sections)
+                                            matchID: matchID, sections: sections,
+                                            scrollHeadings: headings, headingTitles: titles)
             renderedRevision &+= 1
         }
     }
@@ -382,7 +421,9 @@ extension Theme {
         _ theme: NotesTheme,
         fontAdjustment: Double,
         lineAdjustment: Double,
-        centerDocumentTitle: Bool = false
+        centerDocumentTitle: Bool = false,
+        headingSectionID: Int? = nil,
+        trackedHeadingLevels: Set<Int> = []
     ) -> Theme {
         let type = theme.typography
         let bodySize = type.bodySize + fontAdjustment
@@ -400,6 +441,8 @@ extension Theme {
             }
             .heading1 { configuration in
                 let label = configuration.label
+                    .markdownHeadingLocator(configuration.content, level: 1, sectionID: headingSectionID,
+                                            enabled: trackedHeadingLevels.contains(1))
                     .fontDesign(theme.headingDesign)
                     .markdownTextStyle {
                         FontWeight(type.headingWeight)
@@ -419,6 +462,8 @@ extension Theme {
             }
             .heading2 { configuration in
                 configuration.label
+                    .markdownHeadingLocator(configuration.content, level: 2, sectionID: headingSectionID,
+                                            enabled: trackedHeadingLevels.contains(2))
                     .fontDesign(theme.headingDesign)
                     .markdownTextStyle {
                         FontWeight(type.headingWeight)
@@ -429,12 +474,35 @@ extension Theme {
             }
             .heading3 { configuration in
                 configuration.label
+                    .markdownHeadingLocator(configuration.content, level: 3, sectionID: headingSectionID,
+                                            enabled: trackedHeadingLevels.contains(3))
                     .markdownTextStyle {
                         FontWeight(.semibold)
                         FontSize(.em(type.heading3))
                     }
                     .markdownMargin(top: .rem(type.headingSpacing * 0.78),
                                     bottom: .rem(type.paragraphSpacing * 0.52))
+            }
+            .heading4 { configuration in
+                configuration.label
+                    .markdownHeadingLocator(configuration.content, level: 4, sectionID: headingSectionID,
+                                            enabled: trackedHeadingLevels.contains(4))
+                    .markdownMargin(top: .rem(1.5), bottom: .rem(1))
+                    .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1)) }
+            }
+            .heading5 { configuration in
+                configuration.label
+                    .markdownHeadingLocator(configuration.content, level: 5, sectionID: headingSectionID,
+                                            enabled: trackedHeadingLevels.contains(5))
+                    .markdownMargin(top: .rem(1.5), bottom: .rem(1))
+                    .markdownTextStyle { FontWeight(.semibold); FontSize(.em(0.83)) }
+            }
+            .heading6 { configuration in
+                configuration.label
+                    .markdownHeadingLocator(configuration.content, level: 6, sectionID: headingSectionID,
+                                            enabled: trackedHeadingLevels.contains(6))
+                    .markdownMargin(top: .rem(1.5), bottom: .rem(1))
+                    .markdownTextStyle { FontWeight(.semibold); FontSize(.em(0.67)) }
             }
             .paragraph { configuration in
                 configuration.label

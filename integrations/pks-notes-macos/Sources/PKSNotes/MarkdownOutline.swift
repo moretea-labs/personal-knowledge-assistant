@@ -22,6 +22,18 @@ enum MarkdownHeadingScanner {
 }
 
 enum MarkdownOutline {
+    /// The floating reader outline shows two body levels, relative to the
+    /// shallowest body heading. The leading H1 remains the document title.
+    static func scrollHeadings(in source: String) -> [MarkdownOutlineHeading] {
+        scrollHeadings(from: headings(in: source))
+    }
+
+    static func scrollHeadings(from headings: [MarkdownOutlineHeading]) -> [MarkdownOutlineHeading] {
+        let body = headings.filter { !($0.utf16Offset == 0 && $0.level == 1) }
+        guard let firstLevel = body.map(\.level).min() else { return [] }
+        return body.filter { $0.level <= firstLevel + 1 }
+    }
+
     static func headings(in source: String) -> [MarkdownOutlineHeading] {
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
         let codeLines = MindMapOutline.blockCodeLineFlags(in: source)

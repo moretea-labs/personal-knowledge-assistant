@@ -77,7 +77,15 @@ enum DocumentEditorPositionStore {
 }
 
 @MainActor
+final class MarkdownEditorOutlineActivity: ObservableObject {
+    @Published var visibleUTF16Offset = 0
+    @Published var scrollActivity: UInt64 = 0
+}
+
+@MainActor
 final class MarkdownEditorPositionTracker: ObservableObject {
+    // Only the small outline overlay subscribes to scroll presentation changes.
+    let outlineActivity = MarkdownEditorOutlineActivity()
     private weak var textView: NSTextView?
     private weak var clipView: NSClipView?
     private var identity = ""
@@ -101,6 +109,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
 
         restoreStoredPosition()
         latestPosition = snapshot()
+        updateVisiblePosition()
 
         let center = NotificationCenter.default
         observers.append(
@@ -136,18 +145,33 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         clipView = nil
         identity = ""
         latestPosition = nil
+        outlineActivity.visibleUTF16Offset = 0
+        outlineActivity.scrollActivity = 0
         isRestoring = false
     }
 
     private func captureAndSchedulePersist() {
         guard !isRestoring, !identity.isEmpty else { return }
-        latestPosition = snapshot()
+        let position = snapshot()
+        if position?.scrollY != latestPosition?.scrollY {
+            outlineActivity.scrollActivity &+= 1
+            updateVisiblePosition()
+        }
+        latestPosition = position
         pendingPersist?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor in self?.persistLatest() }
         }
         pendingPersist = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    private func updateVisiblePosition() {
+        guard let textView else { return }
+        let visible = textView.visibleRect
+        outlineActivity.visibleUTF16Offset = textView.characterIndexForInsertion(
+            at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
+        )
     }
 
     private func snapshot() -> DocumentEditorPosition? {

@@ -529,12 +529,12 @@ final class PDFReaderController: ObservableObject {
         // controller publications, so only configure the native view when its actual
         // view/document identity changes.
         if presentationChanged {
-            if view.document !== document {
-                view.document = document
-            }
             view.displayMode = .singlePageContinuous
             view.displaysPageBreaks = true
             view.backgroundColor = .textBackgroundColor
+            if view.document !== document {
+                view.document = document
+            }
         }
 
         if !presentationChanged {
@@ -559,12 +559,15 @@ final class PDFReaderController: ObservableObject {
         } else if let restored = PDFReadingPositionStore.pageIndex(
             for: url,
             pageCount: document.pageCount
-        ), let page = document.page(at: restored) {
+        ), restored > 0, let page = document.page(at: restored) {
             invalidRequestedPage = nil
             view.go(to: page)
-        } else if let first = document.page(at: 0) {
+        } else {
             invalidRequestedPage = nil
-            view.go(to: first)
+            // A newly bound PDFView already starts on its first page. go(to:)
+            // forces synchronous PDFKit navigation/layout here, delaying the
+            // first SwiftUI frame even when there is nowhere to navigate.
+            if currentPageIndex != 0 { currentPageIndex = 0 }
         }
         syncFromView()
         Task { @MainActor [weak self, weak view, weak document] in
@@ -801,7 +804,10 @@ final class PDFReaderController: ObservableObject {
         guard pageBounds.width > 0, view.bounds.width > 40 else { return }
         view.autoScales = false
         let target = (view.bounds.width - 28) / pageBounds.width
-        view.scaleFactor = min(max(0.1, target), 8)
+        let scale = min(max(0.1, target), 8)
+        if abs(view.scaleFactor - scale) > 0.0001 {
+            view.scaleFactor = scale
+        }
         syncFromView()
     }
 

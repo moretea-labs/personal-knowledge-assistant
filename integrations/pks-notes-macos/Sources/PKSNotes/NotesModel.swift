@@ -1161,6 +1161,38 @@ final class NotesModel: ObservableObject {
     @Published private(set) var favoriteNotes: [URL] = []
     @Published private(set) var relatedError: String?
 
+    let navigationHistory = DocumentNavigationHistory()
+    var navigationVisits: [DocumentNavigationHistory.Visit] { navigationHistory.visits }
+    var navigationIndex: Int { navigationHistory.index }
+    var canNavigateBack: Bool { navigationHistory.canGoBack }
+    var canNavigateForward: Bool { navigationHistory.canGoForward }
+    var backDestinationName: String? { navigationHistory.backName }
+    var forwardDestinationName: String? { navigationHistory.forwardName }
+
+    func navigateBack(navigationDecision: UnsavedNoteDecision? = nil) {
+        guard canNavigateBack else { return }
+        navigateHistory(to: navigationIndex - 1, decision: navigationDecision)
+    }
+
+    func navigateForward(navigationDecision: UnsavedNoteDecision? = nil) {
+        guard canNavigateForward else { return }
+        navigateHistory(to: navigationIndex + 1, decision: navigationDecision)
+    }
+
+    private func navigateHistory(to index: Int, decision: UnsavedNoteDecision?) {
+        guard !loadingNote, navigationVisits.indices.contains(index) else { return }
+        let visit = navigationVisits[index]
+        openFile(visit.url, navigationDecision: decision, pdfPage: visit.page,
+                 pdfAnchor: visit.anchor, historyIndex: index)
+    }
+
+    /// Called only after the canonical document load has succeeded. Failed or
+    /// cancelled navigation leaves both the cursor and forward branch intact.
+    private func recordNavigation(_ url: URL, page: Int? = nil,
+                                  anchor: PDFSourceAnchor? = nil, historyIndex: Int? = nil) {
+        navigationHistory.record(.init(url: url, page: page, anchor: anchor), restoring: historyIndex)
+    }
+
     // Lightweight render identities. They change with content mutations but never
     // become content authorities; views can invalidate derived work in O(1).
     private(set) var draftRevision: UInt64 = 0
@@ -1456,6 +1488,7 @@ final class NotesModel: ObservableObject {
         externalRefreshTask?.cancel()
         externalNoteTask?.cancel()
         pendingExternalPaths.removeAll()
+        navigationHistory.reset()
         root = resolved
         workspaceMonitor = WorkspaceChangeMonitor(root: resolved) { [weak self] paths, requiresFullRescan in
             Task { @MainActor [weak self] in
@@ -2357,6 +2390,24 @@ final class NotesModel: ObservableObject {
         refreshSavedDrafts()
     }
 
+    @discardableResult
+    func discardSavedDraft(_ id: UUID) -> Bool {
+        let active = anonymousDraftID == id
+        if active { autoSaveTask?.cancel(); autoSaveTask = nil }
+        do {
+            try anonymousDraftStore.remove(id)
+        } catch {
+            message = "\(AppLanguage.current.text("Cannot discard draft")): \(error.localizedDescription)"
+            if active { scheduleAutoSave() }
+            return false
+        }
+        forgetAnonymousDraftFolder(id)
+        if active { detachActiveAnonymousDraft() }
+        else { refreshSavedDrafts() }
+        message = nil
+        return true
+    }
+
     private func discardAnonymousDraft() {
         if let id = anonymousDraftID {
             try? anonymousDraftStore.remove(id)
@@ -2501,7 +2552,8 @@ final class NotesModel: ObservableObject {
         _ url: URL,
         navigationDecision: UnsavedNoteDecision? = nil,
         pdfPage: Int? = nil,
-        pdfAnchor: PDFSourceAnchor? = nil
+        pdfAnchor: PDFSourceAnchor? = nil,
+        historyIndex: Int? = nil
     ) {
         if markdownAnchorRequest != nil {
             markdownAnchorRequest = nil
@@ -2520,7 +2572,8 @@ final class NotesModel: ObservableObject {
         if ["md", "markdown"].contains(url.pathExtension.lowercased()) {
             // openFile already proved workspace containment and regular-file type.
             // Do not repeat the full symlink/lstat chain on the main actor.
-            openValidatedNote(url, navigationDecision: navigationDecision, preservePDFPreview: false)
+            openValidatedNote(url, navigationDecision: navigationDecision, preservePDFPreview: false,
+                              historyIndex: historyIndex)
         } else if url.pathExtension.lowercased() == "pdf" {
             // The actual reader becomes the sole waiter. Cancelling this task does not
             // cancel a File Provider download already requested during hover warmup.
@@ -2544,6 +2597,7 @@ final class NotesModel: ObservableObject {
                 if pdfAnchor != nil || pdfPage != nil {
                     previewPDFNavigationSequence &+= 1
                 }
+                recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
                 return
             }
             let preservesActiveNote = navigationDecision == nil && selected != nil && externalBody == nil
@@ -2610,6 +2664,7 @@ final class NotesModel: ObservableObject {
             // Publish the new PDF identity last so the first SwiftUI render sees
             // the final page/anchor and already-cleared neighboring UI state.
             previewPDF = url
+            recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
         } else {
             // Do not replace the current note when handing a file to another app.
             openInDefaultApp(url)
@@ -2648,16 +2703,19 @@ final class NotesModel: ObservableObject {
         _ url: URL,
         navigationDecision: UnsavedNoteDecision?,
         preservePDFPreview: Bool,
-        reportFailure: Bool = true
+        reportFailure: Bool = true,
+        historyIndex: Int? = nil
     ) {
         if requestedNote == url { return }
         if selected == url {
             cancelNoteLoad() // A re-selection wins over another pending file load.
             if !preservePDFPreview, previewPDF != nil { closePDFPreview() }
+            recordNavigation(url, historyIndex: historyIndex)
             return
         }
         guard confirmLeavingNote(decision: navigationDecision) else { return }
-        loadNote(url, preservePDFPreview: preservePDFPreview, reportFailure: reportFailure)
+        loadNote(url, preservePDFPreview: preservePDFPreview, reportFailure: reportFailure,
+                 historyIndex: historyIndex)
     }
 
     private func cancelNoteLoad() {
@@ -2710,7 +2768,7 @@ final class NotesModel: ObservableObject {
     }
 
     private func loadNote(_ url: URL, preservePDFPreview: Bool = false,
-                          reportFailure: Bool = true) {
+                          reportFailure: Bool = true, historyIndex: Int? = nil) {
         cancelNoteLoad()
         previewTask?.cancel()
         requestedNote = url
@@ -2753,7 +2811,8 @@ final class NotesModel: ObservableObject {
                     identity: identity,
                     content: editorContent,
                     stamp: resolvedStamp,
-                    preservePDFPreview: preservePDFPreview
+                    preservePDFPreview: preservePDFPreview,
+                    historyIndex: historyIndex
                 )
             } catch {
                 guard !Task.isCancelled else { return }
@@ -2765,8 +2824,10 @@ final class NotesModel: ObservableObject {
     }
 
     private func finishOpeningNote(_ url: URL, identity: UUID, content: String,
-                                   stamp: WorkspaceFileStamp, preservePDFPreview: Bool = false) {
+                                   stamp: WorkspaceFileStamp, preservePDFPreview: Bool = false,
+                                   historyIndex: Int? = nil) {
         guard requestedNote == url, loadIdentity == identity else { return }
+        recordNavigation(url, historyIndex: historyIndex)
         selected = url
         if !preservePDFPreview {
             previewPDF = nil
