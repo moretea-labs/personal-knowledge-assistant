@@ -487,6 +487,7 @@ final class PDFReaderController: ObservableObject {
     private var navigationSequence: UInt64 = 0
     private var viewObservers: [NSObjectProtocol] = []
     private var searchTask: Task<Void, Never>?
+    private var deferredPresentationTask: Task<Void, Never>?
     private var searchGeneration: UInt64 = 0
     private var searchMatches: [PDFSelection] = []
     // PDFView has one current selection for both search hits and user source text.
@@ -548,6 +549,10 @@ final class PDFReaderController: ObservableObject {
             return
         }
 
+        // Cancel pending fitting/outline work from the previous PDF before
+        // scheduling any work for the newly selected document.
+        deferredPresentationTask?.cancel()
+        deferredPresentationTask = nil
         cancelSearch()
         pageCount = document.pageCount
         if !outline.isEmpty {
@@ -570,11 +575,11 @@ final class PDFReaderController: ObservableObject {
             if currentPageIndex != 0 { currentPageIndex = 0 }
         }
         syncFromView()
-        Task { @MainActor [weak self, weak view, weak document] in
+        deferredPresentationTask = Task { @MainActor [weak self, weak view, weak document] in
             await Task.yield()
             // A prior document's deferred layout must not resize the newly
             // opened PDF after the user switches A → B in the same window.
-            guard let self, let view, let document,
+            guard let self, let view, let document, !Task.isCancelled,
                   self.pdfView === view, self.document === document,
                   self.documentURL == url else { return }
             self.fitWidth()
@@ -583,9 +588,13 @@ final class PDFReaderController: ObservableObject {
             // bind, restore the visible page and fit width before walking a
             // potentially large outline tree on a later main-actor turn.
             await Task.yield()
-            guard self.pdfView === view, self.document === document,
+            guard !Task.isCancelled,
+                  self.pdfView === view, self.document === document,
                   self.documentURL == url else { return }
-            let nextOutline = Self.flattenOutline(document.outlineRoot, in: document)
+            let nextOutline = await Self.flattenOutline(document.outlineRoot, in: document)
+            guard !Task.isCancelled,
+                  self.pdfView === view, self.document === document,
+                  self.documentURL == url else { return }
             if self.outline != nextOutline {
                 self.outline = nextOutline
             }
@@ -663,6 +672,8 @@ final class PDFReaderController: ObservableObject {
 
     func detach(view: PDFView) {
         guard pdfView === view else { return }
+        deferredPresentationTask?.cancel()
+        deferredPresentationTask = nil
         syncPageFromView()
         removeViewObservers()
         pdfView = nil
@@ -1005,7 +1016,7 @@ final class PDFReaderController: ObservableObject {
     private static func flattenOutline(
         _ root: PDFOutline?,
         in document: PDFDocument
-    ) -> [PDFOutlineEntry] {
+    ) async -> [PDFOutlineEntry] {
         guard let root else { return [] }
         var entries: [PDFOutlineEntry] = []
         // PDF bookmarks come from untrusted documents and can be deeply nested.
@@ -1014,7 +1025,16 @@ final class PDFReaderController: ObservableObject {
             (parent: root, nextChild: 0, depth: 0, pathIndex: nil)
         ]
 
+        var processedNodes = 0
         while !pending.isEmpty {
+            // Keep large bookmark trees from monopolizing the main actor.
+            // PDFKit objects remain on the main actor; cancellation prevents
+            // stale outlines from appearing when switching documents quickly.
+            processedNodes += 1
+            if processedNodes.isMultiple(of: 128) {
+                guard !Task.isCancelled else { return [] }
+                await Task.yield()
+            }
             let frameIndex = pending.count - 1
             let frame = pending[frameIndex]
             guard frame.nextChild < frame.parent.numberOfChildren else {
