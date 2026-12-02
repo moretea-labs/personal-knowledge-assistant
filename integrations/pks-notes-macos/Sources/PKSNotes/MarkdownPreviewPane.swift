@@ -41,9 +41,14 @@ struct ParsedMarkdownSection: Identifiable {
 }
 
 enum MarkdownPreviewParsing {
-    static func hasSharedDefinitions(_ text: String) -> Bool {
+    static func hasSharedDefinitions(
+        _ text: String,
+        codeLines suppliedCodeLines: [Bool]? = nil
+    ) -> Bool {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        let codeLines = MindMapOutline.blockCodeLineFlags(in: text)
+        let codeLines = suppliedCodeLines?.count == lines.count
+            ? suppliedCodeLines!
+            : MindMapOutline.blockCodeLineFlags(in: text)
 
         for (index, rawLine) in lines.enumerated() where !codeLines[index] {
             let indentation = rawLine.prefix { $0 == " " }.count
@@ -62,17 +67,19 @@ enum MarkdownPreviewParsing {
     static func prepare(
         _ text: String,
         match: SearchHit?,
-        anchorFragment: String? = nil
+        anchorFragment: String? = nil,
+        codeLines suppliedCodeLines: [Bool]? = nil
     ) -> [ParsedMarkdownSection] {
         // A single giant Markdown view lays out the entire document on the main thread.
         // Large notes without shared reference/footnote definitions can be split at headings:
         // LazyVStack then constructs only the nearby section views. Keep whole-document
         // parsing when definitions are genuinely shared across sections.
-        let hasSharedDefinitions = hasSharedDefinitions(text)
+        let codeLines = suppliedCodeLines ?? MindMapOutline.blockCodeLineFlags(in: text)
+        let hasSharedDefinitions = hasSharedDefinitions(text, codeLines: codeLines)
         let lazySections = text.utf8.count >= 8_000 && !hasSharedDefinitions
         let shouldSplit = match != nil || anchorFragment != nil || lazySections
         let parts = shouldSplit
-            ? MarkdownSection.sections(in: text)
+            ? MarkdownSection.sections(in: text, codeLines: codeLines)
             : [MarkdownSection(id: 0, heading: nil, markdown: text)]
 
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
@@ -376,12 +383,16 @@ struct MarkdownPreviewPane: View {
             let documentID = identity
             let documentRevision = revision
             let parser = Task.detached(priority: .userInitiated) {
+                // Fenced/indented code recognition is the expensive structural scan used by
+                // preview splitting and outline extraction. Compute it once per revision.
+                let codeLines = MindMapOutline.blockCodeLineFlags(in: input)
                 let sections = MarkdownPreviewParsing.prepare(
                     input,
                     match: match,
-                    anchorFragment: anchor?.fragment
+                    anchorFragment: anchor?.fragment,
+                    codeLines: codeLines
                 )
-                let headings = MarkdownOutline.scrollHeadings(in: input)
+                let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)
                 let titles = Dictionary(uniqueKeysWithValues: headings.map {
                     ($0.id, MarkdownScrollOutlineTracking.title(for: $0))
                 })

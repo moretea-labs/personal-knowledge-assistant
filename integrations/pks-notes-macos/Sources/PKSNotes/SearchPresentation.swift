@@ -53,9 +53,11 @@ struct MarkdownSection: Identifiable {
     let heading: String?
     let markdown: String
 
-    static func sections(in source: String) -> [MarkdownSection] {
+    static func sections(in source: String, codeLines suppliedCodeLines: [Bool]? = nil) -> [MarkdownSection] {
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
-        let codeLines = MindMapOutline.blockCodeLineFlags(in: source)
+        let codeLines = suppliedCodeLines?.count == lines.count
+            ? suppliedCodeLines!
+            : MindMapOutline.blockCodeLineFlags(in: source)
         var result: [MarkdownSection] = []
         var currentLines: [Substring] = []
         var currentHeading: String?

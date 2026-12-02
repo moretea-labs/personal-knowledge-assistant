@@ -42,6 +42,33 @@ final class MarkdownOutlineTests: XCTestCase {
         )
     }
 
+    func testPrecomputedCodeLineFlagsPreservePreviewAndOutlineProjection() {
+        let source = """
+        # Visible
+        Intro
+        ~~~swift
+        ## Hidden
+        print("x")
+        ~~~
+        ## Second
+        Body
+        """
+        let codeLines = MindMapOutline.blockCodeLineFlags(in: source)
+
+        XCTAssertEqual(
+            MarkdownOutline.headings(in: source, codeLines: codeLines).map(\.title),
+            MarkdownOutline.headings(in: source).map(\.title)
+        )
+        XCTAssertEqual(
+            MarkdownSection.sections(in: source, codeLines: codeLines).map(\.heading),
+            MarkdownSection.sections(in: source).map(\.heading)
+        )
+        XCTAssertEqual(
+            MarkdownPreviewParsing.prepare(source, match: nil, codeLines: codeLines).map(\.source.markdown),
+            MarkdownPreviewParsing.prepare(source, match: nil).map(\.source.markdown)
+        )
+    }
+
     func testHeadingOffsetsUseUTF16ForNativeTextViewSelection() {
         let source = "😀 preface\n# 标题\nBody\n## Next"
         let headings = MarkdownOutline.headings(in: source)
