@@ -1043,6 +1043,7 @@ struct NotesWindow: View {
     @StateObject private var treeScrollTracking = TreeScrollTracking()
     @State private var pendingTreeScrollRestorePath: String?
     @State private var fileDropTargetPath: String?
+    @State private var hoveredTreeRowPath: String?
     @State private var hoveredSavedNotePath: String?
     @State private var hoveredOutlineHeadingID: Int?
     @State private var hoveredSearchHitID: String?
@@ -3420,8 +3421,14 @@ struct NotesWindow: View {
                                     .padding(.trailing, 4)
                                     .help(language.text("New Note Here"))
                                     .accessibilityLabel(language.text("New Note Here"))
-                                    .opacity(treeCursorPath == row.id ? 1 : 0)
-                                    .allowsHitTesting(treeCursorPath == row.id)
+                                    .opacity(
+                                        hoveredTreeRowPath == row.id
+                                            || (treeFocused && treeCursorPath == row.id) ? 1 : 0
+                                    )
+                                    .allowsHitTesting(
+                                        hoveredTreeRowPath == row.id
+                                            || (treeFocused && treeCursorPath == row.id)
+                                    )
                             } else {
                                 Button {
                                     treeCursorPath = row.id
@@ -3443,13 +3450,18 @@ struct NotesWindow: View {
                         }
                     }
                         .padding(.leading, CGFloat(row.depth) * NotesGeometry.treeIndent)
-                        .background(isSelected ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
-                                    : fileDropTargetPath == row.id
-                                        ? theme.linkColor.opacity(0.12)
-                                        : treeFocused && treeCursorPath == row.id
-                                            ? Color.accentColor.opacity(0.075)
+                        .background(
+                            isSelected
+                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
+                                : fileDropTargetPath == row.id
+                                    ? theme.linkColor.opacity(0.12)
+                                    : treeFocused && treeCursorPath == row.id
+                                        ? Color.accentColor.opacity(0.075)
+                                        : hoveredTreeRowPath == row.id
+                                            ? Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035)
                                             : .clear,
-                                    in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner))
+                            in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+                        )
                         .overlay {
                             if row.item.isFolder && fileDropTargetPath == row.id {
                                 RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
@@ -3460,6 +3472,13 @@ struct NotesWindow: View {
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
                         .contentShape(Rectangle())
+                        .onHover { hovering in
+                            if hovering {
+                                hoveredTreeRowPath = row.id
+                            } else if hoveredTreeRowPath == row.id {
+                                hoveredTreeRowPath = nil
+                            }
+                        }
                         .contextMenu {
                             if row.item.isFolder {
                                 Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
