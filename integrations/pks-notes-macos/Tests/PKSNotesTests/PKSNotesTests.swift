@@ -2421,6 +2421,34 @@ final class PKSNotesTests: XCTestCase {
         try Data("text".utf8).write(to: unsupported)
         XCTAssertNil(LocalAttachmentImageMetadata.inspect(unsupported))
     }
+    func testLocalAttachmentStaticDecoderDownsamplesLargeImagesBeforeDisplay() throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 2_400,
+            pixelsHigh: 1_200,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let file = folder.appendingPathComponent("large.png")
+        try data.write(to: file)
+
+        let decoded = try XCTUnwrap(LocalAttachmentImageDecoder.decodeStatic(file))
+        XCTAssertLessThanOrEqual(max(decoded.image.width, decoded.image.height),
+                                 LocalAttachmentImageDecoder.maxPixelSize)
+        XCTAssertGreaterThan(decoded.cost, 0)
+    }
+
     func testSearchResultSourceLocationsAreTypedAndNotGuessed() throws {
         func hit(uri: String, type: String) -> SearchHit {
             SearchHit(documentId: "doc", chunkId: nil, title: "Test", uri: uri,

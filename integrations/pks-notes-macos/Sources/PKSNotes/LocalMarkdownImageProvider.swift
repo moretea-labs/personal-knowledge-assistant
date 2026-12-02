@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import ImageIO
 import MarkdownUI
 import SwiftUI
 
@@ -44,6 +45,34 @@ struct LocalAttachmentImageMetadata: Equatable, Sendable {
         return LocalAttachmentImageMetadata(
             cacheKey: "\(file.path)#\(bytes)#\(modified)#\(changed)",
             byteCount: bytes
+        )
+    }
+}
+
+struct LocalAttachmentDecodedRaster: @unchecked Sendable {
+    let image: CGImage
+    let cost: Int
+}
+
+enum LocalAttachmentImageDecoder {
+    static let maxPixelSize = 1_600
+
+    static func decodeStatic(_ file: URL) -> LocalAttachmentDecodedRaster? {
+        guard file.pathExtension.lowercased() != "gif",
+              let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return LocalAttachmentDecodedRaster(
+            image: image,
+            cost: image.bytesPerRow * image.height
         )
     }
 }
@@ -97,6 +126,23 @@ private struct LocalAttachmentImage: View {
                 return
             }
 
+            if let raster = await Task.detached(priority: .utility, operation: {
+                LocalAttachmentImageDecoder.decodeStatic(url)
+            }).value {
+                guard !Task.isCancelled else { return }
+                let decoded = NSImage(cgImage: raster.image, size: .zero)
+                LocalAttachmentImageCache.store(
+                    decoded,
+                    key: metadata.cacheKey,
+                    cost: raster.cost
+                )
+                image = decoded
+                return
+            }
+
+            // Preserve animated GIF behavior; static formats are pre-decoded and
+            // downsampled above so their first draw cannot stall the scroll thread.
+            guard url.pathExtension.lowercased() == "gif" else { return }
             let loaded: Data? = await Task.detached(priority: .utility) {
                 try? Data(contentsOf: url, options: .mappedIfSafe)
             }.value

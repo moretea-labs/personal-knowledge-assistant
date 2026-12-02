@@ -274,6 +274,17 @@ extension View {
 }
 
 enum MarkdownScrollOutlineTracking {
+    private struct BaseKey: Hashable {
+        let title: String
+        let level: Int
+    }
+
+    private struct ScopedKey: Hashable {
+        let title: String
+        let level: Int
+        let sectionID: Int
+    }
+
     static func title(for heading: MarkdownOutlineHeading) -> String {
         MarkdownContent(String(repeating: "#", count: heading.level) + " " + heading.title).renderPlainText()
     }
@@ -283,12 +294,31 @@ enum MarkdownScrollOutlineTracking {
         titles: [Int: String],
         locations: [MarkdownHeadingLocation]
     ) -> [Int: MarkdownHeadingLocation] {
+        var unscoped: [BaseKey: [MarkdownOutlineHeading]] = [:]
+        var scoped: [ScopedKey: MarkdownOutlineHeading] = [:]
+        for heading in headings {
+            guard let renderedTitle = titles[heading.id] else { continue }
+            let base = BaseKey(title: renderedTitle, level: heading.level)
+            unscoped[base, default: []].append(heading)
+            scoped[ScopedKey(title: renderedTitle, level: heading.level, sectionID: heading.sectionID)] = heading
+        }
+
+        var cursors: [BaseKey: Int] = [:]
         var result: [Int: MarkdownHeadingLocation] = [:]
         for location in locations.sorted(by: { $0.y < $1.y }) {
-            if let heading = headings.first(where: {
-                result[$0.id] == nil && titles[$0.id] == location.title && $0.level == location.level
-                    && (location.sectionID == nil || $0.sectionID == location.sectionID)
-            }) {
+            let base = BaseKey(title: location.title, level: location.level)
+            let heading: MarkdownOutlineHeading?
+            if let sectionID = location.sectionID {
+                heading = scoped[ScopedKey(title: location.title, level: location.level, sectionID: sectionID)]
+            } else {
+                let cursor = cursors[base, default: 0]
+                let bucket = unscoped[base] ?? []
+                heading = bucket.indices.contains(cursor) ? bucket[cursor] : nil
+                if heading != nil {
+                    cursors[base] = cursor + 1
+                }
+            }
+            if let heading, result[heading.id] == nil {
                 result[heading.id] = location
             }
         }

@@ -53,6 +53,36 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         XCTAssertEqual(targets[second.id]?.id, id)
     }
 
+
+
+    func testLazyPreviewDoesNotTreatArbitraryBracketColonTextAsSharedDefinition() {
+        let repeated = String(repeating: "ordinary text ]: still prose\n", count: 600)
+        let source = "# Title\n## First\n\(repeated)## Second\nBody"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(source))
+        XCTAssertGreaterThan(MarkdownPreviewParsing.prepare(source, match: nil).count, 1)
+    }
+
+    func testSharedDefinitionDetectionIgnoresCodeButFindsRealDefinitions() {
+        let codeOnly = "# Title\n## First\n~~~\n[ref]: https://example.com\n~~~\n" +
+            String(repeating: "Body line\n", count: 1_200)
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(codeOnly))
+
+        let reference = "# Title\n## First\n[Link][ref]\n## Second\n[ref]: https://example.com"
+        XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(reference))
+
+        let footnote = "# Title\n## First\nText[^1]\n[^1]: Note"
+        XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(footnote))
+    }
+
+    func testScrollGateEmitsOnlyOncePerContinuousBurst() {
+        var gate = MarkdownOutlineScrollGate()
+        XCTAssertFalse(gate.record(delta: 70, now: 1.0))
+        XCTAssertTrue(gate.record(delta: 60, now: 1.1))
+        XCTAssertFalse(gate.record(delta: 80, now: 1.2))
+        XCTAssertFalse(gate.record(delta: 80, now: 1.3))
+        XCTAssertTrue(gate.record(delta: 130, now: 2.0))
+    }
+
     func testReferenceLinksKeepWholeDocumentParsingAndRemainResolved() {
         let source = "# Title\n## First\n[Link][ref]\n## Second\n[ref]: https://example.com"
         let sections = MarkdownPreviewParsing.prepare(source, match: nil)

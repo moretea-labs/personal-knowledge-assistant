@@ -41,23 +41,42 @@ struct ParsedMarkdownSection: Identifiable {
 }
 
 enum MarkdownPreviewParsing {
+    static func hasSharedDefinitions(_ text: String) -> Bool {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let codeLines = MindMapOutline.blockCodeLineFlags(in: text)
+
+        for (index, rawLine) in lines.enumerated() where !codeLines[index] {
+            let indentation = rawLine.prefix { $0 == " " }.count
+            guard indentation <= 3 else { continue }
+            let line = rawLine.dropFirst(indentation)
+            guard line.first == "[", let closing = line.firstIndex(of: "]") else { continue }
+            let label = line[line.index(after: line.startIndex)..<closing]
+            guard !label.isEmpty else { continue }
+            let afterClosing = line.index(after: closing)
+            guard afterClosing < line.endIndex, line[afterClosing] == ":" else { continue }
+            return true
+        }
+        return false
+    }
+
     static func prepare(
         _ text: String,
         match: SearchHit?,
         anchorFragment: String? = nil
     ) -> [ParsedMarkdownSection] {
         // A single giant Markdown view lays out the entire document on the main thread.
-        // Large notes without shared reference definitions can be split at headings:
+        // Large notes without shared reference/footnote definitions can be split at headings:
         // LazyVStack then constructs only the nearby section views. Keep whole-document
-        // parsing for reference links and footnotes unless navigation requires sections.
-        let lazySections = text.utf8.count >= 12_000 && !text.contains("]:")
+        // parsing when definitions are genuinely shared across sections.
+        let hasSharedDefinitions = hasSharedDefinitions(text)
+        let lazySections = text.utf8.count >= 8_000 && !hasSharedDefinitions
         let shouldSplit = match != nil || anchorFragment != nil || lazySections
         let parts = shouldSplit
             ? MarkdownSection.sections(in: text)
             : [MarkdownSection(id: 0, heading: nil, markdown: text)]
 
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
-              !(text.contains("]:") && !shouldSplit) else {
+              !(hasSharedDefinitions && !shouldSplit) else {
             return parts.map {
                 ParsedMarkdownSection(
                     source: $0,
@@ -187,6 +206,7 @@ struct MarkdownPreviewPane: View {
     var body: some View {
         GeometryReader { geometry in
         let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : NotesGeometry.documentInset
+        let trackedHeadingLevels = Set(scrollHeadings.map(\.level))
         ScrollViewReader { scroll in
             ScrollView {
                 if rendered.isEmpty {
@@ -250,7 +270,7 @@ struct MarkdownPreviewPane: View {
                                 lineAdjustment: lineAdjustment,
                                 centerDocumentTitle: part.isDocumentTitle,
                                 headingSectionID: part.source.heading == nil ? nil : part.id,
-                                trackedHeadingLevels: Set(scrollHeadings.map(\.level))
+                                trackedHeadingLevels: trackedHeadingLevels
                             ))
                                 .font(.system(size: theme.typography.bodySize + fontAdjustment,
                                               design: theme.typography.design))
