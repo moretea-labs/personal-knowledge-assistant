@@ -157,7 +157,10 @@ struct MarkdownEditorScrollOutline: View {
     var body: some View {
         MarkdownScrollOutline(
             headings: headings,
-            activeID: headings.last(where: { $0.utf16Offset <= activity.visibleUTF16Offset })?.id ?? headings.first?.id,
+            activeID: MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                visibleUTF16Offset: activity.visibleUTF16Offset
+            ),
             activity: activity.scrollActivity,
             ink: ink,
             onSelect: onSelect
@@ -178,6 +181,7 @@ struct MarkdownPreviewScrollOutline: View {
     @State private var activity: UInt64 = 0
     @State private var activeID: Int?
     @State private var targets: [Int: MarkdownHeadingLocation] = [:]
+    @State private var orderedTargets: [MarkdownScrollTargetPosition] = []
     @State private var scrollGate = MarkdownOutlineScrollGate()
 
     var body: some View {
@@ -186,7 +190,16 @@ struct MarkdownPreviewScrollOutline: View {
             onSelect(heading, targets[heading.id]?.id)
         }
         .onChange(of: locations, initial: true) { _, new in
-            targets = MarkdownScrollOutlineTracking.targets(headings: headings, titles: titles, locations: new)
+            let resolved = MarkdownScrollOutlineTracking.targets(
+                headings: headings,
+                titles: titles,
+                locations: new
+            )
+            targets = resolved
+            orderedTargets = MarkdownScrollOutlineTracking.orderedTargetPositions(
+                headings: headings,
+                targets: resolved
+            )
             updateActiveID()
         }
         .onChange(of: contentOriginY, initial: true) { old, new in
@@ -198,17 +211,12 @@ struct MarkdownPreviewScrollOutline: View {
     }
 
     private func updateActiveID() {
-        let threshold = max(80, viewportHeight * 0.25)
-        let nextID: Int?
-        if let current = headings.last(where: {
-            targets[$0.id].map { $0.y + contentOriginY <= threshold } ?? false
-        }) {
-            nextID = current.id
-        } else if let upcoming = headings.first(where: { targets[$0.id] != nil }) {
-            nextID = headings.last(where: { $0.id < upcoming.id })?.id ?? upcoming.id
-        } else {
-            nextID = headings.first?.id
-        }
+        let nextID = MarkdownScrollOutlineTracking.activeHeadingID(
+            headings: headings,
+            orderedTargets: orderedTargets,
+            contentOriginY: contentOriginY,
+            threshold: max(80, viewportHeight * 0.25)
+        )
         if activeID != nextID {
             activeID = nextID
         }
@@ -273,6 +281,11 @@ extension View {
     }
 }
 
+struct MarkdownScrollTargetPosition: Equatable {
+    let headingID: Int
+    let y: CGFloat
+}
+
 enum MarkdownScrollOutlineTracking {
     private struct BaseKey: Hashable {
         let title: String
@@ -287,6 +300,81 @@ enum MarkdownScrollOutlineTracking {
 
     static func title(for heading: MarkdownOutlineHeading) -> String {
         MarkdownContent(String(repeating: "#", count: heading.level) + " " + heading.title).renderPlainText()
+    }
+
+    static func activeHeadingID(
+        headings: [MarkdownOutlineHeading],
+        visibleUTF16Offset: Int
+    ) -> Int? {
+        guard !headings.isEmpty else { return nil }
+
+        var lower = 0
+        var upper = headings.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if headings[middle].utf16Offset <= visibleUTF16Offset {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        return headings[max(0, lower - 1)].id
+    }
+
+    static func orderedTargetPositions(
+        headings: [MarkdownOutlineHeading],
+        targets: [Int: MarkdownHeadingLocation]
+    ) -> [MarkdownScrollTargetPosition] {
+        headings.compactMap { heading in
+            targets[heading.id].map {
+                MarkdownScrollTargetPosition(headingID: heading.id, y: $0.y)
+            }
+        }
+        .sorted { lhs, rhs in
+            if lhs.y == rhs.y { return lhs.headingID < rhs.headingID }
+            return lhs.y < rhs.y
+        }
+    }
+
+    static func activeHeadingID(
+        headings: [MarkdownOutlineHeading],
+        orderedTargets: [MarkdownScrollTargetPosition],
+        contentOriginY: CGFloat,
+        threshold: CGFloat
+    ) -> Int? {
+        guard let firstHeading = headings.first else { return nil }
+        guard let firstTarget = orderedTargets.first else { return firstHeading.id }
+
+        let documentCutoffY = threshold - contentOriginY
+        var lower = 0
+        var upper = orderedTargets.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if orderedTargets[middle].y <= documentCutoffY {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        if lower > 0 {
+            return orderedTargets[lower - 1].headingID
+        }
+
+        // Lazy sections may not have mounted the preceding heading locator yet.
+        // Preserve the previous behavior by selecting the canonical heading just
+        // before the first rendered target until that target crosses the threshold.
+        let upcomingID = firstTarget.headingID
+        var headingLower = 0
+        var headingUpper = headings.count
+        while headingLower < headingUpper {
+            let middle = headingLower + (headingUpper - headingLower) / 2
+            if headings[middle].id < upcomingID {
+                headingLower = middle + 1
+            } else {
+                headingUpper = middle
+            }
+        }
+        return headingLower > 0 ? headings[headingLower - 1].id : upcomingID
     }
 
     static func targets(

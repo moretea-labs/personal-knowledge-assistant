@@ -74,6 +74,87 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(footnote))
     }
 
+    func testEditorActiveHeadingLookupUsesCanonicalUTF16Boundaries() {
+        let headings = MarkdownOutline.scrollHeadings(
+            in: """
+            # Title
+            ## First
+            Body
+            ### Detail
+            Text
+            ## Second
+            """
+        )
+        XCTAssertEqual(
+            MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                visibleUTF16Offset: headings[0].utf16Offset
+            ),
+            headings[0].id
+        )
+        XCTAssertEqual(
+            MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                visibleUTF16Offset: headings[1].utf16Offset + 2
+            ),
+            headings[1].id
+        )
+        XCTAssertEqual(
+            MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                visibleUTF16Offset: Int.max
+            ),
+            headings.last?.id
+        )
+    }
+
+    func testPreviewActiveHeadingLookupPreservesLazyLeadingFallback() {
+        let headings = MarkdownOutline.scrollHeadings(
+            in: """
+            # Title
+            ## First
+            ### Detail
+            ## Second
+            ### Last
+            """
+        )
+        let firstMounted = headings[1]
+        let secondMounted = headings[2]
+        let positions = [
+            MarkdownScrollTargetPosition(headingID: firstMounted.id, y: 420),
+            MarkdownScrollTargetPosition(headingID: secondMounted.id, y: 760)
+        ]
+
+        XCTAssertEqual(
+            MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                orderedTargets: positions,
+                contentOriginY: 0,
+                threshold: 120
+            ),
+            headings[0].id,
+            "Before the first lazy locator mounts/crosses the viewport, keep the preceding canonical heading active."
+        )
+        XCTAssertEqual(
+            MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                orderedTargets: positions,
+                contentOriginY: -350,
+                threshold: 120
+            ),
+            firstMounted.id
+        )
+        XCTAssertEqual(
+            MarkdownScrollOutlineTracking.activeHeadingID(
+                headings: headings,
+                orderedTargets: positions,
+                contentOriginY: -700,
+                threshold: 120
+            ),
+            secondMounted.id
+        )
+    }
+
     func testScrollGateEmitsOnlyOncePerContinuousBurst() {
         var gate = MarkdownOutlineScrollGate()
         XCTAssertFalse(gate.record(delta: 70, now: 1.0))
