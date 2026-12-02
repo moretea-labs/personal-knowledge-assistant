@@ -312,8 +312,8 @@ enum NotesGeometry {
             return 15.25
         case "magnifyingglass":
             return 17
-        case "doc.text.magnifyingglass":
-            return 14.75
+        case "filemenu.and.selection":
+            return 15.25
         default:
             return railSymbolSize
         }
@@ -3532,7 +3532,7 @@ struct NotesWindow: View {
 
                 Spacer(minLength: 12)
                 Button(action: openQuickPicker) {
-                    sidebarRailIcon("doc.text.magnifyingglass", hovered: hoveringSidebarQuickOpen)
+                    sidebarRailIcon("filemenu.and.selection", hovered: hoveringSidebarQuickOpen)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringSidebarQuickOpen = $0 }
@@ -4928,7 +4928,7 @@ struct NotesWindow: View {
                             Button {
                                 openQuickPicker()
                             } label: {
-                                Label(language.text("Quick Open…"), systemImage: "doc.text.magnifyingglass")
+                                Label(language.text("Quick Open…"), systemImage: "filemenu.and.selection")
                                     .font(.system(size: 12, weight: .medium))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
