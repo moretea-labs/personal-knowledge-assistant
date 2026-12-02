@@ -827,6 +827,46 @@ private struct MarkdownToolbarCommandButton: View {
     }
 }
 
+private enum RelationshipLinkKind: Equatable, Sendable {
+    case currentDocument
+    case leafspanNote
+    case leafspanPDF
+    case workspaceFile
+    case web(host: String)
+    case unavailable
+
+    var symbol: String {
+        switch self {
+        case .currentDocument: "number"
+        case .leafspanNote: "doc.text"
+        case .leafspanPDF: "doc.richtext"
+        case .workspaceFile: "doc"
+        case .web: "arrow.up.right"
+        case .unavailable: "exclamationmark.circle"
+        }
+    }
+
+    func label(language: AppLanguage) -> String {
+        switch self {
+        case .currentDocument: language.text("This document")
+        case .leafspanNote: language.text("Leafspan note")
+        case .leafspanPDF: language.text("Leafspan PDF")
+        case .workspaceFile: language.text("Workspace file")
+        case .web(let host): host.isEmpty ? language.text("Web page") : host
+        case .unavailable: language.text("Target not found")
+        }
+    }
+}
+
+private struct RelationshipLinkPresentation: Equatable, Sendable {
+    let link: MindMapLink
+    let kind: RelationshipLinkKind
+
+    func detail(language: AppLanguage) -> String {
+        "\(kind.label(language: language)) · \(link.target)"
+    }
+}
+
 private struct RelationshipRowButton: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
@@ -891,7 +931,7 @@ struct NotesWindow: View {
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
     @State private var previewCache: MarkdownPreviewSnapshot?
     @State private var outlineHeadings: [MarkdownOutlineHeading] = []
-    @State private var outgoingLinks: [MindMapLink] = []
+    @State private var outgoingLinkPresentations: [RelationshipLinkPresentation] = []
     @State private var visibleTreeRows: [NoteTreePresentation.Row] = []
     @State private var quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
     @State private var quickOpenMatches: [NoteItem] = []
@@ -1398,10 +1438,12 @@ struct NotesWindow: View {
             enabled: showingBacklinks && model.previewPDF == nil && model.selected != nil
         )) {
             guard showingBacklinks, model.previewPDF == nil, model.externalBody == nil,
-                  let identity = model.selected?.path else {
-                outgoingLinks = []
+                  let sourceNote = model.selected,
+                  let root = model.root else {
+                outgoingLinkPresentations = []
                 return
             }
+            let identity = sourceNote.path
             let input = model.draft
             let revision = model.draftRevision
             do {
@@ -1411,13 +1453,58 @@ struct NotesWindow: View {
             } catch { return }
             guard !Task.isCancelled else { return }
             let scanner = Task.detached(priority: .utility) {
-                MindMapOutline.knowledgeLinks(in: input)
+                let links = MindMapOutline.knowledgeLinks(in: input)
+                guard !links.isEmpty else {
+                    return [RelationshipLinkPresentation]()
+                }
+
+                let markdownFiles = WorkspaceFiles.flatFiles(in: root)
+                    .filter(\.isMarkdown)
+                    .map { $0.url.standardizedFileURL }
+                let candidates = WorkspaceLinkCandidateIndex(markdownFiles: markdownFiles)
+                let normalizedSource = sourceNote.standardizedFileURL.resolvingSymlinksInPath()
+
+                let presentations = links.map { link -> RelationshipLinkPresentation in
+                    let target = link.target.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if target.hasPrefix("#") {
+                        return RelationshipLinkPresentation(link: link, kind: .currentDocument)
+                    }
+                    if let url = URL(string: target),
+                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                        return RelationshipLinkPresentation(
+                            link: link,
+                            kind: .web(host: url.host ?? "")
+                        )
+                    }
+                    guard let resolved = WorkspaceFiles.resolveLinkedTarget(
+                        target,
+                        from: sourceNote,
+                        in: root,
+                        candidates: candidates.markdownFiles,
+                        candidateBasenames: candidates.byBasename
+                    ) else {
+                        return RelationshipLinkPresentation(link: link, kind: .unavailable)
+                    }
+                    let normalized = resolved.standardizedFileURL.resolvingSymlinksInPath()
+                    if normalized == normalizedSource {
+                        return RelationshipLinkPresentation(link: link, kind: .currentDocument)
+                    }
+                    switch normalized.pathExtension.lowercased() {
+                    case "md", "markdown":
+                        return RelationshipLinkPresentation(link: link, kind: .leafspanNote)
+                    case "pdf":
+                        return RelationshipLinkPresentation(link: link, kind: .leafspanPDF)
+                    default:
+                        return RelationshipLinkPresentation(link: link, kind: .workspaceFile)
+                    }
+                }
+                return presentations
             }
             defer { scanner.cancel() }
-            let links = await scanner.value
+            let presentations = await scanner.value
             guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
                   model.selected?.path == identity, model.draftRevision == revision else { return }
-            outgoingLinks = links
+            outgoingLinkPresentations = presentations
         }
         .onReceive(model.$files) { files in
             visibleTreeRows = NoteTreePresentation.visibleRows(files, expandedPaths: expandedFolderPaths)
@@ -1569,7 +1656,7 @@ struct NotesWindow: View {
             }
             showingBacklinks = false
             showingOutline = false
-            outgoingLinks = []
+            outgoingLinkPresentations = []
             outlineHeadings = []
             if let note, let root = model.root {
                 let ancestors = NoteTreePresentation.ancestorPaths(for: note, in: root)
@@ -4548,21 +4635,26 @@ struct NotesWindow: View {
                     .font(.subheadline.weight(.medium)).lineLimit(1)
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 if model.previewPDF == nil {
-                    relationshipSectionTitle(language.text("Outgoing"))
-                    if outgoingLinks.isEmpty {
+                    relationshipSectionTitle(language.text("Links from this note"))
+                    if outgoingLinkPresentations.isEmpty {
                         relationshipEmpty(language.text("No links from this note."))
                     } else {
-                        ForEach(Array(outgoingLinks.enumerated()), id: \.offset) { _, link in
+                        ForEach(Array(outgoingLinkPresentations.enumerated()), id: \.offset) { _, presentation in
+                            let link = presentation.link
                             relationshipButton(
                                 title: MindMapOutline.displayMarkdownLinkLabel(link.label),
-                                detail: link.target,
-                                symbol: "arrow.up.right"
+                                detail: presentation.detail(language: language),
+                                symbol: presentation.kind.symbol
                             ) {
-                                showingBacklinks = false
-                                _ = model.openKnowledgeLink(
-                                    link.target,
-                                    onUnresolved: { beginLinkRepair(link.target) }
-                                )
+                                if presentation.kind == .unavailable {
+                                    beginLinkRepair(link.target)
+                                } else {
+                                    showingBacklinks = false
+                                    _ = model.openKnowledgeLink(
+                                        link.target,
+                                        onUnresolved: { beginLinkRepair(link.target) }
+                                    )
+                                }
                             }
                             .contextMenu {
                                 Button(language.text("Change link target…")) {
@@ -4575,7 +4667,7 @@ struct NotesWindow: View {
                 }
 
                 relationshipSectionTitle(language.text(model.previewPDF == nil
-                                                      ? "Backlinks"
+                                                      ? "Notes linking here"
                                                       : "Linked Notes"))
                 if model.loadingBacklinks {
                     relationshipEmpty(language.text(model.previewPDF == nil
@@ -4626,7 +4718,7 @@ struct NotesWindow: View {
                         .opacity(0.42)
                         .padding(.horizontal, 14)
                         .padding(.top, 10)
-                    relationshipSectionTitle(language.text("Related knowledge"))
+                    relationshipSectionTitle(language.text("Suggested by content"))
                     Text(language.text("Suggestions based on content; not direct links."))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
@@ -4640,11 +4732,13 @@ struct NotesWindow: View {
                         relationshipEmpty(language.text("No related results."))
                     } else {
                         ForEach(model.relatedHits) { hit in
+                            let source = language.text(hit.sourceLabel)
+                            let snippet = hit.snippet?.trimmingCharacters(in: .whitespacesAndNewlines)
                             relationshipButton(
                                 title: hit.title,
-                                detail: hit.snippet.flatMap { $0.isEmpty ? nil : $0 }
-                                    ?? language.text(hit.sourceLabel),
-                                symbol: "text.magnifyingglass"
+                                detail: snippet.flatMap { $0.isEmpty ? nil : "\(source) · \($0)" }
+                                    ?? source,
+                                symbol: hit.webURL == nil ? "doc.text.magnifyingglass" : "globe"
                             ) {
                                 showingBacklinks = false
                                 model.openResult(hit)
