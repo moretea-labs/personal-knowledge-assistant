@@ -1060,6 +1060,7 @@ struct NotesWindow: View {
     @State private var hoveringDocumentTitle = false
     @State private var hoveringDocumentTitleCopy = false
     @State private var copiedDocumentTitle = false
+    @State private var hoveringMindMapToggle = false
     @State private var hoveringDocumentPanels = false
     @State private var hoveringMoreActions = false
     @State private var hoveredReadingMode: ReadingMode?
@@ -1187,11 +1188,21 @@ struct NotesWindow: View {
                         mindMapToggleBinding.wrappedValue.toggle()
                     } label: {
                         toolbarSymbol("point.3.connected.trianglepath.dotted")
-                            .foregroundStyle(showingMindMap ? Color.primary : Color.secondary)
-                            .background(showingMindMap ? Color.primary.opacity(0.09) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 7))
+                            .foregroundStyle(
+                                showingMindMap || hoveringMindMapToggle
+                                    ? Color.primary : Color.secondary
+                            )
+                            .background(
+                                showingMindMap
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                    : (hoveringMindMapToggle
+                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                       : .clear),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
                     }
                     .buttonStyle(.plain)
+                    .onHover { hoveringMindMapToggle = $0 }
                     .help(language.text("Mind Map"))
                     .accessibilityLabel(language.text("Mind Map"))
                     .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
@@ -1659,6 +1670,10 @@ struct NotesWindow: View {
         }
         .onChange(of: model.documentIdentity) { _, newIdentity in
             editorPositionTracker.detach()
+            hoveringMindMapToggle = false
+            hoveringDocumentPanels = false
+            hoveringMoreActions = false
+            hoveredReadingMode = nil
             guard model.hasActiveMarkdownDocument else { return }
             scheduleEditorPositionTracking(expectedIdentity: newIdentity)
         }
