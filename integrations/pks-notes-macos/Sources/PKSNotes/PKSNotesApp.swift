@@ -3571,8 +3571,12 @@ struct NotesWindow: View {
                         .onHover { hovering in
                             if hovering {
                                 hoveredTreeRowPath = row.id
-                            } else if hoveredTreeRowPath == row.id {
-                                hoveredTreeRowPath = nil
+                                NSCursor.pointingHand.set()
+                            } else {
+                                if hoveredTreeRowPath == row.id {
+                                    hoveredTreeRowPath = nil
+                                }
+                                NSCursor.arrow.set()
                             }
                         }
                         .contextMenu {
@@ -3712,8 +3716,12 @@ struct NotesWindow: View {
                             .onHover { hovering in
                                 if hovering {
                                     hoveredSearchHitID = hit.id
-                                } else if hoveredSearchHitID == hit.id {
-                                    hoveredSearchHitID = nil
+                                    NSCursor.pointingHand.set()
+                                } else {
+                                    if hoveredSearchHitID == hit.id {
+                                        hoveredSearchHitID = nil
+                                    }
+                                    NSCursor.arrow.set()
                                 }
                             }
                             if !additionalHits.isEmpty {
@@ -3743,6 +3751,10 @@ struct NotesWindow: View {
                                         }
                                         .buttonStyle(.plain)
                                         .padding(.vertical, 4)
+                                        .onHover { hovering in
+                                            if hovering { NSCursor.pointingHand.set() }
+                                            else { NSCursor.arrow.set() }
+                                        }
                                         .accessibilityIdentifier("pks-match-\(match.id)")
                                     }
                                 }
