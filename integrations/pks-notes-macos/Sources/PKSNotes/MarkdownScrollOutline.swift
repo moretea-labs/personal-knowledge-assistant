@@ -128,13 +128,15 @@ struct MarkdownOutlineScrollGate {
         }
 
         lastTime = now
+        guard !triggered else { return false }
+
         travel += distance
         sampleCount += 1
-
         if distance >= Self.revealDistance || (sampleCount >= 2 && travel >= Self.revealDistance) {
             triggered = true
+            return true
         }
-        return triggered
+        return false
     }
 }
 
@@ -169,41 +171,64 @@ struct MarkdownPreviewScrollOutline: View {
     let headings: [MarkdownOutlineHeading]
     let titles: [Int: String]
     let locations: [MarkdownHeadingLocation]
+    let contentOriginY: CGFloat
     let ink: Color
     let viewportHeight: CGFloat
     let onSelect: (MarkdownOutlineHeading, UUID?) -> Void
     @State private var activity: UInt64 = 0
     @State private var activeID: Int?
+    @State private var targets: [Int: MarkdownHeadingLocation] = [:]
     @State private var scrollGate = MarkdownOutlineScrollGate()
 
     var body: some View {
-        let targets = MarkdownScrollOutlineTracking.targets(headings: headings, titles: titles, locations: locations)
         MarkdownScrollOutline(headings: headings, activeID: activeID ?? headings.first?.id,
                               activity: activity, ink: ink) { heading in
             onSelect(heading, targets[heading.id]?.id)
         }
-        .onChange(of: locations, initial: true) { old, new in
-            let oldY = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0.y) })
-            if let common = new.first(where: { oldY[$0.id] != nil }),
-               let previous = oldY[common.id],
-               scrollGate.record(delta: previous - common.y) {
+        .onChange(of: locations, initial: true) { _, new in
+            targets = MarkdownScrollOutlineTracking.targets(headings: headings, titles: titles, locations: new)
+            updateActiveID()
+        }
+        .onChange(of: contentOriginY, initial: true) { old, new in
+            if scrollGate.record(delta: new - old) {
                 activity &+= 1
             }
-            if let current = headings.last(where: {
-                targets[$0.id].map { $0.y <= max(80, viewportHeight * 0.25) } ?? false
-            }) {
-                activeID = current.id
-            } else if let upcoming = headings.first(where: { targets[$0.id] != nil }) {
-                activeID = headings.last(where: { $0.id < upcoming.id })?.id ?? upcoming.id
-            }
+            updateActiveID()
+        }
+    }
+
+    private func updateActiveID() {
+        let threshold = max(80, viewportHeight * 0.25)
+        let nextID: Int?
+        if let current = headings.last(where: {
+            targets[$0.id].map { $0.y + contentOriginY <= threshold } ?? false
+        }) {
+            nextID = current.id
+        } else if let upcoming = headings.first(where: { targets[$0.id] != nil }) {
+            nextID = headings.last(where: { $0.id < upcoming.id })?.id ?? upcoming.id
+        } else {
+            nextID = headings.first?.id
+        }
+        if activeID != nextID {
+            activeID = nextID
         }
     }
 }
 
-struct MarkdownHeadingLocationsKey: PreferenceKey {
-    static let defaultValue: [MarkdownHeadingLocation] = []
-    static func reduce(value: inout [MarkdownHeadingLocation], nextValue: () -> [MarkdownHeadingLocation]) {
-        value.append(contentsOf: nextValue())
+struct MarkdownScrollMetrics: Equatable {
+    var locations: [MarkdownHeadingLocation] = []
+    var contentOriginY: CGFloat?
+}
+
+struct MarkdownScrollMetricsKey: PreferenceKey {
+    static let defaultValue = MarkdownScrollMetrics(contentOriginY: nil)
+
+    static func reduce(value: inout MarkdownScrollMetrics, nextValue: () -> MarkdownScrollMetrics) {
+        let next = nextValue()
+        value.locations.append(contentsOf: next.locations)
+        if let contentOriginY = next.contentOriginY {
+            value.contentOriginY = contentOriginY
+        }
     }
 }
 
@@ -220,10 +245,18 @@ private struct MarkdownHeadingLocator: ViewModifier {
             .id(id)
             .background {
                 GeometryReader { geometry in
-                    Color.clear.preference(key: MarkdownHeadingLocationsKey.self, value: [
-                        MarkdownHeadingLocation(id: id, title: title, level: level, sectionID: sectionID,
-                                                y: geometry.frame(in: .named("markdown-reading-viewport")).minY)
-                    ])
+                    Color.clear.preference(
+                        key: MarkdownScrollMetricsKey.self,
+                        value: MarkdownScrollMetrics(locations: [
+                            MarkdownHeadingLocation(
+                                id: id,
+                                title: title,
+                                level: level,
+                                sectionID: sectionID,
+                                y: geometry.frame(in: .named("markdown-reading-content")).minY
+                            )
+                        ], contentOriginY: nil)
+                    )
                 }
             }
     }

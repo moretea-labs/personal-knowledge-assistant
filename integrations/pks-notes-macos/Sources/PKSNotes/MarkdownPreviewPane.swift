@@ -273,6 +273,19 @@ struct MarkdownPreviewPane: View {
                         }
                     }
                     .scrollTargetLayout()
+                    .coordinateSpace(.named("markdown-reading-content"))
+                    .background {
+                        GeometryReader { contentGeometry in
+                            Color.clear.preference(
+                                key: MarkdownScrollMetricsKey.self,
+                                value: MarkdownScrollMetrics(
+                                    contentOriginY: contentGeometry.frame(
+                                        in: .named("markdown-reading-viewport")
+                                    ).minY
+                                )
+                            )
+                        }
+                    }
                     .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.horizontal, horizontalInset)
@@ -287,10 +300,12 @@ struct MarkdownPreviewPane: View {
                     || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity
             ))
             .coordinateSpace(.named("markdown-reading-viewport"))
-            .overlayPreferenceValue(MarkdownHeadingLocationsKey.self) { locations in
+            .overlayPreferenceValue(MarkdownScrollMetricsKey.self) { metrics in
                 if !rendered.isEmpty, !scrollHeadings.isEmpty {
                     MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
-                                                 locations: locations, ink: theme.ink,
+                                                 locations: metrics.locations,
+                                                 contentOriginY: metrics.contentOriginY ?? 0,
+                                                 ink: theme.ink,
                                                  viewportHeight: geometry.size.height) { heading, targetID in
                         if let targetID {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
