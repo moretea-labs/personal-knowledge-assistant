@@ -1092,7 +1092,7 @@ struct NotesWindow: View {
                     && model.previewPDF == nil && !showingMindMap {
                     readingModePicker()
                         .frame(width: 112, height: 35)
-                        .accessibilityIdentifier("pks-reading-mode-picker")
+                        .accessibilityElement(children: .contain)
 
                     Button {
                         showingOutline.toggle()
