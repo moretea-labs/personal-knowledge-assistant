@@ -3514,17 +3514,7 @@ struct NotesWindow: View {
 
                 Spacer(minLength: 12)
                 Button(action: openQuickPicker) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 15))
-                        .foregroundStyle(hoveringSidebarQuickOpen ? Color.primary : Color.secondary)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            hoveringSidebarQuickOpen
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                : .clear,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .contentShape(Rectangle())
+                    sidebarRailIcon("doc.text.magnifyingglass", hovered: hoveringSidebarQuickOpen)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringSidebarQuickOpen = $0 }
@@ -3844,23 +3834,27 @@ struct NotesWindow: View {
         .background(NotesGeometry.workbenchColor)
     }
 
+    private func sidebarRailIcon(_ symbol: String, selected: Bool = false, hovered: Bool) -> some View {
+        Image(systemName: symbol)
+            .symbolRenderingMode(.monochrome)
+            .font(.system(size: NotesGeometry.railSymbolSize, weight: .medium))
+            .foregroundStyle(selected || hovered ? Color.primary : Color.secondary)
+            .frame(width: 36, height: 36)
+            .background(
+                selected
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.085)
+                    : (hovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05) : .clear),
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+            )
+            .contentShape(Rectangle())
+    }
+
     private func railButton(_ tab: SidebarTab, symbol: String, title: String) -> some View {
         let selected = sidebarTab == tab
         return Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { sidebarTab = tab }
         } label: {
-            Image(systemName: symbol)
-                .symbolRenderingMode(.hierarchical)
-                .font(.system(size: NotesGeometry.railSymbolSize, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .frame(width: 36, height: 36)
-                .background(
-                    selected
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.085)
-                        : (hoveredRailTab == tab ? Color.primary.opacity(0.045) : .clear),
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                )
-                .contentShape(Rectangle())
+            sidebarRailIcon(symbol, selected: selected, hovered: hoveredRailTab == tab)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -5690,25 +5684,23 @@ struct NotesWindow: View {
             if model.previewPDF != nil {
                 compactStudyShowsStudyPane = true
             }
-        } else if let line = mindMapSelectionLine {
-            if modeBeforeMindMap == .edit && model.selected != nil {
-                revealMarkdownLineIndex(line)
-            } else {
-                showingMindMap = false
-                showingMindMapSourcePane = false
-                activeAnonymousMindMapID = nil
-                mode = modeBeforeMindMap
-                if model.selected != nil {
-                    model.requestMarkdownLineNavigation(line)
-                } else if mode == .edit {
-                    focusEditorAtEnd()
-                }
-            }
         } else {
+            // Closing the map from the toolbar is a presentation toggle, not a
+            // request to jump into Markdown source. Restore exactly the mode that
+            // was visible before entering the map; explicit node/source actions
+            // own line navigation and editor reveals.
+            let restoredMode = modeBeforeMindMap
             showingMindMap = false
             showingMindMapSourcePane = false
             activeAnonymousMindMapID = nil
-            mode = modeBeforeMindMap
+            pendingMarkdownReveal = nil
+            mode = restoredMode
+            if restoredMode != .read {
+                scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
+            }
+            if model.isAnonymousDraft, restoredMode == .edit {
+                focusEditorAtEnd()
+            }
         }
     }
 
