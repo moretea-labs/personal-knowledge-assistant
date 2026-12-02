@@ -943,6 +943,7 @@ struct NotesWindow: View {
     @State private var showingProUpsell = false
     @State private var quickOpenQuery = ""
     @State private var quickOpenIndex = 0
+    @State private var quickOpenHoveredID: String?
     @State private var quickOpenFallbackRescanRequested = false
     @State private var pdfCaptureRequest: PDFCaptureRequest?
     @State private var pdfCaptureCommentary = ""
@@ -2376,6 +2377,9 @@ struct NotesWindow: View {
     }
 
     private func rebuildQuickOpenMatches() {
+        let selectedID = quickOpenMatches.indices.contains(quickOpenIndex)
+            ? quickOpenMatches[quickOpenIndex].id
+            : nil
         let matches = NoteTreePresentation.quickOpen(quickOpenEntries, query: quickOpenQuery)
         if pdfCaptureRequest != nil || mindMapLinkNodeID != nil || linkRepairRequest != nil {
             quickOpenMatches = matches.filter { item in
@@ -2393,9 +2397,14 @@ struct NotesWindow: View {
         } else {
             quickOpenMatches = matches
         }
-        quickOpenIndex = quickOpenMatches.isEmpty
-            ? 0
-            : min(quickOpenIndex, quickOpenMatches.count - 1)
+        if let selectedID,
+           let preservedIndex = quickOpenMatches.firstIndex(where: { $0.id == selectedID }) {
+            quickOpenIndex = preservedIndex
+        } else {
+            quickOpenIndex = quickOpenMatches.isEmpty
+                ? 0
+                : min(quickOpenIndex, quickOpenMatches.count - 1)
+        }
         if quickOpenMatches.indices.contains(quickOpenIndex) {
             model.prefetchFile(quickOpenMatches[quickOpenIndex].url)
         }
@@ -2448,6 +2457,7 @@ struct NotesWindow: View {
         resetMindMapLinkState()
         quickOpenQuery = ""
         quickOpenIndex = 0
+        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2470,6 +2480,7 @@ struct NotesWindow: View {
         loadingMindMapSectionHeadings = false
         quickOpenQuery = ""
         quickOpenIndex = 0
+        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2502,6 +2513,7 @@ struct NotesWindow: View {
         pdfCaptureCommentary = ""
         quickOpenQuery = ""
         quickOpenIndex = 0
+        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2525,6 +2537,7 @@ struct NotesWindow: View {
         let decoded = path.removingPercentEncoding ?? path
         quickOpenQuery = URL(fileURLWithPath: decoded).deletingPathExtension().lastPathComponent
         quickOpenIndex = 0
+        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2534,6 +2547,7 @@ struct NotesWindow: View {
         showingQuickOpen = false
         linkRepairRequest = nil
         quickOpenMatches = []
+        quickOpenHoveredID = nil
         quickOpenFallbackRescanRequested = false
         pdfCaptureRequest = nil
         pdfCaptureCommentary = ""
@@ -3081,7 +3095,10 @@ struct NotesWindow: View {
                                             .frame(width: NotesGeometry.treeIconWidth)
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(item.name)
-                                                .font(.system(size: 14, weight: i == quickOpenIndex ? .semibold : .regular))
+                                                .font(.system(
+                                                    size: 14,
+                                                    weight: i == quickOpenIndex ? .semibold : .regular
+                                                ))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             Text(NoteTreePresentation.quickOpenFolder(for: item.url, in: model.root))
@@ -3101,7 +3118,11 @@ struct NotesWindow: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
                                     .background(
-                                        i == quickOpenIndex ? theme.linkColor.opacity(0.12) : .clear,
+                                        i == quickOpenIndex
+                                            ? theme.linkColor.opacity(0.12)
+                                            : (quickOpenHoveredID == item.id
+                                               ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                               : .clear),
                                         in: RoundedRectangle(cornerRadius: 8)
                                     )
                                     .contentShape(Rectangle())
@@ -3110,8 +3131,10 @@ struct NotesWindow: View {
                                 .disabled(pdfCaptureTask != nil)
                                 .onHover { hovering in
                                     if hovering {
-                                        quickOpenIndex = i
+                                        quickOpenHoveredID = item.id
                                         model.prefetchFile(item.url)
+                                    } else if quickOpenHoveredID == item.id {
+                                        quickOpenHoveredID = nil
                                     }
                                 }
                                 .id(i)
@@ -3163,7 +3186,10 @@ struct NotesWindow: View {
         )
         .background(Color(nsColor: .windowBackgroundColor))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: matches.isEmpty)
-        .onChange(of: quickOpenQuery) { _, _ in quickOpenIndex = 0 }
+        .onChange(of: quickOpenQuery) { _, _ in
+            quickOpenIndex = 0
+            quickOpenHoveredID = nil
+        }
         .onAppear {
             if pdfCaptureRequest != nil {
                 pdfCaptureCommentaryFocused = true
