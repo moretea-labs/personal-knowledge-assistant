@@ -969,6 +969,7 @@ struct NotesWindow: View {
     @State private var showingVaultManager = false
     @State private var showingWorkspaceSwitcher = false
     @State private var draftToDiscard: UUID?
+    @State private var hoveredSavedDraftID: UUID?
     @State private var documentTitleDraftID: UUID?
     @State private var documentTitleDraft = ""
     @State private var editingDocumentTitle = false
@@ -3672,31 +3673,61 @@ struct NotesWindow: View {
                                 .padding(.horizontal, 10)
                                 .padding(.top, 8)
                             ForEach(model.savedDrafts) { savedDraft in
-                                Button {
-                                    guard model.openAnonymousDraft(savedDraft.id) else { return }
-                                    showingMindMap = false
-                                    setReadingMode(.edit)
-                                    focusEditorAtEnd()
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "doc.text")
-                                            .foregroundStyle(.secondary)
-                                        Text(savedDraft.title == "Untitled"
-                                             ? language.text("Untitled")
-                                             : savedDraft.title)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 8)
-                                        Text(savedDraft.modifiedAt, style: .relative)
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
+                                HStack(spacing: 2) {
+                                    Button {
+                                        guard model.openAnonymousDraft(savedDraft.id) else { return }
+                                        showingMindMap = false
+                                        setReadingMode(.edit)
+                                        focusEditorAtEnd()
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "doc.text")
+                                                .foregroundStyle(.secondary)
+                                            Text(savedDraft.title == "Untitled"
+                                                 ? language.text("Untitled")
+                                                 : savedDraft.title)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 8)
+                                            Text(savedDraft.modifiedAt, style: .relative)
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .font(.system(size: 12))
+                                        .padding(.leading, 10)
+                                        .padding(.vertical, 7)
+                                        .contentShape(Rectangle())
                                     }
-                                    .font(.system(size: 12))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .accessibilityIdentifier("pks-saved-draft-" + savedDraft.id.uuidString)
+
+                                    Button {
+                                        draftToDiscard = savedDraft.id
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 26, height: 26)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .opacity(hoveredSavedDraftID == savedDraft.id ? 1 : 0)
+                                    .allowsHitTesting(hoveredSavedDraftID == savedDraft.id)
+                                    .help(language.text("Discard Draft…"))
+                                    .accessibilityLabel(language.text("Discard Draft…"))
+                                    .accessibilityIdentifier("pks-discard-draft-" + savedDraft.id.uuidString)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("pks-saved-draft-" + savedDraft.id.uuidString)
+                                .padding(.trailing, 5)
+                                .background(
+                                    hoveredSavedDraftID == savedDraft.id
+                                        ? Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
+                                        : .clear,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .onHover { hovering in
+                                    hoveredSavedDraftID = hovering ? savedDraft.id
+                                        : (hoveredSavedDraftID == savedDraft.id ? nil : hoveredSavedDraftID)
+                                }
                                 .contextMenu {
                                     Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
                                         draftToDiscard = savedDraft.id
@@ -5033,49 +5064,18 @@ struct NotesWindow: View {
         } else if showingMindMap
                     && ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
                     && model.hasActiveMarkdownDocument && model.externalBody == nil {
-            HSplitView {
-                splitPane(
-                    title: language.text("Mind Map"),
-                    subtitle: language.text("Mind Map"),
-                    symbol: "point.3.connected.trianglepath.dotted",
-                    identifier: "pks-mind-map-pane"
-                ) {
-                    VStack(spacing: 0) {
-                        HStack {
-                            Spacer()
-                            Button {
-                                toggleMindMapSourcePane()
-                            } label: {
-                                Label(language.text(showingMindMapSourcePane ? "Hide Markdown" : "Show Markdown Beside Map"),
-                                      systemImage: "rectangle.split.2x1")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityIdentifier("pks-mind-map-split-toggle")
-                        }.font(.caption).padding(.horizontal, 12).frame(height: 32)
-                        mindMapCanvas
-                    }
+            if showingMindMapSourcePane {
+                HSplitView {
+                    mindMapPane
+                        .frame(minWidth: 320, idealWidth: 500)
+                    mindMapSourcePane
+                        .frame(minWidth: 300, idealWidth: 420)
                 }
-                .frame(
-                    minWidth: showingMindMapSourcePane ? 280 : 0,
-                    idealWidth: showingMindMapSourcePane ? 480 : 900
-                )
-                if showingMindMapSourcePane {
-                    splitPane(
-                        title: language.text("Edit"),
-                        subtitle: language.text("Edit"),
-                        symbol: "square.and.pencil",
-                        identifier: "pks-mind-map-source-pane"
-                    ) {
-                        editor
-                    }
-                    .frame(minWidth: 300, idealWidth: 420)
-                }
+                .accessibilityIdentifier("pks-mind-map-source-workspace")
+            } else {
+                mindMapPane
+                    .accessibilityIdentifier("pks-mind-map-workspace")
             }
-            .accessibilityIdentifier(
-                showingMindMapSourcePane
-                    ? "pks-mind-map-source-workspace"
-                    : "pks-mind-map-workspace"
-            )
         } else if model.externalBody != nil || mode == .read {
             renderedNote
         } else if mode == .edit {
@@ -5143,6 +5143,47 @@ struct NotesWindow: View {
         }
         .background(theme.canvas)
         .accessibilityIdentifier(identifier)
+    }
+
+    private var mindMapPane: some View {
+        splitPane(
+            title: language.text("Mind Map"),
+            subtitle: language.text("Mind Map"),
+            symbol: "point.3.connected.trianglepath.dotted",
+            identifier: "pks-mind-map-pane"
+        ) {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        toggleMindMapSourcePane()
+                    } label: {
+                        Label(
+                            language.text(showingMindMapSourcePane ? "Hide Markdown" : "Show Markdown Beside Map"),
+                            systemImage: "rectangle.split.2x1"
+                        )
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                    .help(language.text("Show Markdown Beside Map"))
+                    .accessibilityIdentifier("pks-mind-map-split-toggle")
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                mindMapCanvas
+            }
+        }
+    }
+
+    private var mindMapSourcePane: some View {
+        splitPane(
+            title: language.text("Edit"),
+            subtitle: language.text("Edit"),
+            symbol: "square.and.pencil",
+            identifier: "pks-mind-map-source-pane"
+        ) {
+            editor
+        }
     }
 
     private var mindMapCanvas: some View {

@@ -49,8 +49,37 @@ struct FileNamePrompt: View {
                     .buttonStyle(.borderedProminent).disabled(!valid)
             }
         }
-        .padding(24).frame(width: 420)
-        .background(.regularMaterial)
+        .padding(22)
+        .frame(width: 420)
+        .leafspanTransientPanelSurface()
+        .padding(1)
         .onAppear { focused = true }
+    }
+}
+
+struct LeafspanTransientPanelSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    var cornerRadius: CGFloat = 16
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                .regularMaterial,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.075),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    func leafspanTransientPanelSurface(cornerRadius: CGFloat = 16) -> some View {
+        modifier(LeafspanTransientPanelSurface(cornerRadius: cornerRadius))
     }
 }

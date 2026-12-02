@@ -83,7 +83,8 @@ struct WorkspaceSwitcher: View {
             }.padding(8)
         }
         .frame(width: 380)
-        .background(.regularMaterial)
+        .leafspanTransientPanelSurface(cornerRadius: 15)
+        .padding(1)
         .accessibilityIdentifier("pks-workspace-switcher")
     }
 

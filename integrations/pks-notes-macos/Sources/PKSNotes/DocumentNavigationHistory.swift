@@ -64,21 +64,46 @@ struct DocumentHistoryControls: View {
     let onBack: () -> Void
     let onForward: () -> Void
     @Environment(\.notesLanguage) private var language
+    @State private var hoveringBack = false
+    @State private var hoveringForward = false
 
     var body: some View {
-        HStack(spacing: 3) {
-            Button(action: onBack) { Image(systemName: "chevron.left").frame(width: 24, height: 28) }
-                .disabled(!history.canGoBack || loading)
-                .help(language.text("Back") + (history.backName.map { " · " + $0 } ?? ""))
-                .accessibilityLabel(language.text("Back"))
-                .accessibilityIdentifier("pks-navigation-back")
-                .keyboardShortcut("[", modifiers: .command)
-            Button(action: onForward) { Image(systemName: "chevron.right").frame(width: 24, height: 28) }
-                .disabled(!history.canGoForward || loading)
-                .help(language.text("Forward") + (history.forwardName.map { " · " + $0 } ?? ""))
-                .accessibilityLabel(language.text("Forward"))
-                .accessibilityIdentifier("pks-navigation-forward")
-                .keyboardShortcut("]", modifiers: .command)
-        }.buttonStyle(.plain)
+        HStack(spacing: 2) {
+            Button(action: onBack) {
+                historySymbol("chevron.left", hovered: hoveringBack)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringBack = $0 }
+            .disabled(!history.canGoBack || loading)
+            .opacity(history.canGoBack && !loading ? 1 : 0.36)
+            .help(language.text("Back") + (history.backName.map { " · " + $0 } ?? ""))
+            .accessibilityLabel(language.text("Back"))
+            .accessibilityIdentifier("pks-navigation-back")
+            .keyboardShortcut("[", modifiers: .command)
+
+            Button(action: onForward) {
+                historySymbol("chevron.right", hovered: hoveringForward)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringForward = $0 }
+            .disabled(!history.canGoForward || loading)
+            .opacity(history.canGoForward && !loading ? 1 : 0.36)
+            .help(language.text("Forward") + (history.forwardName.map { " · " + $0 } ?? ""))
+            .accessibilityLabel(language.text("Forward"))
+            .accessibilityIdentifier("pks-navigation-forward")
+            .keyboardShortcut("]", modifiers: .command)
+        }
+    }
+
+    private func historySymbol(_ symbol: String, hovered: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(hovered ? Color.primary : Color.secondary)
+            .frame(width: 28, height: 28)
+            .background(
+                hovered ? Color.primary.opacity(0.06) : .clear,
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
     }
 }
