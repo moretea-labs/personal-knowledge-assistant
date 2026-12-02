@@ -856,6 +856,23 @@ private enum RelationshipLinkKind: Equatable, Sendable {
         case .unavailable: language.text("Target not found")
         }
     }
+
+    func interactionHint(language: AppLanguage) -> String {
+        switch self {
+        case .currentDocument:
+            language.text("Jump within this document")
+        case .leafspanNote, .leafspanPDF, .workspaceFile:
+            language.text("Open in Leafspan")
+        case .web:
+            language.text("Open in browser")
+        case .unavailable:
+            language.text("Repair link")
+        }
+    }
+
+    func hoverActionTitle(language: AppLanguage) -> String? {
+        self == .unavailable ? language.text("Repair") : nil
+    }
 }
 
 private struct RelationshipLinkPresentation: Equatable, Sendable {
@@ -873,6 +890,8 @@ private struct RelationshipRowButton: View {
     let title: String
     let detail: String
     let symbol: String
+    let hoverActionTitle: String?
+    let interactionHint: String?
     let action: () -> Void
 
     var body: some View {
@@ -893,6 +912,12 @@ private struct RelationshipRowButton: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
+                if isHovered, let hoverActionTitle {
+                    Text(hoverActionTitle)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
@@ -907,7 +932,16 @@ private struct RelationshipRowButton: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                NSCursor.pointingHand.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
+        .help(interactionHint ?? detail)
+        .accessibilityHint(interactionHint ?? "")
     }
 }
 
@@ -4627,12 +4661,16 @@ struct NotesWindow: View {
         title: String,
         detail: String,
         symbol: String,
+        hoverActionTitle: String? = nil,
+        interactionHint: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         RelationshipRowButton(
             title: title,
             detail: detail,
             symbol: symbol,
+            hoverActionTitle: hoverActionTitle,
+            interactionHint: interactionHint,
             action: action
         )
     }
@@ -4681,7 +4719,9 @@ struct NotesWindow: View {
                             relationshipButton(
                                 title: MindMapOutline.displayMarkdownLinkLabel(link.label),
                                 detail: presentation.detail(language: language),
-                                symbol: presentation.kind.symbol
+                                symbol: presentation.kind.symbol,
+                                hoverActionTitle: presentation.kind.hoverActionTitle(language: language),
+                                interactionHint: presentation.kind.interactionHint(language: language)
                             ) {
                                 if presentation.kind == .unavailable {
                                     beginLinkRepair(link.target)
@@ -4728,7 +4768,8 @@ struct NotesWindow: View {
                             relationshipButton(
                                 title: backlink.title,
                                 detail: detail,
-                                symbol: "arrow.turn.up.left"
+                                symbol: "arrow.turn.up.left",
+                                interactionHint: language.text("Open in Leafspan")
                             ) {
                                 openBacklinkLocation(backlink, location: location)
                             }
@@ -4775,7 +4816,10 @@ struct NotesWindow: View {
                                 title: hit.title,
                                 detail: snippet.flatMap { $0.isEmpty ? nil : "\(source) · \($0)" }
                                     ?? source,
-                                symbol: hit.webURL == nil ? "doc.text.magnifyingglass" : "globe"
+                                symbol: hit.webURL == nil ? "doc.text.magnifyingglass" : "globe",
+                                interactionHint: language.text(
+                                    hit.webURL == nil ? "Open in Leafspan" : "Open in browser"
+                                )
                             ) {
                                 showingBacklinks = false
                                 model.openResult(hit)

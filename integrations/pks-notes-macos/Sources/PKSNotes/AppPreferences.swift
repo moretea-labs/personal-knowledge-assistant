@@ -255,6 +255,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Leafspan PDF": "Leafspan PDF",
         "Workspace file": "工作区文件",
         "Target not found": "未找到目标",
+        "Repair link": "修复链接",
+        "Repair": "修复",
         "Backlinks": "反向链接",
         "Related knowledge": "相关知识",
         "Suggestions based on content; not direct links.": "基于内容的相关推荐，不代表存在直接链接。",
