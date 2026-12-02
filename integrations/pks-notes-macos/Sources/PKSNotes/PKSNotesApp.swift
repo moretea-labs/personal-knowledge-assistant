@@ -1659,6 +1659,10 @@ struct NotesWindow: View {
             : model.displayTitle
     }
 
+    private var toolbarDocumentFileName: String {
+        activeDocumentFileURL?.lastPathComponent ?? localizedDocumentTitle
+    }
+
     private var toolbarProgressIndicator: some View {
         ZStack {
             if model.loadingNote, let requested = model.requestedNote {
@@ -1758,8 +1762,8 @@ struct NotesWindow: View {
                     Text(localizedDocumentTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { beginDocumentTitleEditing() }
                         .accessibilityAction(named: Text(language.text("Rename Note"))) {
@@ -1784,12 +1788,12 @@ struct NotesWindow: View {
                     .accessibilityLabel(language.text("Discard Draft…"))
                     .accessibilityIdentifier("pks-discard-active-draft")
             } else if hasActiveDocumentTitle {
-                Text(localizedDocumentTitle)
+                Text(toolbarDocumentFileName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(activeDocumentFileURL?.standardizedFileURL.path ?? localizedDocumentTitle)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(alignment: .leading)
+                    .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
             } else {
                 Color.clear.frame(maxWidth: .infinity)
             }
@@ -1825,7 +1829,8 @@ struct NotesWindow: View {
             .accessibilityLabel(language.text("Copy File Name"))
             .accessibilityIdentifier("pks-document-title-copy")
         }
-        .frame(minWidth: 96, idealWidth: 180, maxWidth: 240, alignment: .leading)
+        .frame(minWidth: 96, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         .onHover { hoveringDocumentTitle = $0 }
         .accessibilityLabel(model.isAnonymousDraft
             ? "\(localizedDocumentTitle), \(language.text("Draft"))"

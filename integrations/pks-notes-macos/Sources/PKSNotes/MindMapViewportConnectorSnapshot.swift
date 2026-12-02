@@ -67,10 +67,24 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
       offset.width.isFinite, offset.height.isFinite
     else { return [] }
 
+    let maximumSubpathsPerRun = 256
     var runs: [MindMapConnectorStrokeRun] = []
     var activeBranch: Int?
     var activeLineWidth: CGFloat?
     var activePath = Path()
+    var activeSubpathCount = 0
+
+    func flushActiveRun() {
+      if let activeBranch, let activeLineWidth, activeSubpathCount > 0 {
+        runs.append(
+          .init(
+            branch: activeBranch, lineWidth: activeLineWidth, path: activePath
+          ))
+      }
+      activePath = Path()
+      activeSubpathCount = 0
+    }
+
     for connector in connectors {
       let start = mapToScreen(
         connector.start, mapSize: mapSize, viewportSize: viewportSize,
@@ -98,18 +112,15 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
       // Run order preserves the existing deterministic connector paint order.
       let branch = style.usesBranchColors ? connector.branch : 0
       let lineWidth = screenLineWidth(for: connector, zoom: zoom)
-      if activeBranch != branch || activeLineWidth != lineWidth {
-        if let activeBranch, let activeLineWidth {
-          runs.append(
-            .init(
-              branch: activeBranch, lineWidth: activeLineWidth, path: activePath
-            ))
-        }
-        activePath = Path()
+      if activeBranch != branch || activeLineWidth != lineWidth
+        || activeSubpathCount >= maximumSubpathsPerRun
+      {
+        flushActiveRun()
         activeBranch = branch
         activeLineWidth = lineWidth
       }
       activePath.move(to: start)
+      activeSubpathCount += 1
       if connector.angular {
         activePath.addLine(to: control1)
         activePath.addLine(to: control2)
@@ -118,12 +129,7 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
         activePath.addCurve(to: end, control1: control1, control2: control2)
       }
     }
-    if let activeBranch, let activeLineWidth {
-      runs.append(
-        .init(
-          branch: activeBranch, lineWidth: activeLineWidth, path: activePath
-        ))
-    }
+    flushActiveRun()
     return runs
   }
 

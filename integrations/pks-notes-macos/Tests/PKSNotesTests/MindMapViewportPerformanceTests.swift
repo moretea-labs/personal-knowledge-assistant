@@ -130,8 +130,21 @@ final class MindMapViewportPerformanceTests: XCTestCase {
         )
         XCTAssertLessThanOrEqual(runs.count, actual.count)
         if !actual.isEmpty && !style.usesBranchColors {
-          XCTAssertEqual(runs.count, 1)
+          XCTAssertEqual(
+            runs.count,
+            Int(ceil(Double(actual.count) / 256.0)),
+            "Monochrome connector batches should split only at the bounded path size."
+          )
         }
+        var renderedSubpathCount = 0
+        for run in runs {
+          run.path.cgPath.applyWithBlock { element in
+            if element.pointee.type == .moveToPoint {
+              renderedSubpathCount += 1
+            }
+          }
+        }
+        XCTAssertEqual(renderedSubpathCount, actual.count)
         let expected = layout.connectors.filter { $0.bounds.intersects(mapRect) }
         XCTAssertEqual(
           actual, expected,

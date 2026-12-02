@@ -273,12 +273,15 @@ final class MindMapViewportConnectorSnapshotTests: XCTestCase {
       connectors: visible, style: .classic, mapSize: layout.size,
       viewportSize: viewport, offset: .zero, zoom: zoom
     )
-    XCTAssertEqual(runs.count, 1)
+    XCTAssertGreaterThan(runs.count, 1)
+    XCTAssertLessThanOrEqual(runs.count, Int(ceil(Double(layout.connectors.count) / 256.0)))
 
     var moveCount = 0
-    runs[0].path.cgPath.applyWithBlock { element in
-      if element.pointee.type == .moveToPoint {
-        moveCount += 1
+    for run in runs {
+      run.path.cgPath.applyWithBlock { element in
+        if element.pointee.type == .moveToPoint {
+          moveCount += 1
+        }
       }
     }
     XCTAssertEqual(moveCount, layout.connectors.count)

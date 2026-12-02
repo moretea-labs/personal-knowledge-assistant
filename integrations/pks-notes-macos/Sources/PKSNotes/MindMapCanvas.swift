@@ -472,7 +472,6 @@ struct MindMapCanvas: View {
         let selectedID: Int?
         let editingNodeID: Int?
         let renameTitle: String
-        let dropTargetID: Int?
         let styleID: String
         let densityID: String
         let scheme: ColorScheme
@@ -558,7 +557,7 @@ struct MindMapCanvas: View {
     }
 
     private var pinnedNodeIDs: Set<Int> {
-        Set([selectedID, editingNodeID, dropTargetID].compactMap { $0 })
+        Set([selectedID, editingNodeID].compactMap { $0 })
     }
 
     private var usesOverviewNodeRendering: Bool {
@@ -583,7 +582,6 @@ struct MindMapCanvas: View {
             selectedID: selectedID,
             editingNodeID: editingNodeID,
             renameTitle: renameTitle,
-            dropTargetID: dropTargetID,
             styleID: mapStyleID,
             densityID: layoutDensityID,
             scheme: colorScheme,
@@ -1939,6 +1937,7 @@ struct MindMapCanvas: View {
         ZStack(alignment: .topLeading) {
             MapNodeCardsSnapshot(owner: self, layout: layout, key: mapContentKey)
                 .equatable()
+            dropTargetHighlight(layout)
             mapCenterAnchor(layout)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
@@ -2097,6 +2096,24 @@ struct MindMapCanvas: View {
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func dropTargetHighlight(_ layout: MindMapLayoutSnapshot) -> some View {
+        if let dropTargetID,
+           let placement = layout.placementsByID[dropTargetID],
+           projectionIsCurrent {
+            let branch = layout.branchByID[dropTargetID] ?? 0
+            RoundedRectangle(cornerRadius: mapStyle.cardRadius)
+                .strokeBorder(
+                    mapStyle.branchColor(branch),
+                    style: StrokeStyle(lineWidth: 2.2, dash: [5, 3])
+                )
+                .frame(width: placement.size.width, height: placement.size.height)
+                .position(placement.center)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private func mapCenterAnchor(_ layout: MindMapLayoutSnapshot) -> some View {
@@ -2298,14 +2315,11 @@ struct MindMapCanvas: View {
         .overlay {
             RoundedRectangle(cornerRadius: cardRadius)
                 .strokeBorder(
-                    !exporting && dropTargetID == node.id
-                        ? accent
-                        : (highlighted ? accent.opacity(0.85)
-                                       : mapStyle.outline(depth: node.depth, branch: branch)),
+                    highlighted
+                        ? accent.opacity(0.85)
+                        : mapStyle.outline(depth: node.depth, branch: branch),
                     style: StrokeStyle(
-                        lineWidth: !exporting && dropTargetID == node.id ? 2.2
-                                   : (highlighted ? 1.8 : mapStyle.unselectedOutlineWidth),
-                        dash: !exporting && dropTargetID == node.id ? [5, 3] : []
+                        lineWidth: highlighted ? 1.8 : mapStyle.unselectedOutlineWidth
                     )
                 )
                 .allowsHitTesting(false)
