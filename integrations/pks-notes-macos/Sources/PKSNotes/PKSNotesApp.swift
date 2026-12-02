@@ -306,8 +306,8 @@ enum NotesGeometry {
     /// Keep the rail visually even without stretching individual glyphs.
     static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
         switch symbol {
-        case "square.stack":
-            return 14.5
+        case "note.text":
+            return 14
         case "star":
             return 15.25
         case "magnifyingglass":
@@ -814,7 +814,7 @@ private struct MarkdownToolbarCommandButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .symbolRenderingMode(.hierarchical)
+                .symbolRenderingMode(.monochrome)
                 .font(.system(size: NotesGeometry.markdownFormattingSymbolSize, weight: .medium))
                 .foregroundStyle(isHovered ? .primary : .secondary)
                 .frame(
@@ -1907,7 +1907,7 @@ struct NotesWindow: View {
         target: CGFloat = NotesGeometry.toolbarTarget
     ) -> some View {
         Image(systemName: name)
-            .symbolRenderingMode(.hierarchical)
+            .symbolRenderingMode(.monochrome)
             .font(.system(size: size, weight: .medium))
             .frame(width: target, height: target)
             .contentShape(Rectangle())
@@ -3158,13 +3158,13 @@ struct NotesWindow: View {
                                 Group {
                                     if row.item.isFolder {
                                         Image(systemName: row.item.iconName)
-                                            .font(.system(size: NotesGeometry.symbolSize))
-                                            .symbolRenderingMode(.hierarchical)
+                                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                                            .symbolRenderingMode(.monochrome)
                                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                                     } else {
                                         Image(systemName: row.item.iconName)
-                                            .font(.system(size: NotesGeometry.symbolSize))
-                                            .symbolRenderingMode(.hierarchical)
+                                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                                            .symbolRenderingMode(.monochrome)
                                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                                             .draggable(row.item.url)
                                             }
@@ -3307,8 +3307,8 @@ struct NotesWindow: View {
                         .accessibilityLabel(language.text("Opening note…"))
                 } else {
                     Image(systemName: row.item.iconName)
-                        .font(.system(size: NotesGeometry.symbolSize))
-                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                        .symbolRenderingMode(.monochrome)
                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                         .frame(width: NotesGeometry.treeIconWidth,
                                height: NotesGeometry.treeRowHeight)
@@ -3520,7 +3520,7 @@ struct NotesWindow: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 VStack(spacing: 5) {
-                    railButton(.notes, symbol: "square.stack", title: language.text("All Notes"))
+                    railButton(.notes, symbol: "note.text", title: language.text("All Notes"))
                     railButton(.recent, symbol: "clock", title: language.text("Recent"))
                     railButton(.favorites, symbol: "star", title: language.text("Favorites"))
                     railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
@@ -5131,7 +5131,7 @@ struct NotesWindow: View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .symbolRenderingMode(.hierarchical)
+                    .symbolRenderingMode(.monochrome)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(title)
@@ -5319,7 +5319,7 @@ struct NotesWindow: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: showingMindMap ? "point.3.connected.trianglepath.dotted" : "note.text")
-                    .symbolRenderingMode(.hierarchical)
+                    .symbolRenderingMode(.monochrome)
                     .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(language.text(showingMindMap ? "Mind Map" : "Study Note"))

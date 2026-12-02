@@ -44,7 +44,7 @@ struct WorkspaceSwitcher: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "folder")
-                                    .font(.system(size: 17)).foregroundStyle(.secondary)
+                                    .font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary)
                                     .frame(width: 28, height: 32)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(vault.name).font(.system(size: 13, weight: .medium))

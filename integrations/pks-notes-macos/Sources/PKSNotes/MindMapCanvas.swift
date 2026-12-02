@@ -1051,7 +1051,7 @@ struct MindMapCanvas: View {
             fullToolbar
             compactToolbar
         }
-        .symbolRenderingMode(.hierarchical)
+        .symbolRenderingMode(.monochrome)
         .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
         .buttonStyle(.borderless)
         .controlSize(.small)

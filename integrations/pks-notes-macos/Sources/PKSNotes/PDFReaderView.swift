@@ -1268,7 +1268,7 @@ struct NativePDFPreview: View {
             .padding(.horizontal, 12)
         }
         .controlSize(.small)
-        .symbolRenderingMode(.hierarchical)
+        .symbolRenderingMode(.monochrome)
         .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .bottom) {
