@@ -156,8 +156,9 @@ enum NoteNavigationStore {
     static func relativePath(_ url: URL, in root: URL) -> String? {
         let base = root.standardizedFileURL.path
         let path = url.standardizedFileURL.path
-        guard path.hasPrefix(base + "/") else { return nil }
-        let relative = String(path.dropFirst(base.count + 1))
+        let prefix = base.hasSuffix("/") ? base : base + "/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let relative = String(path.dropFirst(prefix.count))
         return relative.isEmpty ? nil : relative
     }
 

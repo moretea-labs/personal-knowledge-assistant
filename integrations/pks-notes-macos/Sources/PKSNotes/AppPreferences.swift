@@ -595,6 +595,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Partial results": "部分结果",
         "bodies not searched": "篇笔记正文未搜索",
         "No matching files or notes.": "没有匹配的文件或笔记。",
+        "No matching workspaces.": "没有匹配的工作区。",
         "Read-only search result": "只读搜索结果",
         "Save Draft Copy": "另存草稿副本",
         "Draft saved as a separate note": "草稿已另存为独立笔记"

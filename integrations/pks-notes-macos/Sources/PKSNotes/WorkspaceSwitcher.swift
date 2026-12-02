@@ -20,83 +20,116 @@ struct WorkspaceSwitcher: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language.text("Workspaces")).font(.headline)
-                Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(language.text("Close"))
-            }
-            .padding(16)
-            if vaults.count > 5 {
-                TextField(language.text("Search workspaces…"), text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-            }
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(matches) { vault in
-                        let current = vault.path == currentPath
-                        Button {
-                            if current || onOpen(vault) { dismiss() }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "folder")
-                                    .font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 32)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(vault.name).font(.system(size: 13, weight: .medium))
-                                        .lineLimit(1).truncationMode(.middle)
-                                    Text(vault.path).font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                                }
-                                Spacer(minLength: 8)
-                                if current {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                            }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(WorkspaceChoiceStyle(selected: current))
-                        .help(vault.path)
-                        .accessibilityValue(current ? language.text("Current") : "")
-                    }
-                }.padding(.horizontal, 8).padding(.bottom, 8)
-            }
-            .frame(height: min(300, CGFloat(max(1, matches.count)) * 62))
-            Divider()
-            VStack(spacing: 2) {
-                action("Add Workspace…", "folder.badge.plus", onAdd)
-                action("Manage Workspaces…", "slider.horizontal.3", onManage)
-                if currentPath != nil {
-                    Divider().padding(.vertical, 5)
-                    HStack {
-                        action("Show in Finder", "arrow.up.forward.app", onReveal)
-                        action("Refresh Files", "arrow.clockwise", onRefresh)
-                    }
+        VStack(spacing: 0) {
+            if vaults.count > 1 || (vaults.count == 1 && vaults[0].path != currentPath) {
+                if vaults.count > 5 {
+                    TextField(language.text("Search workspaces…"), text: $query)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
+                        .padding(.bottom, 4)
                 }
-            }.padding(8)
+
+                if matches.isEmpty {
+                    Text(language.text("No matching workspaces."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(matches) { vault in
+                                let current = vault.path == currentPath
+                                Button {
+                                    if onOpen(vault) { dismiss() }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: current ? "folder.fill" : "folder")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 18)
+                                        Text(vault.name)
+                                            .font(.system(size: 12.5, weight: current ? .semibold : .regular))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 8)
+                                        if current {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(WorkspaceChoiceStyle(selected: current))
+                                .help(vault.path)
+                                .accessibilityValue(current ? language.text("Current") : "")
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .frame(height: min(220, CGFloat(matches.count) * 38 + 12))
+                }
+                Divider()
+            }
+
+            HStack(spacing: 5) {
+                Button {
+                    dismiss()
+                    onAdd()
+                } label: {
+                    Label(language.text("Add Workspace…"), systemImage: "folder.badge.plus")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .frame(height: 30)
+                }
+                .buttonStyle(WorkspaceChoiceStyle(selected: false))
+
+                Button {
+                    dismiss()
+                    onManage()
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(WorkspaceChoiceStyle(selected: false))
+                .help(language.text("Manage Workspaces…"))
+
+                if currentPath != nil {
+                    Button {
+                        dismiss()
+                        onReveal()
+                    } label: {
+                        Image(systemName: "arrow.up.forward.app")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(WorkspaceChoiceStyle(selected: false))
+                    .help(language.text("Show in Finder"))
+
+                    Button {
+                        dismiss()
+                        onRefresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(WorkspaceChoiceStyle(selected: false))
+                    .help(language.text("Refresh Files"))
+                }
+            }
+            .padding(7)
         }
-        .frame(width: 380)
-        .leafspanTransientPanelSurface(cornerRadius: 15)
+        .frame(width: 286)
+        .leafspanTransientPanelSurface(cornerRadius: 13)
         .padding(1)
         .accessibilityIdentifier("pks-workspace-switcher")
-    }
-
-    private func action(_ title: String, _ symbol: String, _ perform: @escaping () -> Void) -> some View {
-        Button {
-            dismiss()
-            perform()
-        } label: {
-            Label(language.text(title), systemImage: symbol)
-                .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(9).contentShape(Rectangle())
-        }.buttonStyle(WorkspaceChoiceStyle(selected: false))
     }
 }
 
@@ -109,7 +142,7 @@ private struct WorkspaceChoiceStyle: ButtonStyle {
             .background(
                 selected ? Color.accentColor.opacity(0.09)
                     : Color.primary.opacity(configuration.isPressed ? 0.10 : hovered ? 0.05 : 0),
-                in: RoundedRectangle(cornerRadius: 9)
+                in: RoundedRectangle(cornerRadius: 8)
             )
             .onHover { hovered = $0 }
     }

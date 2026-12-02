@@ -270,12 +270,15 @@ enum WorkspaceFiles {
     /// symlinks so the optimization does not weaken workspace containment.
     static func contains(_ candidate: URL, inCanonicalRootPath canonicalRoot: String) -> Bool {
         let path = candidate.standardizedFileURL.path
-        guard path.hasPrefix(canonicalRoot + "/") else { return false }
+        let prefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
+        guard path != canonicalRoot, path.hasPrefix(prefix) else { return false }
+        let relativePath = path.dropFirst(prefix.count)
+        guard !relativePath.isEmpty else { return false }
 
         // Check each path component with lstat: resolvingSymlinksInPath does not
         // reliably resolve a symlinked parent when the final file is missing.
         var cursor = URL(fileURLWithPath: canonicalRoot, isDirectory: true)
-        for part in path.dropFirst(canonicalRoot.count + 1).split(separator: "/") {
+        for part in relativePath.split(separator: "/") {
             cursor.appendPathComponent(String(part))
             var info = stat()
             if lstat(cursor.path, &info) == 0,

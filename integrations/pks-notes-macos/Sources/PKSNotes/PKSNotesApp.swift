@@ -1006,6 +1006,9 @@ struct NotesWindow: View {
     @State private var hoveredOutlineHeadingID: Int?
     @State private var hoveredSearchHitID: String?
     @State private var hoveredWorkspaceSelector = false
+    @State private var hoveringDocumentPath = false
+    @State private var hoveringDocumentPathCopy = false
+    @State private var copiedDocumentPath = false
     @State private var treeRevealRequest: String?
     @FocusState private var searchFieldFocused: Bool
     @FocusState private var treeFocused: Bool
@@ -1686,11 +1689,8 @@ struct NotesWindow: View {
                 Color.clear
             }
         }
-        .frame(
-            width: (model.loadingNote || model.fileOperationInProgress != nil
-                    || (model.autoSavePending && model.hasActiveMarkdownDocument)) ? 18 : 0,
-            height: 18
-        )
+        // Reserve the progress slot even when idle so toolbar controls never reflow.
+        .frame(width: 18, height: 18)
     }
 
     private func readingModePicker() -> some View {
@@ -1762,8 +1762,9 @@ struct NotesWindow: View {
                     Text(localizedDocumentTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(alignment: .leading)
+                        .minimumScaleFactor(0.72)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { beginDocumentTitleEditing() }
                         .accessibilityAction(named: Text(language.text("Rename Note"))) {
@@ -1791,8 +1792,9 @@ struct NotesWindow: View {
                 Text(toolbarDocumentFileName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(alignment: .leading)
+                    .minimumScaleFactor(0.72)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
             } else {
                 Color.clear.frame(maxWidth: .infinity)
@@ -1829,8 +1831,7 @@ struct NotesWindow: View {
             .accessibilityLabel(language.text("Copy File Name"))
             .accessibilityIdentifier("pks-document-title-copy")
         }
-        .frame(minWidth: 96, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: 260, alignment: .leading)
         .onHover { hoveringDocumentTitle = $0 }
         .accessibilityLabel(model.isAnonymousDraft
             ? "\(localizedDocumentTitle), \(language.text("Draft"))"
@@ -1854,6 +1855,59 @@ struct NotesWindow: View {
             url.standardizedFileURL.resolvingSymlinksInPath().path,
             forType: .string
         )
+        copiedDocumentPath = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            copiedDocumentPath = false
+        }
+    }
+
+    @ViewBuilder
+    private var documentPathBar: some View {
+        if let path = documentPathPresentation {
+            HStack(spacing: 6) {
+                Text(path.breadcrumb)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(path.fullPath)
+
+                Button { copyCurrentAbsolutePath() } label: {
+                    Image(systemName: copiedDocumentPath ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 22)
+                        .background(
+                            hoveringDocumentPathCopy
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                : .clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringDocumentPathCopy = $0 }
+                .foregroundStyle(copiedDocumentPath || hoveringDocumentPathCopy ? .primary : .secondary)
+                .opacity(hoveringDocumentPath ? 1 : 0)
+                .allowsHitTesting(hoveringDocumentPath)
+                .help(language.text("Copy Absolute Path"))
+                .accessibilityLabel(language.text("Copy Absolute Path"))
+                .accessibilityIdentifier("pks-document-path-copy")
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .onHover { hoveringDocumentPath = $0 }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("pks-document-path-bar")
+        } else {
+            // Keep the content geometry stable when an untitled draft becomes a saved file.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private func beginDocumentTitleEditing() {
@@ -2077,6 +2131,16 @@ struct NotesWindow: View {
         return [model.selected, model.previewPDF, model.previewSource?.localFileURL]
             .compactMap { $0 }
             .first { WorkspaceFiles.contains($0, in: root) }
+    }
+
+    private var documentPathPresentation: WorkspacePathPresentation? {
+        guard let root = model.root,
+              let file = activeDocumentFileURL else { return nil }
+        return WorkspacePathPresentation.make(
+            file: file,
+            in: root,
+            workspaceName: NotesGeometry.workspaceTitle(root, language: language)
+        )
     }
 
     /// New items follow the folder the user has focused in the file tree.
@@ -3461,52 +3525,51 @@ struct NotesWindow: View {
     // selection is expressed on each control rather than a floating rail container.
     private var workspaceSelector: some View {
         Button { showingWorkspaceSwitcher.toggle() } label: {
-            HStack(spacing: 6) {
-                Image(systemName: model.root == nil ? "folder.badge.plus" : "folder")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(hoveredWorkspaceSelector ? .primary : .secondary)
-                Text(NotesGeometry.workspaceTitle(model.root, language: language))
-                    .font(.system(size: 15, weight: .semibold))
-                    .tracking(-0.25)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if model.registeredVaults.count > 1 {
+            ZStack(alignment: .bottomTrailing) {
+                sidebarRailIcon(
+                    model.root == nil ? "folder.badge.plus" : "folder",
+                    selected: sidebarTab == .notes,
+                    hovered: hoveredWorkspaceSelector
+                )
+                if model.registeredVaults.count > 1
+                    || (!model.registeredVaults.isEmpty
+                        && model.registeredVaults.first?.path != model.root?.resolvingSymlinksInPath().path) {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(hoveredWorkspaceSelector ? .secondary : .tertiary)
+                        .font(.system(size: 6, weight: .bold))
+                        .foregroundStyle(hoveredWorkspaceSelector ? Color.primary : Color.secondary)
+                        .frame(width: 10, height: 10)
+                        .offset(x: 2, y: 2)
                 }
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(
-                hoveredWorkspaceSelector
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                    : .clear,
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .onHover { hovering in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                hoveredWorkspaceSelector = hovering
             }
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $showingWorkspaceSwitcher, arrowEdge: .bottom) {
+        .onHover { hoveredWorkspaceSelector = $0 }
+        .popover(isPresented: $showingWorkspaceSwitcher, arrowEdge: .leading) {
             WorkspaceSwitcher(
-                vaults: model.registeredVaults, currentPath: model.root?.resolvingSymlinksInPath().path,
-                onOpen: { model.openRegisteredVault($0) },
-                onAdd: { model.chooseWorkspace() },
+                vaults: model.registeredVaults,
+                currentPath: model.root?.resolvingSymlinksInPath().path,
+                onOpen: { vault in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        sidebarTab = .notes
+                    }
+                    if vault.path == model.root?.resolvingSymlinksInPath().path {
+                        return true
+                    }
+                    return model.openRegisteredVault(vault)
+                },
+                onAdd: {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        sidebarTab = .notes
+                    }
+                    model.chooseWorkspace()
+                },
                 onManage: { showingVaultManager = true },
                 onReveal: { if let root = model.root { model.revealInFinder(root) } },
                 onRefresh: { model.refresh() }
             )
             .environment(\.notesLanguage, language)
         }
-        .help(language.text(model.registeredVaults.count > 1 ? "Switch Workspace" : "Workspace Actions"))
+        .help("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
         .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
         .accessibilityIdentifier("pks-workspace-selector")
     }
@@ -3515,7 +3578,7 @@ struct NotesWindow: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 VStack(spacing: 5) {
-                    railButton(.notes, symbol: "note.text", title: language.text("All Notes"))
+                    workspaceSelector
                     railButton(.recent, symbol: "clock", title: language.text("Recent"))
                     railButton(.favorites, symbol: "star", title: language.text("Favorites"))
                     railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
@@ -3546,7 +3609,10 @@ struct NotesWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     if sidebarTab == .notes {
-                        workspaceSelector
+                        Text(language.text("Notes"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .tracking(-0.25)
+                            .lineLimit(1)
                     } else {
                         Text(language.text(sidebarTab == .recent ? "Recent" :
                                            sidebarTab == .favorites ? "Favorites" : "Search"))
@@ -4958,7 +5024,11 @@ struct NotesWindow: View {
                 .padding(.top, 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                reader
+                VStack(spacing: 0) {
+                    documentPathBar
+                    reader
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             if let message = model.message {
                 HStack(spacing: 9) {

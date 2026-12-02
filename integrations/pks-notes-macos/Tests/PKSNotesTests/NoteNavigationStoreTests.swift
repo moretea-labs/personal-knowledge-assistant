@@ -65,6 +65,16 @@ final class NoteNavigationStoreTests: XCTestCase {
         XCTAssertTrue(NoteNavigationStore.favorites(in: root, defaults: defaults).isEmpty)
     }
 
+    func testRelativePathHandlesFilesystemRoot() {
+        let root = URL(fileURLWithPath: "/", isDirectory: true)
+
+        XCTAssertEqual(
+            NoteNavigationStore.relativePath(URL(fileURLWithPath: "/private/tmp/Leafspan.md"), in: root),
+            "private/tmp/Leafspan.md"
+        )
+        XCTAssertNil(NoteNavigationStore.relativePath(root, in: root))
+    }
+
     func testRecentListIsBounded() throws {
         let suite = "PKSNotesTests.Navigation.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
