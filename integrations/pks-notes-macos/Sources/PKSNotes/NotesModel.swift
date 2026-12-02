@@ -150,18 +150,25 @@ enum WorkspaceFiles {
     /// Only dataless placeholders require a File Provider download. Asking for a
     /// download of an already-materialized file can report a transient status and
     /// turn a perfectly readable first click into a false file-open failure.
-    static func hydrateUbiquitousItemIfNeeded(_ url: URL) async throws {
+    static func hydrateUbiquitousItemIfNeeded(
+        _ url: URL,
+        timeout: Duration = .seconds(10)
+    ) async throws {
         guard FileManager.default.isUbiquitousItem(at: url),
               isDataless(url) else { return }
 
         try FileManager.default.startDownloadingUbiquitousItem(at: url)
-        for _ in 0..<200 {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
             try Task.checkCancellation()
             // On modern File Provider, the POSIX dataless flag is the actual
-            // read-readiness authority; resourceValues can lag or be absent.
+            // read-readiness authority; resourceValues can remain "NotDownloaded"
+            // until the transfer has completely materialized.
             if !isDataless(url) { return }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(100))
         }
+        if !isDataless(url) { return }
         throw CocoaError(.fileReadUnknown)
     }
 
@@ -2732,8 +2739,10 @@ final class NotesModel: ObservableObject {
     }
 
     /// Warm exactly one strongly signalled local target (for example a hovered row).
-    /// Measurements show local reads are already cheap; warmup does no content IO and
-    /// exists only to start expensive File Provider hydration for Markdown or PDF.
+    /// Never hydrate a dataless cloud file from hover/keyboard transit: File Provider
+    /// downloads continue after task cancellation, so sweeping across a book list could
+    /// otherwise start several hundred-megabyte transfers that compete with the file
+    /// the user actually chose to open.
     func prefetchFile(_ url: URL) {
         let candidate = url.standardizedFileURL
         let ext = candidate.pathExtension.lowercased()
@@ -2756,8 +2765,10 @@ final class NotesModel: ObservableObject {
             catch { return }
             guard !Task.isCancelled,
                   WorkspaceFiles.contains(candidate, in: canonicalRoot),
-                  FileManager.default.isUbiquitousItem(at: candidate) else { return }
-            try? await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(candidate)
+                  !WorkspaceFiles.isDataless(candidate) else { return }
+            // Local files need no content prefetch; touching the cheap file stamp keeps
+            // this intent path metadata-only and cannot start a cloud transfer.
+            _ = WorkspaceFiles.fileStamp(candidate)
         }
     }
 

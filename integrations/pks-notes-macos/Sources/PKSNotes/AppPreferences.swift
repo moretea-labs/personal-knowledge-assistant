@@ -549,6 +549,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Could not preview source": "无法预览来源",
         "No application could open": "没有应用可以打开",
         "Opening PDF…": "正在打开 PDF…",
+        "Downloading PDF…": "正在下载 PDF…",
         "Collapse folder": "折叠文件夹",
         "Expand folder": "展开文件夹",
         "Collapse": "折叠",

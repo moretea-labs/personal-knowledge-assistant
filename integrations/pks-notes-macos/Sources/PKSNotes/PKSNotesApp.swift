@@ -902,6 +902,7 @@ struct NotesWindow: View {
     @State private var loadedPDFDocument: PDFDocument?
     @State private var loadedPDFLoadFailure: PDFDocumentLoadFailure?
     @State private var loadedPDFURL: URL?
+    @State private var loadedPDFIsDownloading = false
     @State private var compactStudyShowsStudyPane = false
     @StateObject private var pdfReaderController = PDFReaderController()
     @State private var mindMapLinkNodeID: Int?
@@ -1306,16 +1307,19 @@ struct NotesWindow: View {
                 loadedPDFDocument = nil
                 loadedPDFLoadFailure = nil
                 loadedPDFURL = nil
+                loadedPDFIsDownloading = false
                 return
             }
             let generation = model.previewPDFReloadSequence
             loadedPDFDocument = nil
             loadedPDFLoadFailure = nil
             loadedPDFURL = nil
+            loadedPDFIsDownloading = WorkspaceFiles.isDataless(requestedURL)
             let result = await PDFDocumentLoading.load(requestedURL)
             guard !Task.isCancelled,
                   model.previewPDF?.standardizedFileURL == requestedURL,
                   model.previewPDFReloadSequence == generation else { return }
+            loadedPDFIsDownloading = false
             switch result {
             case .success(let document):
                 loadedPDFDocument = document
@@ -5245,6 +5249,7 @@ struct NotesWindow: View {
             attemptedURL: loadedPDFURL,
             loadFailure: loadedPDFURL?.standardizedFileURL == url.standardizedFileURL
                 ? loadedPDFLoadFailure : nil,
+            isDownloading: loadedPDFIsDownloading,
             controller: pdfReaderController,
             requestedPage: model.previewPDFPage,
             requestedAnchor: model.previewPDFAnchor,

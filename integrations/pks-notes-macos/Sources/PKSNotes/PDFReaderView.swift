@@ -37,12 +37,21 @@ enum PDFDocumentLoading {
         let loader = Task.detached(priority: .userInitiated) {
             () -> Result<PDFDocument, PDFDocumentLoadFailure> in
             do {
-                try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(url)
+                // Large cloud-only books can legitimately need well beyond the old
+                // 10-second generic hydration window (50 MB measured ~30 seconds).
+                // Keep this user-initiated reader task cancellable while allowing the
+                // File Provider enough time to materialize large PDFs.
+                try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(
+                    url,
+                    timeout: .seconds(600)
+                )
                 try Task.checkCancellation()
                 let handle = try FileHandle(forReadingFrom: url)
                 try handle.close()
                 guard let document = PDFDocument(url: url) else {
-                    return .failure(.invalidPDF)
+                    return .failure(
+                        WorkspaceFiles.isDataless(url) ? .cloudUnavailable : .invalidPDF
+                    )
                 }
                 guard !document.isLocked else {
                     return .failure(.passwordProtected)
@@ -87,6 +96,10 @@ enum PDFDocumentLoading {
                     return .missing
                 case Int(EACCES), Int(EPERM):
                     return .permissionDenied
+                case Int(EDEADLK):
+                    // File Provider can surface a dataless placeholder as EDEADLK
+                    // ("Resource deadlock avoided") until materialization completes.
+                    return .cloudUnavailable
                 default:
                     break
                 }
@@ -1101,6 +1114,7 @@ struct NativePDFPreview: View {
     let document: PDFDocument?
     let attemptedURL: URL?
     let loadFailure: PDFDocumentLoadFailure?
+    let isDownloading: Bool
     @ObservedObject var controller: PDFReaderController
     let requestedPage: Int?
     let requestedAnchor: PDFSourceAnchor?
@@ -1188,7 +1202,7 @@ struct NativePDFPreview: View {
             } else if attemptedURL == url {
                 unavailableView
             } else {
-                ProgressView(language.text("Opening PDF…"))
+                ProgressView(language.text(isDownloading ? "Downloading PDF…" : "Opening PDF…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
