@@ -69,6 +69,30 @@ final class MarkdownOutlineTests: XCTestCase {
         )
     }
 
+    func testBlockCodeClassificationKeepsMindMapStructureAndFingerprintsIndependent() {
+        let source = """
+        # Root
+        - Parent
+          body text
+          - Child
+            ~~~swift
+            ## Hidden
+            ~~~
+        ## Visible
+        """
+
+        let flags = MindMapOutline.blockCodeLineFlags(in: source)
+        XCTAssertEqual(flags.count, source.components(separatedBy: "\n").count)
+        XCTAssertTrue(flags[4])
+        XCTAssertTrue(flags[5])
+        XCTAssertTrue(flags[6])
+        XCTAssertFalse(flags[7])
+
+        let nodes = MindMapOutline.nodes(in: source)
+        XCTAssertEqual(nodes.map(\.title), ["Root", "Parent", "Child", "Visible"])
+        XCTAssertTrue(nodes.contains { $0.attachedBodyFingerprint != 0 })
+    }
+
     func testHeadingOffsetsUseUTF16ForNativeTextViewSelection() {
         let source = "😀 preface\n# 标题\nBody\n## Next"
         let headings = MarkdownOutline.headings(in: source)

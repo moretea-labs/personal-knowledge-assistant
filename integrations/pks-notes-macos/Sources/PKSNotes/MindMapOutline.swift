@@ -173,7 +173,10 @@ enum MindMapOutline {
     /// Mind Map parser instead of maintaining a second Markdown code scanner.
     static func blockCodeLineFlags(in markdown: String, baseIndent: Int = 0) -> [Bool] {
         let lines = markdown.components(separatedBy: "\n")
-        let parsedNodes = nodes(in: markdown, baseIndent: baseIndent)
+        // Code-block classification only needs structural line/depth information.
+        // Avoid the full Mind Map node projection, which also fingerprints every
+        // attached Markdown body for transient node identity.
+        let parsedNodes = structuralNodes(in: lines, baseIndent: baseIndent)
         var nodeCursor = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
         var activeFence: MarkdownFence?
@@ -495,14 +498,17 @@ enum MindMapOutline {
         return hasher.finalize()
     }
 
-    static func nodes(in markdown: String, baseIndent: Int = 0) -> [MindMapNode] {
+    private static func structuralNodes(
+        in lines: [String],
+        baseIndent: Int = 0
+    ) -> [MindMapNode] {
         guard !Task.isCancelled else { return [] }
         var result: [MindMapNode] = []
         var headingDepth = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
         var blankLineSinceListItem = false
         var activeFence: MarkdownFence?
-        let lines = markdown.components(separatedBy: "\n")
+
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -567,6 +573,13 @@ enum MindMapOutline {
                 }
             }
         }
+        return result
+    }
+
+    static func nodes(in markdown: String, baseIndent: Int = 0) -> [MindMapNode] {
+        guard !Task.isCancelled else { return [] }
+        let lines = markdown.components(separatedBy: "\n")
+        let result = structuralNodes(in: lines, baseIndent: baseIndent)
 
         // The node's own attached Markdown body is part of its transient
         // identity. Descendant bodies are included recursively by lineIndexMap.
