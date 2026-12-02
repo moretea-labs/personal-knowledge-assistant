@@ -101,7 +101,7 @@ struct AnonymousDraftStore {
     }
 
     static func title(from markdown: String) -> String {
-        guard let firstLine = markdown.split(whereSeparator: \.isNewline).first else { return "Untitled Draft" }
+        guard let firstLine = markdown.split(whereSeparator: \.isNewline).first else { return "Untitled" }
         let line = String(firstLine).trimmingCharacters(in: .whitespacesAndNewlines)
         let hashes = line.prefix { $0 == "#" }.count
         if (1...6).contains(hashes) {

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import MarkdownUI
@@ -144,6 +145,17 @@ struct MarkdownPreviewPane: View {
     @State private var renderedRevision = 0
     @State private var preparedAnchorSequence: UInt64?
     @State private var lastAnchorJumpSequence: UInt64?
+    @State private var hoveringDocumentPath = false
+    @State private var hoveringCopyPathButton = false
+    @State private var copiedAbsolutePath = false
+
+    private func copyAbsolutePath(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(
+            url.standardizedFileURL.resolvingSymlinksInPath().path,
+            forType: .string
+        )
+    }
 
     private var anchorRequest: MarkdownAnchorRequest? {
         guard let request = model.markdownAnchorRequest,
@@ -167,6 +179,8 @@ struct MarkdownPreviewPane: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+        let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : NotesGeometry.documentInset
         ScrollViewReader { scroll in
             ScrollView {
                 if rendered.isEmpty {
@@ -181,11 +195,46 @@ struct MarkdownPreviewPane: View {
                                 .accessibilityIdentifier("pks-markdown-preview-updating")
                         }
                         if !live, let selected = model.selected, model.root != nil {
-                            Text(NoteTreePresentation.quickOpenFolder(for: selected, in: model.root))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .padding(.bottom, 15)
+                            HStack(spacing: 6) {
+                                Text(NoteTreePresentation.quickOpenFolder(for: selected, in: model.root))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(hoveringDocumentPath ? .secondary : .tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .help(selected.standardizedFileURL.resolvingSymlinksInPath().path)
+                                Button {
+                                    copyAbsolutePath(selected)
+                                    copiedAbsolutePath = true
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(1200))
+                                        copiedAbsolutePath = false
+                                    }
+                                } label: {
+                                    Image(systemName: copiedAbsolutePath ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .frame(width: 20, height: 20)
+                                        .background(
+                                            hoveringCopyPathButton
+                                                ? Color.primary.opacity(0.06)
+                                                : .clear,
+                                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        )
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .onHover { hoveringCopyPathButton = $0 }
+                                .foregroundStyle(copiedAbsolutePath || hoveringCopyPathButton ? .primary : .secondary)
+                                .opacity(hoveringDocumentPath || copiedAbsolutePath ? 1 : 0)
+                                .allowsHitTesting(hoveringDocumentPath || copiedAbsolutePath)
+                                .help(language.text("Copy Absolute Path"))
+                                .accessibilityLabel(language.text("Copy Absolute Path"))
+                                .accessibilityIdentifier("pks-copy-absolute-path")
+                            }
+                            .onHover { hoveringDocumentPath = $0 }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("pks-document-path-row")
+                            .padding(.bottom, 12)
                         }
                         ForEach(rendered) { part in
                             MarkdownPreviewContentView(content: part.content)
@@ -217,7 +266,7 @@ struct MarkdownPreviewPane: View {
                     }
                     .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
-                    .padding(.horizontal, NotesGeometry.documentInset)
+                    .padding(.horizontal, horizontalInset)
                     .padding(.vertical, NotesGeometry.documentInset)
                 }
             }
@@ -231,6 +280,7 @@ struct MarkdownPreviewPane: View {
             .onChange(of: model.markdownAnchorRequest?.sequence) { _, _ in
                 jumpToNavigation(scroll)
             }
+        }
         }
         .background(theme.canvas)
         .accessibilityIdentifier("pks-markdown-preview")
@@ -426,6 +476,10 @@ extension Theme {
                 }
                 .background(theme.codeBackground)
                 .clipShape(RoundedRectangle(cornerRadius: type.codeCorner))
+                .overlay {
+                    RoundedRectangle(cornerRadius: type.codeCorner)
+                        .strokeBorder(theme.ink.opacity(0.08), lineWidth: 0.5)
+                }
                 .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
             }
             .listItem { configuration in

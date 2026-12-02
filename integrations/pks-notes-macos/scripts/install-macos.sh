@@ -9,7 +9,7 @@ if [[ ! -f "$icon" ]]; then
   exit 1
 fi
 "$source_root/scripts/build-pks-core-xcframework.sh"
-(cd "$source_root" && swift build -c release)
+(cd "$source_root" && swift build -c release --jobs 2)
 if [[ ! -x "$binary" ]]; then
   echo "Release build did not produce $binary" >&2
   exit 1

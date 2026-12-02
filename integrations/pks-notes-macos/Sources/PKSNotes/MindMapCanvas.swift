@@ -1271,7 +1271,13 @@ struct MindMapCanvas: View {
             } label: {
                 Text("\(Int((zoom * 100).rounded()))%")
                     .font(.caption.monospacedDigit())
-                    .frame(minWidth: 44)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .frame(minWidth: 46)
             }
             .menuIndicator(.hidden)
             .help(language.text("Zoom level"))

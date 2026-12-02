@@ -109,14 +109,22 @@ final class WorkspaceChromeTests: XCTestCase {
         )
     }
 
-    func testVaultCreationAndFolderStateLabelsAreLocalized() {
+    func testWorkspaceSelectionAndFolderStateLabelsAreLocalized() {
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("New"), "新建")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("New Note…"), "新建笔记…")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("New Mind Map…"), "新建思维导图…")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("New Mind Map"), "新建思维导图")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("New Folder…"), "新建文件夹…")
-        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Change Vault…"), "切换资料库…")
-        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Choose Vault…"), "选择资料库…")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Workspace"), "工作区")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Choose Workspace…"), "选择工作区…")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Add Workspace…"), "添加工作区…")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Manage Workspaces…"), "管理工作区…")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Switch Workspace"), "切换工作区")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Workspace Actions"), "工作区操作")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Manage Workspaces"), "管理工作区")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Copy File Name"), "复制文件名")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Copy Absolute Path"), "复制绝对路径")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("More Actions"), "更多操作")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("File Actions"), "文件操作")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Rename Note"), "重命名笔记")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Double-click to rename"), "双击重命名")
@@ -126,7 +134,7 @@ final class WorkspaceChromeTests: XCTestCase {
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Activate to expand or collapse"), "激活以展开或折叠")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Draft"), "草稿")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Drafts"), "草稿")
-        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Untitled Draft"), "未命名草稿")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Untitled"), "未命名")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Save As…"), "另存为…")
         XCTAssertEqual(
             AppLanguage.simplifiedChinese.text("Save the mind map before using note links or source navigation."),

@@ -38,6 +38,9 @@ struct WindowCloseGuard: NSViewRepresentable {
 
         func attach(to window: NSWindow?) {
             guard let window else { return }
+            // The document name is rendered once in the custom navigation toolbar.
+            // Hide the native title/proxy so it cannot duplicate or drift from it.
+            window.titleVisibility = .hidden
             if self.window === window, window.delegate === self { return }
 
             if let previousWindow = self.window, previousWindow.delegate === self {

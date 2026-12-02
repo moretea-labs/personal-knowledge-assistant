@@ -188,6 +188,16 @@ enum WorkspaceFiles {
         throw CocoaError(.fileReadUnknown)
     }
 
+    /// Returns the real, existing directory URL used as the identity of an open space.
+    static func canonicalDirectoryURL(_ url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonical.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { return nil }
+        return canonical
+    }
+
     static func contains(_ candidate: URL, in root: URL) -> Bool {
         contains(
             candidate,
@@ -425,19 +435,18 @@ enum WorkspaceFiles {
         }
     }
 
-    /// Resolves links and attachment paths relative to the current note, without escaping the vault.
+    /// Resolves local links and attachment paths from the source note or the selected workspace.
     static func resolve(_ value: URL, from note: URL, in root: URL) -> URL? {
         if let scheme = value.scheme, scheme != "file" { return nil }
-        let candidate: URL
         if value.isFileURL {
-            candidate = value
-        } else if value.path.hasPrefix("/") {
-            candidate = root.appendingPathComponent(String(value.path.dropFirst()))
-        } else {
-            candidate = note.deletingLastPathComponent().appendingPathComponent(value.path)
+            let normalized = value.standardizedFileURL.resolvingSymlinksInPath()
+            return contains(normalized, in: root) ? normalized : nil
         }
-        let normalized = candidate.standardizedFileURL.resolvingSymlinksInPath()
-        return contains(normalized, in: root) ? normalized : nil
+        guard value.host == nil,
+              let path = localLinkPath(value.relativeString),
+              let candidate = localPathCandidates(path, from: note, in: root).first
+        else { return nil }
+        return candidate
     }
 
     /// Build one deterministic root-relative WikiLink target for a Markdown file.
@@ -540,8 +549,53 @@ enum WorkspaceFiles {
         return decoded.isEmpty ? nil : decoded
     }
 
-    /// Resolve a WikiLink/Markdown note target through one deterministic workspace path.
-    /// Exact relative/root paths win; basename fallback is accepted only when unique.
+    /// Extracts a local path while preserving encoded path separators and removing navigation hints.
+    private static func localLinkPath(_ rawTarget: String) -> String? {
+        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let withoutFragment = String(trimmed.split(
+            separator: "#",
+            maxSplits: 1,
+            omittingEmptySubsequences: false
+        ).first ?? "")
+        let pathPart = String(withoutFragment.split(
+            separator: "?",
+            maxSplits: 1,
+            omittingEmptySubsequences: false
+        ).first ?? "")
+        guard !pathPart.isEmpty, URL(string: pathPart)?.scheme == nil else { return nil }
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
+        return decoded.isEmpty ? nil : decoded
+    }
+
+    /// Absolute-looking Markdown paths are workspace-root relative; ordinary paths are
+    /// source-note relative first, with a directory-root fallback for existing conventions.
+    private static func localPathCandidates(_ path: String, from note: URL, in root: URL) -> [URL] {
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let isRootRelative = path.hasPrefix("/")
+        let relativePath = isRootRelative ? String(path.dropFirst()) : path
+        guard !relativePath.isEmpty else { return [] }
+
+        let bases = isRootRelative
+            ? [canonicalRoot]
+            : [note.deletingLastPathComponent().standardizedFileURL, canonicalRoot]
+        var seen: Set<String> = []
+        return bases.compactMap { base in
+            let candidate = URL(fileURLWithPath: relativePath, relativeTo: base)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+            guard contains(candidate, in: canonicalRoot),
+                  seen.insert(candidate.path).inserted else { return nil }
+            return candidate
+        }
+    }
+
+    private static func markdownCandidates(for base: URL) -> [URL] {
+        if !base.pathExtension.isEmpty { return [base] }
+        return [base.appendingPathExtension("md"), base.appendingPathExtension("markdown")]
+    }
+
     static func resolveKnowledgeTarget(
         _ rawTarget: String,
         from note: URL,
@@ -549,28 +603,19 @@ enum WorkspaceFiles {
         candidates suppliedCandidates: [URL]? = nil,
         candidateBasenames suppliedCandidateBasenames: [String: [URL]]? = nil
     ) -> URL? {
-        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard let decoded = localLinkPath(rawTarget) else { return nil }
 
-        let pathPart = String(trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
-        let decoded = pathPart.removingPercentEncoding ?? pathPart
-        guard !decoded.isEmpty, URL(string: decoded)?.scheme == nil else { return nil }
-
-        func markdownCandidates(_ base: URL) -> [URL] {
-            if !base.pathExtension.isEmpty { return [base] }
-            return [base.appendingPathExtension("md"), base.appendingPathExtension("markdown")]
-        }
-
-        let relative = note.deletingLastPathComponent().appendingPathComponent(decoded)
-        let rooted = root.appendingPathComponent(decoded.hasPrefix("/") ? String(decoded.dropFirst()) : decoded)
         var seen: Set<String> = []
-        for candidate in (markdownCandidates(relative) + markdownCandidates(rooted)) {
-            let normalized = candidate.standardizedFileURL
-            guard seen.insert(normalized.path).inserted,
-                  contains(normalized, in: root),
-                  FileManager.default.fileExists(atPath: normalized.path),
-                  ["md", "markdown"].contains(normalized.pathExtension.lowercased()) else { continue }
-            return normalized
+        for base in localPathCandidates(decoded, from: note, in: root) {
+            for candidate in markdownCandidates(for: base) {
+                let normalized = candidate.standardizedFileURL.resolvingSymlinksInPath()
+                guard seen.insert(normalized.path).inserted,
+                      contains(normalized, in: root),
+                      FileManager.default.fileExists(atPath: normalized.path),
+                      ["md", "markdown"].contains(normalized.pathExtension.lowercased())
+                else { continue }
+                return normalized
+            }
         }
 
         guard !decoded.contains("/") else { return nil }
@@ -584,8 +629,8 @@ enum WorkspaceFiles {
         return matches.count == 1 ? matches[0].standardizedFileURL : nil
     }
 
-    /// One local-link resolver for Markdown notes and other workspace files such as PDFs.
-    /// Markdown remains the link authority; fragments (for example #page=12) are navigation hints only.
+    /// One local-link resolver for Markdown notes and other files such as PDFs.
+    /// Fragments are navigation hints and never become part of the filesystem path.
     static func resolveLinkedTarget(
         _ rawTarget: String,
         from note: URL,
@@ -606,16 +651,19 @@ enum WorkspaceFiles {
             return markdown
         }
 
-        guard let link = URL(string: value),
-              link.scheme == nil || link.isFileURL,
-              let resolved = resolve(link, from: note, in: root),
-              FileManager.default.fileExists(atPath: resolved.path) else { return nil }
-        return resolved
+        if let link = URL(string: value), link.isFileURL,
+           let resolved = resolve(link, from: note, in: root),
+           FileManager.default.fileExists(atPath: resolved.path) {
+            return resolved
+        }
+
+        guard let path = localLinkPath(value) else { return nil }
+        return localPathCandidates(path, from: note, in: root).first {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
     }
 
-    /// Target-specific backlink resolver. The target is validated once by the scan;
-    /// complete Markdown candidates then let every outgoing link resolve in memory
-    /// instead of repeating path-component lstat/fileExists work.
+    /// Backlink matching shares the same source-relative/root-relative precedence as navigation.
     static func linkedTargetMatches(
         _ rawTarget: String,
         from note: URL,
@@ -623,65 +671,33 @@ enum WorkspaceFiles {
         in root: URL,
         candidateBasenames: [String: [URL]]
     ) -> Bool {
-        let value = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return false }
+        let target = target.standardizedFileURL.resolvingSymlinksInPath()
+        guard let path = localLinkPath(rawTarget) else { return false }
 
-        let target = target.standardizedFileURL
-        let pathPart = String(value.split(
-            separator: "#",
-            maxSplits: 1,
-            omittingEmptySubsequences: false
-        ).first ?? "")
-        let decoded = pathPart.removingPercentEncoding ?? pathPart
-        guard !decoded.isEmpty, URL(string: decoded)?.scheme == nil else { return false }
-
-        func markdownCandidates(_ base: URL) -> [URL] {
-            if !base.pathExtension.isEmpty { return [base] }
-            return [base.appendingPathExtension("md"), base.appendingPathExtension("markdown")]
+        if let exactMarkdown = localPathCandidates(path, from: note, in: root)
+            .flatMap({ markdownCandidates(for: $0) })
+            .first(where: { candidate in
+                let normalized = candidate.standardizedFileURL.resolvingSymlinksInPath()
+                return ["md", "markdown"].contains(normalized.pathExtension.lowercased())
+                    && contains(normalized, in: root)
+                    && candidateBasenames[normalized.deletingPathExtension().lastPathComponent]?
+                        .contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath() == normalized }) == true
+            }) {
+            return exactMarkdown.standardizedFileURL.resolvingSymlinksInPath() == target
         }
 
-        let relative = note.deletingLastPathComponent().appendingPathComponent(decoded)
-        let rooted = root.appendingPathComponent(decoded.hasPrefix("/") ? String(decoded.dropFirst()) : decoded)
-        var seen: Set<String> = []
-        for candidate in markdownCandidates(relative) + markdownCandidates(rooted) {
-            let normalized = candidate.standardizedFileURL
-            guard seen.insert(normalized.path).inserted,
-                  ["md", "markdown"].contains(normalized.pathExtension.lowercased())
-            else { continue }
-
-            let basename = normalized.deletingPathExtension().lastPathComponent
-            if candidateBasenames[basename]?.contains(where: {
-                $0.standardizedFileURL == normalized
-            }) == true {
-                // Exact relative/root Markdown paths keep the same precedence as
-                // resolveKnowledgeTarget. If an exact file is another note,
-                // basename fallback must not redirect the link.
-                return normalized == target
-            }
-        }
-
-        if !decoded.contains("/") {
-            let wanted = URL(fileURLWithPath: decoded).deletingPathExtension().lastPathComponent
+        if !path.contains("/") {
+            let wanted = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
             if let matches = candidateBasenames[wanted], matches.count == 1 {
-                return matches[0].standardizedFileURL == target
+                return matches[0].standardizedFileURL.resolvingSymlinksInPath() == target
             }
         }
 
-        // Non-Markdown workspace links (notably PDFs) still use exact local path
-        // semantics. Comparing to the already-validated target keeps this path
-        // filesystem-free per link and rejects symlink aliases automatically.
-        guard let link = URL(string: value), link.scheme == nil || link.isFileURL else {
-            return false
+        if let link = URL(string: rawTarget), link.isFileURL {
+            return resolve(link, from: note, in: root) == target
         }
-        let candidate: URL
-        if link.isFileURL {
-            candidate = link
-        } else if link.path.hasPrefix("/") {
-            candidate = root.appendingPathComponent(String(link.path.dropFirst()))
-        } else {
-            candidate = note.deletingLastPathComponent().appendingPathComponent(link.path)
-        }
-        return candidate.standardizedFileURL == target
+        guard let localPath = localLinkPath(rawTarget) else { return false }
+        return localPathCandidates(localPath, from: note, in: root).contains { $0 == target }
     }
 
     /// Deterministic collision-safe suggestion; O_EXCL remains the final writer guard.
@@ -1212,7 +1228,7 @@ final class NotesModel: ObservableObject {
     }
     var displayTitle: String {
         if isAnonymousDraft {
-            return anonymousDraftTitleOverride ?? AnonymousDraftStore.title(from: draft)
+            return anonymousDraftTitleOverride ?? "Untitled"
         }
         return externalTitle ?? previewPDF?.lastPathComponent
             ?? selected?.deletingPathExtension().lastPathComponent ?? previewSource?.title ?? "Leafspan"
@@ -1222,7 +1238,7 @@ final class NotesModel: ObservableObject {
         externalTitle ?? previewPDF?.lastPathComponent
             ?? selected?.lastPathComponent
             ?? (isAnonymousDraft
-                ? (anonymousDraftTitleOverride ?? AnonymousDraftStore.title(from: draft))
+                ? (anonymousDraftTitleOverride ?? "Untitled")
                 : "Select a note")
     }
     var body: String { externalBody ?? draft }
@@ -1400,7 +1416,7 @@ final class NotesModel: ObservableObject {
 
     func forgetRegisteredVault(_ vault: RegisteredVault) {
         guard root?.standardizedFileURL.resolvingSymlinksInPath().path != vault.path else {
-            message = AppLanguage.current.text("Switch to another Workspace before removing the current one.")
+            message = AppLanguage.current.text("Switch to another directory before removing the current one.")
             return
         }
         vaultRegistry.remove(path: vault.path)
@@ -1422,10 +1438,7 @@ final class NotesModel: ObservableObject {
 
     @discardableResult
     func openWorkspace(_ url: URL, navigationDecision: UnsavedNoteDecision? = nil) -> Bool {
-        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
+        guard let resolved = WorkspaceFiles.canonicalDirectoryURL(url) else {
             message = AppLanguage.current.text("Choose an existing Markdown folder."); return false
         }
         if root == resolved { return true }
@@ -2106,7 +2119,7 @@ final class NotesModel: ObservableObject {
         guard (folder == root || WorkspaceFiles.contains(folder, in: root)),
               FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
-            message = AppLanguage.current.text("Choose a folder inside the Markdown workspace.")
+            message = AppLanguage.current.text("Choose a folder inside the selected directory.")
             return false
         }
         guard confirmLeavingNote(decision: navigationDecision) else { return false }
@@ -2188,7 +2201,7 @@ final class NotesModel: ObservableObject {
             alert.messageText = language.text("Unsaved Markdown changes")
             alert.informativeText = language.resolved == .simplifiedChinese
                 ? "保存这个未命名草稿，还是丢弃它？"
-                : "Save this unnamed draft to your workspace, or discard it?"
+                : "Save this unnamed draft to the selected directory, or discard it?"
             alert.addButton(withTitle: language.text("Save"))
             alert.addButton(withTitle: language.text("Discard Changes"))
             alert.addButton(withTitle: language.text("Cancel"))
@@ -2221,7 +2234,7 @@ final class NotesModel: ObservableObject {
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.directoryURL = folder
         panel.nameFieldStringValue = WorkspaceFiles.nextAvailableNoteName(
-            basedOn: displayTitle,
+            basedOn: anonymousDraftTitleOverride ?? AnonymousDraftStore.title(from: draft),
             in: folder
         ) ?? "Untitled.md"
         panel.canCreateDirectories = false
@@ -2256,7 +2269,7 @@ final class NotesModel: ObservableObject {
         if target.pathExtension.isEmpty { target.appendPathExtension("md") }
         guard ["md", "markdown"].contains(target.pathExtension.lowercased()),
               WorkspaceFiles.contains(target, in: root) else {
-            message = AppLanguage.current.text("Save the note inside the selected Markdown workspace.")
+            message = AppLanguage.current.text("Save the note inside the selected directory.")
             return false
         }
         guard !FileManager.default.fileExists(atPath: target.path) else {
@@ -2494,7 +2507,7 @@ final class NotesModel: ObservableObject {
             markdownAnchorRequest = nil
         }
         guard let root, WorkspaceFiles.contains(url, in: root) else {
-            message = AppLanguage.current.text("File is outside the selected workspace."); return
+            message = AppLanguage.current.text("File is outside the selected directory."); return
         }
         var info = Darwin.stat()
         guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
@@ -2608,7 +2621,7 @@ final class NotesModel: ObservableObject {
         guard let root, WorkspaceFiles.contains(url, in: root),
               ["md", "markdown"].contains(url.pathExtension.lowercased()) else {
             if reportFailure {
-                message = AppLanguage.current.text("Only Markdown files inside the selected workspace can be edited.")
+                message = AppLanguage.current.text("Only Markdown files inside the selected directory can be edited.")
             }
             return
         }
@@ -2625,7 +2638,7 @@ final class NotesModel: ObservableObject {
         }
         guard let root, WorkspaceFiles.contains(url, in: root),
               ["md", "markdown"].contains(url.pathExtension.lowercased()) else {
-            message = AppLanguage.current.text("Only Markdown files inside the selected workspace can be edited.")
+            message = AppLanguage.current.text("Only Markdown files inside the selected directory can be edited.")
             return
         }
         openValidatedNote(url, navigationDecision: navigationDecision, preservePDFPreview: true)
@@ -3112,7 +3125,7 @@ final class NotesModel: ObservableObject {
                 guard let updated = MindMapOutline.appendBlockToNodeBody(
                     snippet, in: draft, nodeID: mindMapNodeID
                 ) else {
-                    message = AppLanguage.current.text("Link target not available in this workspace.")
+                    message = AppLanguage.current.text("Link target not available in this directory.")
                     return false
                 }
                 draft = updated
@@ -3130,7 +3143,7 @@ final class NotesModel: ObservableObject {
         // A structural node only belongs to the active Markdown editor.
         // Background captures into other notes remain simple additive appends.
         guard mindMapNodeID == nil else {
-            message = AppLanguage.current.text("Link target not available in this workspace.")
+            message = AppLanguage.current.text("Link target not available in this directory.")
             return false
         }
 
@@ -3310,7 +3323,7 @@ final class NotesModel: ObservableObject {
         guard (folder == root || WorkspaceFiles.contains(folder, in: root)),
               FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
               isDirectory.boolValue else {
-            message = AppLanguage.current.text("Choose a folder inside the Markdown workspace."); return nil
+            message = AppLanguage.current.text("Choose a folder inside the selected directory."); return nil
         }
         if name == nil, initialContent == nil, importedImages.isEmpty, importedPDFs.isEmpty,
            activateAfterCreation {
@@ -3386,7 +3399,7 @@ final class NotesModel: ObservableObject {
         guard (parent == root.standardizedFileURL || WorkspaceFiles.contains(parent, in: root)),
               parent.path.withCString({ Darwin.lstat($0, &parentInfo) }) == 0,
               (parentInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
-            message = AppLanguage.current.text("Choose a folder inside the Markdown workspace.")
+            message = AppLanguage.current.text("Choose a folder inside the selected directory.")
             return nil
         }
 
@@ -3593,7 +3606,7 @@ final class NotesModel: ObservableObject {
         let language = AppLanguage.current
         let source = language.text(root == nil
             ? "Knowledge Library"
-            : providerAvailable == true ? "Workspace + Library" : "Workspace")
+            : providerAvailable == true ? "Directory + Library" : "Directory")
         var status = "\(groupedHits.count) \(language.text("documents")) · \(source)"
         if providerAvailable == false { status += " · " + language.text("Library search unavailable") }
         if local.coverage.limited { status += " · " + language.text("Partial results") }
@@ -3661,7 +3674,7 @@ final class NotesModel: ObservableObject {
         }
         guard let root, let selected else {
             if let onUnresolved { onUnresolved() }
-            else { message = AppLanguage.current.text("Link target not available or is ambiguous in this workspace.") }
+            else { message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
             return false
         }
 
@@ -3691,7 +3704,7 @@ final class NotesModel: ObservableObject {
 
         guard !globalFileIndexReady else {
             if let onUnresolved { onUnresolved() }
-            else { message = AppLanguage.current.text("Link target not available or is ambiguous in this workspace.") }
+            else { message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
             return false
         }
 
@@ -3705,7 +3718,7 @@ final class NotesModel: ObservableObject {
                   self.selected == sourceNote else { return }
             guard indexReady else {
                 if let onUnresolved { onUnresolved() }
-                else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this workspace.") }
+                else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
                 return
             }
 
@@ -3718,7 +3731,7 @@ final class NotesModel: ObservableObject {
                 candidateBasenames: candidateIndex.byBasename
             ) else {
                 if let onUnresolved { onUnresolved() }
-                else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this workspace.") }
+                else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
                 return
             }
 

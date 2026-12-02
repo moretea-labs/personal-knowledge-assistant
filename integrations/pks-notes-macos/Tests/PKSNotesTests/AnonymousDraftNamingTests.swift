@@ -42,7 +42,7 @@ final class AnonymousDraftNamingTests: XCTestCase {
         let initial = "# Markdown heading\n\nDraft body"
         model.draft = initial
         try await waitUntil { (try? store.load(id)) == initial }
-        XCTAssertEqual(model.displayTitle, "Markdown heading")
+        XCTAssertEqual(model.displayTitle, "Untitled", "The active untitled name must not follow the first Markdown heading.")
 
         XCTAssertTrue(model.renameAnonymousDraft(id, to: "Independent draft name"))
         XCTAssertEqual(model.displayTitle, "Independent draft name")
@@ -68,6 +68,10 @@ final class AnonymousDraftNamingTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), edited)
         XCTAssertThrowsError(try store.load(id), "Promotion should remove the private draft body.")
         XCTAssertNil(store.displayNameOverride(for: id), "Promotion should remove draft-only metadata.")
+    }
+
+    func testEmptyDraftUsesOneStableUntitledName() {
+        XCTAssertEqual(AnonymousDraftStore.title(from: ""), "Untitled")
     }
 
     func testDraftStoreKeepsLegacyHeadingFallbackUntilExplicitlyRenamed() throws {

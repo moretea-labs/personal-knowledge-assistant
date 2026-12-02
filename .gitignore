@@ -5,3 +5,4 @@ pks.config.json
 .DS_Store
 xcuserdata/
 native/pks-core/target/
+.build/

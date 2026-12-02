@@ -1051,6 +1051,23 @@ final class PDFReaderController: ObservableObject {
 }
 
 /// Native PDFKit reader. The PDF stays immutable source material; this view owns only reading UI state.
+private struct PDFToolbarIconLabel: View {
+    @State private var isHovered = false
+    let systemName: String
+
+    var body: some View {
+        Image(systemName: systemName)
+            .foregroundStyle(isHovered ? .primary : .secondary)
+            .frame(width: 24, height: 24)
+            .background(
+                isHovered ? Color.primary.opacity(0.06) : .clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+    }
+}
+
 struct NativePDFPreview: View {
     @Environment(\.notesLanguage) private var language
     let url: URL
@@ -1214,6 +1231,11 @@ struct NativePDFPreview: View {
         .symbolRenderingMode(.hierarchical)
         .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor).opacity(0.55))
+                .frame(height: 0.5)
+        }
     }
 
     private var compactPDFPrimaryRow: some View {
@@ -1257,7 +1279,7 @@ struct NativePDFPreview: View {
 
     private var pdfReloadControl: some View {
         Button(action: onReload) {
-            Image(systemName: "arrow.clockwise")
+            PDFToolbarIconLabel(systemName: "arrow.clockwise")
         }
         .buttonStyle(.plain)
         .help(language.text("Reload PDF"))
@@ -1266,9 +1288,9 @@ struct NativePDFPreview: View {
     }
 
     private var pdfNavigationControls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Button { controller.goPrevious() } label: {
-                Image(systemName: "chevron.left")
+                PDFToolbarIconLabel(systemName: "chevron.left")
             }
             .buttonStyle(.plain)
             .disabled(controller.currentPageIndex <= 0)
@@ -1297,7 +1319,7 @@ struct NativePDFPreview: View {
                 .accessibilityIdentifier("pks-pdf-page-count")
 
             Button { controller.goNext() } label: {
-                Image(systemName: "chevron.right")
+                PDFToolbarIconLabel(systemName: "chevron.right")
             }
             .buttonStyle(.plain)
             .disabled(controller.pageCount == 0 || controller.currentPageIndex >= controller.pageCount - 1)
@@ -1424,13 +1446,23 @@ struct NativePDFPreview: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 26)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        pdfSearchFocused
+                            ? Color.accentColor.opacity(0.45)
+                            : Color.primary.opacity(0.09),
+                        lineWidth: pdfSearchFocused ? 1 : 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
     }
 
     private var pdfZoomControls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Button { controller.zoomOut() } label: {
-                Image(systemName: "minus.magnifyingglass")
+                PDFToolbarIconLabel(systemName: "minus.magnifyingglass")
             }
             .buttonStyle(.plain)
             .help(language.text("Zoom Out"))
@@ -1440,7 +1472,13 @@ struct NativePDFPreview: View {
             Button { controller.actualSize() } label: {
                 Text("\(controller.scalePercent)%")
                     .font(.caption.monospacedDigit())
-                    .frame(minWidth: 42)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .frame(minWidth: 44)
             }
             .buttonStyle(.plain)
             .help(language.text("Actual Size"))
@@ -1449,7 +1487,7 @@ struct NativePDFPreview: View {
             .accessibilityValue("\(controller.scalePercent)")
 
             Button { controller.zoomIn() } label: {
-                Image(systemName: "plus.magnifyingglass")
+                PDFToolbarIconLabel(systemName: "plus.magnifyingglass")
             }
             .buttonStyle(.plain)
             .help(language.text("Zoom In"))
@@ -1457,7 +1495,7 @@ struct NativePDFPreview: View {
             .accessibilityIdentifier("pks-pdf-zoom-in")
 
             Button { controller.fitWidth() } label: {
-                Image(systemName: "arrow.left.and.right.square")
+                PDFToolbarIconLabel(systemName: "arrow.left.and.right.square")
             }
             .buttonStyle(.plain)
             .help(language.text("Fit Width"))

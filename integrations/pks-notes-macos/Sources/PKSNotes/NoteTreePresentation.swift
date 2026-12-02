@@ -166,7 +166,7 @@ enum NoteTreePresentation {
             return parent.lastPathComponent
         }
         let relative = String(parentPath.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return relative.isEmpty ? "Workspace Root" : relative
+        return relative.isEmpty ? "Root" : relative
     }
 
     /// Case/diacritic-insensitive matching without another search index.

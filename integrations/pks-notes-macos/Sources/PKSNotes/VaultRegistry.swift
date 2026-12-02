@@ -9,8 +9,8 @@ struct RegisteredVault: Codable, Equatable, Identifiable {
     var id: String { path }
 }
 
-/// Local list of folders the user explicitly granted access to.
-/// This stores only security-scoped bookmarks and display metadata, never note contents.
+/// Local list of real directories the user explicitly granted access to.
+/// The legacy type and defaults key remain to preserve existing security-scoped bookmarks.
 struct VaultRegistry {
     private static let storageKey = "LeafspanRegisteredVaultsV1"
     private let defaults: UserDefaults
@@ -24,11 +24,27 @@ struct VaultRegistry {
               let entries = try? JSONDecoder().decode([RegisteredVault].self, from: data) else {
             return []
         }
-        return entries.sorted { $0.lastOpenedAt > $1.lastOpenedAt }
+
+        var seen: Set<String> = []
+        let normalized = entries.sorted { $0.lastOpenedAt > $1.lastOpenedAt }.compactMap { entry -> RegisteredVault? in
+            let directory = URL(fileURLWithPath: entry.path, isDirectory: true)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+            guard seen.insert(directory.path).inserted else { return nil }
+            let name = directory.lastPathComponent.isEmpty ? directory.path : directory.lastPathComponent
+            return RegisteredVault(
+                path: directory.path,
+                name: name,
+                bookmarkData: entry.bookmarkData,
+                lastOpenedAt: entry.lastOpenedAt
+            )
+        }
+        if normalized != entries { persist(normalized) }
+        return normalized
     }
 
     func register(url: URL, bookmarkData: Data, lastOpenedAt: Date = Date()) {
-        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard let canonical = WorkspaceFiles.canonicalDirectoryURL(url) else { return }
         let path = canonical.path
         let entry = RegisteredVault(
             path: path,

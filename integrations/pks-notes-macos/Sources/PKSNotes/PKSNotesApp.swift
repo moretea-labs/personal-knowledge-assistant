@@ -42,6 +42,10 @@ struct PKSNotesApp: App {
     private var appearance: AppAppearance { AppAppearance.restored(appearanceID) }
     private var language: AppLanguage { AppLanguage.restored(languageID) }
 
+    private func post(_ name: Notification.Name) {
+        NotificationCenter.default.post(name: name, object: nil)
+    }
+
     var body: some Scene {
         WindowGroup {
             NotesWindow()
@@ -81,11 +85,11 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .option])
             }
-            // The workspace is the document boundary; Cmd+O chooses a Workspace.
+            // The selected workspace is the document boundary; Cmd+O adds a workspace.
             CommandGroup(after: .newItem) {
                 Divider()
                 Button(language.text("Add Workspace…")) {
-                    NotificationCenter.default.post(name: NotesMenuEvent.changeVault, object: nil)
+                    NotificationCenter.default.post(name: NotesMenuEvent.openWorkspace, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
@@ -117,6 +121,22 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("a", modifiers: .command)
             }
+            CommandGroup(after: .pasteboard) {
+                Button(language.text("Copy File Name")) {
+                    post(NotesMenuEvent.copyFileName)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.selected == nil && model.previewPDF == nil
+                          && model.previewSource?.localFileURL == nil && !model.isAnonymousDraft)
+
+                Button(language.text("Copy Absolute Path")) {
+                    post(NotesMenuEvent.copyAbsolutePath)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(model.selected == nil && model.previewPDF == nil
+                          && model.previewSource?.localFileURL == nil)
+            }
+
             CommandMenu("Markdown") {
                 Button(language.text("Bold")) {
                     if !MarkdownNativeCommand.perform("bold") {
@@ -169,6 +189,11 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.revealCurrentFile, object: nil)
                 }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(0xF704)!)), modifiers: .option)
+                Button(language.text("Rename Note")) {
+                    post(NotesMenuEvent.renameNote)
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model.selected == nil && !model.isAnonymousDraft)
                 Divider()
                 Button(language.text("Toggle Edit / Preview")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
@@ -317,7 +342,7 @@ enum NotesGeometry {
     }
 
     static func workspaceTitle(_ root: URL?, language: AppLanguage) -> String {
-        guard let root else { return language.text("Knowledge Library") }
+        guard let root else { return language.text("Choose Workspace…") }
         let name = root.lastPathComponent
         return name == "com~apple~CloudDocs" ? language.text("iCloud Drive") : name
     }
@@ -671,7 +696,10 @@ enum NotesMenuEvent {
     static let newNote = Notification.Name("PKSNotesMenuNewNote")
     static let newFolder = Notification.Name("PKSNotesMenuNewFolder")
     static let newMindMap = Notification.Name("PKSNotesMenuNewMindMap")
-    static let changeVault = Notification.Name("PKSNotesMenuChangeVault")
+    static let openWorkspace = Notification.Name("PKSNotesMenuOpenWorkspace")
+    static let renameNote = Notification.Name("PKSNotesMenuRenameNote")
+    static let copyFileName = Notification.Name("PKSNotesMenuCopyFileName")
+    static let copyAbsolutePath = Notification.Name("PKSNotesMenuCopyAbsolutePath")
     static let findCurrentFile = Notification.Name("PKSNotesFindCurrentFile")
     static let search = Notification.Name("PKSNotesMenuSearch")
     static let toggleEdit = Notification.Name("PKSNotesToggleEditPreview")
@@ -755,6 +783,84 @@ private struct PDFCaptureRequest: Equatable {
     let selectedText: String?
     let anchor: PDFSourceAnchor?
     let selectionWasUnanchored: Bool
+}
+
+private struct MarkdownToolbarCommandButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    let title: String
+    let symbol: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: NotesGeometry.markdownFormattingSymbolSize, weight: .medium))
+                .foregroundStyle(isHovered ? .primary : .secondary)
+                .frame(
+                    width: NotesGeometry.markdownFormattingToolbarTarget,
+                    height: NotesGeometry.markdownFormattingToolbarTarget
+                )
+                .background(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                        : .clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct RelationshipRowButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    let title: String
+    let detail: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isHovered ? .primary : .secondary)
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                isHovered
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                    : .clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .onHover { isHovered = $0 }
+    }
 }
 
 struct NotesWindow: View {
@@ -865,6 +971,17 @@ struct NotesWindow: View {
     @State private var documentTitleDraft = ""
     @State private var editingDocumentTitle = false
     @State private var hoveringDocumentTitle = false
+    @State private var hoveringDocumentTitleCopy = false
+    @State private var copiedDocumentTitle = false
+    @State private var hoveringOutlineButton = false
+    @State private var hoveringMoreActions = false
+    @State private var hoveredReadingMode: ReadingMode?
+    @State private var hoveringSidebarQuickOpen = false
+    @State private var hoveringNewItemMenu = false
+    @State private var hoveringFormatMenu = false
+    @State private var hoveringInsertMenu = false
+    @State private var hoveringStudyModeToggle = false
+    @State private var hoveringStudyNoteOnly = false
     @State private var cancellingDocumentTitleEdit = false
     @State private var folderTrashCandidate: URL?
     @State private var confirmingFolderTrash = false
@@ -873,6 +990,11 @@ struct NotesWindow: View {
     @State private var treeScrollAnchorPath: String?
     @State private var pendingTreeScrollRestorePath: String?
     @State private var fileDropTargetPath: String?
+    @State private var hoveredTreeRowPath: String?
+    @State private var hoveredSavedNotePath: String?
+    @State private var hoveredOutlineHeadingID: Int?
+    @State private var hoveredSearchHitID: String?
+    @State private var hoveredWorkspaceSelector = false
     @State private var treeRevealRequest: String?
     @FocusState private var searchFieldFocused: Bool
     @FocusState private var treeFocused: Bool
@@ -884,7 +1006,7 @@ struct NotesWindow: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
-                .navigationSplitViewColumnWidth(min: 320, ideal: 368, max: 480)
+                .navigationSplitViewColumnWidth(min: 300, ideal: 348, max: 460)
         } detail: {
             GeometryReader { geometry in
                 let minimumMainWidth = model.previewPDF != nil && model.selected != nil
@@ -903,6 +1025,17 @@ struct NotesWindow: View {
                             cornerRadius: NotesGeometry.workspacePanelRadius,
                             style: .continuous
                         ))
+                        .overlay {
+                            RoundedRectangle(
+                                cornerRadius: NotesGeometry.workspacePanelRadius,
+                                style: .continuous
+                            )
+                            .strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
+                        }
                     if inlineAuxiliary && (showingOutline || showingBacklinks) {
                         auxiliaryListPanel
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
@@ -910,6 +1043,17 @@ struct NotesWindow: View {
                                 cornerRadius: NotesGeometry.workspacePanelRadius,
                                 style: .continuous
                             ))
+                            .overlay {
+                                RoundedRectangle(
+                                    cornerRadius: NotesGeometry.workspacePanelRadius,
+                                    style: .continuous
+                                )
+                                .strokeBorder(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                    lineWidth: 0.5
+                                )
+                                .allowsHitTesting(false)
+                            }
                     }
                 }
                 .padding(NotesGeometry.workspacePanelInset)
@@ -928,184 +1072,148 @@ struct NotesWindow: View {
         .background(WindowCloseGuard(model: model).frame(width: 0, height: 0))
         .toolbarBackground(NotesGeometry.workbenchColor, for: .windowToolbar)
         .toolbar {
-            if model.isAnonymousDraft {
-                ToolbarItem(placement: .principal) {
-                    documentTitleToolbar
-                }
+            ToolbarItem(placement: .navigation) {
+                documentTitleToolbar
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                if model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewPDF == nil && !showingMindMap {
-                    HStack(spacing: 2) {
-                        ForEach(ReadingMode.allCases, id: \.self) { choice in
+                ViewThatFits(in: .horizontal) {
+                    readingModePicker(compact: false)
+                        .frame(width: 214, height: 35)
+                    readingModePicker(compact: true)
+                        .frame(width: 112, height: 35)
+                }
+                .disabled(!(model.hasActiveMarkdownDocument && model.externalBody == nil
+                            && model.previewPDF == nil && !showingMindMap))
+                .accessibilityIdentifier("pks-reading-mode-picker")
+
+                Button {
+                    showingOutline.toggle()
+                    if showingOutline { showingBacklinks = false }
+                } label: {
+                    toolbarSymbol("list.bullet.indent")
+                        .foregroundStyle(showingOutline || hoveringOutlineButton ? Color.primary : Color.secondary)
+                        .background(
+                            showingOutline
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                : (hoveringOutlineButton
+                                   ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                   : .clear),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringOutlineButton = $0 }
+                .frame(width: 28, height: 28)
+                .disabled(model.selected == nil || model.externalBody != nil
+                          || model.previewPDF != nil || outlineHeadings.isEmpty)
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .help(language.text("Document Outline"))
+                .accessibilityLabel(language.text("Document Outline"))
+                .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
+                .accessibilityAddTraits(showingOutline ? .isSelected : [])
+                .accessibilityIdentifier("pks-outline-menu")
+
+                toolbarProgressIndicator
+
+                Menu {
+                    if model.hasActiveMarkdownDocument && model.externalBody == nil {
+                        Section {
+                            Toggle(isOn: $showMarkdownToolbar) {
+                                Label(
+                                    language.text(showMarkdownToolbar ? "Hide Markdown Toolbar" : "Show Markdown Toolbar"),
+                                    systemImage: "textformat"
+                                )
+                            }
+                            .disabled(mode == .read || model.previewPDF != nil)
+                            .accessibilityIdentifier("pks-markdown-toolbar-toggle")
+
+                            Toggle(isOn: mindMapToggleBinding) {
+                                Label(
+                                    language.text("Mind Map"),
+                                    systemImage: showingMindMap ? "doc.text" : "point.3.connected.trianglepath.dotted"
+                                )
+                            }
+                            .accessibilityIdentifier("pks-mind-map-toggle")
+                        }
+                    }
+
+                    if (model.selected != nil && model.externalBody == nil) || model.previewPDF != nil {
+                        Section {
                             Button {
-                                switchReadingMode(to: choice)
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: choice.symbol)
-                                        .font(.system(size: 12, weight: .medium))
-                                    Text(language.text(choice.rawValue))
-                                        .font(.system(size: 11.5, weight: mode == choice ? .semibold : .medium))
-                                }
-                                .foregroundStyle(mode == choice ? Color.primary : Color.secondary)
-                                .padding(.horizontal, 10)
-                                .frame(height: 29)
-                                .background {
-                                    if mode == choice {
-                                        Capsule()
-                                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09))
-                                            .matchedGeometryEffect(id: "reading-mode", in: readingModeNamespace)
+                                if ProAccess.allows(.relationships, unlocked: purchases.unlocked) {
+                                    showingBacklinks.toggle()
+                                    if showingBacklinks {
+                                        showingOutline = false
+                                        model.loadRelationships()
                                     }
+                                } else {
+                                    showingProUpsell = true
                                 }
-                                .contentShape(Capsule())
+                            } label: {
+                                Label(
+                                    language.text(model.previewPDF == nil
+                                        ? "Links and related notes" : "Linked notes for this PDF"),
+                                    systemImage: "link"
+                                )
                             }
-                            .buttonStyle(.plain)
-                            .keyboardShortcut(choice.shortcut, modifiers: .command)
-                            .help("\(language.text(choice.rawValue)) Markdown")
-                            .accessibilityAddTraits(mode == choice ? .isSelected : [])
-                            .accessibilityIdentifier("pks-mode-\(choice.rawValue.lowercased())")
+                            .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
+                            .accessibilityAddTraits(showingBacklinks ? .isSelected : [])
+                            .accessibilityIdentifier("pks-relationships-menu")
                         }
                     }
-                    .padding(3)
-                }
 
-                if model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewPDF == nil
-                    && !showingMindMap && mode != .read {
-                    Toggle(isOn: $showMarkdownToolbar) {
-                        toolbarSymbol("textformat")
-                    }
-                    .toggleStyle(.button)
-                    .buttonStyle(.plain)
-                    .help(language.text(showMarkdownToolbar ? "Hide Markdown Toolbar" : "Show Markdown Toolbar"))
-                    .accessibilityLabel(language.text("Markdown formatting toolbar"))
-                    .accessibilityValue(language.text(showMarkdownToolbar ? "On" : "Off"))
-                    .accessibilityIdentifier("pks-markdown-toolbar-toggle")
-                }
-
-                if model.hasActiveMarkdownDocument && model.externalBody == nil {
-                    Toggle(isOn: mindMapToggleBinding) {
-                        toolbarSymbol(showingMindMap ? "doc.text" : "point.3.connected.trianglepath.dotted")
-                    }
-                    .toggleStyle(.button)
-                    .buttonStyle(.plain)
-                    .help(language.text(showingMindMap
-                        ? (model.previewPDF == nil ? "Return to Markdown" : "Return to Study Note")
-                        : "Mind Map"))
-                    .accessibilityLabel(language.text("Mind Map"))
-                    .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
-                    .accessibilityIdentifier("pks-mind-map-toggle")
-                }
-                if model.selected != nil && model.externalBody == nil && model.previewPDF == nil {
-                    Button {
-                        showingOutline.toggle()
-                        if showingOutline { showingBacklinks = false }
-                    } label: {
-                        toolbarSymbol("list.bullet.indent")
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(outlineHeadings.isEmpty)
-                    .help(language.text("Document Outline"))
-                    .accessibilityLabel(language.text("Document Outline"))
-                    .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
-                    .accessibilityAddTraits(showingOutline ? .isSelected : [])
-                    .accessibilityIdentifier("pks-outline-menu")
-
-                    Button {
-                        model.toggleFavorite()
-                    } label: {
-                        toolbarSymbol(model.selectedIsFavorite ? "star.fill" : "star")
-                    }
-                    .buttonStyle(.plain)
-                    .help(language.text(model.selectedIsFavorite ? "Remove from Favorites" : "Add to Favorites"))
-                    .accessibilityLabel(language.text(model.selectedIsFavorite ? "Remove from Favorites" : "Add to Favorites"))
-                    .accessibilityIdentifier("pks-favorite-toggle")
-                }
-
-                if (model.selected != nil && model.externalBody == nil) || model.previewPDF != nil {
-                    Button {
-                        if ProAccess.allows(.relationships, unlocked: purchases.unlocked) {
-                            showingBacklinks.toggle()
-                            if showingBacklinks {
-                                showingOutline = false
-                                model.loadRelationships()
-                            }
-                        } else {
-                            showingProUpsell = true
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            toolbarSymbol("link")
-                            if model.previewPDF != nil {
-                                Text(language.text("Linked Notes"))
-                                    .font(.caption.weight(.medium))
-                            }
-                            if !model.backlinks.isEmpty {
-                                Text("\(model.backlinks.count)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help(language.text(model.previewPDF == nil
-                                        ? "Links and related notes"
-                                        : "Linked notes for this PDF"))
-                    .accessibilityLabel(language.text(model.previewPDF == nil
-                                                      ? "Links and related notes"
-                                                      : "Linked notes for this PDF"))
-                    .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
-                    .accessibilityAddTraits(showingBacklinks ? .isSelected : [])
-                    .accessibilityIdentifier("pks-relationships-menu")
-
-                }
-
-                if model.loadingNote, let requested = model.requestedNote {
-                    ProgressView()
-                        .controlSize(.small)
-                        .help("\(language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
-                        .accessibilityLabel(language.text("Opening note…"))
-                        .accessibilityIdentifier("pks-note-open-progress")
-                } else if let path = model.fileOperationInProgress {
-                    ProgressView()
-                        .controlSize(.small)
-                        .help("\(language.text("Updating files…")) \(path.lastPathComponent)")
-                        .accessibilityLabel(language.text("Updating files…"))
-                        .accessibilityIdentifier("pks-path-change-progress")
-                } else if model.autoSavePending && model.hasActiveMarkdownDocument {
-                    ProgressView()
-                        .controlSize(.small)
-                        .help(language.text("Saving Markdown automatically…"))
-                        .accessibilityIdentifier("pks-autosave-progress")
-                }
-
-                if model.selected != nil || model.previewPDF != nil || model.previewSource != nil
-                    || !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
-                    Menu {
-                        if let file = model.selected ?? model.previewPDF ?? model.previewSource?.localFileURL {
+                    if let file = activeDocumentFileURL {
+                        Section {
                             fileActions(file)
-                            Divider()
-                        } else if let link = model.previewSource?.webURL {
+                        }
+                    } else if let link = model.previewSource?.webURL {
+                        Section {
                             Button(language.text("Open Source in Browser"), systemImage: "globe") {
                                 model.openSourceLink(link)
                             }
                             Button(language.text("Copy Source Link"), systemImage: "link") {
                                 model.copySource(link.absoluteString)
                             }
-                            Divider()
                         }
-                        if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                    } else {
+                        Section {
+                            Button(language.text("Add Workspace…"), systemImage: "folder.badge.plus") {
+                                model.chooseWorkspace()
+                            }
+                            Button(language.text("Quick Open…"), systemImage: "magnifyingglass") {
+                                openQuickPicker()
+                            }
+                            Button(language.text("Search Workspace"), systemImage: "magnifyingglass") {
+                                focusKnowledgeSearch()
+                            }
+                        }
+                    }
+
+                    if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                        Section {
                             Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
                                 showingProUpsell = true
                             }
                         }
-                    } label: {
-                        toolbarSymbol("ellipsis.circle")
                     }
-                    .menuIndicator(.hidden)
-                    .accessibilityIdentifier("pks-file-actions-menu")
-                    .help(language.text("File Actions"))
-                    .accessibilityLabel(language.text("File Actions"))
+                } label: {
+                    toolbarSymbol("ellipsis.circle")
+                        .foregroundStyle(hoveringMoreActions ? Color.primary : Color.secondary)
+                        .background(
+                            hoveringMoreActions
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                : .clear,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .onHover { hoveringMoreActions = $0 }
+                .frame(width: 28, height: 28)
+                .help(language.text("More Actions"))
+                .accessibilityLabel(language.text("More Actions"))
+                .accessibilityIdentifier("pks-file-actions-menu")
             }
         }
         .sheet(isPresented: $showingProUpsell) {
@@ -1141,8 +1249,21 @@ struct NotesWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newMindMap)) { _ in
             beginNewMindMap()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.changeVault)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.openWorkspace)) { _ in
             model.chooseWorkspace()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.renameNote)) { _ in
+            if model.isAnonymousDraft {
+                beginDocumentTitleEditing()
+            } else if let selected = model.selected {
+                beginRename(selected)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.copyFileName)) { _ in
+            copyCurrentFileName()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.copyAbsolutePath)) { _ in
+            copyCurrentAbsolutePath()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.revealCurrentFile)) { notification in
             revealCurrentFile(notification.object as? URL)
@@ -1497,20 +1618,116 @@ struct NotesWindow: View {
         }
     }
 
+    private var activeDocumentFileURL: URL? {
+        model.previewPDF ?? model.selected ?? model.previewSource?.localFileURL
+    }
+
+    private var hasActiveDocumentTitle: Bool {
+        model.hasActiveMarkdownDocument || model.previewPDF != nil
+            || model.previewSource != nil || model.externalBody != nil
+    }
+
     private var localizedDocumentTitle: String {
-        model.isAnonymousDraft && model.displayTitle == "Untitled Draft"
-            ? language.text("Untitled Draft")
+        model.isAnonymousDraft && model.displayTitle == "Untitled"
+            ? language.text("Untitled")
             : model.displayTitle
     }
 
-    @ViewBuilder
+    private var toolbarProgressIndicator: some View {
+        ZStack {
+            if model.loadingNote, let requested = model.requestedNote {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("\(language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
+                    .accessibilityLabel(language.text("Opening note…"))
+                    .accessibilityIdentifier("pks-note-open-progress")
+            } else if let path = model.fileOperationInProgress {
+                ProgressView()
+                    .controlSize(.small)
+                    .help("\(language.text("Updating files…")) \(path.lastPathComponent)")
+                    .accessibilityLabel(language.text("Updating files…"))
+                    .accessibilityIdentifier("pks-path-change-progress")
+            } else if model.autoSavePending && model.hasActiveMarkdownDocument {
+                ProgressView()
+                    .controlSize(.small)
+                    .help(language.text("Saving Markdown automatically…"))
+                    .accessibilityIdentifier("pks-autosave-progress")
+            } else {
+                Color.clear
+            }
+        }
+        .frame(
+            width: (model.loadingNote || model.fileOperationInProgress != nil
+                    || (model.autoSavePending && model.hasActiveMarkdownDocument)) ? 18 : 0,
+            height: 18
+        )
+    }
+
+    private func readingModePicker(compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(ReadingMode.allCases, id: \.self) { choice in
+                Button {
+                    switchReadingMode(to: choice)
+                } label: {
+                    HStack(spacing: compact ? 0 : 5) {
+                        Image(systemName: choice.symbol)
+                            .font(.system(size: 12, weight: .medium))
+                        if !compact {
+                            Text(language.text(choice.rawValue))
+                                .font(.system(size: 11.5, weight: mode == choice ? .semibold : .medium))
+                        }
+                    }
+                    .foregroundStyle(mode == choice ? Color.primary : Color.secondary)
+                    .padding(.horizontal, compact ? 6 : 10)
+                    .frame(maxWidth: .infinity, minHeight: 29)
+                    .background {
+                        if mode == choice {
+                            Capsule()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09))
+                                .matchedGeometryEffect(id: "reading-mode", in: readingModeNamespace)
+                        } else if hoveredReadingMode == choice {
+                            Capsule()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045))
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    if hovering {
+                        hoveredReadingMode = choice
+                    } else if hoveredReadingMode == choice {
+                        hoveredReadingMode = nil
+                    }
+                }
+                .keyboardShortcut(choice.shortcut, modifiers: .command)
+                .help("\(language.text(choice.rawValue)) Markdown")
+                .accessibilityAddTraits(mode == choice ? .isSelected : [])
+                .accessibilityIdentifier("pks-mode-\(choice.rawValue.lowercased())")
+            }
+        }
+        .padding(3)
+        .background(
+            Capsule()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035))
+        )
+        .overlay {
+            Capsule()
+                .strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07),
+                    lineWidth: 0.5
+                )
+                .allowsHitTesting(false)
+        }
+    }
+
     private var documentTitleToolbar: some View {
-        if model.isAnonymousDraft, model.previewPDF == nil, model.externalBody == nil {
-            HStack(spacing: 6) {
+        HStack(spacing: 6) {
+            if model.isAnonymousDraft, model.previewPDF == nil, model.externalBody == nil {
                 if editingDocumentTitle, documentTitleDraftID == model.anonymousDraftID {
                     TextField(language.text("Note Name"), text: $documentTitleDraft)
                         .textFieldStyle(.plain)
-                        .frame(width: 190)
+                        .frame(maxWidth: .infinity)
                         .focused($documentTitleFocused)
                         .onSubmit { commitDocumentTitleEditing() }
                         .onExitCommand { cancelDocumentTitleEditing() }
@@ -1520,6 +1737,7 @@ struct NotesWindow: View {
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { beginDocumentTitleEditing() }
                         .accessibilityAction(named: Text(language.text("Rename Note"))) {
@@ -1530,24 +1748,78 @@ struct NotesWindow: View {
                 Text(language.text("Draft"))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
-                if hoveringDocumentTitle && !editingDocumentTitle {
-                    Button {
-                        beginDocumentTitleEditing()
-                    } label: {
-                        toolbarSymbol("pencil", size: 11, target: 22)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.loadingNote)
-                    .help(language.text("Rename Note"))
-                    .accessibilityLabel(language.text("Rename Note"))
-                    .accessibilityIdentifier("pks-document-title-edit")
-                }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    )
+            } else if hasActiveDocumentTitle {
+                Text(localizedDocumentTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(activeDocumentFileURL?.standardizedFileURL.path ?? localizedDocumentTitle)
+            } else {
+                Color.clear.frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 280)
-            .onHover { hoveringDocumentTitle = $0 }
-            .accessibilityLabel("\(localizedDocumentTitle), \(language.text("Draft"))")
-            .accessibilityIdentifier("pks-document-title-control")
+
+            Button {
+                copyCurrentFileName()
+                copiedDocumentTitle = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    copiedDocumentTitle = false
+                }
+            } label: {
+                Image(systemName: copiedDocumentTitle ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .frame(width: 18, height: 18)
+                    .background(
+                        hoveringDocumentTitleCopy
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                            : .clear,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringDocumentTitleCopy = $0 }
+            .frame(width: 20, height: 20)
+            .foregroundStyle(copiedDocumentTitle || hoveringDocumentTitleCopy ? .primary : .secondary)
+            .opacity(hoveringDocumentTitle && !editingDocumentTitle
+                     && (activeDocumentFileURL != nil || model.isAnonymousDraft) ? 1 : 0)
+            .allowsHitTesting(hoveringDocumentTitle && !editingDocumentTitle
+                              && (activeDocumentFileURL != nil || model.isAnonymousDraft))
+            .help(language.text("Copy File Name"))
+            .accessibilityLabel(language.text("Copy File Name"))
+            .accessibilityIdentifier("pks-document-title-copy")
         }
+        .frame(minWidth: 96, idealWidth: 180, maxWidth: 240, alignment: .leading)
+        .onHover { hoveringDocumentTitle = $0 }
+        .accessibilityLabel(model.isAnonymousDraft
+            ? "\(localizedDocumentTitle), \(language.text("Draft"))"
+            : localizedDocumentTitle)
+        .accessibilityHidden(!hasActiveDocumentTitle)
+        .accessibilityIdentifier("pks-document-title-control")
+    }
+
+    private func copyCurrentFileName() {
+        let value = activeDocumentFileURL?.lastPathComponent
+            ?? (model.isAnonymousDraft ? model.displayTitle : nil)
+        guard let value else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+
+    private func copyCurrentAbsolutePath() {
+        guard let url = activeDocumentFileURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(
+            url.standardizedFileURL.resolvingSymlinksInPath().path,
+            forType: .string
+        )
     }
 
     private func beginDocumentTitleEditing() {
@@ -2114,7 +2386,7 @@ struct NotesWindow: View {
         let source = backlink.source.standardizedFileURL
         guard WorkspaceFiles.fileStamp(source) == backlink.sourceStamp,
               !(model.selected?.standardizedFileURL == source && model.isDirty) else {
-            model.message = language.text("Link target not available in this workspace.")
+            model.message = language.text("Link target not available in this directory.")
             return
         }
 
@@ -2140,7 +2412,7 @@ struct NotesWindow: View {
             pendingBacklinkLine = nil
             pendingBacklinkStamp = nil
             guard WorkspaceFiles.fileStamp(source) == backlink.sourceStamp else {
-                model.message = language.text("Link target not available in this workspace.")
+                model.message = language.text("Link target not available in this directory.")
                 return
             }
             revealMarkdownLineIndex(location.lineIndex)
@@ -2171,7 +2443,7 @@ struct NotesWindow: View {
             guard let root = model.root,
                   let canonicalTarget = WorkspaceFiles.canonicalLinkTarget(for: item.url, in: root)
             else {
-                model.message = language.text("Link target not available in this workspace.")
+                model.message = language.text("Link target not available in this directory.")
                 return
             }
             let oldPath = String(request.target.split(
@@ -2191,7 +2463,7 @@ struct NotesWindow: View {
             guard let updated = MindMapOutline.retargetLinks(
                     in: model.draft, from: request.target, to: newTarget
                   ) else {
-                model.message = language.text("Link target not available in this workspace.")
+                model.message = language.text("Link target not available in this directory.")
                 return
             }
             model.draft = updated
@@ -2220,7 +2492,7 @@ struct NotesWindow: View {
               let selected = model.selected,
               target.standardizedFileURL != selected.standardizedFileURL
         else {
-            model.message = AppLanguage.current.text("Link target not available in this workspace.")
+            model.message = AppLanguage.current.text("Link target not available in this directory.")
             return
         }
 
@@ -2240,7 +2512,7 @@ struct NotesWindow: View {
                 label: label
               )
         else {
-            model.message = AppLanguage.current.text("Link target not available in this workspace.")
+            model.message = AppLanguage.current.text("Link target not available in this directory.")
             return
         }
 
@@ -2641,6 +2913,28 @@ struct NotesWindow: View {
                     }
                 }
             }
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .frame(height: 0.5)
+            HStack(spacing: 12) {
+                Text("↑↓")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text("↩")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text("Esc")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
+                if !matches.isEmpty {
+                    Text("\(matches.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 28)
         }
         .frame(
             width: 560,
@@ -2775,10 +3069,11 @@ struct NotesWindow: View {
                                     treeFocused = true
                                     toggleFolder(row.item.url)
                                 } label: {
-                                    Image(systemName: expandedFolderPaths.contains(row.item.id)
-                                          ? "chevron.down" : "chevron.right")
+                                    Image(systemName: "chevron.right")
                                         .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(hoveredTreeRowPath == row.id ? .primary : .secondary)
+                                        .rotationEffect(.degrees(expandedFolderPaths.contains(row.item.id) ? 90 : 0))
+                                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expandedFolderPaths.contains(row.item.id))
                                         .frame(width: NotesGeometry.disclosureWidth,
                                                height: NotesGeometry.treeRowHeight)
                                         .contentShape(Rectangle())
@@ -2813,7 +3108,7 @@ struct NotesWindow: View {
                                         Image(systemName: row.item.iconName)
                                             .font(.system(size: NotesGeometry.symbolSize))
                                             .symbolRenderingMode(.hierarchical)
-                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                            .foregroundStyle((isSelected || hoveredTreeRowPath == row.id) ? Color.primary : Color.secondary)
                                     } else {
                                         Image(systemName: row.item.iconName)
                                             .font(.system(size: NotesGeometry.symbolSize))
@@ -2870,6 +3165,21 @@ struct NotesWindow: View {
                                     .accessibilityAction(.default) {
                                         toggleFolder(row.item.url)
                                     }
+                                if hoveredTreeRowPath == row.id {
+                                    Button {
+                                        beginNewNote(in: row.item.url)
+                                    } label: {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 22, height: 22)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.trailing, 4)
+                                    .help(language.text("New Note Here"))
+                                    .accessibilityLabel(language.text("New Note Here"))
+                                }
                             } else {
                                 Button {
                                     treeCursorPath = row.id
@@ -2895,7 +3205,10 @@ struct NotesWindow: View {
                                     : fileDropTargetPath == row.id
                                         ? theme.linkColor.opacity(0.12)
                                         : treeFocused && treeCursorPath == row.id
-                                            ? Color.accentColor.opacity(0.075) : .clear,
+                                            ? Color.accentColor.opacity(0.075)
+                                            : hoveredTreeRowPath == row.id
+                                                ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                                : .clear,
                                     in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner))
                         .overlay {
                             if row.item.isFolder && fileDropTargetPath == row.id {
@@ -2917,6 +3230,13 @@ struct NotesWindow: View {
                             fileActions(row.item.url)
                         }
                         .onHover { hovering in
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.10)) {
+                                if hovering {
+                                    hoveredTreeRowPath = row.id
+                                } else if hoveredTreeRowPath == row.id {
+                                    hoveredTreeRowPath = nil
+                                }
+                            }
                             if hovering && (row.item.isMarkdown || row.item.isPDF) { model.prefetchFile(row.item.url) }
                         }
                         .help(row.item.url.path)
@@ -3011,15 +3331,26 @@ struct NotesWindow: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 5)
                                     .background(
                                         isSelected
                                             ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
-                                            : .clear,
+                                            : (hoveredSearchHitID == hit.id
+                                               ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                               : .clear),
                                         in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
                                     )
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    if hovering {
+                                        hoveredSearchHitID = hit.id
+                                    } else if hoveredSearchHitID == hit.id {
+                                        hoveredSearchHitID = nil
+                                    }
+                                }
                                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 .accessibilityIdentifier("pks-result-\(hit.documentId)")
 
@@ -3093,6 +3424,79 @@ struct NotesWindow: View {
 
     // The icon rail and file/search surface share one continuous native material;
     // selection is expressed on each control rather than a floating rail container.
+    private var workspaceSelector: some View {
+        Menu {
+            if !model.registeredVaults.isEmpty {
+                ForEach(model.registeredVaults) { directory in
+                    Button {
+                        _ = model.openRegisteredVault(directory)
+                    } label: {
+                        Label(
+                            directory.name,
+                            systemImage: model.root?.standardizedFileURL.resolvingSymlinksInPath().path == directory.path
+                                ? "checkmark" : "folder"
+                        )
+                    }
+                    .help(directory.path)
+                }
+                Divider()
+            }
+
+            Button(language.text("Add Workspace…"), systemImage: "folder.badge.plus") {
+                model.chooseWorkspace()
+            }
+            Button(language.text("Manage Workspaces…"), systemImage: "slider.horizontal.3") {
+                showingVaultManager = true
+            }
+            if let root = model.root {
+                Divider()
+                Button(language.text("Show in Finder"), systemImage: "arrow.up.forward.app") {
+                    model.revealInFinder(root)
+                }
+                Button(language.text("Refresh Files"), systemImage: "arrow.clockwise") {
+                    model.refresh()
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.root == nil ? "folder.badge.plus" : "folder")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(hoveredWorkspaceSelector ? .primary : .secondary)
+                Text(NotesGeometry.workspaceTitle(model.root, language: language))
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.25)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if model.registeredVaults.count > 1 {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(hoveredWorkspaceSelector ? .secondary : .tertiary)
+                }
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                hoveredWorkspaceSelector
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                    : .clear,
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .frame(maxWidth: 230, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .onHover { hovering in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                hoveredWorkspaceSelector = hovering
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help(language.text(model.registeredVaults.count > 1 ? "Switch Workspace" : "Workspace Actions"))
+        .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
+        .accessibilityIdentifier("pks-workspace-selector")
+    }
+
     private var sidebar: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -3103,35 +3507,49 @@ struct NotesWindow: View {
                     railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
                 }
                 .padding(.horizontal, 5)
-                // Align the first navigation control with the adjacent title row.
-                .padding(.top, 11)
+                // Align the first navigation control with the adjacent 48pt title row.
+                .padding(.top, 8)
                 .padding(.bottom, 7)
 
                 Spacer(minLength: 12)
                 Button(action: openQuickPicker) {
                     Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 16))
-                        .frame(width: 38, height: 38)
+                        .font(.system(size: 15))
+                        .foregroundStyle(hoveringSidebarQuickOpen ? Color.primary : Color.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            hoveringSidebarQuickOpen
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                : .clear,
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(language.text("Quick Open a file in the current library") + " (⌘P)")
-                .accessibilityLabel(language.text("Quick Open a file in the current library"))
+                .onHover { hoveringSidebarQuickOpen = $0 }
+                .help(language.text("Quick Open a file in the current workspace") + " (⌘P)")
+                .accessibilityLabel(language.text("Quick Open a file in the current workspace"))
                 .accessibilityIdentifier("pks-sidebar-quick-open")
-                .padding(.bottom, 15)
+                .padding(.bottom, 12)
             }
-            .frame(width: 66)
+            .frame(width: 54)
             .frame(maxHeight: .infinity)
+
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                .frame(width: 0.5)
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    Text(language.text(sidebarTab == .notes ? "All Notes" :
-                                       sidebarTab == .recent ? "Recent" :
-                                       sidebarTab == .favorites ? "Favorites" : "Search"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .tracking(-0.25)
-                        .lineLimit(1)
+                    if sidebarTab == .notes {
+                        workspaceSelector
+                    } else {
+                        Text(language.text(sidebarTab == .recent ? "Recent" :
+                                           sidebarTab == .favorites ? "Favorites" : "Search"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .tracking(-0.25)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 0)
                     Menu {
                         Button(language.text("New Note"), systemImage: "square.and.pencil") {
@@ -3147,18 +3565,33 @@ struct NotesWindow: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 15, weight: .medium))
-                            .frame(width: 30, height: 30)
+                            .foregroundStyle(hoveringNewItemMenu ? Color.primary : Color.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                hoveringNewItemMenu
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
                             .contentShape(Rectangle())
                     }
                     .menuStyle(.borderlessButton)
-                    .foregroundStyle(.secondary)
+                    .onHover { hoveringNewItemMenu = $0 }
                     .help(language.text("Create"))
                     .accessibilityLabel(language.text("Create"))
                     .accessibilityIdentifier("pks-new-item-menu")
                 }
-                .padding(.leading, 17)
-                .padding(.trailing, 13)
-                .frame(height: 61)
+                .padding(.leading, 14)
+                .padding(.trailing, 10)
+                .frame(height: 48)
+                .sheet(isPresented: $showingVaultManager) {
+                    VaultManagerView(
+                        vaults: model.registeredVaults,
+                        currentPath: model.root?.standardizedFileURL.path,
+                        onOpen: { model.openRegisteredVault($0) },
+                        onForget: { model.forgetRegisteredVault($0) }
+                    )
+                }
 
                 HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -3188,144 +3621,33 @@ struct NotesWindow: View {
                     Text("⌘⇧F")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        )
                 }
             }
             .padding(.horizontal, 11)
             .frame(height: 33)
             .background(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.035),
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        searchFieldFocused
+                            ? Color.accentColor.opacity(0.45)
+                            : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                        lineWidth: searchFieldFocused ? 1 : 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
             .padding(.horizontal, 12)
             .padding(.top, 5)
             .padding(.bottom, 9)
 
-            if sidebarTab == .notes {
-                HStack(spacing: 6) {
-                    if model.root == nil {
-                        Button {
-                            model.chooseWorkspace()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "folder.badge.plus")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                Text(language.text("Choose Workspace…"))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.secondary)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(language.text("Choose Workspace…"))
-                        .accessibilityIdentifier("pks-workspace-choose")
-                    } else if model.registeredVaults.count > 1 {
-                        Menu {
-                            ForEach(model.registeredVaults) { vault in
-                                Button {
-                                    _ = model.openRegisteredVault(vault)
-                                } label: {
-                                    if model.root?.standardizedFileURL.path == vault.path {
-                                        Label(vault.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(vault.name)
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "folder")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                Text(NotesGeometry.workspaceTitle(model.root, language: language))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .foregroundStyle(.secondary)
-                            .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .help(language.text("Switch Workspace"))
-                        .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
-                        .accessibilityIdentifier("pks-workspace-switcher")
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 11.5, weight: .medium))
-                            Text(NotesGeometry.workspaceTitle(model.root, language: language))
-                                .font(.system(size: 11.5, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .foregroundStyle(.secondary)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
-                        .accessibilityIdentifier("pks-workspace-label")
-                    }
-
-                    Spacer(minLength: 0)
-
-                    Menu {
-                        Button(language.text("Add Workspace…"), systemImage: "folder.badge.plus") {
-                            model.chooseWorkspace()
-                        }
-                        Button(language.text("Manage Workspaces…"), systemImage: "slider.horizontal.3") {
-                            showingVaultManager = true
-                        }
-                        if let root = model.root {
-                            Divider()
-                            Button(language.text("Show in Finder"), systemImage: "arrow.up.forward.app") {
-                                model.revealInFinder(root)
-                            }
-                            Button(language.text("Refresh Files"), systemImage: "arrow.clockwise") {
-                                model.refresh()
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .foregroundStyle(.secondary)
-                    .help(language.text("Workspace Actions"))
-                    .accessibilityLabel(language.text("Workspace Actions"))
-                    .accessibilityIdentifier("pks-workspace-actions-menu")
-
-                    if currentWorkspaceFile != nil {
-                        Button {
-                            revealCurrentFile()
-                        } label: {
-                            Image(systemName: "scope")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(language.text("Reveal Current File"))
-                        .accessibilityLabel(language.text("Reveal Current File"))
-                        .accessibilityIdentifier("pks-reveal-current-file-button")
-                    }
-
-                    if model.loadingFiles {
-                        ProgressView().controlSize(.mini)
-                    }
-                }
-                .padding(.leading, 22)
-                .padding(.trailing, 12)
-                .frame(height: 34)
-                .padding(.bottom, 4)
-                .sheet(isPresented: $showingVaultManager) {
-                    VaultManagerView(
-                        vaults: model.registeredVaults,
-                        currentPath: model.root?.standardizedFileURL.path,
-                        onOpen: { model.openRegisteredVault($0) },
-                        onForget: { model.forgetRegisteredVault($0) }
-                    )
-                }
-            } else if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(model.searchStatus)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -3354,8 +3676,8 @@ struct NotesWindow: View {
                                     HStack(spacing: 8) {
                                         Image(systemName: "doc.text")
                                             .foregroundStyle(.secondary)
-                                        Text(savedDraft.title == "Untitled Draft"
-                                             ? language.text("Untitled Draft")
+                                        Text(savedDraft.title == "Untitled"
+                                             ? language.text("Untitled")
                                              : savedDraft.title)
                                             .lineLimit(1)
                                         Spacer(minLength: 8)
@@ -3489,7 +3811,7 @@ struct NotesWindow: View {
                 .symbolRenderingMode(.hierarchical)
                 .font(.system(size: NotesGeometry.railSymbolSize, weight: selected ? .semibold : .medium))
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .frame(width: 40, height: 40)
+                .frame(width: 36, height: 36)
                 .background(
                     selected
                         ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.085)
@@ -3667,14 +3989,14 @@ struct NotesWindow: View {
         guard let root = model.root else { return }
         let panel = NSOpenPanel()
         panel.title = language.text(copying ? "Copy to Folder" : "Move to Folder")
-        panel.message = language.text("Choose a destination inside the current notes workspace.")
+        panel.message = language.text("Choose a destination inside the current workspace.")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = item.deletingLastPathComponent()
         guard panel.runModal() == .OK, let folder = panel.url else { return }
         guard WorkspaceFiles.contains(folder, in: root) || folder.standardizedFileURL == root.standardizedFileURL else {
-            model.message = language.text("Choose a destination inside the current notes workspace.")
+            model.message = language.text("Choose a destination inside the current workspace.")
             return
         }
         Task { @MainActor in
@@ -3994,14 +4316,21 @@ struct NotesWindow: View {
                     .padding(.vertical, 6)
                     .background(model.selected == note
                                 ? Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.075)
-                                : .clear,
+                                : (hoveredSavedNotePath == note.path
+                                   ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                   : .clear),
                                 in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(model.selected == note ? .isSelected : [])
                 .onHover { hovering in
-                    if hovering { model.prefetchFile(note) }
+                    if hovering {
+                        hoveredSavedNotePath = note.path
+                        model.prefetchFile(note)
+                    } else if hoveredSavedNotePath == note.path {
+                        hoveredSavedNotePath = nil
+                    }
                 }
                 .contextMenu { fileActions(note) }
                 .accessibilityIdentifier("pks-saved-note-\(note.lastPathComponent)")
@@ -4035,38 +4364,28 @@ struct NotesWindow: View {
         symbol: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-        }
-        .buttonStyle(.plain)
+        RelationshipRowButton(
+            title: title,
+            detail: detail,
+            symbol: symbol,
+            action: action
+        )
     }
 
 
     private var relationshipsPanel: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(language.text("Relationships")).font(.headline)
+                HStack(spacing: 8) {
+                    if model.previewPDF == nil && !outlineHeadings.isEmpty {
+                        auxiliaryInspectorSwitcher
+                    } else {
+                        Text(language.text("Relationships")).font(.headline)
+                    }
                     Spacer()
+                    if model.loadingBacklinks || model.loadingRelated {
+                        ProgressView().controlSize(.small)
+                    }
                     Button {
                         showingBacklinks = false
                     } label: {
@@ -4075,12 +4394,14 @@ struct NotesWindow: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
                     .accessibilityLabel(language.text("Close"))
-                    if model.loadingBacklinks || model.loadingRelated {
-                        ProgressView().controlSize(.small)
-                    }
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .frame(height: 48)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                    .frame(height: 0.5)
+                    .padding(.bottom, 4)
 
                 if model.previewPDF == nil {
                     relationshipSectionTitle(language.text("Outgoing"))
@@ -4186,13 +4507,63 @@ struct NotesWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var auxiliaryInspectorSwitcher: some View {
+        HStack(spacing: 2) {
+            Button {
+                showingOutline = true
+                showingBacklinks = false
+            } label: {
+                Text(language.text("Outline"))
+                    .font(.system(size: 11.5, weight: showingOutline ? .semibold : .medium))
+                    .foregroundStyle(showingOutline ? .primary : .secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        showingOutline
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                            : .clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(model.previewPDF != nil || outlineHeadings.isEmpty)
+
+            Button {
+                if ProAccess.allows(.relationships, unlocked: purchases.unlocked) {
+                    showingOutline = false
+                    showingBacklinks = true
+                    model.loadRelationships()
+                } else {
+                    showingProUpsell = true
+                }
+            } label: {
+                Text(language.text("Links"))
+                    .font(.system(size: 11.5, weight: showingBacklinks ? .semibold : .medium))
+                    .foregroundStyle(showingBacklinks ? .primary : .secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        showingBacklinks
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                            : .clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(2)
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+    }
+
     private var auxiliaryListPanel: some View {
         Group {
             if showingOutline {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text(language.text("Document Outline"))
-                            .font(.headline)
+                    HStack(spacing: 8) {
+                        auxiliaryInspectorSwitcher
                         Spacer()
                         Button {
                             showingOutline = false
@@ -4203,28 +4574,53 @@ struct NotesWindow: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(language.text("Close"))
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 52)
+                    .padding(.horizontal, 14)
+                    .frame(height: 48)
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                        .frame(height: 0.5)
 
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(outlineHeadings) { heading in
+                                let indent = CGFloat(max(0, min(heading.level - 1, 4))) * 12
                                 Button {
                                     jumpToOutlineHeading(heading)
                                     if auxiliaryListPresentation == "sheet" { showingOutline = false }
                                 } label: {
                                     Text(heading.title)
-                                        .font(.system(size: 13))
+                                        .font(.system(
+                                            size: heading.level == 1 ? 13 : 12.5,
+                                            weight: heading.level == 1 ? .semibold : (heading.level == 2 ? .medium : .regular)
+                                        ))
+                                        .foregroundStyle(heading.level <= 2 ? .primary : .secondary)
+                                        .lineLimit(2)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 9)
+                                        .padding(.leading, 12 + indent)
+                                        .padding(.trailing, 12)
+                                        .padding(.vertical, heading.level == 1 ? 8 : 6)
+                                        .background(
+                                            hoveredOutlineHeadingID == heading.id
+                                                ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                                : .clear,
+                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        )
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .onHover { hovering in
+                                    if hovering {
+                                        hoveredOutlineHeadingID = heading.id
+                                    } else if hoveredOutlineHeadingID == heading.id {
+                                        hoveredOutlineHeadingID = nil
+                                    }
+                                }
                                 .accessibilityIdentifier("pks-outline-heading-\(heading.id)")
                             }
                         }
                         .padding(.horizontal, 10)
+                        .padding(.top, 6)
                         .padding(.bottom, 18)
                     }
                     .accessibilityIdentifier("pks-outline-list")
@@ -4236,6 +4632,156 @@ struct NotesWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvas)
         .accessibilityIdentifier("pks-auxiliary-list-panel")
+    }
+
+    private var welcomeRecentColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(language.text("Recent"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 10)
+
+            if model.recentNotes.isEmpty {
+                Button {
+                    beginNewNote()
+                } label: {
+                    Label(language.text("New Note"), systemImage: "square.and.pencil")
+                        .font(.system(size: 13))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+            } else {
+                ForEach(Array(model.recentNotes.prefix(6)), id: \.path) { note in
+                    Button {
+                        model.openFile(note)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(note.deletingPathExtension().lastPathComponent)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(NoteTreePresentation.quickOpenFolder(for: note, in: model.root))
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 9)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pks-welcome-recent-\(note.lastPathComponent)")
+                }
+            }
+        }
+    }
+
+    private var welcomeSecondaryColumn: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if !model.favoriteNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(language.text("Favorites"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 4)
+                    ForEach(Array(model.favoriteNotes.prefix(5)), id: \.path) { note in
+                        Button {
+                            model.openFile(note)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Text(note.deletingPathExtension().lastPathComponent)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if !model.savedDrafts.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(language.text("Drafts"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 4)
+                    ForEach(Array(model.savedDrafts.prefix(4))) { draft in
+                        Button {
+                            guard model.openAnonymousDraft(draft.id) else { return }
+                            showingMindMap = false
+                            setReadingMode(.edit)
+                            focusEditorAtEnd()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.text")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Text(draft.title == "Untitled" ? language.text("Untitled") : draft.title)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(language.text("Shortcuts"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 2)
+                welcomeShortcutRow("⌘P", label: language.text("Quick Open…"))
+                welcomeShortcutRow("⇧⌘F", label: language.text("Search"))
+                welcomeShortcutRow("⌘↩", label: language.text("Toggle Edit / Preview"))
+                welcomeShortcutRow("⇧⌘O", label: language.text("Document Outline"))
+            }
+            .padding(12)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.025),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+        }
+    }
+
+    private func welcomeShortcutRow(_ shortcut: String, label: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(shortcut)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                )
+        }
     }
 
     private var detail: some View {
@@ -4251,13 +4797,26 @@ struct NotesWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.selected == nil && !model.isAnonymousDraft
                 && model.previewPDF == nil && model.externalBody == nil {
-                // A small reading desk rather than an empty dashboard or a promotional card.
+                // Responsive reading desk: two columns when space allows, single column when narrow.
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Leafspan")
-                        .font(.system(size: 40, weight: .regular, design: .serif))
-                        .tracking(-1.1)
-                        .foregroundStyle(.primary)
-                        .padding(.bottom, 32)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text("Leafspan")
+                            .font(.system(size: 38, weight: .regular, design: .serif))
+                            .tracking(-1.0)
+                            .foregroundStyle(.primary)
+                        if let root = model.root {
+                            Text(NotesGeometry.workspaceTitle(root, language: language))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    .padding(.bottom, 20)
 
                     if model.root == nil {
                         Text(language.text("Open a notes folder"))
@@ -4267,62 +4826,71 @@ struct NotesWindow: View {
                         Button(language.text("Choose Workspace…")) { model.chooseWorkspace() }
                             .buttonStyle(.borderedProminent)
                     } else {
-                        HStack {
-                            Text(language.text("Recent"))
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
+                        HStack(spacing: 10) {
                             Button {
                                 beginNewNote()
                             } label: {
                                 Label(language.text("New Note"), systemImage: "square.and.pencil")
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                        }
-                        .padding(.bottom, 12)
 
-                        if model.recentNotes.isEmpty {
                             Button {
-                                beginNewNote()
+                                beginNewMindMap()
                             } label: {
-                                Label(language.text("New Note"), systemImage: "square.and.pencil")
-                                    .font(.system(size: 13))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 12)
+                                Label(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
                             }
                             .buttonStyle(.plain)
-                        } else {
-                            ForEach(Array(model.recentNotes.prefix(6)), id: \.path) { note in
-                                Button {
-                                    model.openFile(note)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "doc.text")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 18)
-                                        Text(note.deletingPathExtension().lastPathComponent)
-                                            .font(.system(size: 13, weight: .medium))
-                                            .lineLimit(1)
-                                        Spacer(minLength: 0)
-                                        Image(systemName: "arrow.up.right")
-                                            .font(.system(size: 9, weight: .medium))
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .contentShape(Rectangle())
-                                    .padding(.vertical, 11)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("pks-welcome-recent-\(note.lastPathComponent)")
+
+                            Button {
+                                openQuickPicker()
+                            } label: {
+                                Label(language.text("Quick Open…"), systemImage: "doc.text.magnifyingglass")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.bottom, 28)
+
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 36) {
+                                welcomeRecentColumn
+                                    .frame(minWidth: 320, maxWidth: .infinity, alignment: .leading)
+                                welcomeSecondaryColumn
+                                    .frame(width: 236, alignment: .leading)
+                            }
+                            .frame(minWidth: 600)
+
+                            VStack(alignment: .leading, spacing: 24) {
+                                welcomeRecentColumn
+                                welcomeSecondaryColumn
                             }
                         }
                     }
                 }
-                .frame(maxWidth: 570, alignment: .leading)
-                .padding(.horizontal, 54)
-                .padding(.top, 82)
+                .frame(maxWidth: 740, alignment: .leading)
+                .padding(.horizontal, 44)
+                .padding(.top, 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 reader
@@ -4352,6 +4920,11 @@ struct NotesWindow: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Color(nsColor: .windowBackgroundColor))
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                        .frame(height: 0.5)
+                }
             }
         }
         .background(theme.canvas)
@@ -4372,7 +4945,7 @@ struct NotesWindow: View {
                 .accessibilityIdentifier("pks-opening-note-indicator")
             }
         }
-        .navigationTitle(model.isAnonymousDraft ? "" : localizedDocumentTitle)
+        .navigationTitle("")
     }
 
     @ViewBuilder
@@ -4387,15 +4960,9 @@ struct NotesWindow: View {
                     let secondaryMinimumWidth: CGFloat = showingMindMap ? 460 : 340
                     if geometry.size.width >= splitThreshold {
                         HSplitView {
-                            splitPane(
-                                title: url.lastPathComponent,
-                                subtitle: language.text("PDF"),
-                                symbol: "doc.richtext",
-                                identifier: "pks-pdf-pane"
-                            ) {
-                                pdfReader(url)
-                            }
-                            .frame(
+                            pdfReader(url)
+                                .accessibilityIdentifier("pks-pdf-pane")
+                                .frame(
                                 minWidth: 420,
                                 idealWidth: geometry.size.width * (showingMindMap ? 0.50 : 0.55)
                             )
@@ -4529,6 +5096,11 @@ struct NotesWindow: View {
             .padding(.horizontal, 12)
             .frame(height: NotesGeometry.splitPaneHeaderHeight)
             .background(theme.canvas)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                    .frame(height: 0.5)
+            }
             .accessibilityIdentifier(identifier + "-header")
 
             content()
@@ -4673,8 +5245,16 @@ struct NotesWindow: View {
                         }
                     } label: {
                         toolbarSymbol(mode == .read ? "square.and.pencil" : "book")
+                            .foregroundStyle(hoveringStudyModeToggle ? Color.primary : Color.secondary)
+                            .background(
+                                hoveringStudyModeToggle
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            )
                     }
                     .buttonStyle(.plain)
+                    .onHover { hoveringStudyModeToggle = $0 }
                     .help(language.text(mode == .read ? "Edit" : "Read"))
                     .accessibilityLabel(language.text(mode == .read ? "Edit" : "Read"))
                     .accessibilityIdentifier("pks-study-note-mode-toggle")
@@ -4686,8 +5266,16 @@ struct NotesWindow: View {
                     Task { @MainActor in editorFocused = true }
                 } label: {
                     toolbarSymbol("arrow.up.right.square")
+                        .foregroundStyle(hoveringStudyNoteOnly ? Color.primary : Color.secondary)
+                        .background(
+                            hoveringStudyNoteOnly
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                : .clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
                 }
                 .buttonStyle(.plain)
+                .onHover { hoveringStudyNoteOnly = $0 }
                 .help(language.text("Open note only"))
                 .accessibilityLabel(language.text("Open note only"))
                 .accessibilityIdentifier("pks-study-note-only")
@@ -4695,6 +5283,11 @@ struct NotesWindow: View {
             .padding(.horizontal, 12)
             .frame(height: 38)
             .background(Color(nsColor: NotesGeometry.toolbarSurfaceColor))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                    .frame(height: 0.5)
+            }
             // The note and map are two views of the same canonical Markdown draft.
             // Preserve the normal read/edit mode whenever the map is not visible.
             if showingMindMap {
@@ -4710,60 +5303,63 @@ struct NotesWindow: View {
     }
 
     private var editor: some View {
-        VStack(spacing: 0) {
-            if showMarkdownToolbar {
-                markdownFormattingToolbar
-            }
-            TextEditor(text: $model.draft)
-                .focused($editorFocused)
-                .font(.system(size: theme.typography.bodySize + fontAdjustment,
-                              design: theme.typography.design))
-                .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
-                .foregroundColor(theme.ink)
-                .tint(theme.linkColor)
-                .scrollContentBackground(.hidden)
-                .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
-                .padding(.horizontal, NotesGeometry.documentInset)
-                .padding(.top, NotesGeometry.editorContentTopInset(
-                    showingFormattingToolbar: showMarkdownToolbar
-                ))
-                .padding(.bottom, NotesGeometry.documentInset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(theme.canvas)
-                // Only the blank 20pt page gutter toggles back to Preview.
-                // Double-clicking actual NSTextView text must still select a word.
-                .overlay(alignment: .leading) {
-                    Color.clear
-                        .frame(width: 20)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { switchReadingMode(to: .read) }
-                        .help(language.text("Double-click the margin to preview (⌘Return)"))
+        GeometryReader { geometry in
+            let horizontalInset: CGFloat = geometry.size.width < 560
+                ? 20
+                : NotesGeometry.documentInset
+            VStack(spacing: 0) {
+                if showMarkdownToolbar {
+                    markdownFormattingToolbar
                 }
-                // The old draft remains intact until an off-main file load succeeds.
-                .disabled(model.loadingNote)
-                .onDrop(
-                    of: [
-                        UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText),
-                        .url, .fileURL
-                    ],
-                    isTargeted: nil
-                ) { providers, _ in
-                    handleMarkdownDrop(providers)
-                }
-                .accessibilityIdentifier("pks-markdown-editor")
-                .onAppear {
-                    resetNativeEditorUndoBaseline()
-                    scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
-                    Task { @MainActor in
-                        await Task.yield()
-                        applyPendingMarkdownReveal()
+                TextEditor(text: $model.draft)
+                    .focused($editorFocused)
+                    .font(.system(size: theme.typography.bodySize + fontAdjustment,
+                                  design: theme.typography.design))
+                    .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
+                    .foregroundColor(theme.ink)
+                    .tint(theme.linkColor)
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.top, NotesGeometry.editorContentTopInset(
+                        showingFormattingToolbar: showMarkdownToolbar
+                    ))
+                    .padding(.bottom, NotesGeometry.documentInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.canvas)
+                    // Only the blank 20pt page gutter toggles back to Preview.
+                    // Double-clicking actual NSTextView text must still select a word.
+                    .overlay(alignment: .leading) {
+                        Color.clear
+                            .frame(width: 20)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { switchReadingMode(to: .read) }
+                            .help(language.text("Double-click the margin to preview (⌘Return)"))
                     }
-                }
+                    // The old draft remains intact until an off-main file load succeeds.
+                    .disabled(model.loadingNote)
+                    .onDrop(
+                        of: [
+                            UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText),
+                            .url, .fileURL
+                        ],
+                        isTargeted: nil
+                    ) { providers, _ in
+                        handleMarkdownDrop(providers)
+                    }
+                    .accessibilityIdentifier("pks-markdown-editor")
+                    .onAppear {
+                        resetNativeEditorUndoBaseline()
+                        scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
+                        Task { @MainActor in
+                            await Task.yield()
+                            applyPendingMarkdownReveal()
+                        }
+                    }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.canvas)
         }
-        .frame(maxWidth: theme.typography.pageWidth + widthAdjustment
-                + NotesGeometry.documentInset * 2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.canvas)
         .onChange(of: model.draftRevision) { _, _ in
             guard pendingMarkdownReveal != nil else { return }
             Task { @MainActor in
@@ -4786,74 +5382,64 @@ struct NotesWindow: View {
     }
 
     private var markdownFormattingToolbar: some View {
-        HStack(spacing: 10) {
-            markdownCommandButton(
-                "bold", title: "Bold", symbol: "bold",
-                identifier: "pks-markdown-format-bold"
-            )
-            markdownCommandButton(
-                "italic", title: "Italic", symbol: "italic",
-                identifier: "pks-markdown-format-italic"
-            )
-
-            Menu {
-                Section(language.text("Heading")) {
-                    Button(language.text("Heading 1")) { applyMarkdownFormatting("h1") }
-                    Button(language.text("Heading 2")) { applyMarkdownFormatting("h2") }
-                    Button(language.text("Heading 3")) { applyMarkdownFormatting("h3") }
-                }
-                Section(language.text("List")) {
-                    Button(language.text("Bullet List")) { applyMarkdownFormatting("bullet") }
-                    Button(language.text("Numbered List")) { applyMarkdownFormatting("ordered") }
-                    Button(language.text("Task")) { applyMarkdownFormatting("task") }
-                }
-                Divider()
-                Button(language.text("Quote")) { applyMarkdownFormatting("quote") }
-                Button(language.text("Link")) { applyMarkdownFormatting("link") }
-                Button(language.text("Inline Code")) { applyMarkdownFormatting("code") }
-                Button(language.text("Code Block")) { applyMarkdownFormatting("codeBlock") }
-            } label: {
-                HStack(spacing: 5) {
-                    toolbarSymbol(
-                        "textformat",
-                        size: NotesGeometry.markdownFormattingSymbolSize,
-                        target: NotesGeometry.markdownFormattingToolbarTarget
-                    )
-                    Text(language.text("Format"))
-                        .font(.caption.weight(.medium))
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .help(language.text("Format"))
-            .accessibilityLabel(language.text("Format"))
-            .accessibilityIdentifier("pks-markdown-format-compact")
-
-            Menu {
-                Button(language.text("Insert Table"), systemImage: "tablecells") {
-                    applyMarkdownFormatting("table")
-                }
-                Button(language.text("Choose Image…"), systemImage: "photo.on.rectangle") {
-                    chooseImageFile()
-                }
-                Button(language.text("Paste Image from Clipboard"), systemImage: "photo") {
-                    pasteImageFromClipboard()
-                }
-                pdfCitationInsertMenuSection
-            } label: {
-                toolbarSymbol(
-                    "plus",
-                    size: NotesGeometry.markdownFormattingSymbolSize,
-                    target: NotesGeometry.markdownFormattingToolbarTarget
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                markdownCommandButton(
+                    "bold", title: "Bold", symbol: "bold",
+                    identifier: "pks-markdown-format-bold"
                 )
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .help(language.text("Insert"))
-            .accessibilityLabel(language.text("Insert"))
-            .accessibilityIdentifier("pks-markdown-format-insert")
+                markdownCommandButton(
+                    "italic", title: "Italic", symbol: "italic",
+                    identifier: "pks-markdown-format-italic"
+                )
+                markdownCommandButton(
+                    "code", title: "Inline Code", symbol: "chevron.left.forwardslash.chevron.right",
+                    identifier: "pks-markdown-format-code"
+                )
+                markdownCommandButton(
+                    "link", title: "Link", symbol: "link",
+                    identifier: "pks-markdown-format-link"
+                )
 
-            Spacer(minLength: 0)
+                Divider()
+                    .frame(height: 14)
+                    .padding(.horizontal, 4)
+
+                markdownCommandButton(
+                    "bullet", title: "Bullet List", symbol: "list.bullet",
+                    identifier: "pks-markdown-format-bullet"
+                )
+                markdownCommandButton(
+                    "task", title: "Task", symbol: "checklist",
+                    identifier: "pks-markdown-format-task"
+                )
+                markdownCommandButton(
+                    "quote", title: "Quote", symbol: "text.quote",
+                    identifier: "pks-markdown-format-quote"
+                )
+
+                Divider()
+                    .frame(height: 14)
+                    .padding(.horizontal, 4)
+
+                markdownFormatMenu
+                markdownInsertMenu
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 6) {
+                markdownCommandButton(
+                    "bold", title: "Bold", symbol: "bold",
+                    identifier: "pks-markdown-format-bold"
+                )
+                markdownCommandButton(
+                    "italic", title: "Italic", symbol: "italic",
+                    identifier: "pks-markdown-format-italic"
+                )
+                markdownFormatMenu
+                markdownInsertMenu
+                Spacer(minLength: 0)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain)
@@ -4861,7 +5447,90 @@ struct NotesWindow: View {
         .padding(.horizontal, NotesGeometry.documentInset)
         .frame(height: NotesGeometry.markdownFormattingToolbarHeight)
         .background(theme.canvas)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .frame(height: 0.5)
+        }
         .accessibilityIdentifier("pks-markdown-formatting-toolbar")
+    }
+
+    private var markdownFormatMenu: some View {
+        Menu {
+            Section(language.text("Heading")) {
+                Button(language.text("Heading 1")) { applyMarkdownFormatting("h1") }
+                Button(language.text("Heading 2")) { applyMarkdownFormatting("h2") }
+                Button(language.text("Heading 3")) { applyMarkdownFormatting("h3") }
+            }
+            Section(language.text("List")) {
+                Button(language.text("Bullet List")) { applyMarkdownFormatting("bullet") }
+                Button(language.text("Numbered List")) { applyMarkdownFormatting("ordered") }
+                Button(language.text("Task")) { applyMarkdownFormatting("task") }
+            }
+            Divider()
+            Button(language.text("Quote")) { applyMarkdownFormatting("quote") }
+            Button(language.text("Link")) { applyMarkdownFormatting("link") }
+            Button(language.text("Inline Code")) { applyMarkdownFormatting("code") }
+            Button(language.text("Code Block")) { applyMarkdownFormatting("codeBlock") }
+        } label: {
+            HStack(spacing: 4) {
+                toolbarSymbol(
+                    "textformat",
+                    size: NotesGeometry.markdownFormattingSymbolSize,
+                    target: NotesGeometry.markdownFormattingToolbarTarget
+                )
+                Text(language.text("Format"))
+                    .font(.caption.weight(.medium))
+            }
+            .foregroundStyle(hoveringFormatMenu ? Color.primary : Color.secondary)
+            .padding(.trailing, 6)
+            .background(
+                hoveringFormatMenu
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                    : .clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .onHover { hoveringFormatMenu = $0 }
+        .help(language.text("Format"))
+        .accessibilityLabel(language.text("Format"))
+        .accessibilityIdentifier("pks-markdown-format-compact")
+    }
+
+    private var markdownInsertMenu: some View {
+        Menu {
+            Button(language.text("Insert Table"), systemImage: "tablecells") {
+                applyMarkdownFormatting("table")
+            }
+            Button(language.text("Choose Image…"), systemImage: "photo.on.rectangle") {
+                chooseImageFile()
+            }
+            Button(language.text("Paste Image from Clipboard"), systemImage: "photo") {
+                pasteImageFromClipboard()
+            }
+            pdfCitationInsertMenuSection
+        } label: {
+            toolbarSymbol(
+                "plus",
+                size: NotesGeometry.markdownFormattingSymbolSize,
+                target: NotesGeometry.markdownFormattingToolbarTarget
+            )
+            .foregroundStyle(hoveringInsertMenu ? Color.primary : Color.secondary)
+            .background(
+                hoveringInsertMenu
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                    : .clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .onHover { hoveringInsertMenu = $0 }
+        .help(language.text("Insert"))
+        .accessibilityLabel(language.text("Insert"))
+        .accessibilityIdentifier("pks-markdown-format-insert")
     }
 
     private func markdownCommandButton(
@@ -4870,19 +5539,13 @@ struct NotesWindow: View {
         symbol: String,
         identifier: String
     ) -> some View {
-        Button {
+        MarkdownToolbarCommandButton(
+            title: language.text(title),
+            symbol: symbol,
+            identifier: identifier
+        ) {
             applyMarkdownFormatting(command)
-        } label: {
-            toolbarSymbol(
-                symbol,
-                size: NotesGeometry.markdownFormattingSymbolSize,
-                target: NotesGeometry.markdownFormattingToolbarTarget
-            )
         }
-        .buttonStyle(.plain)
-        .help(language.text(title))
-        .accessibilityLabel(language.text(title))
-        .accessibilityIdentifier(identifier)
     }
 
     private func applyMarkdownFormatting(_ command: String) {
@@ -4946,7 +5609,7 @@ struct NotesWindow: View {
     private func revealMarkdownLineIndex(_ line: Int, keepMindMapVisible: Bool = false) {
         guard let note = model.selected,
               let range = MarkdownOutline.lineRange(in: model.draft, lineIndex: line) else {
-            model.message = language.text("Link target not available in this workspace.")
+            model.message = language.text("Link target not available in this directory.")
             return
         }
         mindMapSelectionLine = MindMapOutline.nodeID(atUTF16Offset: range.location, in: model.draft)
