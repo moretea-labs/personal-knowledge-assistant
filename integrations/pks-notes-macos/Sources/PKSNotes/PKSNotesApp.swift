@@ -932,14 +932,8 @@ private struct RelationshipRowButton: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
-        .onHover { hovering in
-            isHovered = hovering
-            if hovering {
-                NSCursor.pointingHand.set()
-            } else {
-                NSCursor.arrow.set()
-            }
-        }
+        .onHover { isHovered = $0 }
+        .pointingHandCursor()
         .help(interactionHint ?? detail)
         .accessibilityHint(interactionHint ?? "")
     }
@@ -1082,6 +1076,7 @@ struct NotesWindow: View {
     @State private var hoveredSavedNotePath: String?
     @State private var hoveredOutlineHeadingID: Int?
     @State private var hoveredSearchHitID: String?
+    @State private var keyboardSearchResultID: String?
     @State private var hoveredWorkspaceSelector = false
     @State private var hoveringDocumentPath = false
     @State private var hoveringDocumentPathCopy = false
@@ -2287,6 +2282,7 @@ struct NotesWindow: View {
     }
 
     private func clearKnowledgeSearch(keepingFocus: Bool = true) {
+        keyboardSearchResultID = nil
         model.query = ""
         model.search()
         searchFieldFocused = keepingFocus
@@ -2301,8 +2297,43 @@ struct NotesWindow: View {
     }
 
     private func openSearchResult(_ hit: SearchHit) {
+        keyboardSearchResultID = nil
         searchFieldFocused = false
         model.openResult(hit)
+    }
+
+    private func moveSearchResultSelection(by delta: Int) {
+        let groups = model.groupedHits
+        guard !groups.isEmpty else {
+            keyboardSearchResultID = nil
+            return
+        }
+
+        let current = keyboardSearchResultID.flatMap { id in
+            groups.firstIndex(where: { $0.id == id })
+        }
+        let next: Int
+        if let current {
+            next = min(max(0, current + delta), groups.count - 1)
+        } else {
+            next = delta < 0 ? groups.count - 1 : 0
+        }
+
+        keyboardSearchResultID = groups[next].id
+        if let file = groups[next].primary.localFileURL {
+            model.prefetchFile(file)
+        }
+    }
+
+    @discardableResult
+    private func openKeyboardSearchResult() -> Bool {
+        guard let id = keyboardSearchResultID,
+              let group = model.groupedHits.first(where: { $0.id == id }) else {
+            return false
+        }
+        keyboardSearchResultID = nil
+        openSearchResult(group.primary)
+        return true
     }
 
     private func findInCurrentFile() {
@@ -3571,14 +3602,11 @@ struct NotesWindow: View {
                         .onHover { hovering in
                             if hovering {
                                 hoveredTreeRowPath = row.id
-                                NSCursor.pointingHand.set()
-                            } else {
-                                if hoveredTreeRowPath == row.id {
-                                    hoveredTreeRowPath = nil
-                                }
-                                NSCursor.arrow.set()
+                            } else if hoveredTreeRowPath == row.id {
+                                hoveredTreeRowPath = nil
                             }
                         }
+                        .pointingHandCursor()
                         .contextMenu {
                             if row.item.isFolder {
                                 Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
@@ -3647,6 +3675,8 @@ struct NotesWindow: View {
                             let additionalHits = Array(group.hits.dropFirst())
                             let isSelected = hit.localFileURL?.standardizedFileURL
                                 == model.selected?.standardizedFileURL
+                            let isKeyboardSelected = searchFieldFocused
+                                && keyboardSearchResultID == group.id
                             VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .top, spacing: 6) {
                                 Button {
@@ -3686,15 +3716,19 @@ struct NotesWindow: View {
                                     .background(
                                         isSelected
                                             ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
-                                            : (hoveredSearchHitID == hit.id
-                                               ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                               : .clear),
+                                            : (isKeyboardSelected
+                                               ? Color.accentColor.opacity(colorScheme == .dark ? 0.11 : 0.065)
+                                               : (hoveredSearchHitID == hit.id
+                                                  ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                                  : .clear)),
                                         in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
                                     )
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                .accessibilityAddTraits(
+                                    isSelected || isKeyboardSelected ? .isSelected : []
+                                )
                                 .accessibilityIdentifier("pks-result-\(hit.documentId)")
 
                                 Menu {
@@ -3716,14 +3750,11 @@ struct NotesWindow: View {
                             .onHover { hovering in
                                 if hovering {
                                     hoveredSearchHitID = hit.id
-                                    NSCursor.pointingHand.set()
-                                } else {
-                                    if hoveredSearchHitID == hit.id {
-                                        hoveredSearchHitID = nil
-                                    }
-                                    NSCursor.arrow.set()
+                                } else if hoveredSearchHitID == hit.id {
+                                    hoveredSearchHitID = nil
                                 }
                             }
+                            .pointingHandCursor()
                             if !additionalHits.isEmpty {
                                 DisclosureGroup(
                                     "\(additionalHits.count) " + language.text(
@@ -3751,10 +3782,7 @@ struct NotesWindow: View {
                                         }
                                         .buttonStyle(.plain)
                                         .padding(.vertical, 4)
-                                        .onHover { hovering in
-                                            if hovering { NSCursor.pointingHand.set() }
-                                            else { NSCursor.arrow.set() }
-                                        }
+                                        .pointingHandCursor()
                                         .accessibilityIdentifier("pks-match-\(match.id)")
                                     }
                                 }
@@ -3765,6 +3793,7 @@ struct NotesWindow: View {
                             }
                             .contextMenu { resultActions(hit) }
                             .help(hit.uri)
+                            .id(group.id)
                         }
                     }
                 } else if model.searching {
@@ -3949,7 +3978,27 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-search-input")
                     .onSubmit {
                         sidebarTab = .search
-                        model.search()
+                        if !openKeyboardSearchResult() {
+                            keyboardSearchResultID = nil
+                            model.search()
+                        }
+                    }
+                    .onKeyPress(.downArrow) {
+                        guard sidebarTab == .search, !model.groupedHits.isEmpty else {
+                            return .ignored
+                        }
+                        moveSearchResultSelection(by: 1)
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        guard sidebarTab == .search, !model.groupedHits.isEmpty else {
+                            return .ignored
+                        }
+                        moveSearchResultSelection(by: -1)
+                        return .handled
+                    }
+                    .onChange(of: model.query) { _, _ in
+                        keyboardSearchResultID = nil
                     }
                     .onExitCommand {
                         exitKnowledgeSearchField()
@@ -4071,12 +4120,8 @@ struct NotesWindow: View {
                                 .onHover { hovering in
                                     hoveredSavedDraftID = hovering ? savedDraft.id
                                         : (hoveredSavedDraftID == savedDraft.id ? nil : hoveredSavedDraftID)
-                                    if hovering {
-                                        NSCursor.pointingHand.set()
-                                    } else {
-                                        NSCursor.arrow.set()
-                                    }
                                 }
+                                .pointingHandCursor()
                                 .contextMenu {
                                     Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
                                         draftToDiscard = savedDraft.id
@@ -4117,6 +4162,12 @@ struct NotesWindow: View {
                 .onDisappear {
                     guard let root = model.root, let path = treeScrollTracking.currentPath else { return }
                     NoteNavigationStore.setTreeScrollAnchor(URL(fileURLWithPath: path), in: root)
+                }
+                .onChange(of: keyboardSearchResultID) { _, id in
+                    guard sidebarTab == .search, let id else { return }
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
                 }
                 .onChange(of: treeRevealRequest) { _, path in
                     guard let path else { return }
@@ -4213,8 +4264,11 @@ struct NotesWindow: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { sidebarTab = tab }
             if tab == .search {
                 searchFieldFocused = true
-            } else if searchFieldFocused {
-                searchFieldFocused = false
+            } else {
+                keyboardSearchResultID = nil
+                if searchFieldFocused {
+                    searchFieldFocused = false
+                }
             }
         } label: {
             sidebarRailIcon(symbol, selected: selected, hovered: hoveredRailTab == tab)
@@ -4728,14 +4782,11 @@ struct NotesWindow: View {
                     if hovering {
                         hoveredSavedNotePath = note.path
                         model.prefetchFile(note)
-                        NSCursor.pointingHand.set()
-                    } else {
-                        if hoveredSavedNotePath == note.path {
-                            hoveredSavedNotePath = nil
-                        }
-                        NSCursor.arrow.set()
+                    } else if hoveredSavedNotePath == note.path {
+                        hoveredSavedNotePath = nil
                     }
                 }
+                .pointingHandCursor()
                 .contextMenu { fileActions(note) }
                 .accessibilityIdentifier("pks-saved-note-\(note.lastPathComponent)")
             }
@@ -5113,10 +5164,7 @@ struct NotesWindow: View {
                         .padding(.vertical, 9)
                     }
                     .buttonStyle(.plain)
-                    .onHover { hovering in
-                        if hovering { NSCursor.pointingHand.set() }
-                        else { NSCursor.arrow.set() }
-                    }
+                    .pointingHandCursor()
                     .accessibilityIdentifier("pks-welcome-recent-\(note.lastPathComponent)")
                 }
             }
@@ -5150,10 +5198,7 @@ struct NotesWindow: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .onHover { hovering in
-                            if hovering { NSCursor.pointingHand.set() }
-                            else { NSCursor.arrow.set() }
-                        }
+                        .pointingHandCursor()
                     }
                 }
             }
@@ -5186,10 +5231,7 @@ struct NotesWindow: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .onHover { hovering in
-                            if hovering { NSCursor.pointingHand.set() }
-                            else { NSCursor.arrow.set() }
-                        }
+                        .pointingHandCursor()
                         .contextMenu {
                             Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
                                 draftToDiscard = draft.id
