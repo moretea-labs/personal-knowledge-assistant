@@ -1399,7 +1399,11 @@ struct NotesWindow: View {
 
                     if let file = activeDocumentFileURL {
                         Section {
-                            fileActions(file, includesOpenInLeafspanAction: false)
+                            fileActions(
+                                file,
+                                includesOpenInLeafspanAction: false,
+                                knownIsFolder: false
+                            )
                         }
                     } else if let link = model.previewSource?.webURL {
                         Section {
@@ -4671,7 +4675,10 @@ struct NotesWindow: View {
         let isFolder = knownIsFolder
             ?? ((try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
                 && !WorkspaceFiles.isOpaqueDocumentPackage(url))
-        let canManage = knownCanManage ?? model.canManage(url)
+        // Menu rendering runs as part of SwiftUI view updates. Keep presentation
+        // eligibility lexical and cheap; every mutating action revalidates with
+        // NotesModel.canManage immediately before touching the filesystem.
+        let canManage = knownCanManage ?? canPresentManageActions(for: url)
 
         if isFolder {
             Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
@@ -4771,10 +4778,20 @@ struct NotesWindow: View {
         }
     }
 
+    private func canPresentManageActions(for item: URL) -> Bool {
+        guard let root = model.root else { return false }
+        let rootPath = root.standardizedFileURL.path
+        let path = item.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        return path.hasPrefix(prefix)
+    }
+
     @ViewBuilder
     private func resultActions(_ hit: SearchHit) -> some View {
         if let file = hit.localFileURL {
-            fileActions(file)
+            // SearchHit is a document/chunk result. Local sources resolve to files,
+            // never directory navigation rows, so avoid synchronous metadata I/O.
+            fileActions(file, knownIsFolder: false)
         } else if let link = hit.webURL {
             Button(language.text("Open Source in Browser"), systemImage: "globe") {
                 model.openSourceLink(link)
