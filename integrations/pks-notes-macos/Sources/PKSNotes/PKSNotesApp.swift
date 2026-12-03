@@ -1993,6 +1993,7 @@ struct NotesWindow: View {
         }
         .frame(width: 260, alignment: .leading)
         .onHover { hoveringDocumentTitle = $0 }
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(model.isAnonymousDraft
             ? "\(localizedDocumentTitle), \(language.text("Draft"))"
             : localizedDocumentTitle)
