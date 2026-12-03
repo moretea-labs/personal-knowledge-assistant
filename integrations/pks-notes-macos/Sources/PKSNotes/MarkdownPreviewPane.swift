@@ -675,13 +675,18 @@ struct MarkdownPreviewPane: View {
             .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
                 headingLocationStore.replace(with: newLocations)
             }
-            .overlayPreferenceValue(MarkdownContentOriginKey.self) { contentOriginY in
+            .onPreferenceChange(MarkdownContentOriginKey.self) { contentOriginY in
+                headingLocationStore.updateContentOrigin(
+                    contentOriginY ?? 0,
+                    viewportHeight: geometry.size.height
+                )
+            }
+            .overlay {
                 if !rendered.isEmpty, !scrollHeadings.isEmpty {
                     MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
-                                                 headingLocationStore: headingLocationStore,
-                                                 contentOriginY: contentOriginY ?? 0,
-                                                 ink: theme.ink,
-                                                 viewportHeight: geometry.size.height) { heading, targetID in
+                                                  headingLocationStore: headingLocationStore,
+                                                  ink: theme.ink,
+                                                  viewportHeight: geometry.size.height) { heading, targetID in
                         if let targetID {
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                 scroll.scrollTo(targetID, anchor: .top)
@@ -695,10 +700,10 @@ struct MarkdownPreviewPane: View {
             }
             .onAppear { jumpToNavigation(scroll) }
             .onChange(of: identity) { _, _ in
-                headingLocationStore.replace(with: [])
+                headingLocationStore.reset()
             }
             .onChange(of: renderedRevision) { _, _ in
-                headingLocationStore.replace(with: [])
+                headingLocationStore.reset()
                 jumpToNavigation(scroll)
             }
             .onChange(of: model.matchJumpSequence) { _, _ in

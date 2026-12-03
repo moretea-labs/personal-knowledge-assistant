@@ -20,10 +20,10 @@ struct MarkdownScrollOutline: View {
     private var expanded: Bool { hovering || focusedID != nil }
 
     var body: some View {
-        let minimumHeadingLevel = headings.map(\.level).min() ?? 1
         GeometryReader { geometry in
             HStack(spacing: 0) {
                 if expanded {
+                    let minimumHeadingLevel = headings.map(\.level).min() ?? 1
                     ScrollViewReader { proxy in
                         ScrollView(.vertical) {
                             LazyVStack(alignment: .leading, spacing: 2) {
@@ -170,16 +170,103 @@ struct MarkdownHeadingLocation: Equatable {
     let y: CGFloat
 }
 
-/// Stable layout data is observed only by the outline overlay. The parent keeps
-/// this reference in @State without subscribing to its published array, so lazy
-/// heading mounts do not invalidate the Markdown renderer.
+/// The parent keeps this reference in @State without observing it. Scroll-frame
+/// samples update the tracker directly; only heading transitions, layout changes,
+/// or a deliberate scroll burst publish to the floating outline.
 @MainActor
 final class MarkdownHeadingLocationStore: ObservableObject {
     @Published private(set) var locations: [MarkdownHeadingLocation] = []
+    @Published private(set) var activeHeadingID: Int?
+    @Published private(set) var scrollActivity: UInt64 = 0
+
+    private var headings: [MarkdownOutlineHeading] = []
+    private var titles: [Int: String] = [:]
+    private var targetLocations: [Int: MarkdownHeadingLocation] = [:]
+    private var orderedTargets: [MarkdownScrollTargetPosition] = []
+    private var contentOriginY: CGFloat = 0
+    private var viewportHeight: CGFloat = 0
+    private var scrollGate = MarkdownOutlineScrollGate()
+
+    func configure(
+        headings: [MarkdownOutlineHeading],
+        titles: [Int: String],
+        viewportHeight: CGFloat
+    ) {
+        let contentChanged = self.headings != headings || self.titles != titles
+        let viewportChanged = self.viewportHeight != viewportHeight
+        self.viewportHeight = viewportHeight
+
+        if contentChanged {
+            self.headings = headings
+            self.titles = titles
+            rebuildTargets()
+        } else if viewportChanged {
+            updateActiveHeading()
+        }
+    }
 
     func replace(with next: [MarkdownHeadingLocation]) {
         guard locations != next else { return }
         locations = next
+        rebuildTargets()
+    }
+
+    func updateContentOrigin(_ next: CGFloat, viewportHeight: CGFloat) {
+        let delta = next - contentOriginY
+        let viewportChanged = self.viewportHeight != viewportHeight
+        guard delta != 0 || viewportChanged else { return }
+
+        contentOriginY = next
+        self.viewportHeight = viewportHeight
+        if scrollGate.record(delta: delta) {
+            scrollActivity &+= 1
+        }
+        updateActiveHeading()
+    }
+
+    func reset() {
+        if !locations.isEmpty {
+            locations = []
+        }
+        targetLocations = [:]
+        orderedTargets = []
+        contentOriginY = 0
+        scrollGate = MarkdownOutlineScrollGate()
+        if activeHeadingID != nil {
+            activeHeadingID = nil
+        }
+        if scrollActivity != 0 {
+            scrollActivity = 0
+        }
+    }
+
+    func targetID(for headingID: Int) -> UUID? {
+        targetLocations[headingID]?.id
+    }
+
+    private func rebuildTargets() {
+        targetLocations = MarkdownScrollOutlineTracking.targets(
+            headings: headings,
+            titles: titles,
+            locations: locations
+        )
+        orderedTargets = MarkdownScrollOutlineTracking.orderedTargetPositions(
+            headings: headings,
+            targets: targetLocations
+        )
+        updateActiveHeading()
+    }
+
+    private func updateActiveHeading() {
+        let nextID = MarkdownScrollOutlineTracking.activeHeadingID(
+            headings: headings,
+            orderedTargets: orderedTargets,
+            contentOriginY: contentOriginY,
+            threshold: max(80, viewportHeight * 0.25)
+        )
+        if activeHeadingID != nextID {
+            activeHeadingID = nextID
+        }
     }
 }
 
@@ -209,52 +296,31 @@ struct MarkdownPreviewScrollOutline: View {
     let headings: [MarkdownOutlineHeading]
     let titles: [Int: String]
     @ObservedObject var headingLocationStore: MarkdownHeadingLocationStore
-    let contentOriginY: CGFloat
     let ink: Color
     let viewportHeight: CGFloat
     let onSelect: (MarkdownOutlineHeading, UUID?) -> Void
-    @State private var activity: UInt64 = 0
-    @State private var activeID: Int?
-    @State private var targets: [Int: MarkdownHeadingLocation] = [:]
-    @State private var orderedTargets: [MarkdownScrollTargetPosition] = []
-    @State private var scrollGate = MarkdownOutlineScrollGate()
 
     var body: some View {
-        MarkdownScrollOutline(headings: headings, activeID: activeID ?? headings.first?.id,
-                              activity: activity, ink: ink) { heading in
-            onSelect(heading, targets[heading.id]?.id)
+        MarkdownScrollOutline(
+            headings: headings,
+            activeID: headingLocationStore.activeHeadingID ?? headings.first?.id,
+            activity: headingLocationStore.scrollActivity,
+            ink: ink
+        ) { heading in
+            onSelect(heading, headingLocationStore.targetID(for: heading.id))
         }
-        .onChange(of: headingLocationStore.locations, initial: true) { _, new in
-            let resolved = MarkdownScrollOutlineTracking.targets(
-                headings: headings,
-                titles: titles,
-                locations: new
-            )
-            targets = resolved
-            orderedTargets = MarkdownScrollOutlineTracking.orderedTargetPositions(
-                headings: headings,
-                targets: resolved
-            )
-            updateActiveID()
-        }
-        .onChange(of: contentOriginY, initial: true) { old, new in
-            if scrollGate.record(delta: new - old) {
-                activity &+= 1
-            }
-            updateActiveID()
-        }
+        .onAppear(perform: configureTracker)
+        .onChange(of: headings) { _, _ in configureTracker() }
+        .onChange(of: titles) { _, _ in configureTracker() }
+        .onChange(of: viewportHeight) { _, _ in configureTracker() }
     }
 
-    private func updateActiveID() {
-        let nextID = MarkdownScrollOutlineTracking.activeHeadingID(
+    private func configureTracker() {
+        headingLocationStore.configure(
             headings: headings,
-            orderedTargets: orderedTargets,
-            contentOriginY: contentOriginY,
-            threshold: max(80, viewportHeight * 0.25)
+            titles: titles,
+            viewportHeight: viewportHeight
         )
-        if activeID != nextID {
-            activeID = nextID
-        }
     }
 }
 

@@ -80,6 +80,47 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         XCTAssertTrue(store.locations.isEmpty)
     }
 
+    @MainActor
+    func testPreviewScrollTrackerPublishesOnlyHeadingTransitionsAndScrollBursts() {
+        let headings = MarkdownOutline.scrollHeadings(in: """
+        # Title
+        ## First
+        ## Second
+        """)
+        let firstTitle = MarkdownScrollOutlineTracking.title(for: headings[0])
+        let secondTitle = MarkdownScrollOutlineTracking.title(for: headings[1])
+        let titles = [headings[0].id: firstTitle, headings[1].id: secondTitle]
+        let firstTargetID = UUID()
+        let secondTargetID = UUID()
+        let store = MarkdownHeadingLocationStore()
+
+        store.configure(headings: headings, titles: titles, viewportHeight: 800)
+        store.replace(with: [
+            MarkdownHeadingLocation(
+                id: firstTargetID, title: firstTitle, level: headings[0].level,
+                sectionID: headings[0].sectionID, y: 100
+            ),
+            MarkdownHeadingLocation(
+                id: secondTargetID, title: secondTitle, level: headings[1].level,
+                sectionID: headings[1].sectionID, y: 400
+            )
+        ])
+
+        XCTAssertEqual(store.activeHeadingID, headings[0].id)
+        XCTAssertEqual(store.scrollActivity, 0)
+        store.updateContentOrigin(-30, viewportHeight: 800)
+        store.updateContentOrigin(-80, viewportHeight: 800)
+        XCTAssertEqual(store.activeHeadingID, headings[0].id)
+        XCTAssertEqual(store.scrollActivity, 0)
+
+        store.updateContentOrigin(-140, viewportHeight: 800)
+        XCTAssertEqual(store.scrollActivity, 1)
+        store.updateContentOrigin(-220, viewportHeight: 800)
+        XCTAssertEqual(store.activeHeadingID, headings[1].id)
+        XCTAssertEqual(store.scrollActivity, 1)
+        XCTAssertEqual(store.targetID(for: headings[1].id), secondTargetID)
+    }
+
     func testLazySectionScopesDoNotMistakeSecondDuplicateForFirst() {
         let headings = MarkdownOutline.scrollHeadings(in: "# Title\n## Same\n## Same")
         let second = headings[1]

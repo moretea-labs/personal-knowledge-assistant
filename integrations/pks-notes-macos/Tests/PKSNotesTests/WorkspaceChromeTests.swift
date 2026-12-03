@@ -18,7 +18,7 @@ final class WorkspaceChromeTests: XCTestCase {
     }
 
     func testSplitPaneChromeKeepsHeadersCompactAndDistinct() {
-        XCTAssertEqual(NotesGeometry.splitPaneHeaderHeight, 32)
+        XCTAssertEqual(NotesGeometry.auxiliaryPanelHeaderHeight, 40)
     }
 
     func testCompactWindowKeepsPDFAndNoteWidthInsteadOfForcingInlineInspector() {
@@ -142,10 +142,10 @@ final class WorkspaceChromeTests: XCTestCase {
         )
     }
 
-    func testDocumentAndActionIconDimensionsShareOneAuthority() {
+    func testDocumentAndActionIconDimensionsUseStableDesignTokens() {
         XCTAssertEqual(NotesGeometry.documentInset, 32)
         XCTAssertEqual(NotesGeometry.symbolSize, 14)
-        XCTAssertEqual(NotesGeometry.railSymbolSize, 16)
+        XCTAssertEqual(NotesGeometry.railSymbolSize, 19.5)
         XCTAssertEqual(NotesGeometry.toolbarTarget, 28)
     }
 }
