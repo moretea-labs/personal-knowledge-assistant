@@ -1989,6 +1989,8 @@ struct NotesWindow: View {
                         .accessibilityAction(named: Text(language.text("Rename Note"))) {
                             beginDocumentTitleEditing()
                         }
+                        .accessibilityLabel("\(localizedDocumentTitle), \(language.text("Draft"))")
+                        .accessibilityIdentifier("pks-document-title-control")
                         .help(language.text("Double-click to rename"))
                 }
                 Text(language.text("Draft"))
@@ -2008,6 +2010,8 @@ struct NotesWindow: View {
                     .minimumScaleFactor(0.72)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(toolbarDocumentFileName)
+                    .accessibilityIdentifier("pks-document-title-control")
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
 
                 if model.isTransientExternalDocument {
@@ -2076,12 +2080,7 @@ struct NotesWindow: View {
         // fully readable without pushing the primary document actions around.
         .frame(width: 360, alignment: .leading)
         .onHover { hoveringDocumentTitle = $0 }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(model.isAnonymousDraft
-            ? "\(localizedDocumentTitle), \(language.text("Draft"))"
-            : localizedDocumentTitle)
         .accessibilityHidden(!hasActiveDocumentTitle)
-        .accessibilityIdentifier("pks-document-title-control")
     }
 
     private func copyCurrentFileName() {
