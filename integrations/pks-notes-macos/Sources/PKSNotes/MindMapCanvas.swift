@@ -1245,58 +1245,50 @@ struct MindMapCanvas: View {
             .accessibilityLabel(language.text("Rename node"))
             .accessibilityIdentifier("pks-mind-map-rename")
 
-            if !hidesNodeDetails {
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                        showingNodeDetails.toggle()
+            Menu {
+                if !hidesNodeDetails {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            showingNodeDetails.toggle()
+                        }
+                        restoreCanvasFocusAfterMenu()
+                    } label: {
+                        Label(
+                            language.text("Node Details"),
+                            systemImage: showingNodeDetails ? "sidebar.right" : "info.circle"
+                        )
                     }
-                    restoreCanvasFocusAfterMenu()
-                } label: {
-                    Image(systemName: showingNodeDetails ? "sidebar.right" : "info.circle")
-                        .frame(width: 30, height: 30)
+                    .disabled(selectedID == nil)
+                    .accessibilityIdentifier("pks-mind-map-node-details")
+                    Divider()
+                }
+
+                Menu(language.text("Link"), systemImage: "link.badge.plus") {
+                    Button(language.text("Link Note"), systemImage: "doc.text") {
+                        if let selectedID { connectNote(selectedID) }
+                    }
+                    .accessibilityIdentifier("pks-mind-map-toolbar-link-note")
+                    Button(language.text("Link Section"), systemImage: "text.badge.plus") {
+                        if let selectedID { connectSection(selectedID) }
+                    }
+                    .accessibilityIdentifier("pks-mind-map-toolbar-link-section")
+                    Divider()
+                    Button(language.text("Create Linked Note"), systemImage: "doc.badge.plus") {
+                        if let selectedID { createLinkedNote(selectedID) }
+                        restoreCanvasFocusAfterMenu()
+                    }
+                    .accessibilityIdentifier("pks-mind-map-toolbar-create-linked-note")
                 }
                 .disabled(selectedID == nil)
-                .help(language.text("Node Details"))
-                .accessibilityLabel(language.text("Node Details"))
-                .accessibilityIdentifier("pks-mind-map-node-details")
-            }
+                .accessibilityIdentifier("pks-mind-map-link")
 
-            Menu {
-                Button(language.text("Link Note"), systemImage: "doc.text") {
-                    if let selectedID { connectNote(selectedID) }
+                Button(language.text("Show in Markdown"), systemImage: "text.cursor") {
+                    if let selectedID { revealSource(selectedID) }
                 }
-                .accessibilityIdentifier("pks-mind-map-toolbar-link-note")
-                Button(language.text("Link Section"), systemImage: "text.badge.plus") {
-                    if let selectedID { connectSection(selectedID) }
-                }
-                .accessibilityIdentifier("pks-mind-map-toolbar-link-section")
+                .disabled(selectedID == nil)
+                .accessibilityIdentifier("pks-mind-map-reveal-markdown")
                 Divider()
-                Button(language.text("Create Linked Note"), systemImage: "doc.badge.plus") {
-                    if let selectedID { createLinkedNote(selectedID) }
-                    restoreCanvasFocusAfterMenu()
-                }
-                .accessibilityIdentifier("pks-mind-map-toolbar-create-linked-note")
-            } label: {
-                Image(systemName: "link.badge.plus")
-                .frame(width: 30, height: 30)
-            }
-            .disabled(selectedID == nil)
-            .help(language.text("Link selected node to note"))
-            .accessibilityLabel(language.text("Link"))
-            .accessibilityIdentifier("pks-mind-map-link")
 
-            Button {
-                if let selectedID { revealSource(selectedID) }
-            } label: {
-                Image(systemName: "text.cursor")
-                .frame(width: 30, height: 30)
-            }
-            .disabled(selectedID == nil)
-            .help(language.text("Reveal selected node in Markdown"))
-            .accessibilityLabel(language.text("Show in Markdown"))
-            .accessibilityIdentifier("pks-mind-map-reveal-markdown")
-
-            Menu {
                 Button(language.text("Move Up"), systemImage: "arrow.up") {
                     _ = performShortcut(.moveUp)
                     restoreCanvasFocusAfterMenu()
@@ -1388,65 +1380,7 @@ struct MindMapCanvas: View {
             .accessibilityIdentifier("pks-mind-map-node-actions")
 
             Divider().frame(height: 18)
-
-            Button {
-                _ = performShortcut(.zoomOut)
-            } label: {
-                Image(systemName: "minus.magnifyingglass")
-                .frame(width: 30, height: 30)
-            }
-            .help("\(language.text("Zoom out")) · ⌘−")
-            .accessibilityLabel(language.text("Zoom out"))
-            Menu {
-                ForEach([25, 50, 75, 100, 125, 150, 200], id: \.self) { percent in
-                    Button("\(percent)%") {
-                        zoomAboutCenter(to: CGFloat(percent) / 100)
-                    }
-                }
-            } label: {
-                Text("\(Int((zoom * 100).rounded()))%")
-                    .font(.caption.monospacedDigit())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(
-                        Color.primary.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    )
-                    .frame(minWidth: 46)
-            }
-            .menuIndicator(.hidden)
-            .help(language.text("Zoom level"))
-            .accessibilityLabel(language.text("Zoom level"))
-            .accessibilityValue("\(Int((zoom * 100).rounded()))%")
-            .accessibilityIdentifier("pks-mind-map-zoom-level")
-            Button {
-                _ = performShortcut(.zoomIn)
-            } label: {
-                Image(systemName: "plus.magnifyingglass")
-                .frame(width: 30, height: 30)
-            }
-            .help("\(language.text("Zoom in")) · ⌘+")
-            .accessibilityLabel(language.text("Zoom in"))
-            Button {
-                centerSelectedNode()
-            } label: {
-                Image(systemName: "scope")
-                    .frame(width: 30, height: 30)
-            }
-            .disabled(selectedID == nil)
-            .help(language.text("Center Selected Node"))
-            .accessibilityLabel(language.text("Center Selected Node"))
-            .accessibilityIdentifier("pks-mind-map-center-selected")
-
-            Button {
-                _ = performShortcut(.fit)
-            } label: {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                .frame(width: 30, height: 30)
-            }
-            .help("\(language.text("Fit map to window")) · ⌘0")
-            .accessibilityLabel(language.text("Fit map to window"))
-            .accessibilityIdentifier("pks-mind-map-fit")
+            viewportMenu(accessibilityIdentifier: "pks-mind-map-zoom-level")
 
             Menu {
                 Button(language.text("Import XMind File…")) { importXMind() }
@@ -1498,7 +1432,7 @@ struct MindMapCanvas: View {
             }
             Spacer(minLength: 0)
             compactNodeActionsMenu
-            compactViewportMenu
+            viewportMenu(accessibilityIdentifier: "pks-mind-map-compact-zoom-level")
             sourcePaneToggleButton
             compactImportExportMenu
             Button {
@@ -1531,7 +1465,7 @@ struct MindMapCanvas: View {
         .accessibilityIdentifier("pks-mind-map-split-toggle")
     }
 
-    private var compactViewportMenu: some View {
+    private func viewportMenu(accessibilityIdentifier: String) -> some View {
         Menu {
             Button(language.text("Zoom out"), systemImage: "minus.magnifyingglass") {
                 _ = performShortcut(.zoomOut)
@@ -1567,7 +1501,7 @@ struct MindMapCanvas: View {
         .help("\(language.text("Zoom level")) · \(Int((zoom * 100).rounded()))%")
         .accessibilityLabel(language.text("Zoom level"))
         .accessibilityValue("\(Int((zoom * 100).rounded()))%")
-        .accessibilityIdentifier("pks-mind-map-compact-zoom-level")
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 
     private var compactNodeActionsMenu: some View {
