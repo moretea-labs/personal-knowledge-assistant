@@ -156,7 +156,7 @@ final class MarkdownScrollOutlineTests: XCTestCase {
     }
 
     func testScrollGateEmitsOnlyOncePerContinuousBurst() {
-        var gate = MarkdownOutlineScrollGate()
+        let gate = MarkdownOutlineScrollGate()
         XCTAssertFalse(gate.record(delta: 70, now: 1.0))
         XCTAssertTrue(gate.record(delta: 60, now: 1.1))
         XCTAssertFalse(gate.record(delta: 80, now: 1.2))

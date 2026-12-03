@@ -108,7 +108,10 @@ struct MarkdownScrollOutline: View {
 }
 
 /// Require a deliberate scroll burst, not minor reading adjustments.
-struct MarkdownOutlineScrollGate {
+/// Reference-backed so per-frame scroll samples do not write SwiftUI state and
+/// invalidate the outline overlay on every scroll tick. Only the one-shot activity
+/// counter is observable by the view.
+final class MarkdownOutlineScrollGate {
     private static let burstGap: TimeInterval = 0.42
     private static let revealDistance: CGFloat = 120
 
@@ -117,7 +120,7 @@ struct MarkdownOutlineScrollGate {
     private var sampleCount = 0
     private var triggered = false
 
-    mutating func record(delta: CGFloat, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+    func record(delta: CGFloat, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         let distance = abs(delta)
         guard distance > 0.5 else { return false }
 
