@@ -1178,11 +1178,21 @@ struct NotesWindow: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 // These actions belong to the Markdown surface. PDF and map
                 // panes already expose their own navigation and editing tools.
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewPDF == nil && !showingMindMap {
-                    readingModePicker()
-                        .frame(width: 112, height: 35)
-                        .accessibilityElement(children: .contain)
+                if model.hasActiveMarkdownDocument && model.externalBody == nil {
+                    Group {
+                        if model.previewPDF == nil && !showingMindMap {
+                            readingModePicker()
+                                .accessibilityElement(children: .contain)
+                        } else {
+                            // Preserve the reading-mode slot while PDF/Mind Map owns
+                            // the content surface so the remaining toolbar actions
+                            // never jump horizontally between document views.
+                            Color.clear
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(width: 112, height: 35)
                 }
 
                 if model.hasActiveMarkdownDocument && model.externalBody == nil {
