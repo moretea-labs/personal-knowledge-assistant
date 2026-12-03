@@ -5181,7 +5181,13 @@ struct NotesWindow: View {
                     }
                 }
                 .pointingHandCursor()
-                .contextMenu { fileActions(note) }
+                .contextMenu {
+                    fileActions(
+                        note,
+                        knownIsFolder: false,
+                        knownCanManage: true
+                    )
+                }
                 .accessibilityIdentifier("pks-saved-note-\(note.lastPathComponent)")
             }
         }
