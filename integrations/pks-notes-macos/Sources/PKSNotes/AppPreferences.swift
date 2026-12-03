@@ -491,6 +491,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Select a .mindnode package. Nodes, textual notes and supported PNG images are imported into a new note; the original stays unchanged.": "选择 .mindnode 文件，将节点、文字备注及支持的 PNG 图片导入新笔记；原文件保持不变。",
         "New MindNode package exported. The original template and Markdown were not changed.": "已导出新的 MindNode 文件；原模板和 Markdown 未被修改。",
         "MindNode topics and notes imported into editable Markdown. Supported PNG images are copied; original layout, styling, tasks and cross-connections remain in the source.": "已将 MindNode 节点和备注导入可编辑 Markdown，并复制支持的 PNG 图片；原布局、样式、任务和跨节点连接仍保存在原文件中。",
+        "Import Mind Map": "导入思维导图",
         "Import Mind Map from OPML": "从 OPML 导入思维导图",
         "Export for MindNode (OPML)": "导出供 MindNode 使用的 OPML",
         "This map is too large for a single PNG. Try PDF.": "此思维导图过大，无法导出为单张 PNG，请改用 PDF。",

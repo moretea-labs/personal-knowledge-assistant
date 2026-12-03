@@ -84,6 +84,17 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newMindMap, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .option])
+                Menu(language.text("Import Mind Map")) {
+                    Button(language.text("Import XMind File…")) {
+                        NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)
+                    }
+                    Button(language.text("Import MindNode Package…")) {
+                        NotificationCenter.default.post(name: NotesMenuEvent.importMindNode, object: nil)
+                    }
+                    Button(language.text("Import OPML from MindNode…")) {
+                        NotificationCenter.default.post(name: NotesMenuEvent.importOPML, object: nil)
+                    }
+                }
             }
             // The selected workspace is the document boundary; Cmd+O adds a workspace.
             CommandGroup(after: .newItem) {
@@ -734,6 +745,9 @@ enum NotesMenuEvent {
     static let newNote = Notification.Name("PKSNotesMenuNewNote")
     static let newFolder = Notification.Name("PKSNotesMenuNewFolder")
     static let newMindMap = Notification.Name("PKSNotesMenuNewMindMap")
+    static let importXMind = Notification.Name("PKSNotesMenuImportXMind")
+    static let importMindNode = Notification.Name("PKSNotesMenuImportMindNode")
+    static let importOPML = Notification.Name("PKSNotesMenuImportOPML")
     static let openWorkspace = Notification.Name("PKSNotesMenuOpenWorkspace")
     static let renameNote = Notification.Name("PKSNotesMenuRenameNote")
     static let copyFileName = Notification.Name("PKSNotesMenuCopyFileName")
@@ -1425,6 +1439,15 @@ struct NotesWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newMindMap)) { _ in
             beginNewMindMap()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importXMind)) { _ in
+            importXMindIntoWorkspace()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importMindNode)) { _ in
+            importMindNodeIntoWorkspace()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importOPML)) { _ in
+            importOPMLIntoWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.openWorkspace)) { _ in
             model.chooseWorkspace()
@@ -2611,6 +2634,140 @@ struct NotesWindow: View {
         modeBeforeMindMap = .read
         mode = .read
         showingMindMap = true
+    }
+
+    private func mindMapImportDestination() -> URL? {
+        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else {
+            showingProUpsell = true
+            return nil
+        }
+        if model.root == nil {
+            model.chooseWorkspace()
+            guard model.root != nil else { return nil }
+        }
+        return preferredCreationFolder ?? model.root
+    }
+
+    private func finishMindMapImport(
+        markdown: String,
+        name: String,
+        images: [MindNodePackage.ImportedImage] = [],
+        pdfs: [MindNodePackage.ImportedPDF] = []
+    ) -> Bool {
+        guard let destination = mindMapImportDestination(),
+              model.newNote(
+                named: name,
+                in: destination,
+                initialContent: markdown,
+                importedImages: images,
+                importedPDFs: pdfs
+              ) != nil else { return false }
+
+        sidebarTab = .notes
+        pendingEditorFocus = nil
+        pendingMindMapOpen = nil
+        activeAnonymousMindMapID = nil
+        showingMindMapSourcePane = false
+        showingBacklinks = false
+        showingOutline = false
+        mindMapSelectionLine = MindMapOutline.nodes(in: model.draft).first?.id
+        compactStudyShowsStudyPane = true
+        modeBeforeMindMap = .read
+        mode = .read
+        showingMindMap = true
+        return true
+    }
+
+    private func withMindMapImportSourceAccess<T>(
+        to url: URL,
+        perform operation: () throws -> T
+    ) rethrows -> T {
+        let didStartAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        return try operation()
+    }
+
+    private func importXMindIntoWorkspace() {
+        guard mindMapImportDestination() != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = language.text("Import XMind File")
+        panel.message = language.text(
+            "Import XMind topics, notes, labels, marker IDs, web links, relationship descriptions and embedded PNG, JPEG and TIFF images into an editable Markdown map. Images are copied into the new note; styles, task behavior and connection geometry are not converted. The original .xmind file remains unchanged."
+        )
+        panel.allowedContentTypes = [UTType(filenameExtension: "xmind") ?? .zip]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let imported = try withMindMapImportSourceAccess(to: url) {
+                try XMindPackage.importDocument(from: url)
+            }
+            if finishMindMapImport(
+                markdown: imported.markdown,
+                name: url.deletingPathExtension().lastPathComponent,
+                images: imported.images
+            ) {
+                model.message = language.text(
+                    "XMind topics, notes, labels, marker IDs, web links, relationship descriptions and embedded PNG, JPEG and TIFF images imported. Styles, task behavior and connection geometry remain in the original file."
+                )
+            }
+        } catch {
+            model.message = error.localizedDescription
+        }
+    }
+
+    private func importMindNodeIntoWorkspace() {
+        guard mindMapImportDestination() != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = language.text("Import MindNode Document")
+        panel.message = language.text(
+            "Select a MindNode Next package or a MindNode Classic package or single-file document. Node titles, notes and supported PNG images or PDF attachments become editable Markdown; the source stays unchanged."
+        )
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let imported = try withMindMapImportSourceAccess(to: url) {
+                try MindNodePackage.importDocument(from: url)
+            }
+            if finishMindMapImport(
+                markdown: imported.markdown,
+                name: url.deletingPathExtension().lastPathComponent,
+                images: imported.images,
+                pdfs: imported.pdfs
+            ) {
+                model.message = language.text(
+                    "MindNode topics, notes and supported PDF attachments imported. Images and PDFs are copied into the new note; original layout, styling, tasks and cross-connections remain in the source."
+                )
+            }
+        } catch {
+            model.message = error.localizedDescription
+        }
+    }
+
+    private func importOPMLIntoWorkspace() {
+        guard mindMapImportDestination() != nil else { return }
+        let panel = NSOpenPanel()
+        panel.title = language.text("Import Mind Map from OPML")
+        panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try withMindMapImportSourceAccess(to: url) {
+                try Data(contentsOf: url)
+            }
+            let markdown = try MindMapInterchange.importOPML(data)
+            _ = finishMindMapImport(
+                markdown: markdown,
+                name: url.deletingPathExtension().lastPathComponent
+            )
+        } catch {
+            model.message = error.localizedDescription
+        }
     }
 
     private func rebuildQuickOpenMatches(preserveSelection: Bool = true) {
@@ -4050,6 +4207,17 @@ struct NotesWindow: View {
                         Divider()
                         Button(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted") {
                             beginNewMindMap()
+                        }
+                        Menu(language.text("Import Mind Map"), systemImage: "square.and.arrow.down") {
+                            Button(language.text("Import XMind File…")) {
+                                importXMindIntoWorkspace()
+                            }
+                            Button(language.text("Import MindNode Package…")) {
+                                importMindNodeIntoWorkspace()
+                            }
+                            Button(language.text("Import OPML from MindNode…")) {
+                                importOPMLIntoWorkspace()
+                            }
                         }
                     } label: {
                         Image(systemName: "plus")
@@ -5550,7 +5718,9 @@ struct NotesWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 VStack(spacing: 0) {
-                    documentPathBar
+                    if !showingMindMap {
+                        documentPathBar
+                    }
                     reader
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -5818,6 +5988,8 @@ struct NotesWindow: View {
             hidesNodeDetails: showingMindMapSourcePane,
             sourcePaneVisible: showingMindMapSourcePane,
             toggleSourcePane: toggleMindMapSourcePane,
+            pathBreadcrumb: documentPathPresentation?.breadcrumb,
+            pathFullPath: documentPathPresentation?.fullPath,
             activeMarkdownTextView: { markdownTextView(in: NSApp.keyWindow?.contentView) },
             openLink: { target in
                 _ = model.openKnowledgeLink(
@@ -5838,16 +6010,6 @@ struct NotesWindow: View {
                 } else {
                     revealMarkdownLine(line)
                 }
-            },
-            importOutline: { markdown, name, images, pdfs in
-                // Import into a new note rather than overwriting the active note.
-                guard model.newNote(named: name, initialContent: markdown,
-                                    importedImages: images, importedPDFs: pdfs) != nil else {
-                    return false
-                }
-                showingMindMap = true
-                compactStudyShowsStudyPane = true
-                return true
             }
         )
         .id(model.documentIdentity)

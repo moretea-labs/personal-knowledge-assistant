@@ -380,6 +380,8 @@ struct MindMapCanvas: View {
     let hidesNodeDetails: Bool
     let sourcePaneVisible: Bool
     let toggleSourcePane: () -> Void
+    let pathBreadcrumb: String?
+    let pathFullPath: String?
     let activeMarkdownTextView: () -> NSTextView?
     let openLink: (String) -> Void
     let linkForDroppedFile: (URL) -> String?
@@ -387,7 +389,6 @@ struct MindMapCanvas: View {
     let connectSection: (Int) -> Void
     let createLinkedNote: (Int) -> Void
     let revealSource: (Int) -> Void
-    let importOutline: (String, String, [MindNodePackage.ImportedImage], [MindNodePackage.ImportedPDF]) -> Bool
     @State private var renameTitle = ""
     @State private var editingNodeID: Int?
     @State private var editingCreatedNodeID: Int?
@@ -1201,9 +1202,7 @@ struct MindMapCanvas: View {
 
     private var fullToolbar: some View {
         HStack(spacing: 8) {
-            Text(language.text("Mind Map"))
-                .font(.headline)
-                .lineLimit(1)
+            toolbarPath(maxWidth: 320)
             if !projectionIsCurrent {
                 ProgressView()
                     .controlSize(.small)
@@ -1382,26 +1381,7 @@ struct MindMapCanvas: View {
             Divider().frame(height: 18)
             viewportMenu(accessibilityIdentifier: "pks-mind-map-zoom-level")
 
-            Menu {
-                Button(language.text("Import XMind File…")) { importXMind() }
-                Button(language.text("Import MindNode Package…")) { importMindNode() }
-                Button(language.text("Export MindNode Using Template…")) { exportMindNode() }
-                    .disabled(nodes.isEmpty)
-                Button(language.text("Import OPML from MindNode…")) { importOPML() }
-                Button(language.text("Export OPML for MindNode…")) { exportOPML() }
-                    .disabled(nodes.isEmpty)
-                Divider()
-                Button(language.text("Export PNG Image…")) { exportPNG() }
-                    .disabled(nodes.isEmpty)
-                Button(language.text("Export PDF…")) { exportPDF() }
-                    .disabled(nodes.isEmpty)
-            } label: {
-                Image(systemName: "square.and.arrow.up.on.square")
-                .frame(width: 30, height: 30)
-            }
-            .help(language.text("MindNode package interchange, OPML, PNG and PDF export"))
-            .accessibilityLabel(language.text("Import/Export"))
-            .accessibilityIdentifier("pks-mind-map-interchange")
+            exportMenu
 
             Button {
                 showingShortcuts.toggle()
@@ -1422,9 +1402,7 @@ struct MindMapCanvas: View {
 
     private var compactToolbar: some View {
         HStack(spacing: 6) {
-            Text(language.text("Mind Map"))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+            toolbarPath(maxWidth: 170)
             if !projectionIsCurrent {
                 ProgressView()
                     .controlSize(.small)
@@ -1434,7 +1412,7 @@ struct MindMapCanvas: View {
             compactNodeActionsMenu
             viewportMenu(accessibilityIdentifier: "pks-mind-map-compact-zoom-level")
             sourcePaneToggleButton
-            compactImportExportMenu
+            exportMenu
             Button {
                 showingShortcuts.toggle()
             } label: {
@@ -1632,13 +1610,30 @@ struct MindMapCanvas: View {
         .accessibilityIdentifier("pks-mind-map-compact-node-actions")
     }
 
-    private var compactImportExportMenu: some View {
+    @ViewBuilder
+    private func toolbarPath(maxWidth: CGFloat) -> some View {
+        if let pathBreadcrumb, !pathBreadcrumb.isEmpty {
+            Text(pathBreadcrumb)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: maxWidth, alignment: .leading)
+                .help(pathFullPath ?? pathBreadcrumb)
+                .accessibilityLabel(pathBreadcrumb)
+                .accessibilityIdentifier("pks-mind-map-path")
+        } else {
+            Text(language.text("Mind Map"))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .accessibilityIdentifier("pks-mind-map-path")
+        }
+    }
+
+    private var exportMenu: some View {
         Menu {
-            Button(language.text("Import XMind File…")) { importXMind() }
-            Button(language.text("Import MindNode Package…")) { importMindNode() }
             Button(language.text("Export MindNode Using Template…")) { exportMindNode() }
                 .disabled(nodes.isEmpty)
-            Button(language.text("Import OPML from MindNode…")) { importOPML() }
             Button(language.text("Export OPML for MindNode…")) { exportOPML() }
                 .disabled(nodes.isEmpty)
             Divider()
@@ -1647,13 +1642,13 @@ struct MindMapCanvas: View {
             Button(language.text("Export PDF…")) { exportPDF() }
                 .disabled(nodes.isEmpty)
         } label: {
-            Image(systemName: "square.and.arrow.up.on.square")
+            Image(systemName: "square.and.arrow.up")
                 .frame(width: 30, height: 30)
         }
         .menuIndicator(.hidden)
-        .help(language.text("Import/Export"))
-        .accessibilityLabel(language.text("Import/Export"))
-        .accessibilityIdentifier("pks-mind-map-compact-interchange")
+        .help(language.text("Export Mind Map"))
+        .accessibilityLabel(language.text("Export Mind Map"))
+        .accessibilityIdentifier("pks-mind-map-export")
     }
 
     private func nodeDetails(_ node: MindMapNode) -> some View {
@@ -2678,66 +2673,6 @@ struct MindMapCanvas: View {
                 }
                 interchangeError = language.text("New MindNode package exported. The original template and Markdown were not changed.")
             }
-        } catch {
-            interchangeError = error.localizedDescription
-        }
-    }
-
-    private func importXMind() {
-        let panel = NSOpenPanel()
-        panel.title = language.text("Import XMind File")
-        panel.message = language.text("Import XMind topics, notes, labels, marker IDs, web links, relationship descriptions and embedded PNG, JPEG and TIFF images into an editable Markdown map. Images are copied into the new note; styles, task behavior and connection geometry are not converted. The original .xmind file remains unchanged.")
-        panel.allowedContentTypes = [UTType(filenameExtension: "xmind") ?? .zip]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let imported = try withSecurityScopedAccess(to: url) {
-                try XMindPackage.importDocument(from: url)
-            }
-            if importOutline(imported.markdown, url.deletingPathExtension().lastPathComponent, imported.images, []) {
-                interchangeError = language.text("XMind topics, notes, labels, marker IDs, web links, relationship descriptions and embedded PNG, JPEG and TIFF images imported. Styles, task behavior and connection geometry remain in the original file.")
-            }
-        } catch {
-            interchangeError = error.localizedDescription
-        }
-    }
-
-    private func importMindNode() {
-        let panel = NSOpenPanel()
-        panel.title = language.text("Import MindNode Document")
-        panel.message = language.text("Select a MindNode Next package or a MindNode Classic package or single-file document. Node titles, notes and supported PNG images or PDF attachments become editable Markdown; the source stays unchanged.")
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            // Keep the open-panel grant only for the read; the source package is never written.
-            let imported = try withSecurityScopedAccess(to: url) {
-                try MindNodePackage.importDocument(from: url)
-            }
-            if importOutline(
-                imported.markdown, url.deletingPathExtension().lastPathComponent,
-                imported.images, imported.pdfs
-            ) {
-                interchangeError = language.text("MindNode topics, notes and supported PDF attachments imported. Images and PDFs are copied into the new note; original layout, styling, tasks and cross-connections remain in the source.")
-            }
-        } catch {
-            interchangeError = error.localizedDescription
-        }
-    }
-
-    private func importOPML() {
-        let panel = NSOpenPanel()
-        panel.title = language.text("Import Mind Map from OPML")
-        panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try withSecurityScopedAccess(to: url) {
-                try Data(contentsOf: url)
-            }
-            let text = try MindMapInterchange.importOPML(data)
-            _ = importOutline(text, url.deletingPathExtension().lastPathComponent, [], [])
         } catch {
             interchangeError = error.localizedDescription
         }
