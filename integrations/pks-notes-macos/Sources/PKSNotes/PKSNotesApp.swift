@@ -1132,9 +1132,6 @@ struct NotesWindow: View {
     @State private var hoveredSearchHitID: String?
     @State private var keyboardSearchResultID: String?
     @State private var hoveredWorkspaceSelector = false
-    @State private var hoveringDocumentPath = false
-    @State private var hoveringDocumentPathCopy = false
-    @State private var copiedDocumentPath = false
     @State private var treeRevealRequest: String?
     @FocusState private var searchFieldFocused: Bool
     @FocusState private var treeFocused: Bool
@@ -2021,15 +2018,28 @@ struct NotesWindow: View {
                     )
                     .help(language.text("Not saved as a file yet. Press ⌘S to save."))
             } else if hasActiveDocumentTitle {
-                Text(toolbarDocumentFileName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel(toolbarDocumentFileName)
-                    .accessibilityIdentifier("pks-document-title-control")
-                    .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(toolbarDocumentFileName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .truncationMode(.middle)
+                        .accessibilityLabel(toolbarDocumentFileName)
+                        .accessibilityIdentifier("pks-document-title-control")
+
+                    if !showingMindMap, let path = documentPathPresentation {
+                        Text(path.breadcrumb)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(path.fullPath)
+                            .accessibilityLabel(path.breadcrumb)
+                            .accessibilityIdentifier("pks-document-path-toolbar")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
 
                 if model.isTransientExternalDocument {
                     Text(language.resolved == .simplifiedChinese ? "临时" : "Temporary")
@@ -2117,59 +2127,6 @@ struct NotesWindow: View {
             url.standardizedFileURL.resolvingSymlinksInPath().path,
             forType: .string
         )
-        copiedDocumentPath = true
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1200))
-            copiedDocumentPath = false
-        }
-    }
-
-    @ViewBuilder
-    private var documentPathBar: some View {
-        if let path = documentPathPresentation {
-            HStack(spacing: 6) {
-                Text(path.breadcrumb)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(path.fullPath)
-
-                Button { copyCurrentAbsolutePath() } label: {
-                    Image(systemName: copiedDocumentPath ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11, weight: .medium))
-                        .frame(width: 22, height: 22)
-                        .background(
-                            hoveringDocumentPathCopy
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
-                                : .clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hoveringDocumentPathCopy = $0 }
-                .foregroundStyle(copiedDocumentPath || hoveringDocumentPathCopy ? .primary : .secondary)
-                .opacity(hoveringDocumentPath ? 1 : 0)
-                .allowsHitTesting(hoveringDocumentPath)
-                .help(language.text("Copy Absolute Path"))
-                .accessibilityLabel(language.text("Copy Absolute Path"))
-                .accessibilityIdentifier("pks-document-path-copy")
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 28)
-            .contentShape(Rectangle())
-            .onHover { hoveringDocumentPath = $0 }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("pks-document-path-bar")
-        } else {
-            // Keep the content geometry stable when an untitled draft becomes a saved file.
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: 28)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
     }
 
     private func beginDocumentTitleEditing() {
@@ -5718,13 +5675,8 @@ struct NotesWindow: View {
                 .padding(.top, 64)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
-                VStack(spacing: 0) {
-                    if !showingMindMap {
-                        documentPathBar
-                    }
-                    reader
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                reader
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let message = model.message {
                 HStack(spacing: 9) {
