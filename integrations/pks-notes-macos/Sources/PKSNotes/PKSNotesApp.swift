@@ -1228,21 +1228,11 @@ struct NotesWindow: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 // These actions belong to the Markdown surface. PDF and map
                 // panes already expose their own navigation and editing tools.
-                if model.hasActiveMarkdownDocument && model.externalBody == nil {
-                    Group {
-                        if model.previewPDF == nil && !showingMindMap {
-                            readingModePicker()
-                                .accessibilityElement(children: .contain)
-                        } else {
-                            // Preserve the reading-mode slot while PDF/Mind Map owns
-                            // the content surface so the remaining toolbar actions
-                            // never jump horizontally between document views.
-                            Color.clear
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(width: 112, height: 35)
+                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                    && model.previewPDF == nil && !showingMindMap {
+                    readingModePicker()
+                        .accessibilityElement(children: .contain)
+                        .frame(width: 112, height: 35)
                 }
 
                 if model.hasActiveMarkdownDocument && model.externalBody == nil {
@@ -1271,7 +1261,8 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-mind-map-toggle")
                 }
 
-                if model.hasActiveMarkdownDocument && model.externalBody == nil {
+                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                    && model.previewPDF == nil && !showingMindMap {
                     Button {
                         showingOutline.toggle()
                         if showingOutline { showingBacklinks = false }
@@ -1293,15 +1284,12 @@ struct NotesWindow: View {
                     .buttonStyle(.plain)
                     .onHover { hoveringOutlineButton = $0 }
                     .frame(width: 28, height: 28)
-                    .opacity(model.previewPDF == nil && !showingMindMap ? 1 : 0)
-                    .allowsHitTesting(model.previewPDF == nil && !showingMindMap)
-                    .disabled(model.previewPDF != nil || showingMindMap || outlineHeadings.isEmpty)
+                    .disabled(outlineHeadings.isEmpty)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .help(language.text("Document Outline"))
                     .accessibilityLabel(language.text("Document Outline"))
                     .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
                     .accessibilityAddTraits(showingOutline ? .isSelected : [])
-                    .accessibilityHidden(model.previewPDF != nil || showingMindMap)
                     .accessibilityIdentifier("pks-outline-menu")
                 }
 
