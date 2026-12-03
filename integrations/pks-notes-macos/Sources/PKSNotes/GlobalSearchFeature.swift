@@ -571,6 +571,20 @@ final class GlobalSearchResults: ObservableObject {
         (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root != nil
     }
 
+    var canRetrySearch: Bool {
+        isPresented && librarySearchUnavailable
+            && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var showsNoMatches: Bool {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isPresented
+            && GlobalSearchRanker.shouldStartDocumentSearch(for: text)
+            && !loading
+            && items.isEmpty
+            && statusMessage == nil
+    }
+
     private var isWorkspaceScoped: Bool {
         scope == .workspace || directoryScope != nil
     }
@@ -603,6 +617,11 @@ final class GlobalSearchResults: ObservableObject {
         isPresented = false
         cancelPendingSearch()
         loading = false
+    }
+
+    func retrySearch() {
+        guard canRetrySearch else { return }
+        scheduleSearch()
     }
 
     private func cancelPendingSearch() {
@@ -1347,6 +1366,14 @@ private struct GlobalSearchPalette: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
+                        if results.showsNoMatches {
+                            Text(AppLanguage.current.text("No matches"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 48)
+                                .accessibilityIdentifier("leafspan-global-search-no-results")
+                        }
                         ForEach(Array(results.items.enumerated()), id: \.element.id) { index, item in
                             let workspaceRoot = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
                             let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(
@@ -1452,10 +1479,22 @@ private struct GlobalSearchPalette: View {
             }
             if let status = results.statusMessage {
                 Divider()
-                Text(status)
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 22).padding(.vertical, 10)
+                HStack(spacing: 10) {
+                    Text(status)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if results.canRetrySearch {
+                        Button(AppLanguage.current.text("Retry")) {
+                            results.retrySearch()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .accessibilityIdentifier("leafspan-global-search-retry")
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 10)
             }
         }
         .onAppear {

@@ -293,6 +293,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Pro unlocked": "Pro 已解锁",
         "Unlock Pro": "解锁 Pro",
         "Pro not currently available": "Pro 当前暂不可用",
+        "Retry": "重试",
         "Retry Loading Pro": "重新加载 Pro",
         "Restore Purchases": "恢复购买",
         "A transaction could not be verified.": "交易无法验证。",
