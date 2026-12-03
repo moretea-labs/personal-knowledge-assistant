@@ -556,6 +556,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Path changed. Incoming links from other notes may need repair.": "路径已改变：其他笔记中指向该文件的链接可能需要修复。",
         "Moved, but some outgoing links could not be preserved. Review the note.": "文件已移动，但部分本笔记链接未能安全更新，请检查。",
         "Could not preview source": "无法预览来源",
+        "Opened with default app": "已使用默认 App 打开",
         "No application could open": "没有应用可以打开",
         "Opening PDF…": "正在打开 PDF…",
         "Downloading PDF…": "正在下载 PDF…",

@@ -4473,7 +4473,9 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("The original file is not available locally.")
             return
         }
-        if !NSWorkspace.shared.open(file) {
+        if NSWorkspace.shared.open(file) {
+            message = "\(AppLanguage.current.text("Opened with default app")): \(file.lastPathComponent)"
+        } else {
             message = "\(AppLanguage.current.text("No application could open")) \(file.lastPathComponent)."
         }
     }
