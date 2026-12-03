@@ -25,6 +25,7 @@ struct WorkspaceSwitcher: View {
                 if vaults.count > 5 {
                     TextField(language.text("Search workspaces…"), text: $query)
                         .textFieldStyle(.plain)
+                        .accessibilityIdentifier("pks-workspace-search")
                         .padding(.horizontal, 12)
                         .padding(.top, 10)
                         .padding(.bottom, 4)
@@ -66,6 +67,8 @@ struct WorkspaceSwitcher: View {
                                 }
                                 .buttonStyle(WorkspaceChoiceStyle(selected: current))
                                 .help(vault.path)
+                                .accessibilityLabel(vault.name)
+                                .accessibilityHint(vault.path)
                                 .accessibilityValue(current ? language.text("Current") : "")
                             }
                         }
@@ -88,6 +91,7 @@ struct WorkspaceSwitcher: View {
                         .frame(height: 30)
                 }
                 .buttonStyle(WorkspaceChoiceStyle(selected: false))
+                .accessibilityIdentifier("pks-workspace-add")
 
                 Button {
                     dismiss()
@@ -99,6 +103,8 @@ struct WorkspaceSwitcher: View {
                 }
                 .buttonStyle(WorkspaceChoiceStyle(selected: false))
                 .help(language.text("Manage Workspaces…"))
+                .accessibilityLabel(language.text("Manage Workspaces…"))
+                .accessibilityIdentifier("pks-workspace-manage")
 
                 if currentPath != nil {
                     Button {
@@ -111,6 +117,8 @@ struct WorkspaceSwitcher: View {
                     }
                     .buttonStyle(WorkspaceChoiceStyle(selected: false))
                     .help(language.text("Show in Finder"))
+                    .accessibilityLabel(language.text("Show in Finder"))
+                    .accessibilityIdentifier("pks-workspace-reveal")
 
                     Button {
                         dismiss()
@@ -122,6 +130,8 @@ struct WorkspaceSwitcher: View {
                     }
                     .buttonStyle(WorkspaceChoiceStyle(selected: false))
                     .help(language.text("Refresh Files"))
+                    .accessibilityLabel(language.text("Refresh Files"))
+                    .accessibilityIdentifier("pks-workspace-refresh")
                 }
             }
             .padding(7)
@@ -129,6 +139,8 @@ struct WorkspaceSwitcher: View {
         .frame(width: 286)
         .leafspanTransientPanelSurface(cornerRadius: 13)
         .padding(1)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(language.text("Workspace"))
         .accessibilityIdentifier("pks-workspace-switcher")
     }
 }
