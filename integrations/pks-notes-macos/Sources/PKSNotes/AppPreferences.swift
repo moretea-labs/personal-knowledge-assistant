@@ -44,10 +44,13 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         AppLanguage(rawValue: value) ?? .system
     }
 
-    var resolved: AppLanguage {
-        guard self == .system else { return self }
+    private static let resolvedSystemLanguage: AppLanguage = {
         let preferred = Locale.preferredLanguages.first?.lowercased() ?? ""
         return preferred.hasPrefix("zh") ? .simplifiedChinese : .english
+    }()
+
+    var resolved: AppLanguage {
+        self == .system ? Self.resolvedSystemLanguage : self
     }
 
     var locale: Locale {
