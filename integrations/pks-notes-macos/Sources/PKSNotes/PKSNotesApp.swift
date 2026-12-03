@@ -1250,8 +1250,7 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-mind-map-toggle")
                 }
 
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewPDF == nil && !showingMindMap {
+                if model.hasActiveMarkdownDocument && model.externalBody == nil {
                     Button {
                         showingOutline.toggle()
                         if showingOutline { showingBacklinks = false }
@@ -1273,12 +1272,15 @@ struct NotesWindow: View {
                     .buttonStyle(.plain)
                     .onHover { hoveringOutlineButton = $0 }
                     .frame(width: 28, height: 28)
-                    .disabled(outlineHeadings.isEmpty)
+                    .opacity(model.previewPDF == nil && !showingMindMap ? 1 : 0)
+                    .allowsHitTesting(model.previewPDF == nil && !showingMindMap)
+                    .disabled(model.previewPDF != nil || showingMindMap || outlineHeadings.isEmpty)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .help(language.text("Document Outline"))
                     .accessibilityLabel(language.text("Document Outline"))
                     .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
                     .accessibilityAddTraits(showingOutline ? .isSelected : [])
+                    .accessibilityHidden(model.previewPDF != nil || showingMindMap)
                     .accessibilityIdentifier("pks-outline-menu")
                 }
 
