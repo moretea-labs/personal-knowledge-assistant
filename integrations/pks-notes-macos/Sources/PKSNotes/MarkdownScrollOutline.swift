@@ -226,19 +226,23 @@ struct MarkdownPreviewScrollOutline: View {
     }
 }
 
-struct MarkdownScrollMetrics: Equatable {
-    var locations: [MarkdownHeadingLocation] = []
-    var contentOriginY: CGFloat?
+struct MarkdownHeadingLocationsKey: PreferenceKey {
+    static let defaultValue: [MarkdownHeadingLocation] = []
+
+    static func reduce(
+        value: inout [MarkdownHeadingLocation],
+        nextValue: () -> [MarkdownHeadingLocation]
+    ) {
+        value.append(contentsOf: nextValue())
+    }
 }
 
-struct MarkdownScrollMetricsKey: PreferenceKey {
-    static let defaultValue = MarkdownScrollMetrics(contentOriginY: nil)
+struct MarkdownContentOriginKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
 
-    static func reduce(value: inout MarkdownScrollMetrics, nextValue: () -> MarkdownScrollMetrics) {
-        let next = nextValue()
-        value.locations.append(contentsOf: next.locations)
-        if let contentOriginY = next.contentOriginY {
-            value.contentOriginY = contentOriginY
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() {
+            value = next
         }
     }
 }
