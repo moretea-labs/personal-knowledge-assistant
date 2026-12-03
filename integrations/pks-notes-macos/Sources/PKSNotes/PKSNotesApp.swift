@@ -98,7 +98,7 @@ struct PKSNotesApp: App {
                     model.save()
                 }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(!model.hasActiveMarkdownDocument)
+                .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
             }
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
@@ -191,16 +191,18 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.revealCurrentFile, object: nil)
                 }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(0xF704)!)), modifiers: .option)
+                .disabled(model.isTransientExternalDocument)
                 Button(language.text("Rename Note")) {
                     post(NotesMenuEvent.renameNote)
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(model.selected == nil && !model.isAnonymousDraft)
+                .disabled(model.externalBody != nil || (model.selected == nil && !model.isAnonymousDraft))
                 Divider()
                 Button(language.text("Toggle Edit / Preview")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
                 Button(language.text("Mind Map")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleMindMap, object: nil)
                 }
@@ -211,6 +213,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.findCurrentFile, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: .command)
+                .disabled(model.isTransientExternalDocument)
                 Button(language.text("Search Workspace")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.search, object: nil)
                 }
@@ -1317,7 +1320,7 @@ struct NotesWindow: View {
                         }
                     }
 
-                    if model.isAnonymousDraft {
+                    if model.isAnonymousDraft && model.externalBody == nil {
                         Button(language.text("Save As…"), systemImage: "square.and.arrow.down") { _ = model.saveAs() }
                         Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
                             draftToDiscard = model.anonymousDraftID
@@ -1415,6 +1418,7 @@ struct NotesWindow: View {
             model.chooseWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.renameNote)) { _ in
+            guard model.externalBody == nil else { return }
             if model.isAnonymousDraft {
                 beginDocumentTitleEditing()
             } else if let selected = model.selected {
@@ -2234,6 +2238,7 @@ struct NotesWindow: View {
             guard !Task.isCancelled,
                   mode != .read,
                   model.hasActiveMarkdownDocument,
+                  model.externalBody == nil,
                   model.documentIdentity == expectedIdentity,
                   !model.loadingNote,
                   let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else { return }
@@ -2413,6 +2418,7 @@ struct NotesWindow: View {
     }
 
     private func findInCurrentFile() {
+        guard !model.isTransientExternalDocument else { return }
         // PDF owns its own native PDFKit match navigator and handles this event.
         if model.previewPDF != nil { return }
         guard model.hasActiveMarkdownDocument, model.externalBody == nil else {
@@ -2486,6 +2492,7 @@ struct NotesWindow: View {
     }
 
     private func revealCurrentFile(_ requestedFile: URL? = nil) {
+        if requestedFile == nil, model.isTransientExternalDocument { return }
         guard let file = requestedFile ?? currentWorkspaceFile,
               let root = model.root,
               WorkspaceFiles.contains(file, in: root) else { return }
