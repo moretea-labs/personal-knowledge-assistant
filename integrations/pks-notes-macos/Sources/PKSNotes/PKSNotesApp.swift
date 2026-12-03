@@ -2409,10 +2409,15 @@ struct NotesWindow: View {
     }
 
     private func exitKnowledgeSearchField() {
-        if model.query.isEmpty {
-            searchFieldFocused = false
+        if !model.query.isEmpty {
+            clearKnowledgeSearch(keepingFocus: false)
         } else {
-            clearKnowledgeSearch()
+            searchFieldFocused = false
+        }
+        if sidebarTab == .search {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                sidebarTab = .notes
+            }
         }
     }
 
@@ -4158,9 +4163,9 @@ struct NotesWindow: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 VStack(spacing: 5) {
+                    railButton(.notes, symbol: "doc.text", title: language.text("Notes"))
                     railButton(.recent, symbol: "clock", title: language.text("Recent"))
                     railButton(.favorites, symbol: "star", title: language.text("Favorites"))
-                    railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
                 }
                 .padding(.horizontal, 5)
                 // Align the first navigation control with the adjacent 48pt title row.
@@ -4556,6 +4561,10 @@ struct NotesWindow: View {
                 searchFieldFocused = true
             } else {
                 keyboardSearchResultID = nil
+                if !model.query.isEmpty {
+                    model.query = ""
+                    model.search()
+                }
                 if searchFieldFocused {
                     searchFieldFocused = false
                 }

@@ -1334,42 +1334,6 @@ struct MindMapCanvas: View {
                     _ = performShortcut(.deleteBranch)
                 }
                 .disabled(selectedID.flatMap { MindMapOutline.deleteNodeSubtree(in: source, nodeID: $0) } == nil)
-                Divider()
-                Menu {
-                    ForEach(MindMapVisualStyle.allCases) { style in
-                        Button {
-                            mapStyleID = style.rawValue
-                            restoreCanvasFocusAfterMenu()
-                        } label: {
-                            Label(language.text(style.label), systemImage: style.symbol)
-                            if mapStyle == style {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                        .accessibilityIdentifier("pks-mind-map-style-\(style.rawValue)")
-                        .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: mapStyle == style))
-                    }
-                    Divider()
-                    Text(language.text("Layout Density"))
-                    ForEach(MindMapLayoutDensity.allCases) { density in
-                        Button {
-                            layoutDensityID = density.rawValue
-                            restoreCanvasFocusAfterMenu()
-                        } label: {
-                            Label(language.text(density.label), systemImage: density.symbol)
-                            if layoutDensity == density {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                        .accessibilityIdentifier("pks-mind-map-density-\(density.rawValue)")
-                        .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: layoutDensity == density))
-                    }
-                    Divider()
-                    Text(language.text("Appearance applies to all mind maps."))
-                } label: {
-                    Label(language.text("Appearance"), systemImage: "paintpalette")
-                }
-                .accessibilityIdentifier("pks-mind-map-style")
             } label: {
                 Image(systemName: "ellipsis.circle")
                 .frame(width: 30, height: 30)
@@ -1382,19 +1346,6 @@ struct MindMapCanvas: View {
             viewportMenu(accessibilityIdentifier: "pks-mind-map-zoom-level")
 
             exportMenu
-
-            Button {
-                showingShortcuts.toggle()
-            } label: {
-                Image(systemName: "keyboard")
-                .frame(width: 30, height: 30)
-            }
-            .help(language.text("Mind Map Shortcuts"))
-            .accessibilityLabel(language.text("Mind Map Shortcuts"))
-            .accessibilityIdentifier("pks-mind-map-shortcuts")
-            .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
-                shortcutHelp
-            }
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
@@ -1413,18 +1364,6 @@ struct MindMapCanvas: View {
             viewportMenu(accessibilityIdentifier: "pks-mind-map-compact-zoom-level")
             sourcePaneToggleButton
             exportMenu
-            Button {
-                showingShortcuts.toggle()
-            } label: {
-                Image(systemName: "keyboard")
-                    .frame(width: 30, height: 30)
-            }
-            .help(language.text("Mind Map Shortcuts"))
-            .accessibilityLabel(language.text("Mind Map Shortcuts"))
-            .accessibilityIdentifier("pks-mind-map-compact-shortcuts")
-            .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
-                shortcutHelp
-            }
         }
         .padding(.horizontal, 10)
         .frame(height: 40)
@@ -1471,15 +1410,59 @@ struct MindMapCanvas: View {
                 _ = performShortcut(.fit)
                 restoreCanvasFocusAfterMenu()
             }
+            Divider()
+            Menu {
+                ForEach(MindMapVisualStyle.allCases) { style in
+                    Button {
+                        mapStyleID = style.rawValue
+                        restoreCanvasFocusAfterMenu()
+                    } label: {
+                        Label(language.text(style.label), systemImage: style.symbol)
+                        if mapStyle == style {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .accessibilityIdentifier("pks-mind-map-style-\(style.rawValue)")
+                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: mapStyle == style))
+                }
+                Divider()
+                Text(language.text("Layout Density"))
+                ForEach(MindMapLayoutDensity.allCases) { density in
+                    Button {
+                        layoutDensityID = density.rawValue
+                        restoreCanvasFocusAfterMenu()
+                    } label: {
+                        Label(language.text(density.label), systemImage: density.symbol)
+                        if layoutDensity == density {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                    .accessibilityIdentifier("pks-mind-map-density-\(density.rawValue)")
+                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: layoutDensity == density))
+                }
+                Divider()
+                Text(language.text("Appearance applies to all mind maps."))
+            } label: {
+                Label(language.text("Appearance"), systemImage: "paintpalette")
+            }
+            .accessibilityIdentifier("pks-mind-map-style")
+            Divider()
+            Button(language.text("Mind Map Shortcuts"), systemImage: "keyboard") {
+                showingShortcuts.toggle()
+            }
+            .accessibilityIdentifier("pks-mind-map-shortcuts")
         } label: {
             Image(systemName: "viewfinder")
                 .frame(width: 30, height: 30)
         }
         .menuIndicator(.hidden)
-        .help("\(language.text("Zoom level")) · \(Int((zoom * 100).rounded()))%")
-        .accessibilityLabel(language.text("Zoom level"))
+        .help("\(language.text("View Options")) · \(Int((zoom * 100).rounded()))%")
+        .accessibilityLabel(language.text("View Options"))
         .accessibilityValue("\(Int((zoom * 100).rounded()))%")
         .accessibilityIdentifier(accessibilityIdentifier)
+        .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
+            shortcutHelp
+        }
     }
 
     private var compactNodeActionsMenu: some View {
@@ -1567,39 +1550,6 @@ struct MindMapCanvas: View {
                 _ = performShortcut(.deleteBranch)
             }
             .disabled(selectedID.flatMap { MindMapOutline.deleteNodeSubtree(in: source, nodeID: $0) } == nil)
-            Divider()
-            Menu {
-                ForEach(MindMapVisualStyle.allCases) { style in
-                    Button {
-                        mapStyleID = style.rawValue
-                        restoreCanvasFocusAfterMenu()
-                    } label: {
-                        Label(language.text(style.label), systemImage: style.symbol)
-                        if mapStyle == style {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                    .accessibilityIdentifier("pks-mind-map-compact-style-\(style.rawValue)")
-                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: mapStyle == style))
-                }
-                Divider()
-                Text(language.text("Layout Density"))
-                ForEach(MindMapLayoutDensity.allCases) { density in
-                    Button {
-                        layoutDensityID = density.rawValue
-                        restoreCanvasFocusAfterMenu()
-                    } label: {
-                        Label(language.text(density.label), systemImage: density.symbol)
-                        if layoutDensity == density {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                    .accessibilityIdentifier("pks-mind-map-compact-density-\(density.rawValue)")
-                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: layoutDensity == density))
-                }
-            } label: {
-                Label(language.text("Appearance"), systemImage: "paintpalette")
-            }
         } label: {
             Image(systemName: "square.and.pencil")
                 .frame(width: 30, height: 30)

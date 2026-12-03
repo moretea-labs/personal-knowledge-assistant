@@ -68,6 +68,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Light": "浅色",
         "Dark": "深色",
         "Appearance": "外观",
+        "View Options": "视图选项",
         "Language": "语言",
         "Simplified Chinese": "简体中文",
         "English": "English",
