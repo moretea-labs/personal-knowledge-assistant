@@ -125,8 +125,16 @@ enum MarkdownOutline {
     /// Section IDs are the same projection consumed by MarkdownPreviewPane.
     static func previewSectionID(containingLineIndex lineIndex: Int, in source: String) -> Int? {
         guard lineIndex >= 0 else { return nil }
+        let codeLines = MindMapOutline.blockCodeLineFlags(in: source)
+        let allowParagraphChunking = source.utf8.count >= 8_000
+            && !MarkdownPreviewParsing.hasSharedDefinitions(source, codeLines: codeLines)
+        let sections = MarkdownPreviewParsing.previewSections(
+            in: source,
+            codeLines: codeLines,
+            allowParagraphChunking: allowParagraphChunking
+        )
         var firstLine = 0
-        for section in MarkdownSection.sections(in: source) {
+        for section in sections {
             let lineCount = section.markdown.components(separatedBy: "\n").count
             if lineIndex < firstLine + lineCount { return section.id }
             firstLine += lineCount

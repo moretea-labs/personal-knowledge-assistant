@@ -52,6 +52,14 @@ struct MarkdownSection: Identifiable {
     let id: Int
     let heading: String?
     let markdown: String
+    let isContinuation: Bool
+
+    init(id: Int, heading: String?, markdown: String, isContinuation: Bool = false) {
+        self.id = id
+        self.heading = heading
+        self.markdown = markdown
+        self.isContinuation = isContinuation
+    }
 
     static func sections(
         in source: String,
@@ -94,26 +102,45 @@ struct MarkdownSection: Identifiable {
                             headingPath: String?,
                             snippet: String?,
                             query: String) -> Int? {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let excerpt = snippet.map {
+            String($0.prefix(32)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? ""
+
         if let headingPath, !headingPath.isEmpty {
             let target = headingPath.components(separatedBy: " > ").last!
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let match = sections.first(where: {
+            let exactIndex = sections.firstIndex(where: {
                 $0.heading?.localizedCaseInsensitiveCompare(target) == .orderedSame
-            }) { return match.id }
-            if let match = sections.first(where: {
+            })
+            let headingIndex = exactIndex ?? sections.firstIndex(where: {
                 $0.heading?.localizedCaseInsensitiveContains(target) == true
-            }) { return match.id }
+            })
+
+            if let headingIndex {
+                let headingID = sections[headingIndex].id
+                // A lazy prose-only document may have several continuation chunks
+                // under its one document title. Resolve the query/snippet inside
+                // that heading scope before falling back to the first chunk.
+                let headingScope = sections[headingIndex...].prefix {
+                    $0.id == headingID || $0.isContinuation
+                }
+                if !term.isEmpty, let match = headingScope.first(where: {
+                    $0.markdown.localizedCaseInsensitiveContains(term)
+                }) { return match.id }
+                if !excerpt.isEmpty, let match = headingScope.first(where: {
+                    $0.markdown.localizedCaseInsensitiveContains(excerpt)
+                }) { return match.id }
+                return headingID
+            }
         }
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
         if !term.isEmpty, let match = sections.first(where: {
             $0.markdown.localizedCaseInsensitiveContains(term)
         }) { return match.id }
-        if let snippet, !snippet.isEmpty {
-            let excerpt = String(snippet.prefix(32)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !excerpt.isEmpty, let match = sections.first(where: {
-                $0.markdown.localizedCaseInsensitiveContains(excerpt)
-            }) { return match.id }
-        }
+        if !excerpt.isEmpty, let match = sections.first(where: {
+            $0.markdown.localizedCaseInsensitiveContains(excerpt)
+        }) { return match.id }
         return sections.first?.id
     }
 }

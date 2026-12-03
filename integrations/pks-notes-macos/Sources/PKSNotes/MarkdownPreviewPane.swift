@@ -71,6 +71,149 @@ enum MarkdownPreviewParsing {
         return false
     }
 
+    /// Use the same section projection for preview rendering and editor-to-reader
+    /// position restoration. Large prose-only documents can be split at paragraph
+    /// boundaries even when they contain no ATX headings.
+    static func previewSections(
+        in text: String,
+        codeLines suppliedCodeLines: [Bool],
+        allowParagraphChunking: Bool,
+        isCancelled: () -> Bool = { Task.isCancelled }
+    ) -> [MarkdownSection] {
+        let parts = MarkdownSection.sections(
+            in: text,
+            codeLines: suppliedCodeLines,
+            isCancelled: isCancelled
+        )
+        guard !isCancelled() else { return [] }
+        guard allowParagraphChunking,
+              parts.count == 1,
+              parts[0].heading == nil || MarkdownDocumentTitle.split(text) != nil,
+              isSafeForParagraphChunking(text, codeLines: suppliedCodeLines, isCancelled: isCancelled) else {
+            return parts
+        }
+        return paragraphSections(in: text, heading: parts.first?.heading, isCancelled: isCancelled)
+    }
+
+    private static let paragraphChunkByteLimit = 12_000
+
+    private static func isSafeForParagraphChunking(
+        _ text: String,
+        codeLines: [Bool],
+        isCancelled: () -> Bool
+    ) -> Bool {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard lines.count == codeLines.count, !codeLines.contains(true) else { return false }
+        let hasLeadingDocumentTitle = MarkdownDocumentTitle.split(text) != nil
+
+        for (index, rawLine) in lines.enumerated() {
+            if index.isMultiple(of: 128), isCancelled() { return false }
+            let indentation = rawLine.prefix { $0 == " " }.count
+            guard indentation <= 3 else { return false }
+            let line = rawLine.dropFirst(indentation)
+            guard !line.isEmpty else { continue }
+
+            if index == 0, hasLeadingDocumentTitle {
+                continue
+            }
+            if MarkdownHeadingScanner.heading(in: line) != nil { return false }
+
+            // These constructs can span blank lines or carry list/table state.
+            // Keep them in one MarkdownContent parse rather than risking a visual
+            // or semantic change at a lazy-render boundary.
+            if line.hasPrefix(">") || line.hasPrefix("|") || line.hasPrefix("<")
+                || line.hasPrefix(":::") || line.hasPrefix("!!!")
+                || line.hasPrefix("$$") || line.hasPrefix("\\[")
+                || line.hasPrefix("\\begin{") || line.hasPrefix("---")
+                || line.hasPrefix("***") || line.hasPrefix("___")
+                || line.hasPrefix(String(repeating: Character(UnicodeScalar(96)!), count: 3))
+                || line.hasPrefix("~~~") {
+                return false
+            }
+
+            if let marker = line.first,
+               (marker == "-" || marker == "+" || marker == "*"),
+               line.dropFirst().first?.isWhitespace == true {
+                return false
+            }
+
+            let digits = line.prefix { $0.isNumber }
+            if !digits.isEmpty {
+                let suffix = line.dropFirst(digits.count)
+                if let marker = suffix.first,
+                   (marker == "." || marker == ")"),
+                   suffix.dropFirst().first?.isWhitespace == true {
+                    return false
+                }
+            }
+
+            if line.allSatisfy({ $0 == "=" || $0 == "-" }) { return false }
+        }
+        return true
+    }
+
+    private static func paragraphSections(
+        in text: String,
+        heading: String?,
+        isCancelled: () -> Bool
+    ) -> [MarkdownSection] {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var result: [MarkdownSection] = []
+        var currentLines: [Substring] = []
+        var currentBytes = 0
+
+        func flush() {
+            guard !currentLines.isEmpty else { return }
+            let markdown = currentLines.joined(separator: "\n")
+            guard !markdown.isEmpty else {
+                currentLines = []
+                currentBytes = 0
+                return
+            }
+            result.append(MarkdownSection(
+                id: result.count,
+                heading: result.isEmpty ? heading : nil,
+                markdown: markdown,
+                isContinuation: !result.isEmpty
+            ))
+            currentLines = []
+            currentBytes = 0
+        }
+
+        for (index, line) in lines.enumerated() {
+            if index.isMultiple(of: 128), isCancelled() { return [] }
+            if line.isEmpty, currentBytes >= paragraphChunkByteLimit {
+                // Keep the separator line at the start of the next chunk so line
+                // counts still map to the source editor's canonical lines.
+                flush()
+                currentLines = [line]
+                currentBytes = 1
+                continue
+            }
+            currentLines.append(line)
+            currentBytes += line.utf8.count + 1
+        }
+
+        if !currentLines.isEmpty {
+            if currentLines.allSatisfy(\.isEmpty), let lastIndex = result.indices.last {
+                let suffix = currentLines.joined(separator: "\n")
+                let last = result[lastIndex]
+                result[lastIndex] = MarkdownSection(
+                    id: last.id,
+                    heading: last.heading,
+                    markdown: last.markdown + "\n" + suffix,
+                    isContinuation: last.isContinuation
+                )
+            } else {
+                flush()
+            }
+        }
+
+        return result.isEmpty
+            ? [MarkdownSection(id: 0, heading: heading, markdown: text)]
+            : result
+    }
+
     static func prepare(
         _ text: String,
         match: SearchHit?,
@@ -105,9 +248,19 @@ enum MarkdownPreviewParsing {
         guard !isCancelled() else { return cancelled }
         let lazySections = text.utf8.count >= 8_000 && !hasSharedDefinitions
         let shouldSplit = match != nil || anchorFragment != nil || lazySections
-        let parts = shouldSplit
-            ? MarkdownSection.sections(in: text, codeLines: codeLines, isCancelled: isCancelled)
-            : [MarkdownSection(id: 0, heading: nil, markdown: text)]
+        let parts: [MarkdownSection]
+        if shouldSplit {
+            parts = lazySections
+                ? previewSections(
+                    in: text,
+                    codeLines: codeLines,
+                    allowParagraphChunking: true,
+                    isCancelled: isCancelled
+                )
+                : MarkdownSection.sections(in: text, codeLines: codeLines, isCancelled: isCancelled)
+        } else {
+            parts = [MarkdownSection(id: 0, heading: nil, markdown: text)]
+        }
         guard !isCancelled() else { return cancelled }
 
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
@@ -489,7 +642,7 @@ struct MarkdownPreviewPane: View {
                                 })
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, NotesGeometry.markdownSectionVerticalInset)
+                                .padding(.vertical, part.source.isContinuation ? 0 : NotesGeometry.markdownSectionVerticalInset)
                                 .id(part.id)
                         }
                     }

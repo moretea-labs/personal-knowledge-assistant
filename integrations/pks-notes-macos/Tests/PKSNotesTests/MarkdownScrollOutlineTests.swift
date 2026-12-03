@@ -166,7 +166,7 @@ final class MarkdownScrollOutlineTests: XCTestCase {
 
     func testPreviewPreparationStopsDuringSectionScanWhenCancelled() {
         let source = "# Title\n" + (0..<1_024).map {
-            "## Section \\($0)\nBody\n"
+            "## Section \($0)\nBody\n"
         }.joined()
         let lineCount = source.split(separator: "\n", omittingEmptySubsequences: false).count
         let codeLines = Array(repeating: false, count: lineCount)
