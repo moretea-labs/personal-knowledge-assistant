@@ -115,6 +115,24 @@ final class DocumentJourneyTests: XCTestCase {
         XCTAssertNil(model.selected)
     }
 
+    func testInternalOpenPolicyMatchesMarkdownPDFImageAndUnsupportedFiles() throws {
+        let markdown = root.appendingPathComponent("Note.md")
+        let pdf = root.appendingPathComponent("Paper.pdf")
+        let image = root.appendingPathComponent("Picture.png")
+        let unsupported = root.appendingPathComponent("Archive.zip")
+        try "# Note".write(to: markdown, atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4".utf8).write(to: pdf)
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try png.write(to: image)
+        try Data("zip".utf8).write(to: unsupported)
+
+        XCTAssertTrue(WorkspaceFiles.opensInsideLeafspan(markdown))
+        XCTAssertTrue(WorkspaceFiles.opensInsideLeafspan(pdf))
+        XCTAssertTrue(WorkspaceFiles.opensInsideLeafspan(image))
+        XCTAssertFalse(WorkspaceFiles.opensInsideLeafspan(unsupported))
+    }
+
     func testImageOpenHonorsDirtyMarkdownCancellation() async throws {
         let note = try note("Dirty Image")
         let image = root.appendingPathComponent("Dirty.png")

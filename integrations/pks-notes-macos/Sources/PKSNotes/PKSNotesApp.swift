@@ -1010,6 +1010,7 @@ struct NotesWindow: View {
     @State private var mindMapSectionTarget: URL?
     @State private var mindMapSectionHeadings: [MarkdownOutlineHeading] = []
     @State private var loadingMindMapSectionHeadings = false
+    @State private var documentFileDropTargeted = false
 
     private var localQuickOpenPriorityURLs: [URL] {
         var urls: [URL] = []
@@ -4383,9 +4384,7 @@ struct NotesWindow: View {
                 }
                 Divider()
             }
-            let extensionName = url.pathExtension.lowercased()
-            if ["md", "markdown", "pdf"].contains(extensionName)
-                || WorkspaceFiles.isSupportedImage(url) {
+            if WorkspaceFiles.opensInsideLeafspan(url) {
                 Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
                     model.openFile(url)
                 }
@@ -4496,6 +4495,58 @@ struct NotesWindow: View {
             if let match = markdownTextView(in: subview) { return match }
         }
         return nil
+    }
+
+    @MainActor
+    private func openDroppedDocumentFiles(_ urls: [URL]) -> Bool {
+        guard urls.count == 1, let dropped = urls.first?.standardizedFileURL else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "一次只能拖入一个文件。"
+                : "Drop one file at a time."
+            return false
+        }
+        guard !model.loadingNote, model.fileOperationInProgress == nil else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "当前文件操作完成后再打开拖入的文件。"
+                : "Finish the current file operation before opening a dropped file."
+            return false
+        }
+        guard let root = model.root,
+              WorkspaceFiles.contains(dropped, in: root) else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "只能打开当前目录中的文件；拖入不会复制或移动文件。"
+                : "Only files in the selected directory can be opened here; dropping never copies or moves files."
+            return false
+        }
+
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dropped.path, isDirectory: &isDirectory) else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "拖入的文件已不存在。"
+                : "The dropped file is no longer available."
+            return false
+        }
+        guard !isDirectory.boolValue else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "这里不能打开文件夹；请拖入 Markdown、PDF 或图片文件。"
+                : "Folders cannot be opened here. Drop a Markdown, PDF, or image file."
+            return false
+        }
+        guard WorkspaceFiles.opensInsideLeafspan(dropped) else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "此文件类型需由默认 App 打开；请使用文件右键菜单。"
+                : "This file type opens with its default app; use the file context menu instead."
+            return false
+        }
+        guard !model.isDirty else {
+            model.message = language.resolved == .simplifiedChinese
+                ? "请先保存当前 Markdown 更改，再打开拖入的文件。"
+                : "Save the current Markdown changes before opening a dropped file."
+            return false
+        }
+
+        model.openFile(dropped)
+        return true
     }
 
     @MainActor
@@ -5453,6 +5504,29 @@ struct NotesWindow: View {
             }
         }
         .background(theme.canvas)
+        .dropDestination(for: URL.self) { urls, _ in
+            openDroppedDocumentFiles(urls)
+        } isTargeted: { targeted in
+            documentFileDropTargeted = targeted
+        }
+        .overlay(alignment: .top) {
+            if documentFileDropTargeted {
+                Label(
+                    language.resolved == .simplifiedChinese
+                        ? (model.isDirty ? "请先保存当前笔记" : "在 Leafspan 中打开")
+                        : (model.isDirty ? "Save the current note first" : "Open in Leafspan"),
+                    systemImage: model.isDirty ? "exclamationmark.circle" : "arrow.down.doc"
+                )
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 10)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("pks-document-file-drop-indicator")
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if let opening = model.openingNoteName, model.selected != nil {
                 HStack(spacing: 7) {

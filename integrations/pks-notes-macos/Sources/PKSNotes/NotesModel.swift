@@ -360,6 +360,11 @@ enum WorkspaceFiles {
         return NSImage.imageTypes.contains(type.identifier)
     }
 
+    static func opensInsideLeafspan(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        return ["md", "markdown", "pdf"].contains(ext) || isSupportedImage(url)
+    }
+
     static func tree(in root: URL, recursive: Bool = true) -> [NoteItem] {
         directoryEntries(in: root).compactMap { entry -> NoteItem? in
             guard !scanCancelled else { return nil }
