@@ -2001,7 +2001,9 @@ struct NotesWindow: View {
             .accessibilityLabel(language.text("Copy File Name"))
             .accessibilityIdentifier("pks-document-title-copy")
         }
-        .frame(width: 260, alignment: .leading)
+        // Keep a stable, generous title slot so normal long filenames remain
+        // fully readable without pushing the primary document actions around.
+        .frame(width: 360, alignment: .leading)
         .onHover { hoveringDocumentTitle = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(model.isAnonymousDraft
