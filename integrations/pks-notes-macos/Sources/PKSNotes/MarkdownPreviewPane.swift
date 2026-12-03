@@ -375,22 +375,11 @@ struct MarkdownPreviewPane: View {
     @State private var renderedRevision = 0
     @State private var preparedAnchorSequence: UInt64?
     @State private var lastAnchorJumpSequence: UInt64?
-    @State private var hoveringDocumentPath = false
-    @State private var hoveringCopyPathButton = false
-    @State private var copiedAbsolutePath = false
     @State private var hoveredMarkdownLink: MarkdownHoveredLink?
     @State private var previewHeadingLocations: [MarkdownHeadingLocation] = []
 
     private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
     private var headingTitles: [Int: String] { cache?.headingTitles ?? [:] }
-
-    private func copyAbsolutePath(_ url: URL) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(
-            url.standardizedFileURL.resolvingSymlinksInPath().path,
-            forType: .string
-        )
-    }
 
     private var anchorRequest: MarkdownAnchorRequest? {
         guard let request = model.markdownAnchorRequest,
@@ -456,48 +445,6 @@ struct MarkdownPreviewPane: View {
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                                 .accessibilityIdentifier("pks-markdown-preview-updating")
-                        }
-                        if !live, let selected = model.selected, model.root != nil {
-                            HStack(spacing: 6) {
-                                Text(NoteTreePresentation.quickOpenFolder(for: selected, in: model.root))
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(hoveringDocumentPath ? .secondary : .tertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .help(selected.standardizedFileURL.resolvingSymlinksInPath().path)
-                                Button {
-                                    copyAbsolutePath(selected)
-                                    copiedAbsolutePath = true
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .milliseconds(1200))
-                                        copiedAbsolutePath = false
-                                    }
-                                } label: {
-                                    Image(systemName: copiedAbsolutePath ? "checkmark" : "doc.on.doc")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .frame(width: 20, height: 20)
-                                        .background(
-                                            hoveringCopyPathButton
-                                                ? Color.primary.opacity(0.06)
-                                                : .clear,
-                                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        )
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { hoveringCopyPathButton = $0 }
-                                .foregroundStyle(copiedAbsolutePath || hoveringCopyPathButton ? .primary : .secondary)
-                                .opacity(hoveringDocumentPath || copiedAbsolutePath ? 1 : 0)
-                                .allowsHitTesting(hoveringDocumentPath || copiedAbsolutePath)
-                                .help(language.text("Copy Absolute Path"))
-                                .accessibilityLabel(language.text("Copy Absolute Path"))
-                                .accessibilityIdentifier("pks-copy-absolute-path")
-                            }
-                            .onHover { hoveringDocumentPath = $0 }
-                            .accessibilityElement(children: .contain)
-                            .accessibilityIdentifier("pks-document-path-row")
-                            .padding(.bottom, 12)
                         }
                         ForEach(rendered) { part in
                             MarkdownPreviewContentView(content: part.content)
