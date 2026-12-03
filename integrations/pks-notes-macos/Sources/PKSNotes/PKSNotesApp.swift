@@ -144,7 +144,8 @@ struct PKSNotesApp: App {
                     post(NotesMenuEvent.copyFileName)
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(model.selected == nil && model.previewPDF == nil
+                .disabled(model.transientExternalURL == nil
+                          && model.selected == nil && model.previewPDF == nil
                           && model.previewImage == nil
                           && model.previewSource?.localFileURL == nil)
 
@@ -152,7 +153,8 @@ struct PKSNotesApp: App {
                     post(NotesMenuEvent.copyAbsolutePath)
                 }
                 .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(model.selected == nil && model.previewPDF == nil
+                .disabled(model.transientExternalURL == nil
+                          && model.selected == nil && model.previewPDF == nil
                           && model.previewImage == nil
                           && model.previewSource?.localFileURL == nil)
             }
@@ -209,7 +211,13 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.revealCurrentFile, object: nil)
                 }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(0xF704)!)), modifiers: .option)
-                .disabled(model.isTransientExternalDocument)
+                .disabled(
+                    model.isTransientExternalDocument
+                        || (model.selected == nil
+                            && model.previewPDF == nil
+                            && model.previewImage == nil
+                            && model.previewSource?.localFileURL == nil)
+                )
                 Button(language.text("Rename Note")) {
                     post(NotesMenuEvent.renameNote)
                 }
@@ -231,13 +239,17 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.findCurrentFile, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: .command)
-                .disabled(model.isTransientExternalDocument)
+                .disabled(
+                    !(model.previewPDF != nil
+                      || model.transientExternalURL?.pathExtension.lowercased() == "pdf"
+                      || (model.hasActiveMarkdownDocument
+                          && model.externalBody == nil
+                          && !model.isTransientExternalDocument))
+                )
                 Button(language.text("Search Workspace")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.search, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
-                Button(language.text("Search")) { model.search() }
-                    .keyboardShortcut(.return, modifiers: [.command, .shift])
             }
         }
     }
@@ -2441,13 +2453,11 @@ struct NotesWindow: View {
     }
 
     private func findInCurrentFile() {
-        guard !model.isTransientExternalDocument else { return }
         // PDF owns its own native PDFKit match navigator and handles this event.
-        if model.previewPDF != nil { return }
-        guard model.hasActiveMarkdownDocument, model.externalBody == nil else {
-            focusKnowledgeSearch()
-            return
-        }
+        if activePDFFileURL != nil { return }
+        guard !model.isTransientExternalDocument,
+              model.hasActiveMarkdownDocument,
+              model.externalBody == nil else { return }
         if showingMindMap { showingMindMap = false }
         if mode == .read { setReadingMode(.edit) }
         Task { @MainActor in
@@ -2466,10 +2476,10 @@ struct NotesWindow: View {
     }
 
     private var currentWorkspaceFile: URL? {
-        guard let root = model.root else { return nil }
-        return [model.selected, model.previewPDF, model.previewSource?.localFileURL]
-            .compactMap { $0 }
-            .first { WorkspaceFiles.contains($0, in: root) }
+        guard let root = model.root,
+              let file = activeDocumentFileURL,
+              WorkspaceFiles.contains(file, in: root) else { return nil }
+        return file
     }
 
     private var documentPathPresentation: WorkspacePathPresentation? {
