@@ -293,20 +293,40 @@ private struct PKSNotesSettingsView: View {
 /// Local geometry authority for the native toolbar and folder/file tree.
 enum NotesGeometry {
     static let disclosureWidth: CGFloat = 16
-    static let treeIconWidth: CGFloat = 18
+    static let treeIconWidth: CGFloat = 20
     static let treeTextGap: CGFloat = 8
     static let treeIndent: CGFloat = 16
     static let treeRowHeight: CGFloat = 32
     static let sidebarInset: CGFloat = 14
     static let symbolSize: CGFloat = 14
+    static let treeSymbolSize: CGFloat = 16
     static let toolbarTarget: CGFloat = 28
-    static let railSymbolSize: CGFloat = 18
+    static let railSymbolSize: CGFloat = 19.5
+    static let railSymbolIdleOpacity: Double = 0.72
+    static let railSymbolHoverOpacity: Double = 0.88
 
-    /// Rail icons share one visual weight and size while keeping each action's
-    /// native silhouette. This preserves recognition without shrinking glyphs
-    /// into a common enclosing shape.
+    /// SF Symbols have different visual mass at the same point size. Apply
+    /// small optical corrections without enclosing every glyph in a badge.
     static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
-        railSymbolSize
+        switch symbol {
+        case "star": railSymbolSize - 1.5
+        case "clock", "folder", "folder.badge.plus": railSymbolSize - 0.5
+        default: railSymbolSize
+        }
+    }
+
+    static func treeSymbolOpticalSize(_ symbol: String) -> CGFloat {
+        switch symbol {
+        case "folder", "doc.richtext": treeSymbolSize - 0.5
+        case "point.3.connected.trianglepath.dotted": treeSymbolSize - 1.0
+        default: treeSymbolSize
+        }
+    }
+
+    static func railSymbolTint(selected: Bool, hovered: Bool) -> Color {
+        Color.primary.opacity(
+            selected ? 1.0 : hovered ? railSymbolHoverOpacity : railSymbolIdleOpacity
+        )
     }
 
     static let documentInset: CGFloat = 32
@@ -3463,12 +3483,18 @@ struct NotesWindow: View {
                                 Group {
                                     if row.item.isFolder {
                                         Image(systemName: row.item.iconName)
-                                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                                            .font(.system(
+                                                size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
+                                                weight: .medium
+                                            ))
                                             .symbolRenderingMode(.monochrome)
                                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                                     } else {
                                         Image(systemName: row.item.iconName)
-                                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                                            .font(.system(
+                                                size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
+                                                weight: .medium
+                                            ))
                                             .symbolRenderingMode(.monochrome)
                                             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                                             .draggable(row.item.url)
@@ -4234,7 +4260,7 @@ struct NotesWindow: View {
         Image(systemName: symbol)
             .symbolRenderingMode(.monochrome)
             .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .medium))
-            .foregroundStyle(selected || hovered ? Color.primary : Color.secondary)
+            .foregroundStyle(NotesGeometry.railSymbolTint(selected: selected, hovered: hovered))
             .frame(width: 36, height: 36)
             .background(
                 selected
