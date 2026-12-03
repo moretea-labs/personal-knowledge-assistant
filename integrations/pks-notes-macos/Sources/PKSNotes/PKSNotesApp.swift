@@ -1108,6 +1108,8 @@ struct NotesWindow: View {
     @State private var hoveringDocumentTitle = false
     @State private var hoveringDocumentTitleCopy = false
     @State private var copiedDocumentTitle = false
+    @State private var hoveringDocumentPath = false
+    @State private var copiedDocumentPath = false
     @State private var hoveringMindMapToggle = false
     @State private var hoveringOutlineButton = false
     @State private var hoveringRelationshipsButton = false
@@ -2029,14 +2031,53 @@ struct NotesWindow: View {
                         .accessibilityIdentifier("pks-document-title-control")
 
                     if !showingMindMap, let path = documentPathPresentation {
-                        Text(path.breadcrumb)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(path.fullPath)
-                            .accessibilityLabel(path.breadcrumb)
-                            .accessibilityIdentifier("pks-document-path-toolbar")
+                        HStack(spacing: 4) {
+                            Text(path.breadcrumb)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .help(path.fullPath)
+                                .accessibilityLabel(path.breadcrumb)
+                                .accessibilityIdentifier("pks-document-path-toolbar")
+
+                            Button {
+                                copyCurrentAbsolutePath()
+                                copiedDocumentPath = true
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(1200))
+                                    copiedDocumentPath = false
+                                }
+                            } label: {
+                                Image(systemName: copiedDocumentPath ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .frame(width: 18, height: 18)
+                                    .background(
+                                        hoveringDocumentPath
+                                            ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                            : .clear,
+                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .frame(width: 20, height: 20)
+                            .foregroundStyle(copiedDocumentPath || hoveringDocumentPath ? .primary : .secondary)
+                            .opacity(hoveringDocumentPath && !editingDocumentTitle
+                                     && activeDocumentFileURL != nil ? 1 : 0)
+                            .allowsHitTesting(hoveringDocumentPath && !editingDocumentTitle
+                                              && activeDocumentFileURL != nil)
+                            .help(language.text("Copy Absolute Path"))
+                            .accessibilityRepresentation {
+                                Button(language.text("Copy Absolute Path")) {
+                                    copyCurrentAbsolutePath()
+                                }
+                                .accessibilityIdentifier("pks-document-path-copy")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onHover { hoveringDocumentPath = $0 }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
