@@ -2073,8 +2073,12 @@ struct NotesWindow: View {
             .allowsHitTesting(hoveringDocumentTitle && !editingDocumentTitle
                               && activeDocumentFileURL != nil)
             .help(language.text("Copy File Name"))
-            .accessibilityLabel(language.text("Copy File Name"))
-            .accessibilityIdentifier("pks-document-title-copy")
+            .accessibilityRepresentation {
+                Button(language.text("Copy File Name")) {
+                    copyCurrentFileName()
+                }
+                .accessibilityIdentifier("pks-document-title-copy")
+            }
         }
         // Keep a stable, generous title slot so normal long filenames remain
         // fully readable without pushing the primary document actions around.
