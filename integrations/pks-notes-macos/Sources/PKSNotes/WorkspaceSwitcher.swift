@@ -70,6 +70,7 @@ struct WorkspaceSwitcher: View {
                                 .accessibilityLabel(vault.name)
                                 .accessibilityHint(vault.path)
                                 .accessibilityValue(current ? language.text("Current") : "")
+                                .accessibilityIdentifier("pks-workspace-choice-\(vault.id)")
                             }
                         }
                         .padding(6)
@@ -157,5 +158,6 @@ private struct WorkspaceChoiceStyle: ButtonStyle {
                 in: RoundedRectangle(cornerRadius: 8)
             )
             .onHover { hovered = $0 }
+            .pointingHandCursor()
     }
 }
