@@ -378,6 +378,8 @@ struct MindMapCanvas: View {
     let revision: UInt64
     let validateSource: (UInt64, String) -> Bool
     let hidesNodeDetails: Bool
+    let sourcePaneVisible: Bool
+    let toggleSourcePane: () -> Void
     let activeMarkdownTextView: () -> NSTextView?
     let openLink: (String) -> Void
     let linkForDroppedFile: (URL) -> String?
@@ -1208,6 +1210,8 @@ struct MindMapCanvas: View {
                     .accessibilityLabel(language.text("Preparing mind map…"))
             }
             Spacer(minLength: 8)
+            sourcePaneToggleButton
+            Divider().frame(height: 18)
             Button {
                 addChild()
             } label: {
@@ -1478,101 +1482,92 @@ struct MindMapCanvas: View {
                 shortcutHelp
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 46)
+        .padding(.horizontal, 12)
+        .frame(height: 40)
     }
 
     private var compactToolbar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(language.text("Mind Map"))
-                    .font(.headline)
-                    .lineLimit(1)
-                if !projectionIsCurrent {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel(language.text("Preparing mind map…"))
-                }
-                Spacer(minLength: 0)
-                compactNodeActionsMenu
-                compactImportExportMenu
-                Button {
-                    showingShortcuts.toggle()
-                } label: {
-                    Image(systemName: "keyboard")
-                        .frame(width: 30, height: 30)
-                }
-                .help(language.text("Mind Map Shortcuts"))
-                .accessibilityLabel(language.text("Mind Map Shortcuts"))
-                .accessibilityIdentifier("pks-mind-map-compact-shortcuts")
-                .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
-                    shortcutHelp
-                }
+        HStack(spacing: 6) {
+            Text(language.text("Mind Map"))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            if !projectionIsCurrent {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(language.text("Preparing mind map…"))
             }
-            .frame(height: 36)
-
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
-                Button {
-                    _ = performShortcut(.zoomOut)
-                } label: {
-                    Image(systemName: "minus.magnifyingglass")
-                        .frame(width: 30, height: 30)
-                }
-                .help("\(language.text("Zoom out")) · ⌘−")
-                .accessibilityLabel(language.text("Zoom out"))
-
-                Menu {
-                    ForEach([25, 50, 75, 100, 125, 150, 200], id: \.self) { percent in
-                        Button("\(percent)%") {
-                            zoomAboutCenter(to: CGFloat(percent) / 100)
-                        }
-                    }
-                } label: {
-                    Text("\(Int((zoom * 100).rounded()))%")
-                        .font(.caption.monospacedDigit())
-                        .frame(minWidth: 44)
-                }
-                .menuIndicator(.hidden)
-                .help(language.text("Zoom level"))
-                .accessibilityLabel(language.text("Zoom level"))
-                .accessibilityValue("\(Int((zoom * 100).rounded()))%")
-                .accessibilityIdentifier("pks-mind-map-compact-zoom-level")
-
-                Button {
-                    _ = performShortcut(.zoomIn)
-                } label: {
-                    Image(systemName: "plus.magnifyingglass")
-                        .frame(width: 30, height: 30)
-                }
-                .help("\(language.text("Zoom in")) · ⌘+")
-                .accessibilityLabel(language.text("Zoom in"))
-
-                Button {
-                    centerSelectedNode()
-                } label: {
-                    Image(systemName: "scope")
-                        .frame(width: 30, height: 30)
-                }
-                .disabled(selectedID == nil)
-                .help(language.text("Center Selected Node"))
-                .accessibilityLabel(language.text("Center Selected Node"))
-                .accessibilityIdentifier("pks-mind-map-compact-center-selected")
-
-                Button {
-                    _ = performShortcut(.fit)
-                } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .frame(width: 30, height: 30)
-                }
-                .help("\(language.text("Fit map to window")) · ⌘0")
-                .accessibilityLabel(language.text("Fit map to window"))
-                .accessibilityIdentifier("pks-mind-map-compact-fit")
+            Spacer(minLength: 0)
+            compactNodeActionsMenu
+            compactViewportMenu
+            sourcePaneToggleButton
+            compactImportExportMenu
+            Button {
+                showingShortcuts.toggle()
+            } label: {
+                Image(systemName: "keyboard")
+                    .frame(width: 30, height: 30)
             }
-            .frame(height: 36)
+            .help(language.text("Mind Map Shortcuts"))
+            .accessibilityLabel(language.text("Mind Map Shortcuts"))
+            .accessibilityIdentifier("pks-mind-map-compact-shortcuts")
+            .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
+                shortcutHelp
+            }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 76)
+        .padding(.horizontal, 10)
+        .frame(height: 40)
+    }
+
+    private var sourcePaneToggleButton: some View {
+        Button {
+            toggleSourcePane()
+            restoreCanvasFocusAfterMenu()
+        } label: {
+            Image(systemName: "rectangle.split.2x1")
+                .frame(width: 30, height: 30)
+        }
+        .help(language.text(sourcePaneVisible ? "Hide Markdown" : "Show Markdown Beside Map"))
+        .accessibilityLabel(language.text(sourcePaneVisible ? "Hide Markdown" : "Show Markdown Beside Map"))
+        .accessibilityIdentifier("pks-mind-map-split-toggle")
+    }
+
+    private var compactViewportMenu: some View {
+        Menu {
+            Button(language.text("Zoom out"), systemImage: "minus.magnifyingglass") {
+                _ = performShortcut(.zoomOut)
+                restoreCanvasFocusAfterMenu()
+            }
+            Menu(language.text("Zoom level")) {
+                ForEach([25, 50, 75, 100, 125, 150, 200], id: \.self) { percent in
+                    Button("\(percent)%") {
+                        zoomAboutCenter(to: CGFloat(percent) / 100)
+                        restoreCanvasFocusAfterMenu()
+                    }
+                }
+            }
+            Button(language.text("Zoom in"), systemImage: "plus.magnifyingglass") {
+                _ = performShortcut(.zoomIn)
+                restoreCanvasFocusAfterMenu()
+            }
+            Divider()
+            Button(language.text("Center Selected Node"), systemImage: "scope") {
+                centerSelectedNode()
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(selectedID == nil)
+            Button(language.text("Fit map to window"), systemImage: "arrow.down.right.and.arrow.up.left") {
+                _ = performShortcut(.fit)
+                restoreCanvasFocusAfterMenu()
+            }
+        } label: {
+            Image(systemName: "viewfinder")
+                .frame(width: 30, height: 30)
+        }
+        .menuIndicator(.hidden)
+        .help("\(language.text("Zoom level")) · \(Int((zoom * 100).rounded()))%")
+        .accessibilityLabel(language.text("Zoom level"))
+        .accessibilityValue("\(Int((zoom * 100).rounded()))%")
+        .accessibilityIdentifier("pks-mind-map-compact-zoom-level")
     }
 
     private var compactNodeActionsMenu: some View {

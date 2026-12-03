@@ -5789,33 +5789,9 @@ struct NotesWindow: View {
     }
 
     private var mindMapPane: some View {
-        splitPane(
-            title: language.text("Mind Map"),
-            subtitle: language.text("Mind Map"),
-            symbol: "point.3.connected.trianglepath.dotted",
-            identifier: "pks-mind-map-pane"
-        ) {
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer(minLength: 0)
-                    Button {
-                        toggleMindMapSourcePane()
-                    } label: {
-                        Label(
-                            language.text(showingMindMapSourcePane ? "Hide Markdown" : "Show Markdown Beside Map"),
-                            systemImage: "rectangle.split.2x1"
-                        )
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                    .help(language.text("Show Markdown Beside Map"))
-                    .accessibilityIdentifier("pks-mind-map-split-toggle")
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                mindMapCanvas
-            }
-        }
+        mindMapCanvas
+            .background(theme.canvas)
+            .accessibilityIdentifier("pks-mind-map-pane")
     }
 
     private var mindMapSourcePane: some View {
@@ -5844,6 +5820,8 @@ struct NotesWindow: View {
                     && model.externalBody == nil
             },
             hidesNodeDetails: showingMindMapSourcePane,
+            sourcePaneVisible: showingMindMapSourcePane,
+            toggleSourcePane: toggleMindMapSourcePane,
             activeMarkdownTextView: { markdownTextView(in: NSApp.keyWindow?.contentView) },
             openLink: { target in
                 _ = model.openKnowledgeLink(
