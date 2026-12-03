@@ -382,6 +382,7 @@ enum NotesGeometry {
     // Keep the Outline/Backlinks side pane usable at the default 1220pt
     // window width; study/PDF layouts retain their larger dedicated thresholds.
     static let auxiliaryPanelWidth: CGFloat = 280
+    static let auxiliaryPanelHeaderHeight: CGFloat = 40
     static let standardMainMinimumWidth: CGFloat = 520
     // Share the native window surface with the PDF reader's toolbar. Keep
     // document canvases theme-driven; only the study controls use app chrome.
@@ -5141,7 +5142,7 @@ struct NotesWindow: View {
                     .accessibilityLabel(language.text("Close"))
                 }
                 .padding(.horizontal, 14)
-                .frame(height: 48)
+                .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
 
                 Rectangle()
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
@@ -5344,7 +5345,7 @@ struct NotesWindow: View {
                         .accessibilityLabel(language.text("Close"))
                     }
                     .padding(.horizontal, 14)
-                    .frame(height: 48)
+                    .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
 
                     Rectangle()
                         .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
