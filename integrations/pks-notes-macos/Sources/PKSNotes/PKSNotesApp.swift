@@ -4,6 +4,32 @@ import SwiftUI
 import UniformTypeIdentifiers
 import MarkdownUI
 
+private struct LeafspanMindMapCommandFocusKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
+private extension FocusedValues {
+    var leafspanMindMapCommandActive: Bool? {
+        get { self[LeafspanMindMapCommandFocusKey.self] }
+        set { self[LeafspanMindMapCommandFocusKey.self] = newValue }
+    }
+}
+
+private struct LeafspanPrimaryNoteCommand: View {
+    @FocusedValue(\.leafspanMindMapCommandActive) private var mindMapActive
+    let language: AppLanguage
+    let canToggleEditPreview: Bool
+
+    var body: some View {
+        let routesToMindMap = mindMapActive == true
+        Button(language.text(routesToMindMap ? "Toggle task completion" : "Toggle Edit / Preview")) {
+            NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
+        }
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!routesToMindMap && !canToggleEditPreview)
+    }
+}
+
 @MainActor
 final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
     weak var notesModel: NotesModel?
@@ -229,16 +255,13 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(model.externalBody != nil || (model.selected == nil && !model.isAnonymousDraft))
-                Button(language.text("Toggle Edit / Preview")) {
-                    NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
-                }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(
-                    !model.hasActiveMarkdownDocument
-                        || model.externalBody != nil
-                        || model.previewPDF != nil
-                        || model.previewImage != nil
-                        || model.isTransientExternalDocument
+                LeafspanPrimaryNoteCommand(
+                    language: language,
+                    canToggleEditPreview: model.hasActiveMarkdownDocument
+                        && model.externalBody == nil
+                        && model.previewPDF == nil
+                        && model.previewImage == nil
+                        && !model.isTransientExternalDocument
                 )
                 Button(language.text("Mind Map")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleMindMap, object: nil)
@@ -1241,6 +1264,7 @@ struct NotesWindow: View {
             }
         }
         .background(WindowCloseGuard(model: model).frame(width: 0, height: 0))
+        .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
         .toolbarBackground(NotesGeometry.workbenchColor, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -2193,7 +2217,7 @@ struct NotesWindow: View {
         guard let url = activeDocumentFileURL else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(
-            url.standardizedFileURL.resolvingSymlinksInPath().path,
+            WorkspacePathPresentation.canonicalAbsolutePath(for: url),
             forType: .string
         )
     }
@@ -4704,7 +4728,7 @@ struct NotesWindow: View {
                 model.revealInFinder(url)
             }
             Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
-                model.copySource(url.path)
+                model.copySource(WorkspacePathPresentation.canonicalAbsolutePath(for: url))
             }
             if model.selected == url, model.isDirty {
                 Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {
