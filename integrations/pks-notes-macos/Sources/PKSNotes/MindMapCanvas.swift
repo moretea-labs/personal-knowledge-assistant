@@ -397,6 +397,8 @@ struct MindMapCanvas: View {
     @State private var createdNodeDraftSnapshot: String?
     @State private var interchangeError: String?
     @State private var showingShortcuts = false
+    @State private var hoveringToolbarPath = false
+    @State private var copiedToolbarPath = false
     @State private var branchDeleteCandidate: MindMapBranchDeleteCandidate?
     @State private var collapsed: Set<Int> = []
     @State private var zoom: CGFloat = 1.0
@@ -1563,15 +1565,52 @@ struct MindMapCanvas: View {
     @ViewBuilder
     private func toolbarPath(maxWidth: CGFloat) -> some View {
         if let pathBreadcrumb, !pathBreadcrumb.isEmpty {
-            Text(pathBreadcrumb)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: maxWidth, alignment: .leading)
-                .help(pathFullPath ?? pathBreadcrumb)
-                .accessibilityLabel(pathBreadcrumb)
-                .accessibilityIdentifier("pks-mind-map-path")
+            HStack(spacing: 3) {
+                Text(pathBreadcrumb)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let pathFullPath, !pathFullPath.isEmpty {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(pathFullPath, forType: .string)
+                        copiedToolbarPath = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(1200))
+                            copiedToolbarPath = false
+                        }
+                    } label: {
+                        Image(systemName: copiedToolbarPath ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(width: 18, height: 18)
+                            .background(
+                                hoveringToolbarPath
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(copiedToolbarPath || hoveringToolbarPath ? .primary : .secondary)
+                    .opacity(hoveringToolbarPath ? 1 : 0)
+                    .allowsHitTesting(hoveringToolbarPath)
+                    .help(language.text("Copy Absolute Path"))
+                    .accessibilityLabel(language.text("Copy Absolute Path"))
+                    .accessibilityIdentifier("pks-mind-map-path-copy")
+                }
+            }
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .contentShape(Rectangle())
+            .onHover { hoveringToolbarPath = $0 }
+            .help(pathFullPath ?? pathBreadcrumb)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(pathBreadcrumb)
+            .accessibilityIdentifier("pks-mind-map-path")
         } else {
             Text(language.text("Mind Map"))
                 .font(.subheadline.weight(.semibold))
