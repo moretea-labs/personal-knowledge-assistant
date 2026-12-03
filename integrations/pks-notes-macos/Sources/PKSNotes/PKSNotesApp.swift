@@ -140,44 +140,52 @@ struct PKSNotesApp: App {
                 .keyboardShortcut("a", modifiers: .command)
             }
             CommandMenu("Markdown") {
-                Button(language.text("Bold")) {
-                    if !MarkdownNativeCommand.perform("bold") {
-                        NotificationCenter.default.post(name: .pksMindMapBold, object: nil)
+                Group {
+                    Button(language.text("Bold")) {
+                        if !MarkdownNativeCommand.perform("bold") {
+                            NotificationCenter.default.post(name: .pksMindMapBold, object: nil)
+                        }
                     }
-                }
-                .keyboardShortcut("b", modifiers: .command)
-                Button(language.text("Italic")) {
-                    if !MarkdownNativeCommand.perform("italic") {
-                        NotificationCenter.default.post(name: .pksMindMapItalic, object: nil)
+                    .keyboardShortcut("b", modifiers: .command)
+                    Button(language.text("Italic")) {
+                        if !MarkdownNativeCommand.perform("italic") {
+                            NotificationCenter.default.post(name: .pksMindMapItalic, object: nil)
+                        }
                     }
+                    .keyboardShortcut("i", modifiers: .command)
+                    Button(language.text("Inline Code")) { MarkdownNativeCommand.perform("code") }
+                        .keyboardShortcut("e", modifiers: .command)
+                    Button(language.text("Code Block")) { MarkdownNativeCommand.perform("codeBlock") }
+                    Button(language.text("Link")) { MarkdownNativeCommand.perform("link") }
+                        .keyboardShortcut("k", modifiers: .command)
+                    Button(language.text("Insert PDF Citation at Cursor")) {
+                        NotificationCenter.default.post(name: NotesMenuEvent.insertPDFCitationAtCursor, object: nil)
+                    }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(model.previewPDF == nil || model.selected == nil || model.externalBody != nil)
+                    Divider()
+                    Button(language.text("Heading 1")) { MarkdownNativeCommand.perform("h1") }
+                        .keyboardShortcut("1", modifiers: [.command, .shift])
+                    Button(language.text("Heading 2")) { MarkdownNativeCommand.perform("h2") }
+                        .keyboardShortcut("2", modifiers: [.command, .shift])
+                    Button(language.text("Heading 3")) { MarkdownNativeCommand.perform("h3") }
+                        .keyboardShortcut("3", modifiers: [.command, .shift])
+                    Divider()
+                    Button(language.text("Bullet List")) { MarkdownNativeCommand.perform("bullet") }
+                        .keyboardShortcut("8", modifiers: [.command, .shift])
+                    Button(language.text("Numbered List")) { MarkdownNativeCommand.perform("ordered") }
+                        .keyboardShortcut("7", modifiers: [.command, .shift])
+                    Button(language.text("Task")) { MarkdownNativeCommand.perform("task") }
+                        .keyboardShortcut("9", modifiers: [.command, .shift])
+                    Button(language.text("Quote")) { MarkdownNativeCommand.perform("quote") }
+                    Button(language.text("Insert Table")) { MarkdownNativeCommand.perform("table") }
                 }
-                .keyboardShortcut("i", modifiers: .command)
-                Button(language.text("Inline Code")) { MarkdownNativeCommand.perform("code") }
-                    .keyboardShortcut("e", modifiers: .command)
-                Button(language.text("Code Block")) { MarkdownNativeCommand.perform("codeBlock") }
-                Button(language.text("Link")) { MarkdownNativeCommand.perform("link") }
-                    .keyboardShortcut("k", modifiers: .command)
-                Button(language.text("Insert PDF Citation at Cursor")) {
-                    NotificationCenter.default.post(name: NotesMenuEvent.insertPDFCitationAtCursor, object: nil)
-                }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
-                .disabled(model.previewPDF == nil || model.selected == nil || model.externalBody != nil)
-                Divider()
-                Button(language.text("Heading 1")) { MarkdownNativeCommand.perform("h1") }
-                    .keyboardShortcut("1", modifiers: [.command, .shift])
-                Button(language.text("Heading 2")) { MarkdownNativeCommand.perform("h2") }
-                    .keyboardShortcut("2", modifiers: [.command, .shift])
-                Button(language.text("Heading 3")) { MarkdownNativeCommand.perform("h3") }
-                    .keyboardShortcut("3", modifiers: [.command, .shift])
-                Divider()
-                Button(language.text("Bullet List")) { MarkdownNativeCommand.perform("bullet") }
-                    .keyboardShortcut("8", modifiers: [.command, .shift])
-                Button(language.text("Numbered List")) { MarkdownNativeCommand.perform("ordered") }
-                    .keyboardShortcut("7", modifiers: [.command, .shift])
-                Button(language.text("Task")) { MarkdownNativeCommand.perform("task") }
-                    .keyboardShortcut("9", modifiers: [.command, .shift])
-                Button(language.text("Quote")) { MarkdownNativeCommand.perform("quote") }
-                Button(language.text("Insert Table")) { MarkdownNativeCommand.perform("table") }
+                .disabled(
+                    !model.hasActiveMarkdownDocument
+                        || model.externalBody != nil
+                        || model.previewImage != nil
+                        || model.isTransientExternalDocument
+                )
             }
             CommandMenu("Leafspan") {
                 Button(language.text("Quick Open…")) {
