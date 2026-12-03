@@ -346,7 +346,7 @@ enum NotesGeometry {
 
     static func fitsInlineAuxiliary(availableWidth: CGFloat, minimumMainWidth: CGFloat) -> Bool {
         availableWidth >= minimumMainWidth + auxiliaryPanelWidth
-            + workspacePanelInset * 2 + workspacePanelGap
+            + workspacePanelInset + workspacePanelGap
     }
 
     static func workspaceTitle(_ root: URL?, language: AppLanguage) -> String {
@@ -1107,21 +1107,7 @@ struct NotesWindow: View {
                 HStack(spacing: NotesGeometry.workspacePanelGap) {
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(
-                            cornerRadius: NotesGeometry.workspacePanelRadius,
-                            style: .continuous
-                        ))
-                        .overlay {
-                            RoundedRectangle(
-                                cornerRadius: NotesGeometry.workspacePanelRadius,
-                                style: .continuous
-                            )
-                            .strokeBorder(
-                                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                                lineWidth: 0.5
-                            )
-                            .allowsHitTesting(false)
-                        }
+
                     if inlineAuxiliary && (showingOutline || showingBacklinks) {
                         auxiliaryListPanel
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
@@ -1140,9 +1126,10 @@ struct NotesWindow: View {
                                 )
                                 .allowsHitTesting(false)
                             }
+                            .padding(.vertical, NotesGeometry.workspacePanelInset)
+                            .padding(.trailing, NotesGeometry.workspacePanelInset)
                     }
                 }
-                .padding(NotesGeometry.workspacePanelInset)
                 .background(NotesGeometry.workbenchColor)
                 .sheet(isPresented: Binding(
                     get: {
