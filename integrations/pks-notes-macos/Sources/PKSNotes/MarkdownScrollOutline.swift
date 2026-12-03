@@ -133,8 +133,10 @@ struct MarkdownScrollOutline: View {
 final class MarkdownOutlineScrollGate {
     private static let burstGap: TimeInterval = 0.42
     private static let revealDistance: CGFloat = 120
+    private static let activityRefreshInterval: TimeInterval = 0.8
 
     private var lastTime: TimeInterval?
+    private var lastActivityEmission: TimeInterval?
     private var travel: CGFloat = 0
     private var sampleCount = 0
     private var triggered = false
@@ -147,18 +149,27 @@ final class MarkdownOutlineScrollGate {
             travel = 0
             sampleCount = 0
             triggered = false
+            lastActivityEmission = nil
         }
 
         lastTime = now
-        guard !triggered else { return false }
+        if triggered {
+            guard let lastActivityEmission,
+                  now - lastActivityEmission >= Self.activityRefreshInterval else { return false }
+            self.lastActivityEmission = now
+            return true
+        }
 
         travel += distance
         sampleCount += 1
-        if distance >= Self.revealDistance || (sampleCount >= 2 && travel >= Self.revealDistance) {
-            triggered = true
-            return true
+        guard distance >= Self.revealDistance
+                || (sampleCount >= 2 && travel >= Self.revealDistance) else {
+            return false
         }
-        return false
+
+        triggered = true
+        lastActivityEmission = now
+        return true
     }
 }
 

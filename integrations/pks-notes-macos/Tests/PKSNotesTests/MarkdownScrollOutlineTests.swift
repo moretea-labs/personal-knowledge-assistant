@@ -236,13 +236,31 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         )
     }
 
-    func testScrollGateEmitsOnlyOncePerContinuousBurst() {
+    func testScrollGateThrottlesActivityRefreshWithinContinuousBurst() {
         let gate = MarkdownOutlineScrollGate()
         XCTAssertFalse(gate.record(delta: 70, now: 1.0))
         XCTAssertTrue(gate.record(delta: 60, now: 1.1))
         XCTAssertFalse(gate.record(delta: 80, now: 1.2))
         XCTAssertFalse(gate.record(delta: 80, now: 1.3))
         XCTAssertTrue(gate.record(delta: 130, now: 2.0))
+    }
+
+    func testScrollGateRefreshesOutlineActivityDuringLongContinuousScroll() {
+        let gate = MarkdownOutlineScrollGate()
+        XCTAssertFalse(gate.record(delta: 70, now: 1.0))
+        XCTAssertTrue(gate.record(delta: 60, now: 1.1))
+
+        XCTAssertFalse(gate.record(delta: 80, now: 1.3))
+        XCTAssertFalse(gate.record(delta: 80, now: 1.5))
+        XCTAssertFalse(gate.record(delta: 80, now: 1.7))
+        XCTAssertTrue(gate.record(delta: 80, now: 2.0))
+        XCTAssertFalse(gate.record(delta: 80, now: 2.2))
+        XCTAssertFalse(gate.record(delta: 80, now: 2.4))
+        XCTAssertFalse(gate.record(delta: 80, now: 2.6))
+        XCTAssertTrue(gate.record(delta: 80, now: 2.9))
+
+        XCTAssertFalse(gate.record(delta: 70, now: 3.5))
+        XCTAssertTrue(gate.record(delta: 60, now: 3.6))
     }
 
     func testPreviewPreparationStopsDuringSectionScanWhenCancelled() {
