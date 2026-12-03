@@ -91,6 +91,46 @@ final class DocumentJourneyTests: XCTestCase {
         XCTAssertFalse(model.canNavigateForward)
     }
 
+    func testImageOpensInsideLeafspanAndParticipatesInHistory() async throws {
+        let note = try note("Image History")
+        let image = root.appendingPathComponent("Pixel.png")
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try png.write(to: image)
+
+        XCTAssertTrue(WorkspaceFiles.isSupportedImage(image))
+        try await open(note)
+        model.openFile(image)
+        XCTAssertEqual(model.previewImage, image.standardizedFileURL)
+        XCTAssertNil(model.selected)
+        XCTAssertNil(model.previewPDF)
+        XCTAssertEqual(model.navigationVisits.map(\.url), [note, image])
+
+        model.navigateBack()
+        try await settled(note)
+        XCTAssertNil(model.previewImage)
+
+        model.navigateForward()
+        XCTAssertEqual(model.previewImage, image.standardizedFileURL)
+        XCTAssertNil(model.selected)
+    }
+
+    func testImageOpenHonorsDirtyMarkdownCancellation() async throws {
+        let note = try note("Dirty Image")
+        let image = root.appendingPathComponent("Dirty.png")
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try png.write(to: image)
+
+        try await open(note)
+        model.draft = "# Unsaved local edit"
+        model.openFile(image, navigationDecision: .cancel)
+
+        XCTAssertEqual(model.selected, note)
+        XCTAssertNil(model.previewImage)
+        XCTAssertEqual(model.draft, "# Unsaved local edit")
+    }
+
     func testDiscardActiveAndInactiveDraftWithoutDeletingSavedNotes() async throws {
         XCTAssertTrue(model.beginAnonymousDraft())
         let first = try XCTUnwrap(model.anonymousDraftID)

@@ -127,6 +127,7 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.selected == nil && model.previewPDF == nil
+                          && model.previewImage == nil
                           && model.previewSource?.localFileURL == nil)
 
                 Button(language.text("Copy Absolute Path")) {
@@ -134,6 +135,7 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .option])
                 .disabled(model.selected == nil && model.previewPDF == nil
+                          && model.previewImage == nil
                           && model.previewSource?.localFileURL == nil)
             }
 
@@ -1824,11 +1826,11 @@ struct NotesWindow: View {
     }
 
     private var activeDocumentFileURL: URL? {
-        model.previewPDF ?? model.selected ?? model.previewSource?.localFileURL
+        model.previewImage ?? model.previewPDF ?? model.selected ?? model.previewSource?.localFileURL
     }
 
     private var hasActiveDocumentTitle: Bool {
-        model.hasActiveMarkdownDocument || model.previewPDF != nil
+        model.hasActiveMarkdownDocument || model.previewPDF != nil || model.previewImage != nil
             || model.previewSource != nil || model.externalBody != nil
     }
 
@@ -3446,7 +3448,9 @@ struct NotesWindow: View {
     }
 
     private func fileTreeRow(_ row: NoteTreePresentation.Row) -> some View {
-                        let isSelected = model.selected == row.item.url || model.previewPDF == row.item.url
+                        let isSelected = model.selected == row.item.url
+                            || model.previewPDF == row.item.url
+                            || model.previewImage == row.item.url
                         return Group {
                             if !row.item.isFolder {
                                 fileTreeDocumentRow(row, isSelected: isSelected)
@@ -4380,7 +4384,8 @@ struct NotesWindow: View {
                 Divider()
             }
             let extensionName = url.pathExtension.lowercased()
-            if ["md", "markdown", "pdf"].contains(extensionName) {
+            if ["md", "markdown", "pdf"].contains(extensionName)
+                || WorkspaceFiles.isSupportedImage(url) {
                 Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
                     model.openFile(url)
                 }
@@ -5301,7 +5306,8 @@ struct NotesWindow: View {
     private var detail: some View {
         VStack(spacing: 0) {
             if model.loadingNote && model.selected == nil && !model.isAnonymousDraft
-                && model.previewPDF == nil && model.externalBody == nil {
+                && model.previewPDF == nil && model.previewImage == nil
+                && model.externalBody == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small)
                     Text(language.text("Opening note…"))
@@ -5310,7 +5316,8 @@ struct NotesWindow: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.selected == nil && !model.isAnonymousDraft
-                && model.previewPDF == nil && model.externalBody == nil {
+                && model.previewPDF == nil && model.previewImage == nil
+                && model.externalBody == nil {
                 // Responsive reading desk: two columns when space allows, single column when narrow.
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -5468,7 +5475,9 @@ struct NotesWindow: View {
 
     @ViewBuilder
     private var reader: some View {
-        if let url = model.previewPDF {
+        if let image = model.previewImage {
+            ImageReaderView(url: image, language: language)
+        } else if let url = model.previewPDF {
             if let note = model.selected, model.externalBody == nil {
                 // Never squeeze a PDF into a thin third column beside the sidebar.
                 // Small windows show one full-width surface; larger windows provide

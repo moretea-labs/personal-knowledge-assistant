@@ -61,10 +61,11 @@ struct NoteItem: Identifiable, Hashable, Sendable {
     var isMindMapPackage: Bool { !isFolder && ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) }
     var isMarkdown: Bool { !isFolder && ["md", "markdown"].contains(url.pathExtension.lowercased()) }
     var isPDF: Bool { !isFolder && url.pathExtension.lowercased() == "pdf" }
+    var isImage: Bool { !isFolder && WorkspaceFiles.isSupportedImage(url) }
     var name: String { isFolder ? url.lastPathComponent : isMarkdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent }
     var iconName: String {
         isFolder ? "folder" : isPDF ? "doc.richtext" : isMarkdown ? "doc.text"
-            : isMindMapPackage ? "point.3.connected.trianglepath.dotted" : "doc"
+            : isImage ? "photo" : isMindMapPackage ? "point.3.connected.trianglepath.dotted" : "doc"
     }
 
     static func == (lhs: NoteItem, rhs: NoteItem) -> Bool { lhs.url == rhs.url }
@@ -349,6 +350,14 @@ enum WorkspaceFiles {
 
     static func isOpaqueDocumentPackage(_ url: URL) -> Bool {
         url.pathExtension.lowercased() == "mindnode"
+    }
+
+    static func isSupportedImage(_ url: URL) -> Bool {
+        let ext = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ext.isEmpty,
+              let type = UTType(filenameExtension: ext),
+              type.conforms(to: .image) else { return false }
+        return NSImage.imageTypes.contains(type.identifier)
     }
 
     static func tree(in root: URL, recursive: Bool = true) -> [NoteItem] {
@@ -1120,6 +1129,7 @@ final class NotesModel: ObservableObject {
     @Published private(set) var lastPromotedAnonymousDraftID: UUID?
     @Published private(set) var savedDrafts: [AnonymousDraftSummary] = []
     @Published private(set) var previewPDF: URL?
+    @Published private(set) var previewImage: URL?
     @Published private(set) var previewPDFPage: Int?
     @Published private(set) var previewPDFAnchor: PDFSourceAnchor?
     @Published private(set) var previewPDFNavigationSequence: UInt64 = 0
@@ -1266,18 +1276,22 @@ final class NotesModel: ObservableObject {
     var hasActiveMarkdownDocument: Bool { selected != nil || isAnonymousDraft }
 
     var documentIdentity: String {
-        selected?.path ?? anonymousDraftID.map { "draft:" + $0.uuidString } ?? previewSource?.documentId ?? ""
+        selected?.path
+            ?? previewImage?.standardizedFileURL.path
+            ?? anonymousDraftID.map { "draft:" + $0.uuidString }
+            ?? previewSource?.documentId
+            ?? ""
     }
     var displayTitle: String {
         if isAnonymousDraft {
             return anonymousDraftTitleOverride ?? "Untitled"
         }
-        return externalTitle ?? previewPDF?.lastPathComponent
+        return externalTitle ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
             ?? selected?.deletingPathExtension().lastPathComponent ?? previewSource?.title ?? "Leafspan"
     }
     var isDirty: Bool { (selected != nil || isAnonymousDraft) && draft != baseline }
     var title: String {
-        externalTitle ?? previewPDF?.lastPathComponent
+        externalTitle ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
             ?? selected?.lastPathComponent
             ?? (isAnonymousDraft
                 ? (anonymousDraftTitleOverride ?? "Untitled")
@@ -1524,6 +1538,7 @@ final class NotesModel: ObservableObject {
         refresh()
         selected = nil
         previewPDF = nil
+        previewImage = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         markdownAnchorRequest = nil
@@ -2174,6 +2189,7 @@ final class NotesModel: ObservableObject {
         relatedTask?.cancel()
         selected = nil
         previewPDF = nil
+        previewImage = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         externalTitle = nil
@@ -2338,6 +2354,7 @@ final class NotesModel: ObservableObject {
         lastPromotedAnonymousDraftID = id
         selected = target
         previewPDF = nil
+        previewImage = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         externalTitle = nil
@@ -2432,6 +2449,7 @@ final class NotesModel: ObservableObject {
         cancelFilePrefetch()
         selected = nil
         previewPDF = nil
+        previewImage = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         externalTitle = nil
@@ -2673,8 +2691,44 @@ final class NotesModel: ObservableObject {
             }
             // Publish the new PDF identity last so the first SwiftUI render sees
             // the final page/anchor and already-cleared neighboring UI state.
+            previewImage = nil
             previewPDF = url
             recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
+        } else if WorkspaceFiles.isSupportedImage(url) {
+            cancelFilePrefetch()
+            if previewImage == url {
+                recordNavigation(url, historyIndex: historyIndex)
+                return
+            }
+            guard confirmLeavingNote(decision: navigationDecision) else { return }
+
+            cancelNoteLoad()
+            previewTask?.cancel()
+            backlinkTask?.cancel()
+            relatedTask?.cancel()
+            selected = nil
+            previewPDF = nil
+            previewPDFPage = nil
+            previewPDFAnchor = nil
+            previewImage = nil
+            baseline = ""
+            if !draft.isEmpty { draft = "" }
+            savedFileStamp = nil
+            externalTitle = nil
+            externalBody = nil
+            previewSource = nil
+            activeMatch = nil
+            backlinks = []
+            backlinkSkippedCloudFiles = 0
+            loadingBacklinks = false
+            relatedHits = []
+            loadingRelated = false
+            relatedError = nil
+            message = nil
+
+            // Publish the image identity after every competing document surface is clear.
+            previewImage = url
+            recordNavigation(url, historyIndex: historyIndex)
         } else {
             // Do not replace the current note when handing a file to another app.
             openInDefaultApp(url)
@@ -2843,6 +2897,7 @@ final class NotesModel: ObservableObject {
         guard requestedNote == url, loadIdentity == identity else { return }
         recordNavigation(url, historyIndex: historyIndex)
         selected = url
+        previewImage = nil
         if !preservePDFPreview {
             previewPDF = nil
             previewPDFPage = nil
@@ -3869,7 +3924,9 @@ final class NotesModel: ObservableObject {
             return nil
         }
         let targetIsDirectory = (targetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
-        let affectsCurrent = isInside(selected, item: target) || isInside(previewPDF, item: target)
+        let affectsCurrent = isInside(selected, item: target)
+            || isInside(previewPDF, item: target)
+            || isInside(previewImage, item: target)
         if affectsCurrent && !confirmLeavingNote(decision: navigationDecision) { return nil }
 
         do {
@@ -3882,6 +3939,7 @@ final class NotesModel: ObservableObject {
                 autoSavePending = false
                 selected = nil
                 previewPDF = nil
+                previewImage = nil
                 draft = ""
                 baseline = ""
                 savedFileStamp = nil
@@ -3943,10 +4001,13 @@ final class NotesModel: ObservableObject {
         }
         let oldSelected = selected
         let oldPDF = previewPDF
+        let oldImage = previewImage
         let oldRequested = requestedNote
         let oldDraftRevision = draftRevision
         let affected = isInside(oldSelected, item: target)
-            || isInside(oldPDF, item: target) || isInside(oldRequested, item: target)
+            || isInside(oldPDF, item: target)
+            || isInside(oldImage, item: target)
+            || isInside(oldRequested, item: target)
         if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
         if !affected && isDirty {
             save()
@@ -4002,7 +4063,8 @@ final class NotesModel: ObservableObject {
                 $0.source.standardizedFileURL == selected.standardizedFileURL
             }
         }
-        guard selected == oldSelected, previewPDF == oldPDF, requestedNote == oldRequested,
+        guard selected == oldSelected, previewPDF == oldPDF, previewImage == oldImage,
+              requestedNote == oldRequested,
               (!affected || draftRevision == oldDraftRevision),
               (selectedRelatedEdit == nil || (!isDirty && draftRevision == oldDraftRevision)),
               ownLinkRepair.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
@@ -4037,6 +4099,8 @@ final class NotesModel: ObservableObject {
                 loadNote(newSelected)
             } else if let newPDF = rebased(oldPDF) {
                 previewPDF = newPDF
+            } else if let newImage = rebased(oldImage) {
+                previewImage = newImage
             }
             if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown"),
                let renamed = rebased(URL(fileURLWithPath: previous)) {
@@ -4256,10 +4320,13 @@ final class NotesModel: ObservableObject {
 
         let oldSelected = selected
         let oldPDF = previewPDF
+        let oldImage = previewImage
         let oldRequested = requestedNote
         let oldDraftRevision = draftRevision
         let affected = isInside(oldSelected, item: target)
-            || isInside(oldPDF, item: target) || isInside(oldRequested, item: target)
+            || isInside(oldPDF, item: target)
+            || isInside(oldImage, item: target)
+            || isInside(oldRequested, item: target)
         if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
         if !affected && isDirty {
             save()
@@ -4315,7 +4382,8 @@ final class NotesModel: ObservableObject {
                 $0.source.standardizedFileURL == selected.standardizedFileURL
             }
         }
-        guard selected == oldSelected, previewPDF == oldPDF, requestedNote == oldRequested,
+        guard selected == oldSelected, previewPDF == oldPDF, previewImage == oldImage,
+              requestedNote == oldRequested,
               (!affected || draftRevision == oldDraftRevision),
               (selectedRelatedEdit == nil || (!isDirty && draftRevision == oldDraftRevision)),
               ownLinkRepair.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
@@ -4350,6 +4418,8 @@ final class NotesModel: ObservableObject {
                 loadNote(newSelected)
             } else if let newPDF = rebased(oldPDF) {
                 previewPDF = newPDF
+            } else if let newImage = rebased(oldImage) {
+                previewImage = newImage
             }
             if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown"),
                let moved = rebased(URL(fileURLWithPath: previous)) {
