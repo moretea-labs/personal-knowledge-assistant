@@ -201,6 +201,11 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
+                Button(language.text("Mind Map")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.toggleMindMap, object: nil)
+                }
+                .keyboardShortcut("m", modifiers: [.command, .option])
+                .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
                 Divider()
                 Button(language.text("Find in Current File")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.findCurrentFile, object: nil)
@@ -733,6 +738,7 @@ enum NotesMenuEvent {
     static let findCurrentFile = Notification.Name("PKSNotesFindCurrentFile")
     static let search = Notification.Name("PKSNotesMenuSearch")
     static let toggleEdit = Notification.Name("PKSNotesToggleEditPreview")
+    static let toggleMindMap = Notification.Name("PKSNotesToggleMindMap")
     static let paste = Notification.Name("PKSNotesPaste")
     static let revealCurrentFile = Notification.Name("PKSNotesRevealCurrentFile")
     static let insertPDFCitationAtCursor = Notification.Name("PKSNotesInsertPDFCitationAtCursor")
@@ -1434,6 +1440,9 @@ struct NotesWindow: View {
             } else {
                 toggleEditPreview()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.toggleMindMap)) { _ in
+            mindMapToggleBinding.wrappedValue.toggle()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.paste)) { _ in
             handlePaste()
