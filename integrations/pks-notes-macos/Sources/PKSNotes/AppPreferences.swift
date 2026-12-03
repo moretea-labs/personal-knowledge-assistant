@@ -390,7 +390,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Search notes and files…": "搜索笔记和文件…",
         "Clear search": "清除搜索",
         "NAVIGATION": "导航",
-        "All Notes": "全部笔记",
 
         "Quick Open": "快速打开",
         "Quick Open a file in the current library": "快速打开当前资料库中的文件",
