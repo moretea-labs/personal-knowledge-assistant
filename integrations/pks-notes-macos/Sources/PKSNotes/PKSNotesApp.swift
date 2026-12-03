@@ -3948,26 +3948,26 @@ struct NotesWindow: View {
             searchFieldFocused = false
             showingWorkspaceSwitcher.toggle()
         } label: {
-            ZStack(alignment: .bottomTrailing) {
-                sidebarRailIcon(
-                    model.root == nil ? "folder.badge.plus" : "folder",
-                    selected: sidebarTab == .notes,
-                    hovered: hoveredWorkspaceSelector
-                )
-                if model.registeredVaults.count > 1
-                    || (!model.registeredVaults.isEmpty
-                        && model.registeredVaults.first?.path != model.root?.resolvingSymlinksInPath().path) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 6, weight: .bold))
-                        .foregroundStyle(hoveredWorkspaceSelector ? Color.primary : Color.secondary)
-                        .frame(width: 10, height: 10)
-                        .offset(x: 2, y: 2)
-                }
+            HStack(spacing: 7) {
+                Image(systemName: model.root == nil ? "folder.badge.plus" : "folder")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(hoveredWorkspaceSelector ? Color.primary : Color.secondary)
+                Text(NotesGeometry.workspaceTitle(model.root, language: language))
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.25)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(.primary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hoveredWorkspaceSelector = $0 }
-        .popover(isPresented: $showingWorkspaceSwitcher, arrowEdge: .leading) {
+        .popover(isPresented: $showingWorkspaceSwitcher, arrowEdge: .bottom) {
             WorkspaceSwitcher(
                 vaults: model.registeredVaults,
                 currentPath: model.root?.resolvingSymlinksInPath().path,
@@ -4001,7 +4001,6 @@ struct NotesWindow: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 VStack(spacing: 5) {
-                    workspaceSelector
                     railButton(.recent, symbol: "clock", title: language.text("Recent"))
                     railButton(.favorites, symbol: "star", title: language.text("Favorites"))
                     railButton(.search, symbol: "magnifyingglass", title: language.text("Search"))
@@ -4032,10 +4031,7 @@ struct NotesWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     if sidebarTab == .notes {
-                        Text(language.text("Notes"))
-                            .font(.system(size: 15, weight: .semibold))
-                            .tracking(-0.25)
-                            .lineLimit(1)
+                        workspaceSelector
                     } else {
                         Text(language.text(sidebarTab == .recent ? "Recent" :
                                            sidebarTab == .favorites ? "Favorites" : "Search"))
