@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import MarkdownUI
 @testable import PKSNotes
 
@@ -38,6 +39,29 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         )
         XCTAssertEqual(targets[1]?.id, firstID)
         XCTAssertEqual(targets[2]?.id, secondID)
+    }
+
+    func testPreviewScrollGeometryPreferenceMergesHeadingLocationsAndOrigin() {
+        let first = MarkdownHeadingLocation(
+            id: UUID(), title: "First", level: 2, sectionID: 1, y: -24
+        )
+        let second = MarkdownHeadingLocation(
+            id: UUID(), title: "Second", level: 2, sectionID: 2, y: 128
+        )
+        var value = MarkdownPreviewScrollGeometry()
+
+        MarkdownPreviewScrollGeometryKey.reduce(value: &value) {
+            MarkdownPreviewScrollGeometry(headingLocations: [first])
+        }
+        MarkdownPreviewScrollGeometryKey.reduce(value: &value) {
+            MarkdownPreviewScrollGeometry(contentOriginY: -48)
+        }
+        MarkdownPreviewScrollGeometryKey.reduce(value: &value) {
+            MarkdownPreviewScrollGeometry(headingLocations: [second])
+        }
+
+        XCTAssertEqual(value.headingLocations, [first, second])
+        XCTAssertEqual(value.contentOriginY, -48)
     }
 
     func testLazySectionScopesDoNotMistakeSecondDuplicateForFirst() {

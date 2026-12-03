@@ -245,23 +245,25 @@ struct MarkdownPreviewScrollOutline: View {
     }
 }
 
-struct MarkdownHeadingLocationsKey: PreferenceKey {
-    static let defaultValue: [MarkdownHeadingLocation] = []
-
-    static func reduce(
-        value: inout [MarkdownHeadingLocation],
-        nextValue: () -> [MarkdownHeadingLocation]
-    ) {
-        value.append(contentsOf: nextValue())
-    }
+/// Scroll geometry is carried directly to the reader overlay. Keeping it out of
+/// MarkdownPreviewPane state prevents per-frame scroll updates from invalidating
+/// the Markdown renderer itself.
+struct MarkdownPreviewScrollGeometry: Equatable {
+    var headingLocations: [MarkdownHeadingLocation] = []
+    var contentOriginY: CGFloat?
 }
 
-struct MarkdownContentOriginKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
+struct MarkdownPreviewScrollGeometryKey: PreferenceKey {
+    static let defaultValue = MarkdownPreviewScrollGeometry()
 
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        if let next = nextValue() {
-            value = next
+    static func reduce(
+        value: inout MarkdownPreviewScrollGeometry,
+        nextValue: () -> MarkdownPreviewScrollGeometry
+    ) {
+        let next = nextValue()
+        value.headingLocations.append(contentsOf: next.headingLocations)
+        if let contentOriginY = next.contentOriginY {
+            value.contentOriginY = contentOriginY
         }
     }
 }
@@ -280,8 +282,8 @@ private struct MarkdownHeadingLocator: ViewModifier {
             .background {
                 GeometryReader { geometry in
                     Color.clear.preference(
-                        key: MarkdownHeadingLocationsKey.self,
-                        value: [
+                        key: MarkdownPreviewScrollGeometryKey.self,
+                        value: MarkdownPreviewScrollGeometry(headingLocations: [
                             MarkdownHeadingLocation(
                                 id: id,
                                 title: title,
@@ -289,7 +291,7 @@ private struct MarkdownHeadingLocator: ViewModifier {
                                 sectionID: sectionID,
                                 y: geometry.frame(in: .named("markdown-reading-content")).minY
                             )
-                        ]
+                        ])
                     )
                 }
             }

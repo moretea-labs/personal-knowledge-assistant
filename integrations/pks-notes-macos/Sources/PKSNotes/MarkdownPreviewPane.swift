@@ -546,7 +546,6 @@ struct MarkdownPreviewPane: View {
     @State private var preparedAnchorSequence: UInt64?
     @State private var lastAnchorJumpSequence: UInt64?
     @State private var hoveredMarkdownLink: MarkdownHoveredLink?
-    @State private var previewHeadingLocations: [MarkdownHeadingLocation] = []
 
     private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
     private var headingTitles: [Int: String] { cache?.headingTitles ?? [:] }
@@ -651,10 +650,12 @@ struct MarkdownPreviewPane: View {
                     .background {
                         GeometryReader { contentGeometry in
                             Color.clear.preference(
-                                key: MarkdownContentOriginKey.self,
-                                value: contentGeometry.frame(
-                                    in: .named("markdown-reading-viewport")
-                                ).minY
+                                key: MarkdownPreviewScrollGeometryKey.self,
+                                value: MarkdownPreviewScrollGeometry(
+                                    contentOriginY: contentGeometry.frame(
+                                        in: .named("markdown-reading-viewport")
+                                    ).minY
+                                )
                             )
                         }
                     }
@@ -672,16 +673,11 @@ struct MarkdownPreviewPane: View {
                     || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity
             ))
             .coordinateSpace(.named("markdown-reading-viewport"))
-            .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
-                if previewHeadingLocations != newLocations {
-                    previewHeadingLocations = newLocations
-                }
-            }
-            .overlayPreferenceValue(MarkdownContentOriginKey.self) { contentOriginY in
+            .overlayPreferenceValue(MarkdownPreviewScrollGeometryKey.self) { scrollGeometry in
                 if !rendered.isEmpty, !scrollHeadings.isEmpty {
                     MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
-                                                 locations: previewHeadingLocations,
-                                                 contentOriginY: contentOriginY ?? 0,
+                                                 locations: scrollGeometry.headingLocations,
+                                                 contentOriginY: scrollGeometry.contentOriginY ?? 0,
                                                  ink: theme.ink,
                                                  viewportHeight: geometry.size.height) { heading, targetID in
                         if let targetID {
@@ -696,11 +692,7 @@ struct MarkdownPreviewPane: View {
                 }
             }
             .onAppear { jumpToNavigation(scroll) }
-            .onChange(of: identity) { _, _ in
-                previewHeadingLocations = []
-            }
             .onChange(of: renderedRevision) { _, _ in
-                previewHeadingLocations = []
                 jumpToNavigation(scroll)
             }
             .onChange(of: model.matchJumpSequence) { _, _ in
