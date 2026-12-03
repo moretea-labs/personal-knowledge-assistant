@@ -4,6 +4,10 @@ struct WorkspacePathPresentation: Equatable {
     let breadcrumb: String
     let fullPath: String
 
+    static func canonicalAbsolutePath(for file: URL) -> String {
+        file.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
     static func make(
         file: URL,
         in root: URL,

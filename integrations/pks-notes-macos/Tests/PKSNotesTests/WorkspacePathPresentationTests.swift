@@ -99,3 +99,26 @@ final class WorkspacePathPresentationTests: XCTestCase {
         return root
     }
 }
+
+final class WorkspacePathPresentationCanonicalPathTests: XCTestCase {
+    func testCanonicalAbsolutePathResolvesSymbolicLinkToTarget() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Canonical-Path-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let target = root.appendingPathComponent("actual/Reference Note.md")
+        try FileManager.default.createDirectory(
+            at: target.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try "# Reference".write(to: target, atomically: true, encoding: .utf8)
+
+        let alias = root.appendingPathComponent("alias.md")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target)
+
+        XCTAssertEqual(
+            WorkspacePathPresentation.canonicalAbsolutePath(for: alias),
+            target.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+    }
+}
