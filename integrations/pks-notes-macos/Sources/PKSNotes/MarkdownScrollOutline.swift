@@ -11,8 +11,10 @@ struct MarkdownScrollOutline: View {
     let activity: UInt64
     let ink: Color
     let onSelect: (MarkdownOutlineHeading) -> Void
+    @State private var pointerInside = false
     @State private var hovering = false
     @State private var recentlyScrolled = false
+    @State private var hoverIntent: UInt64 = 0
     @FocusState private var focusedID: Int?
 
     private var expanded: Bool { hovering || focusedID != nil }
@@ -24,14 +26,14 @@ struct MarkdownScrollOutline: View {
                 if expanded {
                     ScrollViewReader { proxy in
                         ScrollView(.vertical) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(headings) { heading in
                                     Button {
                                         onSelect(heading)
                                         hovering = false
                                         focusedID = nil
                                     } label: {
-                                        Text(.init(heading.title))
+                                        Text(verbatim: heading.title)
                                             .font(.system(size: 12, weight: heading.id == activeID ? .semibold : .regular))
                                             .foregroundStyle(ink.opacity(heading.id == activeID ? 0.95 : 0.68))
                                             .lineLimit(1)
@@ -79,8 +81,25 @@ struct MarkdownScrollOutline: View {
                 .accessibilityLabel("Document outline")
             }
             .contentShape(Rectangle())
-            .onHover { hovering = $0 }
-            .opacity((recentlyScrolled || hovering || focusedID != nil) ? 1 : 0.32)
+            .onHover { isInside in
+                pointerInside = isInside
+                if isInside {
+                    hoverIntent &+= 1
+                } else {
+                    hovering = false
+                }
+            }
+            .task(id: hoverIntent) {
+                guard hoverIntent > 0, pointerInside, !hovering else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(320))
+                } catch {
+                    return
+                }
+                guard pointerInside else { return }
+                hovering = true
+            }
+            .opacity((recentlyScrolled || pointerInside || hovering || focusedID != nil) ? 1 : 0.32)
             .allowsHitTesting(true)
             .accessibilityHidden(false)
             .padding(.trailing, 12)
