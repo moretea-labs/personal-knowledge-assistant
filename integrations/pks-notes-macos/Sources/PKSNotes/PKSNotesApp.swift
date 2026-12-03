@@ -5838,13 +5838,21 @@ struct NotesWindow: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                     .help(compactStudyShowsStudyPane ? note.path : url.path)
+                                if compactStudyShowsStudyPane {
+                                    if model.autoSavePending {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .accessibilityLabel(language.text("Save"))
+                                    }
+                                    studyNoteHeaderActions
+                                }
                             }
                             .padding(.horizontal, 14)
                             .frame(height: 42)
                             .background(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.025))
 
                             if compactStudyShowsStudyPane {
-                                studyNotePane(note)
+                                studyNotePane(note, showsHeader: false)
                             } else {
                                 pdfReader(url)
                             }
@@ -6011,75 +6019,83 @@ struct NotesWindow: View {
         .id(model.previewPDFReloadSequence)
     }
 
-    private func studyNotePane(_ note: URL) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: showingMindMap ? "point.3.connected.trianglepath.dotted" : "note.text")
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(note.deletingPathExtension().lastPathComponent)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(note.path)
-                    .accessibilityLabel(note.deletingPathExtension().lastPathComponent)
-                Spacer(minLength: 8)
-                if model.autoSavePending {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(language.text("Save"))
-                }
-                if !showingMindMap {
-                    Button {
-                        setReadingMode(mode == .read ? .edit : .read)
-                        if mode == .edit {
-                            Task { @MainActor in editorFocused = true }
-                        }
-                    } label: {
-                        toolbarSymbol(mode == .read ? "square.and.pencil" : "book")
-                            .foregroundStyle(hoveringStudyModeToggle ? Color.primary : Color.secondary)
-                            .background(
-                                hoveringStudyModeToggle
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hoveringStudyModeToggle = $0 }
-                    .help(language.text(mode == .read ? "Edit" : "Read"))
-                    .accessibilityLabel(language.text(mode == .read ? "Edit" : "Read"))
-                    .accessibilityIdentifier("pks-study-note-mode-toggle")
-                }
-                Button {
-                    showingMindMap = false
-                    model.closePDFPreview()
-                    setReadingMode(.edit)
+    @ViewBuilder
+    private var studyNoteHeaderActions: some View {
+        if !showingMindMap {
+            Button {
+                setReadingMode(mode == .read ? .edit : .read)
+                if mode == .edit {
                     Task { @MainActor in editorFocused = true }
-                } label: {
-                    toolbarSymbol("arrow.up.right.square")
-                        .foregroundStyle(hoveringStudyNoteOnly ? Color.primary : Color.secondary)
-                        .background(
-                            hoveringStudyNoteOnly
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                : .clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
                 }
-                .buttonStyle(.plain)
-                .onHover { hoveringStudyNoteOnly = $0 }
-                .help(language.text("Open note only"))
-                .accessibilityLabel(language.text("Open note only"))
-                .accessibilityIdentifier("pks-study-note-only")
+            } label: {
+                toolbarSymbol(mode == .read ? "square.and.pencil" : "book")
+                    .foregroundStyle(hoveringStudyModeToggle ? Color.primary : Color.secondary)
+                    .background(
+                        hoveringStudyModeToggle
+                            ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                            : .clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
             }
-            .padding(.horizontal, 12)
-            .frame(height: 38)
-            .background(Color(nsColor: NotesGeometry.toolbarSurfaceColor))
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                    .frame(height: 0.5)
+            .buttonStyle(.plain)
+            .onHover { hoveringStudyModeToggle = $0 }
+            .help(language.text(mode == .read ? "Edit" : "Read"))
+            .accessibilityLabel(language.text(mode == .read ? "Edit" : "Read"))
+            .accessibilityIdentifier("pks-study-note-mode-toggle")
+        }
+
+        Button {
+            showingMindMap = false
+            model.closePDFPreview()
+            setReadingMode(.edit)
+            Task { @MainActor in editorFocused = true }
+        } label: {
+            toolbarSymbol("arrow.up.right.square")
+                .foregroundStyle(hoveringStudyNoteOnly ? Color.primary : Color.secondary)
+                .background(
+                    hoveringStudyNoteOnly
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                        : .clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveringStudyNoteOnly = $0 }
+        .help(language.text("Open note only"))
+        .accessibilityLabel(language.text("Open note only"))
+        .accessibilityIdentifier("pks-study-note-only")
+    }
+
+    private func studyNotePane(_ note: URL, showsHeader: Bool = true) -> some View {
+        VStack(spacing: 0) {
+            if showsHeader {
+                HStack(spacing: 8) {
+                    Image(systemName: showingMindMap ? "point.3.connected.trianglepath.dotted" : "note.text")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(note.deletingPathExtension().lastPathComponent)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(note.path)
+                        .accessibilityLabel(note.deletingPathExtension().lastPathComponent)
+                    Spacer(minLength: 8)
+                    if model.autoSavePending {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .accessibilityLabel(language.text("Save"))
+                    }
+                    studyNoteHeaderActions
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .background(Color(nsColor: NotesGeometry.toolbarSurfaceColor))
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                        .frame(height: 0.5)
+                }
             }
             // The note and map are two views of the same canonical Markdown draft.
             // Preserve the normal read/edit mode whenever the map is not visible.
