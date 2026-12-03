@@ -33,6 +33,14 @@ final class NoteNavigationStoreTests: XCTestCase {
         XCTAssertEqual(NoteNavigationStore.toggleFavorite(a2, in: rootA, defaults: defaults), [a2])
         XCTAssertEqual(NoteNavigationStore.favorites(in: rootA, defaults: defaults), [a2])
         XCTAssertTrue(NoteNavigationStore.favorites(in: rootB, defaults: defaults).isEmpty)
+
+        NoteNavigationStore.setTreeScrollAnchor(a2, in: rootA, defaults: defaults)
+        XCTAssertEqual(NoteNavigationStore.treeScrollAnchor(in: rootA, defaults: defaults), a2)
+        XCTAssertNil(NoteNavigationStore.treeScrollAnchor(in: rootB, defaults: defaults))
+
+        NoteNavigationStore.setTreeScrollAnchor(b1, in: rootB, defaults: defaults)
+        XCTAssertEqual(NoteNavigationStore.treeScrollAnchor(in: rootA, defaults: defaults), a2)
+        XCTAssertEqual(NoteNavigationStore.treeScrollAnchor(in: rootB, defaults: defaults), b1)
     }
 
     func testRenameMoveAndTrashRebaseNavigationMetadata() throws {
@@ -53,16 +61,20 @@ final class NoteNavigationStoreTests: XCTestCase {
         try "# Note".write(to: oldNote, atomically: true, encoding: .utf8)
         _ = NoteNavigationStore.recordRecent(oldNote, in: root, defaults: defaults)
         _ = NoteNavigationStore.toggleFavorite(oldNote, in: root, defaults: defaults)
+        NoteNavigationStore.setTreeScrollAnchor(oldNote, in: root, defaults: defaults)
+        XCTAssertEqual(NoteNavigationStore.treeScrollAnchor(in: root, defaults: defaults), oldNote)
 
         try fm.moveItem(at: oldFolder, to: newFolder)
         NoteNavigationStore.replacePath(oldFolder, with: newFolder, in: root, defaults: defaults)
         let newNote = newFolder.appendingPathComponent("note.md")
         XCTAssertEqual(NoteNavigationStore.recent(in: root, defaults: defaults), [newNote])
         XCTAssertEqual(NoteNavigationStore.favorites(in: root, defaults: defaults), [newNote])
+        XCTAssertEqual(NoteNavigationStore.treeScrollAnchor(in: root, defaults: defaults), newNote)
 
         NoteNavigationStore.removePath(newFolder, in: root, defaults: defaults)
         XCTAssertTrue(NoteNavigationStore.recent(in: root, defaults: defaults).isEmpty)
         XCTAssertTrue(NoteNavigationStore.favorites(in: root, defaults: defaults).isEmpty)
+        XCTAssertNil(NoteNavigationStore.treeScrollAnchor(in: root, defaults: defaults))
     }
 
     func testRelativePathHandlesFilesystemRoot() {
