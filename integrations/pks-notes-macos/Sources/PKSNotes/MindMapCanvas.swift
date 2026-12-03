@@ -401,6 +401,9 @@ struct MindMapCanvas: View {
     @State private var viewportSize: CGSize = .zero
     @State private var gestureBaseOffset: CGSize?
     @GestureState private var canvasDrag: CGSize = .zero
+    @State private var dragRebaseTranslation: CGSize = .zero
+    @State private var wheelPan: CGSize = .zero
+    @State private var wheelPanCommitGeneration = 0
     @State private var showingNodeDetails = false
     @State private var didInitializeViewport = false
     @State private var mapContentVersion = 0
@@ -543,16 +546,133 @@ struct MindMapCanvas: View {
         }
     }
 
+    /// Screen-space connector paths are expensive on dense maps. Build one
+    /// overscanned surface from the committed viewport, then translate that
+    /// already-rendered surface during a live pan instead of rebuilding paths
+    /// for every pointer/trackpad delta.
+    private struct BufferedConnectorViewportSurface: View, Equatable {
+        let layout: MindMapLayoutSnapshot
+        let size: CGSize
+        let style: MindMapVisualStyle
+        let viewportOffset: CGSize
+        let zoom: CGFloat
+        let layoutVersion: Int
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.size == rhs.size
+                && lhs.style == rhs.style
+                && lhs.viewportOffset == rhs.viewportOffset
+                && lhs.zoom == rhs.zoom
+                && lhs.layoutVersion == rhs.layoutVersion
+        }
+
+        var body: some View {
+            let viewport = MindMapViewportGeometry.visibleRect(
+                mapSize: layout.size,
+                viewport: size,
+                offset: viewportOffset,
+                zoom: zoom,
+                overscan: 0
+            )
+            MindMapViewportConnectorSnapshot(
+                size: size,
+                connectors: layout.visibleConnectors(in: viewport),
+                style: style,
+                mapSize: layout.size,
+                viewportOffset: viewportOffset,
+                zoom: zoom,
+                layoutVersion: layoutVersion
+            )
+            .equatable()
+        }
+    }
+
+    private struct BufferedOverviewNodeViewportSurface: View, Equatable {
+        let layout: MindMapLayoutSnapshot
+        let size: CGSize
+        let pinnedNodeIDs: Set<Int>
+        let style: MindMapVisualStyle
+        let colorScheme: ColorScheme
+        let viewportOffset: CGSize
+        let zoom: CGFloat
+        let selectedID: Int?
+        let accessibilityLabel: String
+        let accessibilityValue: String
+        let accessibilityHint: String
+        let onActivate: () -> Void
+        let layoutVersion: Int
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.size == rhs.size
+                && lhs.pinnedNodeIDs == rhs.pinnedNodeIDs
+                && lhs.style == rhs.style
+                && lhs.colorScheme == rhs.colorScheme
+                && lhs.viewportOffset == rhs.viewportOffset
+                && lhs.zoom == rhs.zoom
+                && lhs.selectedID == rhs.selectedID
+                && lhs.accessibilityLabel == rhs.accessibilityLabel
+                && lhs.accessibilityValue == rhs.accessibilityValue
+                && lhs.accessibilityHint == rhs.accessibilityHint
+                && lhs.layoutVersion == rhs.layoutVersion
+        }
+
+        var body: some View {
+            let viewport = MindMapViewportGeometry.visibleRect(
+                mapSize: layout.size,
+                viewport: size,
+                offset: viewportOffset,
+                zoom: zoom,
+                overscan: 0
+            )
+            let visibleIDs = layout.visiblePlacementIDs(
+                in: viewport,
+                pinnedIDs: pinnedNodeIDs
+            )
+            MindMapViewportNodeSnapshot(
+                size: size,
+                placements: layout.visiblePlacements(for: visibleIDs),
+                branchByID: layout.branchByID,
+                style: style,
+                colorScheme: colorScheme,
+                mapSize: layout.size,
+                viewportOffset: viewportOffset,
+                zoom: zoom,
+                selectedID: selectedID,
+                totalNodeCount: layout.placements.count,
+                accessibilityLabel: accessibilityLabel,
+                accessibilityValue: accessibilityValue,
+                accessibilityHint: accessibilityHint,
+                onActivate: onActivate,
+                layoutVersion: layoutVersion
+            )
+            .equatable()
+        }
+    }
+
+    private static let livePanRenderMargin: CGFloat = 320
+    private static let livePanRebaseThreshold: CGFloat = 240
+
+    private var transientPan: CGSize {
+        CGSize(
+            width: canvasDrag.width - dragRebaseTranslation.width + wheelPan.width,
+            height: canvasDrag.height - dragRebaseTranslation.height + wheelPan.height
+        )
+    }
+
+    private var liveViewportOffset: CGSize {
+        CGSize(
+            width: viewportOffset.width + transientPan.width,
+            height: viewportOffset.height + transientPan.height
+        )
+    }
+
     private var viewportVisibleNodeIDs: Set<Int> {
         MindMapViewportGeometry.visibleNodeIDs(
             in: mapLayout,
             viewport: viewportSize,
-            offset: CGSize(
-                width: viewportOffset.width + canvasDrag.width,
-                height: viewportOffset.height + canvasDrag.height
-            ),
+            offset: liveViewportOffset,
             zoom: zoom,
-            overscan: 320
+            overscan: Self.livePanRenderMargin
         )
     }
 
@@ -609,9 +729,16 @@ struct MindMapCanvas: View {
                                 .updating($canvasDrag) { value, state, _ in
                                     state = value.translation
                                 }
+                                .onChanged { value in
+                                    commitWheelPan()
+                                    rebaseLiveDragIfNeeded(value.translation)
+                                }
                                 .onEnded { value in
                                     viewportOffset.width += value.translation.width
+                                        - dragRebaseTranslation.width
                                     viewportOffset.height += value.translation.height
+                                        - dragRebaseTranslation.height
+                                    dragRebaseTranslation = .zero
                                 }
                         )
                         .onTapGesture { selectedID = nil }
@@ -658,8 +785,8 @@ struct MindMapCanvas: View {
                                     .accessibilityHidden(!projectionIsCurrent)
                                     .scaleEffect(zoom)
                                     .position(
-                                        x: viewport.size.width / 2 + viewportOffset.width + canvasDrag.width,
-                                        y: viewport.size.height / 2 + viewportOffset.height + canvasDrag.height
+                                        x: viewport.size.width / 2 + liveViewportOffset.width,
+                                        y: viewport.size.height / 2 + liveViewportOffset.height
                                     )
                             }
                         }
@@ -670,8 +797,7 @@ struct MindMapCanvas: View {
                 .clipped()
                 .background {
                     MindMapWheelCapture { delta in
-                        viewportOffset.width += delta.width
-                        viewportOffset.height += delta.height
+                        handleWheelPan(delta)
                     }
                 }
                 .accessibilityIdentifier("pks-mind-map-canvas")
@@ -679,6 +805,7 @@ struct MindMapCanvas: View {
                     MagnifyGesture()
                         .onChanged { value in
                             if gestureBaseZoom == nil {
+                                commitWheelPan()
                                 gestureBaseZoom = zoom
                                 gestureBaseOffset = viewportOffset
                             }
@@ -741,6 +868,7 @@ struct MindMapCanvas: View {
                     guard let selected,
                           let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
                     syncMarkdownCaretFromMap(selected)
+                    commitWheelPan()
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         viewportOffset = MindMapViewportGeometry.centeredOffset(
                             for: position.center, mapSize: mapLayout.size, zoom: zoom
@@ -751,6 +879,7 @@ struct MindMapCanvas: View {
                     guard let selected = editingNodeID ?? selectedID,
                           rows.contains(where: { $0.id == selected }),
                           let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
+                    commitWheelPan()
                     viewportOffset = MindMapViewportGeometry.centeredOffset(
                         for: position.center, mapSize: mapLayout.size, zoom: zoom
                     )
@@ -915,6 +1044,9 @@ struct MindMapCanvas: View {
                 didInitializeViewport = false
                 gestureBaseOffset = nil
                 gestureBaseZoom = nil
+                dragRebaseTranslation = .zero
+                wheelPan = .zero
+                wheelPanCommitGeneration &+= 1
                 dragSessionID = UUID()
                 suppressNextCollapsedReveal = collapsedChanged
             }
@@ -957,6 +1089,7 @@ struct MindMapCanvas: View {
                 guard let focusNodeID,
                       let position = mapLayout.placements.first(where: { $0.id == focusNodeID })
                 else { return }
+                commitWheelPan()
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                     viewportOffset = MindMapViewportGeometry.centeredOffset(
                         for: position.center,
@@ -1944,83 +2077,78 @@ struct MindMapCanvas: View {
         .allowsHitTesting(!isLayoutRebuilding)
     }
 
-    /// Draw only the connectors intersecting the current map-space viewport into
-    /// a bounded screen-space Canvas. This surface must stay outside the
-    /// map-sized scale/position transform applied to node cards.
+    /// Draw a bounded overscanned connector surface from the committed
+    /// viewport. Live pan deltas translate this cached surface; only a committed
+    /// offset/zoom/layout change rebuilds connector paths.
     private func connectorViewportCanvas(
         _ layout: MindMapLayoutSnapshot,
         viewport: CGSize
     ) -> some View {
-        let offset = CGSize(
-            width: viewportOffset.width + canvasDrag.width,
-            height: viewportOffset.height + canvasDrag.height
+        let margin = Self.livePanRenderMargin
+        let renderSize = CGSize(
+            width: viewport.width + margin * 2,
+            height: viewport.height + margin * 2
         )
-        let connectorViewport = MindMapViewportGeometry.visibleRect(
-            mapSize: layout.size,
-            viewport: viewport,
-            offset: offset,
-            zoom: zoom,
-            overscan: 320
-        )
-        let visibleConnectors = layout.visibleConnectors(in: connectorViewport)
-        return MindMapViewportConnectorSnapshot(
-            size: viewport,
-            connectors: visibleConnectors,
-            style: mapStyle,
-            mapSize: layout.size,
-            viewportOffset: offset,
-            zoom: zoom,
-            layoutVersion: mapContentVersion
-        )
-        .equatable()
+        return ZStack(alignment: .topLeading) {
+            BufferedConnectorViewportSurface(
+                layout: layout,
+                size: renderSize,
+                style: mapStyle,
+                viewportOffset: viewportOffset,
+                zoom: zoom,
+                layoutVersion: mapContentVersion
+            )
+            .equatable()
+            .offset(
+                x: transientPan.width - margin,
+                y: transientPan.height - margin
+            )
+        }
+        .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
     }
 
-    /// Overview node glyphs share the connector Canvas coordinate transform.
-    /// They stay viewport-sized and never instantiate one SwiftUI view per node.
+    /// Large-map overview glyphs use the same overscanned live-pan surface as
+    /// connectors, so a pan moves one cached Canvas instead of redrawing every
+    /// visible glyph for every input delta.
     private func overviewNodeViewportCanvas(
         _ layout: MindMapLayoutSnapshot,
         viewport: CGSize
     ) -> some View {
-        let offset = CGSize(
-            width: viewportOffset.width + canvasDrag.width,
-            height: viewportOffset.height + canvasDrag.height
+        let margin = Self.livePanRenderMargin
+        let renderSize = CGSize(
+            width: viewport.width + margin * 2,
+            height: viewport.height + margin * 2
         )
-        let overviewRect = MindMapViewportGeometry.visibleRect(
-            mapSize: layout.size,
-            viewport: viewport,
-            offset: offset,
-            zoom: zoom,
-            overscan: 320
-        )
-        let visibleIDs = layout.visiblePlacementIDs(
-            in: overviewRect,
-            pinnedIDs: pinnedNodeIDs
-        )
-        return MindMapViewportNodeSnapshot(
-            size: viewport,
-            placements: layout.visiblePlacements(for: visibleIDs),
-            branchByID: layout.branchByID,
-            style: mapStyle,
-            colorScheme: colorScheme,
-            mapSize: layout.size,
-            viewportOffset: offset,
-            zoom: zoom,
-            selectedID: selectedID,
-            totalNodeCount: layout.placements.count,
-            accessibilityLabel: language.text("Mind Map overview"),
-            accessibilityValue: language.text("\(layout.placements.count) nodes"),
-            accessibilityHint: language.text("Activate to focus the node nearest the map center."),
-            onActivate: {
-                focusNodeAtOverviewPoint(
-                    CGPoint(x: viewport.width / 2, y: viewport.height / 2),
-                    layout: layout,
-                    viewport: viewport,
-                    requireHitRadius: false
-                )
-            },
-            layoutVersion: mapContentVersion
-        )
-        .equatable()
+        return ZStack(alignment: .topLeading) {
+            BufferedOverviewNodeViewportSurface(
+                layout: layout,
+                size: renderSize,
+                pinnedNodeIDs: pinnedNodeIDs,
+                style: mapStyle,
+                colorScheme: colorScheme,
+                viewportOffset: viewportOffset,
+                zoom: zoom,
+                selectedID: selectedID,
+                accessibilityLabel: language.text("Mind Map overview"),
+                accessibilityValue: language.text("\(layout.placements.count) nodes"),
+                accessibilityHint: language.text("Activate to focus the node nearest the map center."),
+                onActivate: {
+                    focusNodeAtOverviewPoint(
+                        CGPoint(x: viewport.width / 2, y: viewport.height / 2),
+                        layout: layout,
+                        viewport: viewport,
+                        requireHitRadius: false
+                    )
+                },
+                layoutVersion: mapContentVersion
+            )
+            .equatable()
+            .offset(
+                x: transientPan.width - margin,
+                y: transientPan.height - margin
+            )
+        }
+        .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
     }
 
     @ViewBuilder
@@ -2048,12 +2176,9 @@ struct MindMapCanvas: View {
             ? MindMapViewportGeometry.visibleRect(
                 mapSize: layout.size,
                 viewport: viewportSize,
-                offset: CGSize(
-                    width: viewportOffset.width + canvasDrag.width,
-                    height: viewportOffset.height + canvasDrag.height
-                ),
+                offset: liveViewportOffset,
                 zoom: zoom,
-                overscan: 320
+                overscan: Self.livePanRenderMargin
             )
             : nil
         let visibleConnectors = layout.visibleConnectors(in: connectorViewport)
@@ -2783,6 +2908,7 @@ struct MindMapCanvas: View {
     }
 
     private func zoomAboutCenter(to nextZoom: CGFloat) {
+        commitWheelPan()
         viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
             viewportOffset,
             from: zoom,
@@ -2796,6 +2922,7 @@ struct MindMapCanvas: View {
     private func centerSelectedNode() {
         guard let selectedID,
               let position = mapLayout.placements.first(where: { $0.id == selectedID }) else { return }
+        commitWheelPan()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             viewportOffset = MindMapViewportGeometry.centeredOffset(
                 for: position.center, mapSize: mapLayout.size, zoom: zoom
@@ -2848,11 +2975,54 @@ struct MindMapCanvas: View {
         }
     }
 
+    private func rebaseLiveDragIfNeeded(_ translation: CGSize) {
+        let delta = CGSize(
+            width: translation.width - dragRebaseTranslation.width,
+            height: translation.height - dragRebaseTranslation.height
+        )
+        guard max(abs(delta.width), abs(delta.height)) >= Self.livePanRebaseThreshold else {
+            return
+        }
+
+        viewportOffset.width += delta.width
+        viewportOffset.height += delta.height
+        dragRebaseTranslation = translation
+    }
+
+    private func handleWheelPan(_ delta: CGSize) {
+        guard delta.width.isFinite, delta.height.isFinite, delta != .zero else { return }
+        wheelPan.width += delta.width
+        wheelPan.height += delta.height
+
+        if max(abs(wheelPan.width), abs(wheelPan.height)) >= Self.livePanRebaseThreshold {
+            commitWheelPan()
+            return
+        }
+
+        wheelPanCommitGeneration &+= 1
+        let generation = wheelPanCommitGeneration
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(70))
+            guard generation == wheelPanCommitGeneration else { return }
+            commitWheelPan()
+        }
+    }
+
+    private func commitWheelPan() {
+        guard wheelPan != .zero else { return }
+        viewportOffset.width += wheelPan.width
+        viewportOffset.height += wheelPan.height
+        wheelPan = .zero
+        wheelPanCommitGeneration &+= 1
+    }
+
     /// Keep every node expanded on open and anchor the initial viewport on the root.
     /// Off-screen descendants remain in the full Markdown-backed layout and are reachable by pan/zoom.
     private func focusOnRoot(viewport: CGSize) -> Bool {
         guard let visibleRoot = mapLayout.placements.first(where: { $0.parentID == nil }),
               viewport.width > 0, viewport.height > 0 else { return false }
+        commitWheelPan()
         let initial = MindMapViewportGeometry.initialRootViewport(
             root: visibleRoot, visiblePlacements: [visibleRoot],
             mapSize: mapLayout.size, viewport: viewport
@@ -2863,6 +3033,7 @@ struct MindMapCanvas: View {
     }
 
     private func fitToContent(viewport: CGSize) -> Bool {
+        commitWheelPan()
         guard let fitted = MindMapViewportGeometry.fittingViewport(
             placements: mapLayout.placements,
             mapSize: mapLayout.size,
@@ -2879,10 +3050,7 @@ struct MindMapCanvas: View {
         viewport: CGSize,
         requireHitRadius: Bool = true
     ) {
-        let offset = CGSize(
-            width: viewportOffset.width + canvasDrag.width,
-            height: viewportOffset.height + canvasDrag.height
-        )
+        let offset = liveViewportOffset
         guard let mapPoint = MindMapViewportGeometry.mapPoint(
             fromScreenPoint: screenPoint,
             mapSize: layout.size,
@@ -2908,6 +3076,7 @@ struct MindMapCanvas: View {
         }
 
         let nextZoom = min(1.25, max(0.72, zoom * 1.8))
+        commitWheelPan()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             selectedID = nearest.id
             zoom = nextZoom

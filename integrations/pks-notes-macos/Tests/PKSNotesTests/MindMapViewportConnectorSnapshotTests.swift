@@ -29,6 +29,53 @@ final class MindMapViewportConnectorSnapshotTests: XCTestCase {
     XCTAssertEqual(screen.y, viewport.height / 2 + offset.height - 21, accuracy: 0.001)
   }
 
+  func testOverscannedPanSurfaceTranslationMatchesLivePanTransform() throws {
+    let mapSize = CGSize(width: 2_686, height: 41_822)
+    let viewport = CGSize(width: 800, height: 600)
+    let margin: CGFloat = 320
+    let renderSize = CGSize(
+      width: viewport.width + margin * 2,
+      height: viewport.height + margin * 2
+    )
+    let baseOffset = CGSize(width: 18, height: -24)
+    let drag = CGSize(width: 137, height: -91)
+    let zoom: CGFloat = 0.42
+    let point = CGPoint(x: 1_510, y: 20_640)
+
+    let buffered = MindMapViewportConnectorSnapshot.mapToScreen(
+      point, mapSize: mapSize, viewportSize: renderSize,
+      offset: baseOffset, zoom: zoom
+    )
+    let translated = CGPoint(
+      x: buffered.x - margin + drag.width,
+      y: buffered.y - margin + drag.height
+    )
+    let live = MindMapViewportConnectorSnapshot.mapToScreen(
+      point, mapSize: mapSize, viewportSize: viewport,
+      offset: CGSize(
+        width: baseOffset.width + drag.width,
+        height: baseOffset.height + drag.height
+      ),
+      zoom: zoom
+    )
+
+    XCTAssertEqual(translated.x, live.x, accuracy: 0.001)
+    XCTAssertEqual(translated.y, live.y, accuracy: 0.001)
+
+    let previousPrefetch = try XCTUnwrap(MindMapViewportGeometry.visibleRect(
+      mapSize: mapSize, viewport: viewport, offset: baseOffset,
+      zoom: zoom, overscan: margin
+    ))
+    let bufferedViewport = try XCTUnwrap(MindMapViewportGeometry.visibleRect(
+      mapSize: mapSize, viewport: renderSize, offset: baseOffset,
+      zoom: zoom, overscan: 0
+    ))
+    XCTAssertEqual(previousPrefetch.origin.x, bufferedViewport.origin.x, accuracy: 0.001)
+    XCTAssertEqual(previousPrefetch.origin.y, bufferedViewport.origin.y, accuracy: 0.001)
+    XCTAssertEqual(previousPrefetch.width, bufferedViewport.width, accuracy: 0.001)
+    XCTAssertEqual(previousPrefetch.height, bufferedViewport.height, accuracy: 0.001)
+  }
+
   func testCanvasSurfaceRemainsViewportSizedForAFullHeightRedisMap() {
     let mapSize = CGSize(width: 2_686, height: 41_822)
     let viewport = CGSize(width: 800, height: 600)
