@@ -1127,6 +1127,8 @@ struct NativePDFPreview: View {
     @State private var searchText = ""
     @FocusState private var pdfSearchFocused: Bool
     @State private var copiedPage: Int?
+    @State private var showingCompactSearch = false
+    @State private var readerToolbarWidth: CGFloat = 860
 
     var body: some View {
         Group {
@@ -1210,7 +1212,10 @@ struct NativePDFPreview: View {
             pageText = String(controller.currentPageIndex + 1)
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.findCurrentFile)) { _ in
-            pdfSearchFocused = true
+            if readerToolbarWidth < 860 {
+                showingCompactSearch = true
+            }
+            focusPDFSearchField()
         }
         .onChange(of: url) { _, _ in
             // Loading belongs to NotesWindow. Reset only this reader's
@@ -1218,6 +1223,7 @@ struct NativePDFPreview: View {
             searchText = ""
             pageText = "1"
             copiedPage = nil
+            showingCompactSearch = false
         }
         .onChange(of: controller.currentPageIndex) { _, page in
             pageText = String(page + 1)
@@ -1241,36 +1247,26 @@ struct NativePDFPreview: View {
             .padding(.horizontal, 12)
             .frame(minWidth: 860, minHeight: 38)
 
-            // Preserve direct zoom controls when they fit beside search.
-            VStack(spacing: 0) {
-                compactPDFPrimaryRow
-                HStack(spacing: 8) {
-                    pdfSearchControls
-                    Spacer(minLength: 0)
-                    pdfZoomControls
-                }
-                .frame(height: 36)
-            }
-            .padding(.horizontal, 12)
-            .frame(minWidth: 560)
-
-            // In a split PDF pane, the 420pt minimum width must still expose
-            // page navigation, quote capture, search and zoom without clipping.
-            VStack(spacing: 0) {
-                compactPDFPrimaryRow
-                HStack(spacing: 8) {
-                    pdfSearchControls
-                    Spacer(minLength: 0)
-                    compactPDFZoomMenu
-                }
-                .frame(height: 36)
-            }
-            .padding(.horizontal, 12)
+            compactPDFToolbar
         }
         .controlSize(.small)
         .symbolRenderingMode(.monochrome)
         .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
         .background(Color(nsColor: .windowBackgroundColor))
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
+                        readerToolbarWidth = proxy.size.width
+                    }
+                    .onChange(of: proxy.size.width) { _, width in
+                        readerToolbarWidth = width
+                        if width >= 860 {
+                            showingCompactSearch = false
+                        }
+                    }
+            }
+        }
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color(nsColor: .separatorColor).opacity(0.55))
@@ -1278,43 +1274,50 @@ struct NativePDFPreview: View {
         }
     }
 
-    private var compactPDFPrimaryRow: some View {
+    private var compactPDFToolbar: some View {
         HStack(spacing: 8) {
-            pdfOutlineControls
-            pdfReloadControl
+            compactPDFMoreMenu
             pdfNavigationControls
-            Spacer(minLength: 0)
             pdfCaptureControls(compact: true)
+            Spacer(minLength: 6)
+            compactPDFSearchButton
+            compactPDFZoomMenu
         }
-        .frame(height: 36)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 38)
+    }
+
+    @ViewBuilder
+    private var pdfOutlineMenuContent: some View {
+        if controller.outline.isEmpty {
+            Text(language.text("No document outline"))
+        } else {
+            ForEach(controller.outline) { entry in
+                Button {
+                    controller.goToOutline(entry)
+                } label: {
+                    Text(String(repeating: "  ", count: entry.depth) + entry.title)
+                }
+                .accessibilityLabel(PDFOutlineAccessibility.label(for: entry, language: language))
+            }
+        }
     }
 
     private var pdfOutlineControls: some View {
-            Menu {
-                if controller.outline.isEmpty {
-                    Text(language.text("No document outline"))
-                } else {
-                    ForEach(controller.outline) { entry in
-                        Button {
-                            controller.goToOutline(entry)
-                        } label: {
-                            Text(String(repeating: "  ", count: entry.depth) + entry.title)
-                        }
-                        .accessibilityLabel(PDFOutlineAccessibility.label(for: entry, language: language))
-                    }
-                }
-            } label: {
-                Image(systemName: "list.bullet.indent")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .disabled(controller.outline.isEmpty)
-            .help(language.text("Document Outline"))
-            .accessibilityLabel(language.text("Document Outline"))
-            .accessibilityIdentifier("pks-pdf-outline")
-            // AppKit menus otherwise claim leftover toolbar width and
-            // squeeze page/search controls at the split-pane threshold.
-            .frame(width: 24, height: 26)
+        Menu {
+            pdfOutlineMenuContent
+        } label: {
+            Image(systemName: "list.bullet.indent")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .disabled(controller.outline.isEmpty)
+        .help(language.text("Document Outline"))
+        .accessibilityLabel(language.text("Document Outline"))
+        .accessibilityIdentifier("pks-pdf-outline")
+        // AppKit menus otherwise claim leftover toolbar width and
+        // squeeze page/search controls at the split-pane threshold.
+        .frame(width: 24, height: 26)
     }
 
     private var pdfReloadControl: some View {
@@ -1325,6 +1328,60 @@ struct NativePDFPreview: View {
         .help(language.text("Reload PDF"))
         .accessibilityLabel(language.text("Reload PDF"))
         .accessibilityIdentifier("pks-pdf-reload")
+    }
+
+    private var compactPDFMoreMenu: some View {
+        Menu {
+            Menu {
+                pdfOutlineMenuContent
+            } label: {
+                Label(language.text("Document Outline"), systemImage: "list.bullet.indent")
+            }
+            .disabled(controller.outline.isEmpty)
+
+            Button(language.text("Reload PDF"), systemImage: "arrow.clockwise") {
+                onReload()
+            }
+        } label: {
+            PDFToolbarIconLabel(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help(language.text("More Actions"))
+        .accessibilityLabel(language.text("More Actions"))
+        .accessibilityIdentifier("pks-pdf-more-actions")
+    }
+
+    private var compactPDFSearchButton: some View {
+        Button {
+            showingCompactSearch.toggle()
+            if showingCompactSearch {
+                focusPDFSearchField()
+            }
+        } label: {
+            PDFToolbarIconLabel(
+                systemName: searchText.isEmpty ? "magnifyingglass" : "magnifyingglass.circle.fill"
+            )
+        }
+        .buttonStyle(.plain)
+        .help(language.text("Find in PDF"))
+        .accessibilityLabel(language.text("Find in PDF"))
+        .accessibilityIdentifier("pks-pdf-search-toggle")
+        .popover(isPresented: $showingCompactSearch, arrowEdge: .bottom) {
+            pdfSearchControls
+                .frame(width: 330)
+                .padding(10)
+                .onAppear {
+                    focusPDFSearchField()
+                }
+        }
+    }
+
+    private func focusPDFSearchField() {
+        Task { @MainActor in
+            await Task.yield()
+            pdfSearchFocused = true
+        }
     }
 
     private var pdfNavigationControls: some View {
@@ -1420,7 +1477,13 @@ struct NativePDFPreview: View {
                     .textFieldStyle(.plain)
                     .frame(minWidth: 120, idealWidth: 180, maxWidth: 220)
                     .onSubmit { controller.search(searchText) }
-                    .onExitCommand { searchText = "" }
+                    .onExitCommand {
+                        if searchText.isEmpty && showingCompactSearch {
+                            showingCompactSearch = false
+                        } else {
+                            searchText = ""
+                        }
+                    }
                     .onChange(of: searchText) { _, value in
                         controller.invalidateSearchIfQueryChanged(value)
                     }
