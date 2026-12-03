@@ -3634,12 +3634,6 @@ struct NotesWindow: View {
                         }
                         .pointingHandCursor()
                         .contextMenu {
-                            if row.item.isFolder {
-                                Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
-                                    beginNewNote(in: row.item.url)
-                                }
-                                Divider()
-                            }
                             fileActions(row.item.url)
                         }
                         .help(row.item.url.path)
