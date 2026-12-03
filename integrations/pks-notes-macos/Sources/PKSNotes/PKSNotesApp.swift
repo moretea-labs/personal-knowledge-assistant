@@ -376,7 +376,7 @@ enum NotesGeometry {
 
     static func fitsInlineAuxiliary(availableWidth: CGFloat, minimumMainWidth: CGFloat) -> Bool {
         availableWidth >= minimumMainWidth + auxiliaryPanelWidth
-            + workspacePanelInset + workspacePanelGap
+            + workspacePanelInset * 2 + workspacePanelGap
     }
 
     static func workspaceTitle(_ root: URL?, language: AppLanguage) -> String {
@@ -1087,7 +1087,8 @@ struct NotesWindow: View {
     @State private var hoveringDocumentTitleCopy = false
     @State private var copiedDocumentTitle = false
     @State private var hoveringMindMapToggle = false
-    @State private var hoveringDocumentPanels = false
+    @State private var hoveringOutlineButton = false
+    @State private var hoveringRelationshipsButton = false
     @State private var hoveringMoreActions = false
     @State private var hoveredReadingMode: ReadingMode?
     @State private var hoveringSidebarQuickOpen = false
@@ -1139,6 +1140,21 @@ struct NotesWindow: View {
                 HStack(spacing: NotesGeometry.workspacePanelGap) {
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: NotesGeometry.workspacePanelRadius,
+                            style: .continuous
+                        ))
+                        .overlay {
+                            RoundedRectangle(
+                                cornerRadius: NotesGeometry.workspacePanelRadius,
+                                style: .continuous
+                            )
+                            .strokeBorder(
+                                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
+                        }
 
                     if model.externalBody == nil
                         && inlineAuxiliary && (showingOutline || showingBacklinks) {
@@ -1159,10 +1175,9 @@ struct NotesWindow: View {
                                 )
                                 .allowsHitTesting(false)
                             }
-                            .padding(.vertical, NotesGeometry.workspacePanelInset)
-                            .padding(.trailing, NotesGeometry.workspacePanelInset)
                     }
                 }
+                .padding(NotesGeometry.workspacePanelInset)
                 .background(NotesGeometry.workbenchColor)
                 .sheet(isPresented: Binding(
                     get: {
@@ -1235,71 +1250,66 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-mind-map-toggle")
                 }
 
-                if (model.hasActiveMarkdownDocument || model.previewPDF != nil)
-                    && model.externalBody == nil {
-                    Menu {
-                        if model.hasActiveMarkdownDocument && model.previewPDF == nil && !showingMindMap {
-                            Toggle(isOn: Binding(
-                                get: { showingOutline },
-                                set: { visible in
-                                    showingOutline = visible
-                                    if visible { showingBacklinks = false }
-                                }
-                            )) {
-                                Label(language.text("Document Outline"), systemImage: "list.bullet.indent")
-                            }
-                            .disabled(outlineHeadings.isEmpty)
-                            .keyboardShortcut("o", modifiers: [.command, .shift])
-                        }
-
-                        Toggle(isOn: Binding(
-                            get: { showingBacklinks },
-                            set: { visible in
-                                if visible {
-                                    guard ProAccess.allows(.relationships, unlocked: purchases.unlocked) else {
-                                        showingProUpsell = true
-                                        return
-                                    }
-                                    showingOutline = false
-                                    showingBacklinks = true
-                                    model.loadRelationships()
-                                } else {
-                                    showingBacklinks = false
-                                }
-                            }
-                        )) {
-                            Label(language.text("Links and related notes"), systemImage: "link")
-                        }
-                        .keyboardShortcut("l", modifiers: [.command, .shift])
+                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                    && model.previewPDF == nil && !showingMindMap {
+                    Button {
+                        showingOutline.toggle()
+                        if showingOutline { showingBacklinks = false }
                     } label: {
-                        toolbarSymbol("sidebar.right")
+                        toolbarSymbol("list.bullet.indent")
                             .foregroundStyle(
-                                showingOutline || showingBacklinks || hoveringDocumentPanels
+                                showingOutline || hoveringOutlineButton
                                     ? Color.primary : Color.secondary
                             )
                             .background(
-                                showingOutline || showingBacklinks
+                                showingOutline
                                     ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
-                                    : (hoveringDocumentPanels
+                                    : (hoveringOutlineButton
                                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
                                        : .clear),
                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                             )
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .onHover { hoveringDocumentPanels = $0 }
+                    .buttonStyle(.plain)
+                    .onHover { hoveringOutlineButton = $0 }
                     .frame(width: 28, height: 28)
-                    .help(language.text("Document Panels"))
-                    .accessibilityLabel(language.text("Document Panels"))
-                    .accessibilityValue(
-                        language.text(
-                            showingOutline
-                                ? "Document Outline"
-                                : (showingBacklinks ? "Links and related notes" : "Off")
-                        )
-                    )
-                    .accessibilityIdentifier("pks-document-panels-menu")
+                    .disabled(outlineHeadings.isEmpty)
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .help(language.text("Document Outline"))
+                    .accessibilityLabel(language.text("Document Outline"))
+                    .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
+                    .accessibilityAddTraits(showingOutline ? .isSelected : [])
+                    .accessibilityIdentifier("pks-outline-menu")
+                }
+
+                if (model.hasActiveMarkdownDocument || model.previewPDF != nil)
+                    && model.externalBody == nil {
+                    Button {
+                        toggleRelationships()
+                    } label: {
+                        toolbarSymbol("link")
+                            .foregroundStyle(
+                                showingBacklinks || hoveringRelationshipsButton
+                                    ? Color.primary : Color.secondary
+                            )
+                            .background(
+                                showingBacklinks
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                                    : (hoveringRelationshipsButton
+                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                       : .clear),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveringRelationshipsButton = $0 }
+                    .frame(width: 28, height: 28)
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .help(language.text("Links and related notes"))
+                    .accessibilityLabel(language.text("Links and related notes"))
+                    .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
+                    .accessibilityAddTraits(showingBacklinks ? .isSelected : [])
+                    .accessibilityIdentifier("pks-relationships-menu")
                 }
 
                 toolbarProgressIndicator
@@ -1703,7 +1713,8 @@ struct NotesWindow: View {
         .onChange(of: model.documentIdentity) { _, newIdentity in
             editorPositionTracker.detach()
             hoveringMindMapToggle = false
-            hoveringDocumentPanels = false
+            hoveringOutlineButton = false
+            hoveringRelationshipsButton = false
             hoveringMoreActions = false
             hoveredReadingMode = nil
             guard model.hasActiveMarkdownDocument else { return }
