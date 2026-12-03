@@ -1600,7 +1600,7 @@ struct NotesWindow: View {
                 // visible. Directory expansion and file mutations should not pay this
                 // derived-work cost in the background.
                 quickOpenEntries = localQuickOpenEntries(files)
-                rebuildQuickOpenMatches()
+                rebuildQuickOpenMatches(preserveSelection: quickOpenIndex > 0)
             }
         }
         .onReceive(model.$globalQuickOpenEntries) { entries in
@@ -1612,7 +1612,7 @@ struct NotesWindow: View {
                 // projection. Keep an open picker useful immediately from the loaded tree.
                 quickOpenEntries = localQuickOpenEntries(model.files)
             }
-            rebuildQuickOpenMatches()
+            rebuildQuickOpenMatches(preserveSelection: quickOpenIndex > 0)
         }
         .onChange(of: quickOpenQuery) { _, _ in
             guard showingQuickOpen else { return }
@@ -2666,7 +2666,10 @@ struct NotesWindow: View {
         quickOpenEntries = model.globalFileIndexReady
             ? model.globalQuickOpenEntries
             : localQuickOpenEntries(model.files)
-        rebuildQuickOpenMatches()
+        // A fresh picker always starts at the best-ranked result. Keeping the
+        // previous session's first item by identity can move selection down after
+        // the index projection changes, which also auto-scrolls the list downward.
+        rebuildQuickOpenMatches(preserveSelection: false)
         // Opening the picker itself must not recurse through a large/iCloud vault.
         // Current/recent/local entries are ready immediately; the complete utility
         // scan begins only after a non-empty query expresses full-library intent.
