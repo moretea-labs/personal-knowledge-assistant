@@ -337,6 +337,7 @@ enum NotesGeometry {
     /// small optical corrections without enclosing every glyph in a badge.
     static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
         switch symbol {
+        case "doc.text": railSymbolSize - 1.0
         case "star": railSymbolSize - 1.5
         case "clock", "folder", "folder.badge.plus": railSymbolSize - 0.5
         default: railSymbolSize
@@ -361,7 +362,6 @@ enum NotesGeometry {
     static let markdownFormattingToolbarHeight: CGFloat = 32
     static let markdownFormattingToolbarTarget: CGFloat = 30
     static let markdownFormattingSymbolSize: CGFloat = 16
-    static let splitPaneHeaderHeight: CGFloat = 32
     static let markdownSectionVerticalInset: CGFloat = 4
     static let markdownLineFragmentPadding: CGFloat = 0
     static let selectionCorner: CGFloat = 9
@@ -5846,67 +5846,17 @@ struct NotesWindow: View {
             editor
         } else {
             HSplitView {
-                splitPane(
-                    title: language.text("Edit"),
-                    subtitle: language.text("Edit"),
-                    symbol: "square.and.pencil",
-                    identifier: "pks-markdown-edit-pane"
-                ) {
-                    editor
-                }
-                .frame(minWidth: 270)
+                editor
+                    .frame(minWidth: 270)
+                    .background(theme.canvas)
+                    .accessibilityIdentifier("pks-markdown-edit-pane")
 
-                splitPane(
-                    title: language.text("Read"),
-                    subtitle: language.text("Read"),
-                    symbol: "book",
-                    identifier: "pks-markdown-read-pane"
-                ) {
-                    renderedNote
-                }
-                .frame(minWidth: 270)
+                renderedNote
+                    .frame(minWidth: 270)
+                    .background(theme.canvas)
+                    .accessibilityIdentifier("pks-markdown-read-pane")
             }
         }
-    }
-
-    private func splitPane<Content: View>(
-        title: String,
-        subtitle: String,
-        symbol: String,
-        identifier: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Image(systemName: symbol)
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                if title != subtitle {
-                    Text(subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: NotesGeometry.splitPaneHeaderHeight)
-            .background(theme.canvas)
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                    .frame(height: 0.5)
-            }
-            .accessibilityIdentifier(identifier + "-header")
-
-            content()
-        }
-        .background(theme.canvas)
-        .accessibilityIdentifier(identifier)
     }
 
     private var mindMapPane: some View {
@@ -5916,14 +5866,9 @@ struct NotesWindow: View {
     }
 
     private var mindMapSourcePane: some View {
-        splitPane(
-            title: language.text("Edit"),
-            subtitle: language.text("Edit"),
-            symbol: "square.and.pencil",
-            identifier: "pks-mind-map-source-pane"
-        ) {
-            editor
-        }
+        editor
+            .background(theme.canvas)
+            .accessibilityIdentifier("pks-mind-map-source-pane")
     }
 
     private var mindMapCanvas: some View {
