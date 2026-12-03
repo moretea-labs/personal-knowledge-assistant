@@ -1157,6 +1157,7 @@ final class NotesModel: ObservableObject {
         didSet { bodyRevision &+= 1 }
     }
     @Published private(set) var previewSource: SearchHit?
+    @Published private(set) var transientExternalURL: URL?
     @Published private(set) var activeMatch: SearchHit?
     @Published private(set) var matchJumpSequence = 0
     @Published private(set) var matchedQuery = ""
@@ -1252,7 +1253,10 @@ final class NotesModel: ObservableObject {
     private var cloudBacklinkCursor = 0
     private var relatedTask: Task<Void, Never>?
     private let libraryProvider: any LibrarySearchProviding
+    private let librarySourceRegistry: EmbeddedPKSLibrarySourceRegistry
     private let workspaceTreeLoader: @Sendable (URL, Bool) -> [NoteItem]
+    private var transientExternalOpenTask: Task<Void, Never>?
+    private var securityScopedExternalResource: URL?
     private var fileRefreshTask: Task<Void, Never>?
     private var folderLoadTask: Task<Void, Never>?
     private var pendingFolderPaths: Set<String> = []
@@ -1279,9 +1283,11 @@ final class NotesModel: ObservableObject {
     var anonymousDraftSuggestedFolder: URL? { anonymousDraftFolder }
     var hasAnonymousDraftContent: Bool { isAnonymousDraft && AnonymousDraftStore.hasContent(draft) }
     var hasActiveMarkdownDocument: Bool { selected != nil || isAnonymousDraft }
+    var isTransientExternalDocument: Bool { transientExternalURL != nil }
 
     var documentIdentity: String {
-        selected?.path
+        transientExternalURL?.path
+            ?? selected?.path
             ?? previewImage?.standardizedFileURL.path
             ?? anonymousDraftID.map { "draft:" + $0.uuidString }
             ?? previewSource?.documentId
@@ -1357,6 +1363,7 @@ final class NotesModel: ObservableObject {
 
     init(
         libraryProvider: any LibrarySearchProviding = EmbeddedPKSSearchProvider(),
+        librarySourceRegistry: EmbeddedPKSLibrarySourceRegistry = EmbeddedPKSLibrarySourceRegistry(),
         anonymousDraftStore: AnonymousDraftStore = AnonymousDraftStore(),
         vaultRegistry: VaultRegistry = VaultRegistry(),
         workspaceTreeLoader: @escaping @Sendable (URL, Bool) -> [NoteItem] = {
@@ -1364,6 +1371,7 @@ final class NotesModel: ObservableObject {
         }
     ) {
         self.libraryProvider = libraryProvider
+        self.librarySourceRegistry = librarySourceRegistry
         self.anonymousDraftStore = anonymousDraftStore
         self.workspaceTreeLoader = workspaceTreeLoader
         self.vaultRegistry = vaultRegistry
@@ -1497,6 +1505,45 @@ final class NotesModel: ObservableObject {
         )
     }
 
+    private func replaceTransientExternalAccess(with resource: URL?) {
+        // Every successful startAccessing call owns one matching stop. Even when
+        // two files share the same granted folder, replace the old access count
+        // with the newly acquired one instead of leaking a nested scope.
+        securityScopedExternalResource?.stopAccessingSecurityScopedResource()
+        securityScopedExternalResource = resource
+    }
+
+    private func clearTransientExternalPresentation() {
+        transientExternalOpenTask?.cancel()
+        transientExternalOpenTask = nil
+        replaceTransientExternalAccess(with: nil)
+        transientExternalURL = nil
+        externalTitle = nil
+        externalBody = nil
+        previewSource = nil
+        activeMatch = nil
+        matchedQuery = ""
+    }
+
+    private func acquireTransientExternalAccess(for file: URL) async -> URL? {
+        if file.startAccessingSecurityScopedResource() {
+            return file
+        }
+
+        let sources = await librarySourceRegistry.sources()
+        for source in sources {
+            guard let sourceRoot = try? EmbeddedPKSLibrarySourceRegistry.resolve(source),
+                  WorkspaceFiles.contains(file, in: sourceRoot) else { continue }
+            if sourceRoot.startAccessingSecurityScopedResource() {
+                return sourceRoot
+            }
+            if FileManager.default.isReadableFile(atPath: file.path) {
+                return nil
+            }
+        }
+        return nil
+    }
+
     @discardableResult
     func openWorkspace(_ url: URL, navigationDecision: UnsavedNoteDecision? = nil) -> Bool {
         guard let resolved = WorkspaceFiles.canonicalDirectoryURL(url) else {
@@ -1505,6 +1552,7 @@ final class NotesModel: ObservableObject {
         if root == resolved { return true }
         guard confirmLeavingNote(decision: navigationDecision) else { return false }
 
+        clearTransientExternalPresentation()
         previewTask?.cancel()
         cancelNoteLoad()
         cancelFilePrefetch()
@@ -2187,6 +2235,7 @@ final class NotesModel: ObservableObject {
         }
         guard confirmLeavingNote(decision: navigationDecision) else { return false }
 
+        clearTransientExternalPresentation()
         cancelNoteLoad()
         previewTask?.cancel()
         cancelFilePrefetch()
@@ -2449,6 +2498,7 @@ final class NotesModel: ObservableObject {
     }
 
     private func activateAnonymousDraft(_ id: UUID, content: String, folder: URL?) {
+        clearTransientExternalPresentation()
         cancelNoteLoad()
         previewTask?.cancel()
         cancelFilePrefetch()
@@ -2580,6 +2630,106 @@ final class NotesModel: ObservableObject {
         savedDrafts = anonymousDraftStore.summaries()
     }
 
+    /// Open a supported file outside the active Workspace as a session-only,
+    /// read-only overlay. It never becomes a tree item, Recent entry, Quick Open
+    /// result, or relaunch target; the underlying Workspace document stays intact.
+    func openTransientFile(_ url: URL, source: SearchHit? = nil) {
+        let file = url.standardizedFileURL
+        if transientExternalURL?.standardizedFileURL == file { return }
+        if let root, WorkspaceFiles.contains(file, in: root) {
+            openFile(file)
+            return
+        }
+        guard WorkspaceFiles.opensInsideLeafspan(file) else {
+            openInDefaultApp(file)
+            return
+        }
+
+        transientExternalOpenTask?.cancel()
+        transientExternalOpenTask = Task { [weak self] in
+            guard let self else { return }
+            let scope = await self.acquireTransientExternalAccess(for: file)
+            guard !Task.isCancelled else {
+                scope?.stopAccessingSecurityScopedResource()
+                return
+            }
+
+            var info = Darwin.stat()
+            guard file.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+                  (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  scope != nil || FileManager.default.isReadableFile(atPath: file.path) else {
+                scope?.stopAccessingSecurityScopedResource()
+                self.message = AppLanguage.current.resolved == .simplifiedChinese
+                    ? "无法读取这个临时文件。请重新选择其所在文件夹以授权访问。"
+                    : "This temporary file is not readable. Choose its folder again to grant access."
+                return
+            }
+
+            let ext = file.pathExtension.lowercased()
+            if ["md", "markdown"].contains(ext) {
+                do {
+                    let loaded = try await Task.detached(priority: .userInitiated) {
+                        try await WorkspaceFiles.readUTF8ForOpening(file)
+                    }.value
+                    guard !Task.isCancelled else {
+                        scope?.stopAccessingSecurityScopedResource()
+                        return
+                    }
+                    self.presentTransientExternalFile(
+                        file,
+                        body: WorkspaceFiles.editorText(loaded.content),
+                        source: source,
+                        securityScope: scope
+                    )
+                } catch {
+                    scope?.stopAccessingSecurityScopedResource()
+                    self.message = AppLanguage.current.resolved == .simplifiedChinese
+                        ? "无法打开这个临时 Markdown 文件。"
+                        : "Could not open this temporary Markdown file."
+                }
+            } else {
+                self.presentTransientExternalFile(
+                    file,
+                    body: "",
+                    source: source,
+                    securityScope: scope
+                )
+            }
+        }
+    }
+
+    private func presentTransientExternalFile(
+        _ file: URL,
+        body: String,
+        source: SearchHit?,
+        securityScope: URL?
+    ) {
+        guard !Task.isCancelled else {
+            securityScope?.stopAccessingSecurityScopedResource()
+            return
+        }
+        cancelNoteLoad()
+        cancelFilePrefetch()
+        transientExternalOpenTask = nil
+        replaceTransientExternalAccess(with: securityScope)
+        transientExternalURL = file
+        externalTitle = file.lastPathComponent
+        externalBody = body
+        previewSource = source
+        activeMatch = source
+        if source != nil {
+            matchedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            matchJumpSequence &+= 1
+        } else {
+            matchedQuery = ""
+        }
+        message = nil
+    }
+
+    func closeTransientExternalDocument() {
+        clearTransientExternalPresentation()
+    }
+
     /// The one local-file dispatch path shared by the tree, Markdown links and search.
     func openFile(
         _ url: URL,
@@ -2600,6 +2750,10 @@ final class NotesModel: ObservableObject {
               || ((info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
                   && WorkspaceFiles.isOpaqueDocumentPackage(url)) else {
             message = AppLanguage.current.text("The original file is no longer available."); return
+        }
+
+        if WorkspaceFiles.opensInsideLeafspan(url) {
+            clearTransientExternalPresentation()
         }
 
         if ["md", "markdown"].contains(url.pathExtension.lowercased()) {
@@ -2983,7 +3137,8 @@ final class NotesModel: ObservableObject {
     }
 
     func reloadPreviewPDF() {
-        guard previewPDF != nil else { return }
+        let transientPDF = transientExternalURL?.pathExtension.lowercased() == "pdf"
+        guard previewPDF != nil || transientPDF else { return }
         previewPDFReloadSequence &+= 1
     }
 
@@ -4548,8 +4703,7 @@ final class NotesModel: ObservableObject {
                     openFile(file)
                 }
             } else {
-                // Keep outside-workspace local sources in their original default app.
-                openInDefaultApp(file)
+                openTransientFile(file, source: hit)
             }
             return
         }

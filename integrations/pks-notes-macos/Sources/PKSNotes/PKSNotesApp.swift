@@ -1137,7 +1137,8 @@ struct NotesWindow: View {
                     detail
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if inlineAuxiliary && (showingOutline || showingBacklinks) {
+                    if model.externalBody == nil
+                        && inlineAuxiliary && (showingOutline || showingBacklinks) {
                         auxiliaryListPanel
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
                             .clipShape(RoundedRectangle(
@@ -1162,7 +1163,8 @@ struct NotesWindow: View {
                 .background(NotesGeometry.workbenchColor)
                 .sheet(isPresented: Binding(
                     get: {
-                        (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
+                        model.externalBody == nil
+                            && (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
                             && (showingOutline || showingBacklinks)
                     },
                     set: { if !$0 { showingOutline = false; showingBacklinks = false } }
@@ -1450,8 +1452,8 @@ struct NotesWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.insertPDFCitationAtCursor)) { _ in
             insertPDFCitationAtCursor()
         }
-        .task(id: "\(model.previewPDF?.standardizedFileURL.path ?? "")#\(model.previewPDFReloadSequence)") {
-            guard let requestedURL = model.previewPDF?.standardizedFileURL else {
+        .task(id: "\(activePDFFileURL?.standardizedFileURL.path ?? "")#\(model.previewPDFReloadSequence)") {
+            guard let requestedURL = activePDFFileURL?.standardizedFileURL else {
                 loadedPDFDocument = nil
                 loadedPDFLoadFailure = nil
                 loadedPDFURL = nil
@@ -1465,7 +1467,7 @@ struct NotesWindow: View {
             loadedPDFIsDownloading = WorkspaceFiles.isDataless(requestedURL)
             let result = await PDFDocumentLoading.load(requestedURL)
             guard !Task.isCancelled,
-                  model.previewPDF?.standardizedFileURL == requestedURL,
+                  activePDFFileURL?.standardizedFileURL == requestedURL,
                   model.previewPDFReloadSequence == generation else { return }
             loadedPDFIsDownloading = false
             switch result {
@@ -1600,7 +1602,9 @@ struct NotesWindow: View {
         }
         .onChange(of: quickOpenQuery) { _, _ in
             guard showingQuickOpen else { return }
-            rebuildQuickOpenMatches()
+            // A new query is a new result set: start from its best match instead
+            // of preserving a lower selection from the previous query.
+            rebuildQuickOpenMatches(preserveSelection: false)
             requestGlobalQuickOpenIndexIfNeeded()
         }
         .onChange(of: model.indexingFiles) { _, indexing in
@@ -1836,7 +1840,19 @@ struct NotesWindow: View {
     }
 
     private var activeDocumentFileURL: URL? {
-        model.previewImage ?? model.previewPDF ?? model.selected ?? model.previewSource?.localFileURL
+        model.transientExternalURL
+            ?? model.previewImage
+            ?? model.previewPDF
+            ?? model.selected
+            ?? model.previewSource?.localFileURL
+    }
+
+    private var activePDFFileURL: URL? {
+        if let transient = model.transientExternalURL,
+           transient.pathExtension.lowercased() == "pdf" {
+            return transient
+        }
+        return model.previewPDF
     }
 
     private var hasActiveDocumentTitle: Bool {
@@ -1978,6 +1994,34 @@ struct NotesWindow: View {
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
+
+                if model.isTransientExternalDocument {
+                    Text(language.resolved == .simplifiedChinese ? "临时" : "Temporary")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        )
+                        .help(language.resolved == .simplifiedChinese
+                              ? "仅本次打开，不会加入工作区或在下次启动恢复。"
+                              : "Open for this session only. It is not added to the Workspace or restored next launch.")
+
+                    Button {
+                        model.closeTransientExternalDocument()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
+                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
+                    .accessibilityIdentifier("pks-close-transient-document")
+                }
             } else {
                 Color.clear.frame(maxWidth: .infinity)
             }
@@ -2400,6 +2444,16 @@ struct NotesWindow: View {
     }
 
     private var documentPathPresentation: WorkspacePathPresentation? {
+        if let file = model.transientExternalURL {
+            let parent = file.deletingLastPathComponent().standardizedFileURL
+            let sourceName = parent.lastPathComponent.isEmpty ? parent.path : parent.lastPathComponent
+            let temporary = language.resolved == .simplifiedChinese ? "临时" : "Temporary"
+            return WorkspacePathPresentation.make(
+                file: file,
+                in: parent,
+                workspaceName: "\(temporary) · \(sourceName)"
+            )
+        }
         guard let root = model.root,
               let file = activeDocumentFileURL else { return nil }
         return WorkspacePathPresentation.make(
@@ -2536,8 +2590,8 @@ struct NotesWindow: View {
         showingMindMap = true
     }
 
-    private func rebuildQuickOpenMatches() {
-        let selectedID = quickOpenMatches.indices.contains(quickOpenIndex)
+    private func rebuildQuickOpenMatches(preserveSelection: Bool = true) {
+        let selectedID = preserveSelection && quickOpenMatches.indices.contains(quickOpenIndex)
             ? quickOpenMatches[quickOpenIndex].id
             : nil
         let matches = NoteTreePresentation.quickOpen(quickOpenEntries, query: quickOpenQuery)
@@ -2557,8 +2611,10 @@ struct NotesWindow: View {
         } else {
             quickOpenMatches = matches
         }
-        if let selectedID,
-           let preservedIndex = quickOpenMatches.firstIndex(where: { $0.id == selectedID }) {
+        if !preserveSelection {
+            quickOpenIndex = 0
+        } else if let selectedID,
+                  let preservedIndex = quickOpenMatches.firstIndex(where: { $0.id == selectedID }) {
             quickOpenIndex = preservedIndex
         } else {
             quickOpenIndex = quickOpenMatches.isEmpty
@@ -3303,10 +3359,20 @@ struct NotesWindow: View {
                         }
                         .padding(8)
                     }
+                    .onChange(of: quickOpenQuery) { _, _ in
+                        guard !matches.isEmpty else { return }
+                        // Query changes should reveal the best-ranked result at the
+                        // top. Keyboard navigation below still recenters deliberately.
+                        proxy.scrollTo(0, anchor: .top)
+                    }
                     .onChange(of: quickOpenIndex) { _, index in
                         guard matches.indices.contains(index) else { return }
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                            proxy.scrollTo(index, anchor: .center)
+                        if index == 0 {
+                            proxy.scrollTo(index, anchor: .top)
+                        } else {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
+                                proxy.scrollTo(index, anchor: .center)
+                            }
                         }
                     }
                 }
@@ -4395,7 +4461,7 @@ struct NotesWindow: View {
             }
             if WorkspaceFiles.opensInsideLeafspan(url) {
                 Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
-                    model.openFile(url)
+                    model.openTransientFile(url)
                 }
             } else {
                 Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
@@ -4520,14 +4586,6 @@ struct NotesWindow: View {
                 : "Finish the current file operation before opening a dropped file."
             return false
         }
-        guard let root = model.root,
-              WorkspaceFiles.contains(dropped, in: root) else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "只能打开当前目录中的文件；拖入不会复制或移动文件。"
-                : "Only files in the selected directory can be opened here; dropping never copies or moves files."
-            return false
-        }
-
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dropped.path, isDirectory: &isDirectory) else {
             model.message = language.resolved == .simplifiedChinese
@@ -4547,14 +4605,9 @@ struct NotesWindow: View {
                 : "This file type opens with its default app; use the file context menu instead."
             return false
         }
-        guard !model.isDirty else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "请先保存当前 Markdown 更改，再打开拖入的文件。"
-                : "Save the current Markdown changes before opening a dropped file."
-            return false
-        }
-
-        model.openFile(dropped)
+        // Outside-Workspace files are session-only overlays. They do not replace
+        // or persist the current Workspace document, so an existing draft can stay put.
+        model.openTransientFile(dropped)
         return true
     }
 
@@ -5558,7 +5611,15 @@ struct NotesWindow: View {
 
     @ViewBuilder
     private var reader: some View {
-        if let image = model.previewImage {
+        if let transient = model.transientExternalURL {
+            if WorkspaceFiles.isSupportedImage(transient) {
+                ImageReaderView(url: transient, language: language)
+            } else if transient.pathExtension.lowercased() == "pdf" {
+                pdfReader(transient)
+            } else {
+                renderedNote
+            }
+        } else if let image = model.previewImage {
             ImageReaderView(url: image, language: language)
         } else if let url = model.previewPDF {
             if let note = model.selected, model.externalBody == nil {
@@ -5795,7 +5856,8 @@ struct NotesWindow: View {
     private func pdfReader(_ url: URL) -> some View {
         NativePDFPreview(
             url: url,
-            root: model.root,
+            root: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
+                ? nil : model.root,
             document: loadedPDFURL?.standardizedFileURL == url.standardizedFileURL
                 ? loadedPDFDocument : nil,
             attemptedURL: loadedPDFURL,
@@ -5803,8 +5865,10 @@ struct NotesWindow: View {
                 ? loadedPDFLoadFailure : nil,
             isDownloading: loadedPDFIsDownloading,
             controller: pdfReaderController,
-            requestedPage: model.previewPDFPage,
-            requestedAnchor: model.previewPDFAnchor,
+            requestedPage: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
+                ? nil : model.previewPDFPage,
+            requestedAnchor: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
+                ? nil : model.previewPDFAnchor,
             navigationSequence: model.previewPDFNavigationSequence,
             onAddPageToNote: { page, selectedText, anchor in
                 beginPDFCapture(
