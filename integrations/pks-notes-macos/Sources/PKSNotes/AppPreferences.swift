@@ -318,7 +318,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "The folder and all of its contents will move to the macOS Trash, where they can be restored.": "文件夹及其中所有内容都会移到 macOS 废纸篓，可从废纸篓恢复。",
         "Search files…": "搜索文件…",
         "Cancel (Esc)": "取消（Esc）",
-        "Type a name to find a note in your library.": "输入名称以查找资料库中的笔记。",
+        "Type a name to find a note in the current workspace.": "输入名称以查找当前工作区中的笔记。",
         "No files match your search.": "没有匹配的文件。",
         "New Note Here": "在此新建笔记",
         "Open in Leafspan": "在 Leafspan 中打开",
@@ -326,7 +326,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Source actions": "来源操作",
         "Dismiss": "关闭",
         "Leafspan": "Leafspan",
-        "Library": "资料库",
         "iCloud Drive": "iCloud Drive",
 
         "Start with a central topic": "从中心主题开始",
@@ -392,7 +391,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "NAVIGATION": "导航",
 
         "Quick Open": "快速打开",
-        "Quick Open a file in the current library": "快速打开当前资料库中的文件",
         "FOLDERS": "文件夹",
         "SEARCH RESULTS": "搜索结果",
         "Choose Notes Folder…": "选择笔记文件夹…",
@@ -402,7 +400,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Create": "创建",
         "Create a folder inside the current notes workspace.": "在当前笔记工作区中创建文件夹。",
         "Show in Finder": "在 Finder 中显示",
-        "Current library folder": "当前资料库文件夹",
         "Loading local Markdown…": "正在加载本地 Markdown…",
         "Scanning files…": "正在扫描文件…",
         "Open with Default App": "使用默认应用打开",

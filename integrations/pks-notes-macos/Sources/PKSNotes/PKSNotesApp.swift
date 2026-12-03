@@ -3231,7 +3231,7 @@ struct NotesWindow: View {
                                          ? "Choose a replacement Markdown or PDF file."
                                          : "No Markdown or PDF files match your search.")
                                       : (quickOpenQuery.isEmpty
-                                         ? "Type a name to find a note in your library."
+                                         ? "Type a name to find a note in the current workspace."
                                          : "No files match your search.")))
                         ))
                     }
