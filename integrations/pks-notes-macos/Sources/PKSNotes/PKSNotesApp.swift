@@ -139,26 +139,6 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("a", modifiers: .command)
             }
-            CommandGroup(after: .pasteboard) {
-                Button(language.text("Copy File Name")) {
-                    post(NotesMenuEvent.copyFileName)
-                }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(model.transientExternalURL == nil
-                          && model.selected == nil && model.previewPDF == nil
-                          && model.previewImage == nil
-                          && model.previewSource?.localFileURL == nil)
-
-                Button(language.text("Copy Absolute Path")) {
-                    post(NotesMenuEvent.copyAbsolutePath)
-                }
-                .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(model.transientExternalURL == nil
-                          && model.selected == nil && model.previewPDF == nil
-                          && model.previewImage == nil
-                          && model.previewSource?.localFileURL == nil)
-            }
-
             CommandMenu("Markdown") {
                 Button(language.text("Bold")) {
                     if !MarkdownNativeCommand.perform("bold") {
@@ -207,6 +187,7 @@ struct PKSNotesApp: App {
                 Button(language.resolved == .simplifiedChinese ? "全局搜索…" : "Global Search…") {
                     GlobalSearchController.shared.present()
                 }
+                Divider()
                 Button(language.text("Reveal Current File")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.revealCurrentFile, object: nil)
                 }
@@ -218,22 +199,49 @@ struct PKSNotesApp: App {
                             && model.previewImage == nil
                             && model.previewSource?.localFileURL == nil)
                 )
+                Button(language.text("Copy File Name")) {
+                    post(NotesMenuEvent.copyFileName)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.transientExternalURL == nil
+                          && model.selected == nil && model.previewPDF == nil
+                          && model.previewImage == nil
+                          && model.previewSource?.localFileURL == nil)
+                Button(language.text("Copy Absolute Path")) {
+                    post(NotesMenuEvent.copyAbsolutePath)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(model.transientExternalURL == nil
+                          && model.selected == nil && model.previewPDF == nil
+                          && model.previewImage == nil
+                          && model.previewSource?.localFileURL == nil)
+                Divider()
                 Button(language.text("Rename Note")) {
                     post(NotesMenuEvent.renameNote)
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(model.externalBody != nil || (model.selected == nil && !model.isAnonymousDraft))
-                Divider()
                 Button(language.text("Toggle Edit / Preview")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
                 }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
+                .disabled(
+                    !model.hasActiveMarkdownDocument
+                        || model.externalBody != nil
+                        || model.previewPDF != nil
+                        || model.previewImage != nil
+                        || model.isTransientExternalDocument
+                )
                 Button(language.text("Mind Map")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.toggleMindMap, object: nil)
                 }
                 .keyboardShortcut("m", modifiers: [.command, .option])
-                .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
+                .disabled(
+                    !model.hasActiveMarkdownDocument
+                        || model.externalBody != nil
+                        || model.previewImage != nil
+                        || model.isTransientExternalDocument
+                )
                 Divider()
                 Button(language.text("Find in Current File")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.findCurrentFile, object: nil)
@@ -1241,13 +1249,18 @@ struct NotesWindow: View {
                 // These actions belong to the Markdown surface. PDF and map
                 // panes already expose their own navigation and editing tools.
                 if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewPDF == nil && !showingMindMap {
+                    && model.previewPDF == nil
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument
+                    && !showingMindMap {
                     readingModePicker()
                         .accessibilityElement(children: .contain)
                         .frame(width: 112, height: 35)
                 }
 
-                if model.hasActiveMarkdownDocument && model.externalBody == nil {
+                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument {
                     Button {
                         mindMapToggleBinding.wrappedValue.toggle()
                     } label: {
@@ -1274,7 +1287,10 @@ struct NotesWindow: View {
                 }
 
                 if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewPDF == nil && !showingMindMap {
+                    && model.previewPDF == nil
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument
+                    && !showingMindMap {
                     Button {
                         showingOutline.toggle()
                         if showingOutline { showingBacklinks = false }
@@ -1305,7 +1321,10 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-outline-menu")
                 }
 
-                if (model.hasActiveMarkdownDocument || model.previewPDF != nil)
+                if ((model.hasActiveMarkdownDocument
+                        && model.previewImage == nil
+                        && !model.isTransientExternalDocument)
+                    || model.previewPDF != nil)
                     && model.externalBody == nil {
                     Button {
                         toggleRelationships()
@@ -2312,7 +2331,11 @@ struct NotesWindow: View {
     }
 
     private func toggleEditPreview() {
-        guard model.hasActiveMarkdownDocument, model.previewPDF == nil, model.externalBody == nil else { return }
+        guard model.hasActiveMarkdownDocument,
+              model.previewPDF == nil,
+              model.previewImage == nil,
+              !model.isTransientExternalDocument,
+              model.externalBody == nil else { return }
         switchReadingMode(to: mode == .edit ? .read : .edit)
     }
 
@@ -3891,7 +3914,11 @@ struct NotesWindow: View {
                         }
                         .pointingHandCursor()
                         .contextMenu {
-                            fileActions(row.item.url)
+                            fileActions(
+                                row.item.url,
+                                knownIsFolder: row.item.isFolder,
+                                knownCanManage: true
+                            )
                         }
                         .help(row.item.url.path)
                         .id(row.id)
@@ -4605,10 +4632,14 @@ struct NotesWindow: View {
     @ViewBuilder
     private func fileActions(
         _ url: URL,
-        includesOpenInLeafspanAction: Bool = true
+        includesOpenInLeafspanAction: Bool = true,
+        knownIsFolder: Bool? = nil,
+        knownCanManage: Bool? = nil
     ) -> some View {
-        let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            && !WorkspaceFiles.isOpaqueDocumentPackage(url)
+        let isFolder = knownIsFolder
+            ?? ((try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+                && !WorkspaceFiles.isOpaqueDocumentPackage(url))
+        let canManage = knownCanManage ?? model.canManage(url)
 
         if isFolder {
             Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
@@ -4621,7 +4652,7 @@ struct NotesWindow: View {
             Button(language.text("Show in Finder"), systemImage: "folder") {
                 model.revealInFinder(url)
             }
-            if model.canManage(url) {
+            if canManage {
                 Divider()
                 Button(language.text("Rename…"), systemImage: "pencil") {
                     beginRename(url)
@@ -4684,7 +4715,7 @@ struct NotesWindow: View {
                     model.toggleFavorite(url)
                 }
             }
-            if model.canManage(url) {
+            if canManage {
                 Divider()
                 Button(language.text("Rename…"), systemImage: "pencil") {
                     beginRename(url)
