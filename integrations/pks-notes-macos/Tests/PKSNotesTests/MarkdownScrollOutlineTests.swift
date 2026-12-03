@@ -41,27 +41,43 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         XCTAssertEqual(targets[2]?.id, secondID)
     }
 
-    func testPreviewScrollGeometryPreferenceMergesHeadingLocationsAndOrigin() {
+    func testPreviewHeadingLocationsAndContentOriginUseIndependentPreferences() {
         let first = MarkdownHeadingLocation(
             id: UUID(), title: "First", level: 2, sectionID: 1, y: -24
         )
         let second = MarkdownHeadingLocation(
             id: UUID(), title: "Second", level: 2, sectionID: 2, y: 128
         )
-        var value = MarkdownPreviewScrollGeometry()
+        var locations: [MarkdownHeadingLocation] = []
 
-        MarkdownPreviewScrollGeometryKey.reduce(value: &value) {
-            MarkdownPreviewScrollGeometry(headingLocations: [first])
+        MarkdownHeadingLocationsKey.reduce(value: &locations) {
+            [first]
         }
-        MarkdownPreviewScrollGeometryKey.reduce(value: &value) {
-            MarkdownPreviewScrollGeometry(contentOriginY: -48)
-        }
-        MarkdownPreviewScrollGeometryKey.reduce(value: &value) {
-            MarkdownPreviewScrollGeometry(headingLocations: [second])
+        MarkdownHeadingLocationsKey.reduce(value: &locations) {
+            [second]
         }
 
-        XCTAssertEqual(value.headingLocations, [first, second])
-        XCTAssertEqual(value.contentOriginY, -48)
+        var contentOriginY: CGFloat?
+        MarkdownContentOriginKey.reduce(value: &contentOriginY) { -48 }
+        MarkdownContentOriginKey.reduce(value: &contentOriginY) { nil }
+
+        XCTAssertEqual(locations, [first, second])
+        XCTAssertEqual(contentOriginY, -48)
+    }
+
+    @MainActor
+    func testHeadingLocationStoreKeepsLatestLayoutSnapshot() {
+        let store = MarkdownHeadingLocationStore()
+        let first = MarkdownHeadingLocation(
+            id: UUID(), title: "First", level: 2, sectionID: 1, y: 24
+        )
+
+        store.replace(with: [first])
+        XCTAssertEqual(store.locations, [first])
+        store.replace(with: [first])
+        XCTAssertEqual(store.locations, [first])
+        store.replace(with: [])
+        XCTAssertTrue(store.locations.isEmpty)
     }
 
     func testLazySectionScopesDoNotMistakeSecondDuplicateForFirst() {

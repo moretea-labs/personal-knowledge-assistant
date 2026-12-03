@@ -170,6 +170,19 @@ struct MarkdownHeadingLocation: Equatable {
     let y: CGFloat
 }
 
+/// Stable layout data is observed only by the outline overlay. The parent keeps
+/// this reference in @State without subscribing to its published array, so lazy
+/// heading mounts do not invalidate the Markdown renderer.
+@MainActor
+final class MarkdownHeadingLocationStore: ObservableObject {
+    @Published private(set) var locations: [MarkdownHeadingLocation] = []
+
+    func replace(with next: [MarkdownHeadingLocation]) {
+        guard locations != next else { return }
+        locations = next
+    }
+}
+
 struct MarkdownEditorScrollOutline: View {
     let headings: [MarkdownOutlineHeading]
     @ObservedObject var activity: MarkdownEditorOutlineActivity
@@ -195,7 +208,7 @@ struct MarkdownEditorScrollOutline: View {
 struct MarkdownPreviewScrollOutline: View {
     let headings: [MarkdownOutlineHeading]
     let titles: [Int: String]
-    let locations: [MarkdownHeadingLocation]
+    @ObservedObject var headingLocationStore: MarkdownHeadingLocationStore
     let contentOriginY: CGFloat
     let ink: Color
     let viewportHeight: CGFloat
@@ -211,7 +224,7 @@ struct MarkdownPreviewScrollOutline: View {
                               activity: activity, ink: ink) { heading in
             onSelect(heading, targets[heading.id]?.id)
         }
-        .onChange(of: locations, initial: true) { _, new in
+        .onChange(of: headingLocationStore.locations, initial: true) { _, new in
             let resolved = MarkdownScrollOutlineTracking.targets(
                 headings: headings,
                 titles: titles,
@@ -245,25 +258,26 @@ struct MarkdownPreviewScrollOutline: View {
     }
 }
 
-/// Scroll geometry is carried directly to the reader overlay. Keeping it out of
-/// MarkdownPreviewPane state prevents per-frame scroll updates from invalidating
-/// the Markdown renderer itself.
-struct MarkdownPreviewScrollGeometry: Equatable {
-    var headingLocations: [MarkdownHeadingLocation] = []
-    var contentOriginY: CGFloat?
-}
-
-struct MarkdownPreviewScrollGeometryKey: PreferenceKey {
-    static let defaultValue = MarkdownPreviewScrollGeometry()
+/// Heading positions are stable in content coordinates; viewport origin changes
+/// every scroll frame. Separate preferences keep that scalar motion from
+/// re-aggregating the full heading-location array on every frame.
+struct MarkdownHeadingLocationsKey: PreferenceKey {
+    static let defaultValue: [MarkdownHeadingLocation] = []
 
     static func reduce(
-        value: inout MarkdownPreviewScrollGeometry,
-        nextValue: () -> MarkdownPreviewScrollGeometry
+        value: inout [MarkdownHeadingLocation],
+        nextValue: () -> [MarkdownHeadingLocation]
     ) {
-        let next = nextValue()
-        value.headingLocations.append(contentsOf: next.headingLocations)
-        if let contentOriginY = next.contentOriginY {
-            value.contentOriginY = contentOriginY
+        value.append(contentsOf: nextValue())
+    }
+}
+
+struct MarkdownContentOriginKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() {
+            value = next
         }
     }
 }
@@ -282,8 +296,8 @@ private struct MarkdownHeadingLocator: ViewModifier {
             .background {
                 GeometryReader { geometry in
                     Color.clear.preference(
-                        key: MarkdownPreviewScrollGeometryKey.self,
-                        value: MarkdownPreviewScrollGeometry(headingLocations: [
+                        key: MarkdownHeadingLocationsKey.self,
+                        value: [
                             MarkdownHeadingLocation(
                                 id: id,
                                 title: title,
@@ -291,7 +305,7 @@ private struct MarkdownHeadingLocator: ViewModifier {
                                 sectionID: sectionID,
                                 y: geometry.frame(in: .named("markdown-reading-content")).minY
                             )
-                        ])
+                        ]
                     )
                 }
             }
