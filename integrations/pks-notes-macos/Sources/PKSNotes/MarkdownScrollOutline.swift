@@ -261,8 +261,8 @@ private struct MarkdownHeadingLocator: ViewModifier {
             .background {
                 GeometryReader { geometry in
                     Color.clear.preference(
-                        key: MarkdownScrollMetricsKey.self,
-                        value: MarkdownScrollMetrics(locations: [
+                        key: MarkdownHeadingLocationsKey.self,
+                        value: [
                             MarkdownHeadingLocation(
                                 id: id,
                                 title: title,
@@ -270,7 +270,7 @@ private struct MarkdownHeadingLocator: ViewModifier {
                                 sectionID: sectionID,
                                 y: geometry.frame(in: .named("markdown-reading-content")).minY
                             )
-                        ], contentOriginY: nil)
+                        ]
                     )
                 }
             }
