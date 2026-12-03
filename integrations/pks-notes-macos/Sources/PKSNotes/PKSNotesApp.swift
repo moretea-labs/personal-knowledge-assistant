@@ -5801,11 +5801,13 @@ struct NotesWindow: View {
                                 .accessibilityIdentifier("pks-study-compact-picker")
                                 Spacer(minLength: 0)
                                 Text(compactStudyShowsStudyPane
-                                     ? language.text(showingMindMap ? "Mind Map" : "Study Note")
+                                     ? note.deletingPathExtension().lastPathComponent
                                      : url.lastPathComponent)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .help(compactStudyShowsStudyPane ? note.path : url.path)
                             }
                             .padding(.horizontal, 14)
                             .frame(height: 42)
@@ -6041,9 +6043,12 @@ struct NotesWindow: View {
                     .symbolRenderingMode(.monochrome)
                     .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(language.text(showingMindMap ? "Mind Map" : "Study Note"))
+                Text(note.deletingPathExtension().lastPathComponent)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(note.path)
+                    .accessibilityLabel(note.deletingPathExtension().lastPathComponent)
                 Spacer(minLength: 8)
                 if model.autoSavePending {
                     ProgressView()
