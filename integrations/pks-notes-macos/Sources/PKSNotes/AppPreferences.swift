@@ -128,6 +128,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Insert": "插入",
         "Insert Table": "插入表格",
         "Paste Image from Clipboard": "从剪贴板插入图片",
+        "Markdown Toolbar": "Markdown 工具栏",
         "Show Markdown Toolbar": "显示 Markdown 工具栏",
         "Hide Markdown Toolbar": "隐藏 Markdown 工具栏",
         "Markdown formatting toolbar": "Markdown 格式工具栏",

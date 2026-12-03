@@ -38,6 +38,7 @@ struct PKSNotesApp: App {
     @StateObject private var purchases = ProPurchases()
     @AppStorage(AppAppearance.defaultsKey) private var appearanceID = AppAppearance.system.rawValue
     @AppStorage(AppLanguage.defaultsKey) private var languageID = AppLanguage.system.rawValue
+    @AppStorage("LeafspanShowMarkdownToolbar") private var showMarkdownToolbar = true
 
     private var appearance: AppAppearance { AppAppearance.restored(appearanceID) }
     private var language: AppLanguage { AppLanguage.restored(languageID) }
@@ -114,6 +115,12 @@ struct PKSNotesApp: App {
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
             CommandGroup(replacing: .textFormatting) {}
+
+            // This is an app-wide presentation preference, so keep it in the
+            // native View menu instead of the active document's More Actions.
+            CommandGroup(after: .toolbar) {
+                Toggle(language.text("Markdown Toolbar"), isOn: $showMarkdownToolbar)
+            }
 
             CommandGroup(replacing: .pasteboard) {
                 Button(language.text("Cut")) { NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil) }
@@ -1331,21 +1338,6 @@ struct NotesWindow: View {
                 toolbarProgressIndicator
 
                 Menu {
-                    if model.hasActiveMarkdownDocument && model.externalBody == nil
-                        && ((!showingMindMap && mode != .read)
-                            || (showingMindMap && showingMindMapSourcePane && model.previewPDF == nil)) {
-                        Section {
-                            Toggle(isOn: $showMarkdownToolbar) {
-                                Label(
-                                    language.text(showMarkdownToolbar ? "Hide Markdown Toolbar" : "Show Markdown Toolbar"),
-                                    systemImage: "textformat"
-                                )
-                            }
-                            .accessibilityIdentifier("pks-markdown-toolbar-toggle")
-
-                        }
-                    }
-
                     if model.isAnonymousDraft && model.externalBody == nil {
                         Button(language.text("Save As…"), systemImage: "square.and.arrow.down") { _ = model.saveAs() }
                         Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
