@@ -1348,7 +1348,7 @@ struct NotesWindow: View {
 
                     if let file = activeDocumentFileURL {
                         Section {
-                            fileActions(file)
+                            fileActions(file, includesOpenInLeafspanAction: false)
                         }
                     } else if let link = model.previewSource?.webURL {
                         Section {
@@ -4603,7 +4603,10 @@ struct NotesWindow: View {
     }
 
     @ViewBuilder
-    private func fileActions(_ url: URL) -> some View {
+    private func fileActions(
+        _ url: URL,
+        includesOpenInLeafspanAction: Bool = true
+    ) -> some View {
         let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
             && !WorkspaceFiles.isOpaqueDocumentPackage(url)
 
@@ -4648,8 +4651,10 @@ struct NotesWindow: View {
                 Divider()
             }
             if WorkspaceFiles.opensInsideLeafspan(url) {
-                Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
-                    model.openTransientFile(url)
+                if includesOpenInLeafspanAction {
+                    Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
+                        model.openTransientFile(url)
+                    }
                 }
             } else {
                 Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
