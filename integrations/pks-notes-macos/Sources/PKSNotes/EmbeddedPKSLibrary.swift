@@ -40,6 +40,18 @@ actor EmbeddedPKSLibrarySourceRegistry {
         return decoded
     }
 
+    /// Resolve the explicitly granted library source that owns a local search result.
+    /// Canonical containment rejects symlink escapes and never treats a path as a grant.
+    func source(containing file: URL) -> (source: EmbeddedPKSLibrarySource, root: URL)? {
+        let candidate = file.standardizedFileURL
+        for source in sources() {
+            guard let root = try? Self.resolve(source),
+                  WorkspaceFiles.contains(candidate, in: root) else { continue }
+            return (source, root)
+        }
+        return nil
+    }
+
     @discardableResult
     func add(folder: URL, excludingWorkspace workspace: URL?) throws -> EmbeddedPKSLibrarySource {
         let resolved = Self.canonical(folder)

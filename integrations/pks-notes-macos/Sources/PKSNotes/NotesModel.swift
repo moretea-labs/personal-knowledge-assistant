@@ -1256,6 +1256,8 @@ final class NotesModel: ObservableObject {
     private let librarySourceRegistry: EmbeddedPKSLibrarySourceRegistry
     private let workspaceTreeLoader: @Sendable (URL, Bool) -> [NoteItem]
     private var transientExternalOpenTask: Task<Void, Never>?
+    private var libraryWorkspaceOpenTask: Task<Void, Never>?
+    private var libraryWorkspaceOpenToken: UUID?
     private var securityScopedExternalResource: URL?
     private var fileRefreshTask: Task<Void, Never>?
     private var folderLoadTask: Task<Void, Never>?
@@ -1402,6 +1404,7 @@ final class NotesModel: ObservableObject {
     }
 
     func chooseWorkspace() {
+        cancelPendingLibraryWorkspaceOpen()
         let panel = NSOpenPanel()
         panel.message = AppLanguage.current.text("Choose the existing Markdown directory (no import or duplication)")
         panel.canChooseDirectories = true
@@ -1441,6 +1444,7 @@ final class NotesModel: ObservableObject {
 
     @discardableResult
     func openRegisteredVault(_ vault: RegisteredVault) -> Bool {
+        cancelPendingLibraryWorkspaceOpen()
         var stale = false
         guard let url = try? URL(
             resolvingBookmarkData: vault.bookmarkData,
@@ -1525,27 +1529,80 @@ final class NotesModel: ObservableObject {
         matchedQuery = ""
     }
 
+    private func cancelPendingLibraryWorkspaceOpen() {
+        libraryWorkspaceOpenToken = nil
+        libraryWorkspaceOpenTask?.cancel()
+        libraryWorkspaceOpenTask = nil
+    }
+
+    private func finishLibraryWorkspaceOpen(_ token: UUID) {
+        guard libraryWorkspaceOpenToken == token else { return }
+        libraryWorkspaceOpenToken = nil
+        libraryWorkspaceOpenTask = nil
+    }
+
+    /// Search results from an explicitly granted library source join the normal
+    /// Workspace/document route. Files outside every granted source retain the
+    /// existing session-only preview behavior.
+    private func openLibrarySearchResult(_ file: URL, source hit: SearchHit) {
+        cancelPendingLibraryWorkspaceOpen()
+        let token = UUID()
+        libraryWorkspaceOpenToken = token
+        libraryWorkspaceOpenTask = Task { [weak self] in
+            guard let self else { return }
+            let match = await self.librarySourceRegistry.source(containing: file)
+            guard !Task.isCancelled, self.libraryWorkspaceOpenToken == token else { return }
+
+            guard let match else {
+                self.finishLibraryWorkspaceOpen(token)
+                self.openTransientFile(file, source: hit)
+                return
+            }
+
+            var info = Darwin.stat()
+            guard file.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+                  (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+                self.finishLibraryWorkspaceOpen(token)
+                self.message = AppLanguage.current.text("The original file is no longer available.")
+                return
+            }
+
+            guard WorkspaceFiles.opensInsideLeafspan(file) else {
+                self.finishLibraryWorkspaceOpen(token)
+                self.openTransientFile(file, source: hit)
+                return
+            }
+
+            let vault = RegisteredVault(
+                path: match.root.path,
+                name: match.source.name,
+                bookmarkData: match.source.bookmark,
+                lastOpenedAt: Date()
+            )
+            self.finishLibraryWorkspaceOpen(token)
+            guard self.openRegisteredVault(vault) else { return }
+
+            self.openFile(file)
+            if ["md", "markdown"].contains(file.pathExtension.lowercased()),
+               self.requestedNote == file {
+                self.pendingMatch = hit
+            }
+        }
+    }
+
     private func acquireTransientExternalAccess(for file: URL) async -> URL? {
         if file.startAccessingSecurityScopedResource() {
             return file
         }
-
-        let sources = await librarySourceRegistry.sources()
-        for source in sources {
-            guard let sourceRoot = try? EmbeddedPKSLibrarySourceRegistry.resolve(source),
-                  WorkspaceFiles.contains(file, in: sourceRoot) else { continue }
-            if sourceRoot.startAccessingSecurityScopedResource() {
-                return sourceRoot
-            }
-            if FileManager.default.isReadableFile(atPath: file.path) {
-                return nil
-            }
+        guard let match = await librarySourceRegistry.source(containing: file) else {
+            return nil
         }
-        return nil
+        return match.root.startAccessingSecurityScopedResource() ? match.root : nil
     }
 
     @discardableResult
     func openWorkspace(_ url: URL, navigationDecision: UnsavedNoteDecision? = nil) -> Bool {
+        cancelPendingLibraryWorkspaceOpen()
         guard let resolved = WorkspaceFiles.canonicalDirectoryURL(url) else {
             message = AppLanguage.current.text("Choose an existing Markdown folder."); return false
         }
@@ -2634,6 +2691,7 @@ final class NotesModel: ObservableObject {
     /// read-only overlay. It never becomes a tree item, Recent entry, Quick Open
     /// result, or relaunch target; the underlying Workspace document stays intact.
     func openTransientFile(_ url: URL, source: SearchHit? = nil) {
+        cancelPendingLibraryWorkspaceOpen()
         let file = url.standardizedFileURL
         if transientExternalURL?.standardizedFileURL == file { return }
         if let root, WorkspaceFiles.contains(file, in: root) {
@@ -2738,6 +2796,7 @@ final class NotesModel: ObservableObject {
         pdfAnchor: PDFSourceAnchor? = nil,
         historyIndex: Int? = nil
     ) {
+        cancelPendingLibraryWorkspaceOpen()
         if markdownAnchorRequest != nil {
             markdownAnchorRequest = nil
         }
@@ -4688,6 +4747,7 @@ final class NotesModel: ObservableObject {
     }
 
     func openResult(_ hit: SearchHit) {
+        cancelPendingLibraryWorkspaceOpen()
         if let file = hit.localFileURL {
             if let root, WorkspaceFiles.contains(file, in: root) {
                 if ["md", "markdown"].contains(file.pathExtension.lowercased()) {
@@ -4703,14 +4763,16 @@ final class NotesModel: ObservableObject {
                     openFile(file)
                 }
             } else {
-                openTransientFile(file, source: hit)
+                openLibrarySearchResult(file, source: hit)
             }
             return
         }
         if let webURL = hit.webURL {
+            cancelPendingLibraryWorkspaceOpen()
             NSWorkspace.shared.open(webURL)
             return
         }
+        cancelPendingLibraryWorkspaceOpen()
         message = AppLanguage.current.resolved == .simplifiedChinese
             ? "该搜索结果没有可离线访问的本地文件"
             : "This search result has no local file available offline."
