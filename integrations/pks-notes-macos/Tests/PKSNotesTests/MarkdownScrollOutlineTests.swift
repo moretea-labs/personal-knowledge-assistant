@@ -164,6 +164,29 @@ final class MarkdownScrollOutlineTests: XCTestCase {
         XCTAssertTrue(gate.record(delta: 130, now: 2.0))
     }
 
+    func testPreviewPreparationStopsDuringSectionScanWhenCancelled() {
+        let source = "# Title\n" + (0..<1_024).map {
+            "## Section \\($0)\nBody\n"
+        }.joined()
+        let lineCount = source.split(separator: "\n", omittingEmptySubsequences: false).count
+        let codeLines = Array(repeating: false, count: lineCount)
+        var cancellationChecks = 0
+
+        let preparation = MarkdownPreviewParsing.preparation(
+            source,
+            match: nil,
+            codeLines: codeLines,
+            isCancelled: {
+                cancellationChecks += 1
+                return cancellationChecks >= 8
+            }
+        )
+
+        XCTAssertTrue(preparation.sections.isEmpty)
+        XCTAssertGreaterThanOrEqual(cancellationChecks, 8)
+        XCTAssertLessThan(cancellationChecks, 16)
+    }
+
     func testReferenceLinksKeepWholeDocumentParsingAndRemainResolved() {
         let source = "# Title\n## First\n[Link][ref]\n## Second\n[ref]: https://example.com"
         let sections = MarkdownPreviewParsing.prepare(source, match: nil)

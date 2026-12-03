@@ -55,7 +55,9 @@ enum MarkdownPreviewParsing {
             ? suppliedCodeLines!
             : MindMapOutline.blockCodeLineFlags(in: text)
 
-        for (index, rawLine) in lines.enumerated() where !codeLines[index] {
+        for (index, rawLine) in lines.enumerated() {
+            if index.isMultiple(of: 128), Task.isCancelled { return false }
+            guard !codeLines[index] else { continue }
             let indentation = rawLine.prefix { $0 == " " }.count
             guard indentation <= 3 else { continue }
             let line = rawLine.dropFirst(indentation)
@@ -87,29 +89,41 @@ enum MarkdownPreviewParsing {
         _ text: String,
         match: SearchHit?,
         anchorFragment: String? = nil,
-        codeLines suppliedCodeLines: [Bool]? = nil
+        codeLines suppliedCodeLines: [Bool]? = nil,
+        isCancelled: () -> Bool = { Task.isCancelled }
     ) -> MarkdownPreviewPreparation {
+        let cancelled = MarkdownPreviewPreparation(sections: [], sectionedForNavigation: false)
+        guard !isCancelled() else { return cancelled }
+
         // A single giant Markdown view lays out the entire document on the main thread.
         // Large notes without shared reference/footnote definitions can be split at headings:
         // LazyVStack then constructs only the nearby section views. Keep whole-document
         // parsing when definitions are genuinely shared across sections.
         let codeLines = suppliedCodeLines ?? MindMapOutline.blockCodeLineFlags(in: text)
+        guard !isCancelled() else { return cancelled }
         let hasSharedDefinitions = hasSharedDefinitions(text, codeLines: codeLines)
+        guard !isCancelled() else { return cancelled }
         let lazySections = text.utf8.count >= 8_000 && !hasSharedDefinitions
         let shouldSplit = match != nil || anchorFragment != nil || lazySections
         let parts = shouldSplit
-            ? MarkdownSection.sections(in: text, codeLines: codeLines)
+            ? MarkdownSection.sections(in: text, codeLines: codeLines, isCancelled: isCancelled)
             : [MarkdownSection(id: 0, heading: nil, markdown: text)]
+        guard !isCancelled() else { return cancelled }
 
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
               !(hasSharedDefinitions && !shouldSplit) else {
+            var parsedSections: [ParsedMarkdownSection] = []
+            parsedSections.reserveCapacity(parts.count)
+            for (index, part) in parts.enumerated() {
+                if index.isMultiple(of: 8), isCancelled() { return cancelled }
+                parsedSections.append(ParsedMarkdownSection(
+                    source: part,
+                    content: MarkdownContent(MindMapOutline.previewMarkdown(in: part.markdown))
+                ))
+            }
+            guard !isCancelled() else { return cancelled }
             return MarkdownPreviewPreparation(
-                sections: parts.map {
-                    ParsedMarkdownSection(
-                        source: $0,
-                        content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
-                    )
-                },
+                sections: parsedSections,
                 sectionedForNavigation: shouldSplit
             )
         }
@@ -123,18 +137,21 @@ enum MarkdownPreviewParsing {
         ]
         let firstBody = MarkdownDocumentTitle.body(afterFirstLineOf: first.markdown)
         if !firstBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard !isCancelled() else { return cancelled }
             let bodySection = MarkdownSection(id: first.id, heading: nil, markdown: firstBody)
             result.append(ParsedMarkdownSection(
                 source: bodySection,
                 content: MarkdownContent(MindMapOutline.previewMarkdown(in: bodySection.markdown))
             ))
         }
-        result.append(contentsOf: parts.dropFirst().map {
-            ParsedMarkdownSection(
-                source: $0,
-                content: MarkdownContent(MindMapOutline.previewMarkdown(in: $0.markdown))
-            )
-        })
+        for (index, part) in parts.dropFirst().enumerated() {
+            if index.isMultiple(of: 8), isCancelled() { return cancelled }
+            result.append(ParsedMarkdownSection(
+                source: part,
+                content: MarkdownContent(MindMapOutline.previewMarkdown(in: part.markdown))
+            ))
+        }
+        guard !isCancelled() else { return cancelled }
         return MarkdownPreviewPreparation(
             sections: result,
             sectionedForNavigation: shouldSplit
@@ -593,24 +610,34 @@ struct MarkdownPreviewPane: View {
             let documentID = identity
             let documentRevision = revision
             let parser = Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return nil as (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? }
                 // Fenced/indented code recognition is the expensive structural scan used by
                 // preview splitting and outline extraction. Compute it once per revision.
                 let codeLines = MindMapOutline.blockCodeLineFlags(in: input)
+                guard !Task.isCancelled else { return nil }
                 let preparation = MarkdownPreviewParsing.preparation(
                     input,
                     match: match,
                     anchorFragment: anchor?.fragment,
                     codeLines: codeLines
                 )
+                guard !Task.isCancelled else { return nil }
                 let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)
+                guard !Task.isCancelled else { return nil }
                 let titles = Dictionary(uniqueKeysWithValues: headings.map {
                     ($0.id, MarkdownScrollOutlineTracking.title(for: $0))
                 })
+                guard !Task.isCancelled else { return nil }
                 return (preparation, headings, titles)
             }
             defer { parser.cancel() }
-            let (preparation, headings, titles) = await parser.value
-            guard !Task.isCancelled else { return }
+            let parsed = await withTaskCancellationHandler {
+                await parser.value
+            } onCancel: {
+                parser.cancel()
+            }
+            guard !Task.isCancelled,
+                  let (preparation, headings, titles) = parsed else { return }
             preparedAnchorSequence = anchor?.sequence
             cache = MarkdownPreviewSnapshot(
                 identity: documentID,

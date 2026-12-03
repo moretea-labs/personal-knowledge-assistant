@@ -53,11 +53,17 @@ struct MarkdownSection: Identifiable {
     let heading: String?
     let markdown: String
 
-    static func sections(in source: String, codeLines suppliedCodeLines: [Bool]? = nil) -> [MarkdownSection] {
+    static func sections(
+        in source: String,
+        codeLines suppliedCodeLines: [Bool]? = nil,
+        isCancelled: () -> Bool = { Task.isCancelled }
+    ) -> [MarkdownSection] {
+        guard !isCancelled() else { return [] }
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
         let codeLines = suppliedCodeLines?.count == lines.count
             ? suppliedCodeLines!
             : MindMapOutline.blockCodeLineFlags(in: source)
+        guard !isCancelled() else { return [] }
         var result: [MarkdownSection] = []
         var currentLines: [Substring] = []
         var currentHeading: String?
@@ -72,12 +78,14 @@ struct MarkdownSection: Identifiable {
         }
 
         for (index, line) in lines.enumerated() {
+            if index.isMultiple(of: 128), isCancelled() { return [] }
             if !codeLines[index], let heading = MarkdownHeadingScanner.heading(in: line) {
                 flush()
                 currentHeading = heading.title
             }
             currentLines.append(line)
         }
+        guard !isCancelled() else { return [] }
         flush()
         return result
     }

@@ -41,16 +41,19 @@ enum MarkdownOutline {
         in source: String,
         codeLines suppliedCodeLines: [Bool]? = nil
     ) -> [MarkdownOutlineHeading] {
+        guard !Task.isCancelled else { return [] }
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
         let codeLines = suppliedCodeLines?.count == lines.count
             ? suppliedCodeLines!
             : MindMapOutline.blockCodeLineFlags(in: source)
+        guard !Task.isCancelled else { return [] }
         var headings: [MarkdownOutlineHeading] = []
         var utf16Offset = 0
         var sectionID = 0
         var currentSectionHasLines = false
 
         for (index, line) in lines.enumerated() {
+            if index.isMultiple(of: 128), Task.isCancelled { return [] }
             if !codeLines[index], let heading = MarkdownHeadingScanner.heading(in: line) {
                 if currentSectionHasLines { sectionID += 1 }
                 headings.append(MarkdownOutlineHeading(

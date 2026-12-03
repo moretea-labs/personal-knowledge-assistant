@@ -172,17 +172,20 @@ enum MindMapOutline {
     /// Reuse the same fence lengths and list-relative indentation rules as the
     /// Mind Map parser instead of maintaining a second Markdown code scanner.
     static func blockCodeLineFlags(in markdown: String, baseIndent: Int = 0) -> [Bool] {
+        guard !Task.isCancelled else { return [] }
         let lines = markdown.components(separatedBy: "\n")
         // Code-block classification only needs structural line/depth information.
         // Avoid the full Mind Map node projection, which also fingerprints every
         // attached Markdown body for transient node identity.
         let parsedNodes = structuralNodes(in: lines, baseIndent: baseIndent)
+        guard !Task.isCancelled else { return [] }
         var nodeCursor = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
         var activeFence: MarkdownFence?
         var flags = Array(repeating: false, count: lines.count)
 
         for (lineIndex, line) in lines.enumerated() {
+            if lineIndex.isMultiple(of: 128), Task.isCancelled { return [] }
             while nodeCursor < parsedNodes.count && parsedNodes[nodeCursor].id < lineIndex {
                 advanceListContext(
                     for: parsedNodes[nodeCursor], in: lines, stack: &listIndentStack
