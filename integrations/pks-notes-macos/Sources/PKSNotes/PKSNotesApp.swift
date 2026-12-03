@@ -4405,7 +4405,7 @@ struct NotesWindow: View {
             Button(language.text("Show in Finder"), systemImage: "folder") {
                 model.revealInFinder(url)
             }
-            Button(language.text("Copy File Path"), systemImage: "doc.on.doc") {
+            Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
                 model.copySource(url.path)
             }
             if model.selected == url, model.isDirty {

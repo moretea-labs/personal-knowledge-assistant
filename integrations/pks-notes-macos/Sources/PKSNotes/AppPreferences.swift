@@ -407,7 +407,6 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Loading local Markdown…": "正在加载本地 Markdown…",
         "Scanning files…": "正在扫描文件…",
         "Open with Default App": "使用默认应用打开",
-        "Copy File Path": "复制文件路径",
         "Rename…": "重命名…",
         "Move to Folder…": "移动到文件夹…",
         "Copy to Folder…": "复制到文件夹…",
