@@ -345,6 +345,9 @@ struct NotesWindow: View {
     @StateObject private var pdfAnnotationStore = PDFAnnotationStore()
     @State private var showingPDFAnnotations = false
     @AppStorage("leafspan.pdfStudySplitRatio") private var pdfStudySplitRatio: Double = 0.55
+    @AppStorage("leafspan.markdownSplitRatio") private var markdownSplitRatio: Double = 0.50
+    @AppStorage("leafspan.dualMarkdownSplitRatio") private var dualMarkdownSplitRatio: Double = 0.50
+    @AppStorage("leafspan.mindMapSourceSplitRatio") private var mindMapSourceSplitRatio: Double = 0.56
     @State private var mindMapLinkNodeID: Int?
     @State private var linkRepairRequest: (source: URL, target: String, revision: UInt64)?
     @State private var mindMapLinkSectionMode = false
@@ -4840,19 +4843,24 @@ struct NotesWindow: View {
         case .markdown(.edit):
             editor
         case .dualMarkdown:
-            HSplitView {
-                Group {
-                    if mode == .edit {
-                        editor
-                    } else {
-                        renderedNote
+            if let secondary = secondarySession {
+                LeafspanResizableSplit(
+                    minLeadingWidth: 320,
+                    minTrailingWidth: 320,
+                    defaultRatio: 0.50,
+                    coordinateSpaceName: "leafspan-dual-md-split",
+                    ratio: $dualMarkdownSplitRatio
+                ) {
+                    Group {
+                        if mode == .edit {
+                            editor
+                        } else {
+                            renderedNote
+                        }
                     }
-                }
-                .frame(minWidth: 320)
-                .background(theme.canvas)
-                .accessibilityIdentifier("pks-dual-primary-note-pane")
-
-                if let secondary = secondarySession {
+                    .background(theme.canvas)
+                    .accessibilityIdentifier("pks-dual-primary-note-pane")
+                } trailing: {
                     SecondaryNotePaneView(
                         session: secondary,
                         theme: theme,
@@ -4864,19 +4872,32 @@ struct NotesWindow: View {
                         onPromoteToPrimary: { promoteSecondaryNote() },
                         onClose: { closeSecondaryNote() }
                     )
-                    .frame(minWidth: 320)
                 }
+                .accessibilityIdentifier("pks-dual-markdown-workspace")
+            } else {
+                Group {
+                    if mode == .edit {
+                        editor
+                    } else {
+                        renderedNote
+                    }
+                }
+                .background(theme.canvas)
+                .accessibilityIdentifier("pks-dual-markdown-workspace")
             }
-            .accessibilityIdentifier("pks-dual-markdown-workspace")
         case .markdown(.split):
-            HSplitView {
+            LeafspanResizableSplit(
+                minLeadingWidth: 270,
+                minTrailingWidth: 270,
+                defaultRatio: 0.50,
+                coordinateSpaceName: "leafspan-md-split",
+                ratio: $markdownSplitRatio
+            ) {
                 editor
-                    .frame(minWidth: 270)
                     .background(theme.canvas)
                     .accessibilityIdentifier("pks-markdown-edit-pane")
-
+            } trailing: {
                 renderedNote
-                    .frame(minWidth: 270)
                     .background(theme.canvas)
                     .overlay {
                         theme.splitPreviewWash
@@ -4886,11 +4907,16 @@ struct NotesWindow: View {
             }
         case .mindMap(let showSource):
             if showSource {
-                HSplitView {
+                LeafspanResizableSplit(
+                    minLeadingWidth: 320,
+                    minTrailingWidth: 300,
+                    defaultRatio: 0.56,
+                    coordinateSpaceName: "leafspan-mindmap-split",
+                    ratio: $mindMapSourceSplitRatio
+                ) {
                     mindMapPane
-                        .frame(minWidth: 320, idealWidth: 500)
+                } trailing: {
                     mindMapSourcePane
-                        .frame(minWidth: 300, idealWidth: 420)
                 }
                 .accessibilityIdentifier("pks-mind-map-source-workspace")
             } else {
@@ -4905,30 +4931,18 @@ struct NotesWindow: View {
                 let splitThreshold = NotesGeometry.studySplitThreshold(showingMindMap: studyMindMap)
                 let secondaryMinimumWidth: CGFloat = studyMindMap ? 460 : 340
                 if geometry.size.width >= splitThreshold {
-                    let totalWidth = geometry.size.width
-                    let minPDFWidth: CGFloat = 400
-                    let maxPDFWidth = max(minPDFWidth, totalWidth - secondaryMinimumWidth)
-                    let clampedPDFWidth = min(max(totalWidth * CGFloat(pdfStudySplitRatio), minPDFWidth), maxPDFWidth)
-                    let noteWidth = max(secondaryMinimumWidth, totalWidth - clampedPDFWidth)
-
-                    HStack(spacing: 0) {
+                    LeafspanResizableSplit(
+                        minLeadingWidth: 400,
+                        minTrailingWidth: secondaryMinimumWidth,
+                        defaultRatio: studyMindMap ? 0.50 : 0.55,
+                        coordinateSpaceName: "leafspan-study-split",
+                        ratio: $pdfStudySplitRatio
+                    ) {
                         pdfReader(url)
                             .accessibilityIdentifier("pks-pdf-pane")
-                            .frame(width: clampedPDFWidth)
+                    } trailing: {
                         studyNotePane(note)
-                            .frame(width: noteWidth)
                     }
-                    .overlay(alignment: .leading) {
-                        LeafspanStudySplitDivider(
-                            totalWidth: totalWidth,
-                            minLeadingWidth: minPDFWidth,
-                            maxLeadingWidth: maxPDFWidth,
-                            defaultRatio: studyMindMap ? 0.50 : 0.55,
-                            ratio: $pdfStudySplitRatio
-                        )
-                        .offset(x: clampedPDFWidth - 5)
-                    }
-                    .coordinateSpace(name: "leafspan-study-split")
                 } else {
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
@@ -4960,7 +4974,7 @@ struct NotesWindow: View {
                         }
                         .padding(.horizontal, 14)
                         .frame(height: NotesGeometry.secondaryToolbarHeight)
-                        .background(NotesGeometry.workbenchColor)
+                        .background(.ultraThinMaterial)
                         .overlay(alignment: .bottom) {
                             Rectangle()
                                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
@@ -5414,6 +5428,7 @@ struct NotesWindow: View {
                             Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
                             in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                         )
+                        .fixedSize()
                     } else {
                         Image(systemName: "note.text")
                             .symbolRenderingMode(.monochrome)
@@ -5495,6 +5510,7 @@ struct NotesWindow: View {
                             .accessibilityLabel(language.text("Save"))
                     }
                     studyNoteHeaderActions
+                        .fixedSize()
                 }
                 .padding(.horizontal, 12)
                 .frame(height: NotesGeometry.secondaryToolbarHeight)
@@ -6041,11 +6057,52 @@ struct NotesWindow: View {
 }
 
 
-private struct LeafspanStudySplitDivider: View {
+private struct LeafspanResizableSplit<Leading: View, Trailing: View>: View {
+    let minLeadingWidth: CGFloat
+    let minTrailingWidth: CGFloat
+    let defaultRatio: Double
+    let coordinateSpaceName: String
+    @Binding var ratio: Double
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        GeometryReader { geometry in
+            let totalWidth = geometry.size.width
+            let effectiveMinLeading = min(minLeadingWidth, max(160, totalWidth * 0.45))
+            let effectiveMinTrailing = min(minTrailingWidth, max(160, totalWidth * 0.45))
+            let maxLeading = max(effectiveMinLeading, totalWidth - effectiveMinTrailing)
+            let clampedLeading = min(max(totalWidth * CGFloat(ratio), effectiveMinLeading), maxLeading)
+            let trailingWidth = max(0, totalWidth - clampedLeading)
+
+            HStack(spacing: 0) {
+                leading()
+                    .frame(width: clampedLeading)
+                trailing()
+                    .frame(width: trailingWidth)
+            }
+            .overlay(alignment: .leading) {
+                LeafspanSplitDividerOverlay(
+                    totalWidth: totalWidth,
+                    minLeadingWidth: effectiveMinLeading,
+                    maxLeadingWidth: maxLeading,
+                    defaultRatio: defaultRatio,
+                    coordinateSpaceName: coordinateSpaceName,
+                    ratio: $ratio
+                )
+                .offset(x: clampedLeading - 5)
+            }
+            .coordinateSpace(name: coordinateSpaceName)
+        }
+    }
+}
+
+private struct LeafspanSplitDividerOverlay: View {
     let totalWidth: CGFloat
     let minLeadingWidth: CGFloat
     let maxLeadingWidth: CGFloat
     let defaultRatio: Double
+    let coordinateSpaceName: String
     @Binding var ratio: Double
 
     @State private var isHovering = false
@@ -6056,7 +6113,7 @@ private struct LeafspanStudySplitDivider: View {
     var body: some View {
         ZStack {
             Rectangle()
-                .fill(Color.primary.opacity(isDragging ? 0.22 : (isHovering ? 0.14 : (colorScheme == .dark ? 0.09 : 0.06))))
+                .fill(Color.primary.opacity(isDragging ? 0.22 : (isHovering ? 0.14 : (colorScheme == .dark ? 0.10 : 0.06))))
                 .frame(width: isDragging || isHovering ? 1.5 : 0.5)
             Capsule()
                 .fill(Color.primary.opacity(isDragging ? 0.48 : (isHovering ? 0.28 : 0)))
@@ -6072,7 +6129,7 @@ private struct LeafspanStudySplitDivider: View {
             updateCursor()
         }
         .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named("leafspan-study-split"))
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpaceName))
                 .onChanged { value in
                     if !isDragging {
                         isDragging = true

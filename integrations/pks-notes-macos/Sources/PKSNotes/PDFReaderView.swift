@@ -1414,7 +1414,8 @@ struct NativePDFPreview: View {
                 pdfZoomControls
             }
             .padding(.horizontal, 14)
-            .frame(minWidth: 860, minHeight: NotesGeometry.secondaryToolbarHeight)
+            .frame(minWidth: 860)
+            .frame(height: NotesGeometry.secondaryToolbarHeight)
 
             compactPDFToolbar
         }
@@ -1447,13 +1448,18 @@ struct NativePDFPreview: View {
     private var compactPDFToolbar: some View {
         HStack(spacing: 6) {
             compactPDFMoreMenu
+                .fixedSize()
             pdfNavigationControls
-            Spacer(minLength: 8)
+                .fixedSize()
+            Spacer(minLength: 6)
             pdfCaptureControls(compact: true)
+                .fixedSize()
             compactPDFSearchButton
+                .fixedSize()
             compactPDFZoomMenu
+                .fixedSize()
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: NotesGeometry.secondaryToolbarHeight)
     }
 
