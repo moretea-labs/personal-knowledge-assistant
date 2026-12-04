@@ -1,0 +1,14 @@
+"Files" = "文件";
+"Search" = "搜索";
+"Open Workspace…" = "打开工作区…";
+"No Workspace" = "尚未打开工作区";
+"Choose a folder from Files or iCloud Drive to start." = "从“文件”或 iCloud Drive 选择一个文件夹开始使用。";
+"Refresh" = "刷新";
+"Select a Document" = "选择文档";
+"Choose a note, PDF, image, or mind map from the file list." = "从文件列表选择笔记、PDF、图片或思维导图。";
+"Unable to Open Workspace" = "无法打开工作区";
+"Unable to Open Document" = "无法打开文档";
+"OK" = "好";
+"Mind Map" = "思维导图";
+"The shared mind-map engine will be connected after the platform foundation is stable." = "平台基座稳定后将接入共享的思维导图引擎。";
+"Search will reuse Leafspan's shared retrieval layer in the next migration step." = "下一步迁移会复用 Leafspan 的共享检索层。";

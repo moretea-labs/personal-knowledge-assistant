@@ -1,0 +1,14 @@
+"Files" = "Files";
+"Search" = "Search";
+"Open Workspace…" = "Open Workspace…";
+"No Workspace" = "No Workspace";
+"Choose a folder from Files or iCloud Drive to start." = "Choose a folder from Files or iCloud Drive to start.";
+"Refresh" = "Refresh";
+"Select a Document" = "Select a Document";
+"Choose a note, PDF, image, or mind map from the file list." = "Choose a note, PDF, image, or mind map from the file list.";
+"Unable to Open Workspace" = "Unable to Open Workspace";
+"Unable to Open Document" = "Unable to Open Document";
+"OK" = "OK";
+"Mind Map" = "Mind Map";
+"The shared mind-map engine will be connected after the platform foundation is stable." = "The shared mind-map engine will be connected after the platform foundation is stable.";
+"Search will reuse Leafspan's shared retrieval layer in the next migration step." = "Search will reuse Leafspan's shared retrieval layer in the next migration step.";

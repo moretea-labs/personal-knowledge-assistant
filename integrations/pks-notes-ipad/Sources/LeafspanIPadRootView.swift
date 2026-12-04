@@ -1,0 +1,204 @@
+import LeafspanShared
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct LeafspanIPadRootView: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+
+    @State private var importingWorkspace = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var navigation = LeafspanNavigationState()
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = LeafspanAdaptiveLayout.resolve(width: proxy.size.width)
+
+            NavigationSplitView(columnVisibility: $columnVisibility) {
+                List {
+                    sidebarButton(
+                        section: .files,
+                        title: String(localized: "Files"),
+                        symbol: "doc.text"
+                    )
+                    sidebarButton(
+                        section: .search,
+                        title: String(localized: "Search"),
+                        symbol: "magnifyingglass"
+                    )
+                }
+                .navigationTitle("Leafspan")
+                .navigationSplitViewColumnWidth(
+                    min: 220,
+                    ideal: LeafspanDesignMetrics.sidebarIdealWidth,
+                    max: 360
+                )
+            } content: {
+                workspaceColumn
+                    .navigationSplitViewColumnWidth(
+                        min: 240,
+                        ideal: LeafspanDesignMetrics.contentListIdealWidth,
+                        max: 420
+                    )
+            } detail: {
+                LeafspanDocumentDetail(document: workspace.selectedDocument)
+            }
+            .navigationSplitViewStyle(.balanced)
+            .task(id: layout.paneClass) {
+                if layout.paneClass == .compact {
+                    columnVisibility = .doubleColumn
+                } else if columnVisibility == .doubleColumn {
+                    columnVisibility = .automatic
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $importingWorkspace,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    workspace.openWorkspace(url)
+                }
+            case .failure(let error):
+                workspace.errorMessage = error.localizedDescription
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanOpenWorkspace)) { _ in
+            importingWorkspace = true
+        }
+        .alert(
+            String(localized: "Unable to Open Workspace"),
+            isPresented: Binding(
+                get: { workspace.errorMessage != nil },
+                set: { if !$0 { workspace.errorMessage = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                workspace.errorMessage = nil
+            }
+        } message: {
+            Text(workspace.errorMessage ?? "")
+        }
+    }
+
+    private func sidebarButton(
+        section: LeafspanPrimarySection,
+        title: String,
+        symbol: String
+    ) -> some View {
+        Button {
+            navigation.section = section
+        } label: {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(
+            navigation.section == section
+                ? Color.accentColor.opacity(0.10)
+                : Color.clear
+        )
+        .accessibilityAddTraits(
+            navigation.section == section ? .isSelected : []
+        )
+    }
+
+    @ViewBuilder
+    private var workspaceColumn: some View {
+        switch navigation.section {
+        case .files:
+            List(selection: Binding(
+                get: { workspace.selectedDocument?.id },
+                set: { id in
+                    workspace.selectedDocument = findDocument(id: id, in: workspace.documents)
+                }
+            )) {
+                if workspace.root == nil {
+                    ContentUnavailableView {
+                        Label(String(localized: "No Workspace"), systemImage: "folder")
+                    } description: {
+                        Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
+                    } actions: {
+                        Button(String(localized: "Open Workspace…")) {
+                            importingWorkspace = true
+                        }
+                    }
+                } else {
+                    OutlineGroup(workspace.documents, children: \.outlineChildren) { item in
+                        Label(item.name, systemImage: item.kind.symbolName)
+                            .tag(item.id)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
+                    }
+                }
+            }
+            .navigationTitle(workspace.root?.lastPathComponent ?? String(localized: "Files"))
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        workspace.refresh()
+                    } label: {
+                        Label(String(localized: "Refresh"), systemImage: "arrow.clockwise")
+                    }
+                    .disabled(workspace.root == nil)
+
+                    Button {
+                        importingWorkspace = true
+                    } label: {
+                        Label(String(localized: "Open Workspace…"), systemImage: "folder.badge.plus")
+                    }
+                }
+            }
+
+        case .search:
+            ContentUnavailableView(
+                String(localized: "Search"),
+                systemImage: "magnifyingglass",
+                description: Text(
+                    String(localized: "Search will reuse Leafspan's shared retrieval layer in the next migration step.")
+                )
+            )
+        }
+    }
+
+    private func findDocument(id: String?, in documents: [LeafspanDocument]) -> LeafspanDocument? {
+        guard let id else { return nil }
+        for document in documents {
+            if document.id == id {
+                return document
+            }
+            if let child = findDocument(id: id, in: document.children) {
+                return child
+            }
+        }
+        return nil
+    }
+}
+
+private extension LeafspanDocument {
+    var outlineChildren: [LeafspanDocument]? {
+        kind == .folder ? children : nil
+    }
+}
+
+private extension LeafspanDocumentKind {
+    var symbolName: String {
+        switch self {
+        case .folder:
+            "folder"
+        case .markdown:
+            "doc.text"
+        case .pdf:
+            "doc.richtext"
+        case .image:
+            "photo"
+        case .mindMap:
+            "point.3.connected.trianglepath.dotted"
+        case .other:
+            "doc"
+        }
+    }
+}

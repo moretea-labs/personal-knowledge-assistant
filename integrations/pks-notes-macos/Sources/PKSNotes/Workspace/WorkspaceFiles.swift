@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import OSLog
+import LeafspanShared
 
 struct SearchHit: Decodable, Identifiable, Sendable {
     let documentId: String
@@ -353,6 +354,7 @@ enum WorkspaceFiles {
     }
 
     static func isSupportedImage(_ url: URL) -> Bool {
+        guard LeafspanDocumentKind(url: url) == .image else { return false }
         let ext = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !ext.isEmpty,
               let type = UTType(filenameExtension: ext),

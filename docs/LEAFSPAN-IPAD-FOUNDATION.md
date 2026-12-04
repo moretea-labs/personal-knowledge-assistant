@@ -1,0 +1,67 @@
+# Leafspan iPad Foundation
+
+## Product authority
+
+Leafspan has one product model and one feature authority. macOS and iPadOS are platform hosts, not separate products.
+
+A feature belongs in shared code by default. Platform code is limited to:
+- window and scene presentation;
+- file permission and security-scoped access;
+- AppKit or UIKit integration;
+- touch, pointer, keyboard and menu adaptation;
+- platform-specific system services.
+
+## Code boundaries
+
+- integrations/leafspan-shared: cross-platform domain and presentation primitives.
+- integrations/pks-notes-macos: existing macOS host.
+- integrations/pks-notes-ipad: thin iPadOS host.
+
+Do not fork Markdown, search, PDF anchors, mind-map, knowledge graph, workspace, localization or design semantics into iPad-specific copies.
+
+## Responsive layout
+
+Do not branch on iPad model names. Resolve available width into:
+- compact: one primary working surface;
+- balanced: navigation plus workspace;
+- expanded: navigation, content list and workspace;
+- inspector beside content only when useful working width remains.
+
+LeafspanAdaptiveLayout is the shared authority for these breakpoints.
+
+## Interaction
+
+- Minimum touch target: 44 pt.
+- Touch is primary; pointer and hardware keyboard enhance rather than replace touch.
+- Hover is never required to discover or invoke an action.
+- Context actions remain available through long press, pointer and keyboard.
+- Low-frequency commands belong in overflow menus instead of permanent toolbar chrome.
+- Stage Manager, Split View and rotation are width-driven layout states.
+
+## Design
+
+Use the same semantic design system as macOS. iPad may adapt density and presentation, but must not define a second color, typography, spacing or corner-radius language.
+
+Prefer hierarchy, spacing, material and color over decorative borders, extra cards or heavy shadows.
+
+## Files
+
+The selected folder remains the user's source of truth. iPad obtains access through the Files picker and a security-scoped URL, then passes that URL into shared workspace logic.
+
+Feature code must not know whether permission came from AppKit or UIKit.
+
+## Localization
+
+English and Simplified Chinese ship together. Platform hosts use the same semantic copy concepts. New features must not introduce a platform-only localization model.
+
+## Migration order
+
+1. Workspace and document model.
+2. Markdown read/edit state.
+3. Search and retrieval.
+4. PDF reader and source anchors.
+5. Mind-map engine and input gestures.
+6. Charts and export.
+7. Remaining platform-only commands.
+
+A duplicated feature implementation is not accepted when the existing feature can instead be extracted behind shared state, protocol or model.
