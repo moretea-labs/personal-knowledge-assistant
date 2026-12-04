@@ -491,6 +491,7 @@ final class PDFReaderController: ObservableObject {
     @Published private(set) var invalidRequestedPage: Int?
     @Published private(set) var invalidRequestedSelection = false
     @Published private(set) var selectionNeedsPageOnlyReference = false
+    @Published private(set) var hasSelectedText = false
     private var pendingPageSaveTask: Task<Void, Never>?
     private var lastPersistedPageURL: URL?
     private var lastPersistedPageIndex: Int?
@@ -1007,13 +1008,16 @@ final class PDFReaderController: ObservableObject {
            pdfView?.currentSelection !== activeSearchSelection {
             self.activeSearchSelection = nil
         }
-        let hasSelectedText = selectedText() != nil
-        if hasSelectedText {
+        let hasSelected = selectedText() != nil
+        if self.hasSelectedText != hasSelected {
+            self.hasSelectedText = hasSelected
+        }
+        if hasSelected {
             clearInvalidRequestedSourceWarning()
         }
         // This runs from PDFCanvas.updateNSView via attach(). Publishing an
         // unchanged @Published value here re-enters SwiftUI's update cycle.
-        let needsPageOnlyReference = hasSelectedText && selectedSourceAnchor() == nil
+        let needsPageOnlyReference = hasSelected && selectedSourceAnchor() == nil
         if selectionNeedsPageOnlyReference != needsPageOnlyReference {
             selectionNeedsPageOnlyReference = needsPageOnlyReference
         }
@@ -1197,6 +1201,7 @@ struct NativePDFPreview: View {
     @State private var searchText = ""
     @FocusState private var pdfSearchFocused: Bool
     @State private var copiedPage: Int?
+    @State private var copiedSelectionQuote = false
     @State private var showingCompactSearch = false
     @State private var readerToolbarWidth: CGFloat = 860
 
@@ -1270,6 +1275,14 @@ struct NativePDFPreview: View {
                         }
                     )
                     .accessibilityIdentifier("pks-pdf-canvas")
+                    .overlay(alignment: .bottom) {
+                        if controller.hasSelectedText, let root {
+                            pdfSelectionFloatingBar(root: root)
+                                .padding(.bottom, 18)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.16), value: controller.hasSelectedText)
                 }
             } else if attemptedURL == url {
                 unavailableView
@@ -1729,6 +1742,104 @@ struct NativePDFPreview: View {
         .accessibilityLabel(language.text("Zoom level"))
         .accessibilityValue("\(controller.scalePercent)%")
         .accessibilityIdentifier("pks-pdf-zoom-menu")
+    }
+
+    @ViewBuilder
+    private func pdfSelectionFloatingBar(root: URL) -> some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        HStack(spacing: 4) {
+            // Reliable draggable citation grip that never competes with PDFView mouseDown selection
+            HStack(spacing: 5) {
+                Image(systemName: "hand.draw")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 11.5, weight: .regular))
+                Text(isChinese ? "拖入笔记" : "Drag to Note")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .contentShape(Capsule())
+            .onDrag {
+                let citation = controller.selectedCitationForDrag(pdf: url, root: root)
+                    ?? controller.selectedText() ?? ""
+                let provider = NSItemProvider()
+                provider.registerDataRepresentation(
+                    forTypeIdentifier: PDFCitationPasteboard.type.rawValue,
+                    visibility: .all
+                ) { completion in
+                    completion(citation.data(using: .utf8), nil)
+                    return nil
+                }
+                provider.registerObject(citation as NSString, visibility: .all)
+                return provider
+            }
+            .help(isChinese ? "拖到右侧笔记或导图节点中直接插入引用" : "Drag into the study note or mind map node to insert quote")
+
+            Divider()
+                .frame(height: 14)
+                .opacity(0.35)
+
+            Button {
+                let anchor = controller.selectedSourceAnchor()
+                let page = anchor?.page ?? controller.referencePageForCurrentSelection()
+                let selectedText = controller.selectedText()
+                if let onQuoteToCurrentNote {
+                    onQuoteToCurrentNote(page, selectedText, anchor)
+                } else {
+                    onAddPageToNote(page, selectedText, anchor)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus.bubble")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 11.5, weight: .regular))
+                    Text(onQuoteToCurrentNote != nil
+                         ? (isChinese ? "加入当前笔记" : "Add to Note")
+                         : (isChinese ? "加入学习笔记…" : "Add to Study Note…"))
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("pks-pdf-selection-add-to-note")
+
+            Button {
+                if let citation = controller.selectedCitationForDrag(pdf: url, root: root) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(citation, forType: .string)
+                    copiedSelectionQuote = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(1200))
+                        copiedSelectionQuote = false
+                    }
+                }
+            } label: {
+                Image(systemName: copiedSelectionQuote ? "checkmark" : "doc.on.doc")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(copiedSelectionQuote ? Color.accentColor : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(language.text("Copy Quote with Source"))
+            .accessibilityLabel(language.text("Copy Quote with Source"))
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 4)
+        .accessibilityIdentifier("pks-pdf-selection-floating-bar")
     }
 
     private func copyCurrentPageReference() {

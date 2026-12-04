@@ -2570,23 +2570,41 @@ final class NotesModel: ObservableObject {
     /// use the existing exclusive note writer; the PDF stays visible beside it.
     @discardableResult
     func createNoteFromPDFCapture(
-        pdf: URL, page: Int, commentary: String?,
-        selectedText: String?, anchor: PDFSourceAnchor?
+        pdf: URL,
+        page: Int,
+        commentary: String?,
+        selectedText: String?,
+        anchor: PDFSourceAnchor?,
+        customTitle: String? = nil,
+        destinationFolder: URL? = nil
     ) -> URL? {
         guard let root,
               WorkspaceFiles.contains(pdf, in: root),
               let snippet = PDFPageReference.noteSnippet(
                 for: pdf, page: page, root: root, commentary: commentary,
                 selectedText: selectedText, anchor: anchor
-              ),
-              let filename = WorkspaceFiles.nextAvailableNoteName(
-                basedOn: "\(pdf.deletingPathExtension().lastPathComponent) · p.\(page)",
-                in: root
               ) else {
             message = AppLanguage.current.text("Could not add PDF page to note.")
             return nil
         }
-        return newNote(named: filename, in: root, initialContent: "\(snippet)\n",
+        let targetFolder: URL = {
+            if let destinationFolder, WorkspaceFiles.contains(destinationFolder, in: root) {
+                return destinationFolder
+            }
+            return root
+        }()
+        let trimmedCustom = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawBaseName = trimmedCustom.isEmpty
+            ? "\(pdf.deletingPathExtension().lastPathComponent) · p.\(page)"
+            : trimmedCustom
+        guard let filename = WorkspaceFiles.nextAvailableNoteName(
+            basedOn: rawBaseName,
+            in: targetFolder
+        ) else {
+            message = AppLanguage.current.text("Could not add PDF page to note.")
+            return nil
+        }
+        return newNote(named: filename, in: targetFolder, initialContent: "\(snippet)\n",
                        preservePDFPreview: true)
     }
 
