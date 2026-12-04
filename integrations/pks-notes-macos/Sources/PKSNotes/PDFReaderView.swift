@@ -1252,6 +1252,7 @@ private struct PDFToolbarIconLabel: View {
 
 struct NativePDFPreview: View {
     @Environment(\.notesLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
     let url: URL
     let root: URL?
     let document: PDFDocument?
@@ -1419,8 +1420,9 @@ struct NativePDFPreview: View {
         }
         .controlSize(.small)
         .symbolRenderingMode(.monochrome)
-        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-        .background(NotesGeometry.workbenchColor)
+        .font(.system(size: NotesGeometry.symbolSize, weight: .regular))
+        .frame(height: NotesGeometry.secondaryToolbarHeight)
+        .background(.ultraThinMaterial)
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -1437,22 +1439,22 @@ struct NativePDFPreview: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Color(nsColor: .separatorColor).opacity(0.55))
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
                 .frame(height: 0.5)
         }
     }
 
     private var compactPDFToolbar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             compactPDFMoreMenu
             pdfNavigationControls
+            Spacer(minLength: 8)
             pdfCaptureControls(compact: true)
-            Spacer(minLength: 6)
             compactPDFSearchButton
             compactPDFZoomMenu
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: NotesGeometry.secondaryToolbarHeight)
+        .padding(.horizontal, 12)
+        .frame(height: NotesGeometry.secondaryToolbarHeight)
     }
 
     @ViewBuilder
@@ -1506,6 +1508,12 @@ struct NativePDFPreview: View {
                 Label(language.text("Document Outline"), systemImage: "list.bullet.indent")
             }
             .disabled(controller.outline.isEmpty)
+
+            if root != nil, controller.pageCount > 0 {
+                Button(language.text("Copy PDF page link"), systemImage: "link.badge.plus") {
+                    copyCurrentPageReference()
+                }
+            }
 
             Button(language.text("Reload PDF"), systemImage: "arrow.clockwise") {
                 onReload()
@@ -1564,9 +1572,14 @@ struct NativePDFPreview: View {
             .accessibilityIdentifier("pks-pdf-previous-page")
 
             TextField("", text: $pageText)
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 46)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .multilineTextAlignment(.center)
+                .frame(width: 36, height: 22)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
                 .onSubmit {
                     if let page = Int(pageText) {
                         controller.goToPage(page)
@@ -1577,8 +1590,9 @@ struct NativePDFPreview: View {
                 .accessibilityIdentifier("pks-pdf-page-field")
 
             Text("/ \(max(1, controller.pageCount))")
-                .font(.caption.monospacedDigit())
+                .font(.system(size: 11.5).monospacedDigit())
                 .foregroundStyle(.secondary)
+                .fixedSize()
                 .accessibilityLabel(language.text("Total Pages"))
                 .accessibilityValue("\(max(1, controller.pageCount))")
                 .accessibilityIdentifier("pks-pdf-page-count")
@@ -1606,7 +1620,7 @@ struct NativePDFPreview: View {
                 )
             } label: {
                 if compact {
-                    Image(systemName: "note.text.badge.plus")
+                    PDFToolbarIconLabel(systemName: "note.text.badge.plus")
                 } else {
                     Label(language.text("Add to Note"), systemImage: "note.text.badge.plus")
                         .font(.caption.weight(.medium))
@@ -1618,20 +1632,22 @@ struct NativePDFPreview: View {
             .accessibilityLabel(language.text("Add to Note"))
             .accessibilityIdentifier("pks-pdf-add-page-to-note")
 
-            Button {
-                copyCurrentPageReference()
-            } label: {
-                Image(systemName: copiedPage == controller.referencePageForCurrentSelection() - 1 ? "checkmark" : "link.badge.plus")
+            if !compact {
+                Button {
+                    copyCurrentPageReference()
+                } label: {
+                    Image(systemName: copiedPage == controller.referencePageForCurrentSelection() - 1 ? "checkmark" : "link.badge.plus")
+                }
+                .buttonStyle(.plain)
+                .disabled(root == nil || controller.pageCount == 0)
+                .help(language.text(copiedPage == controller.referencePageForCurrentSelection() - 1
+                                    ? "PDF page link copied"
+                                    : "Copy PDF page link"))
+                .accessibilityLabel(language.text(copiedPage == controller.referencePageForCurrentSelection() - 1
+                                    ? "PDF page link copied"
+                                    : "Copy PDF page link"))
+                .accessibilityIdentifier("pks-pdf-copy-page-link")
             }
-            .buttonStyle(.plain)
-            .disabled(root == nil || controller.pageCount == 0)
-            .help(language.text(copiedPage == controller.referencePageForCurrentSelection() - 1
-                                ? "PDF page link copied"
-                                : "Copy PDF page link"))
-            .accessibilityLabel(language.text(copiedPage == controller.referencePageForCurrentSelection() - 1
-                                ? "PDF page link copied"
-                                : "Copy PDF page link"))
-            .accessibilityIdentifier("pks-pdf-copy-page-link")
 
             if let onToggleAnnotations {
                 let isChinese = language.resolved == .simplifiedChinese

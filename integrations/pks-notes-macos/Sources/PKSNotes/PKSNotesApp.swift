@@ -333,6 +333,7 @@ struct NotesWindow: View {
     @State private var pdfCaptureRequest: PDFCaptureRequest?
     @State private var pdfCaptureCommentary = ""
     @State private var pdfCaptureNewNoteTitle = ""
+    @State private var pdfCaptureCreatesNewNote = false
     @State private var studyNoteDropTargeted = false
     @State private var pdfCaptureTask: Task<Void, Never>?
     @State private var loadedPDFDocument: PDFDocument?
@@ -2266,6 +2267,7 @@ struct NotesWindow: View {
         )
         pdfCaptureCommentary = ""
         let pdfBaseName = pdf.deletingPathExtension().lastPathComponent
+        pdfCaptureCreatesNewNote = (model.selected == nil || model.externalBody != nil) && model.backlinks.isEmpty
         pdfCaptureNewNoteTitle = language.resolved == .simplifiedChinese
             ? "\(pdfBaseName) · 笔记"
             : "\(pdfBaseName) Notes"
@@ -2344,10 +2346,11 @@ struct NotesWindow: View {
             model.openStudyNote(studyNote)
             if model.selected == studyNote {
                 pendingEditorFocus = nil
-                setReadingMode(.edit, identity: studyNote.path)
-                Task { @MainActor in
-                    await Task.yield()
-                    applyPendingMarkdownReveal()
+                if mode != .read {
+                    Task { @MainActor in
+                        await Task.yield()
+                        applyPendingMarkdownReveal()
+                    }
                 }
             }
         }
@@ -2669,7 +2672,7 @@ struct NotesWindow: View {
                 Label(language.text(taskTitle), systemImage: taskSymbol)
                     .font(.headline)
                 if let capture = pdfCaptureRequest {
-                    Text("· \(capture.page)")
+                    Text("· p.\(capture.page)")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -2693,23 +2696,69 @@ struct NotesWindow: View {
                     : pdfCaptureNewNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
                 VStack(alignment: .leading, spacing: 12) {
+                    // Clean 2-mode capsule switcher: never mix "Search existing" & "Create new" forms at once
+                    HStack(spacing: 4) {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                pdfCaptureCreatesNewNote = false
+                            }
+                        } label: {
+                            Text(isChinese ? "加入已有笔记" : "Existing Note")
+                                .font(.system(size: 12, weight: !pdfCaptureCreatesNewNote ? .semibold : .medium))
+                                .foregroundStyle(!pdfCaptureCreatesNewNote ? .primary : .secondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 26)
+                                .background(
+                                    !pdfCaptureCreatesNewNote
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.95))
+                                        : Color.clear,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                pdfCaptureCreatesNewNote = true
+                            }
+                        } label: {
+                            Text(isChinese ? "新建笔记" : "New Note")
+                                .font(.system(size: 12, weight: pdfCaptureCreatesNewNote ? .semibold : .medium))
+                                .foregroundStyle(pdfCaptureCreatesNewNote ? .primary : .secondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 26)
+                                .background(
+                                    pdfCaptureCreatesNewNote
+                                        ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.95))
+                                        : Color.clear,
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(3)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
+                        in: Capsule()
+                    )
+
                     if let selectedPreview {
                         HStack(alignment: .top, spacing: 10) {
                             RoundedRectangle(cornerRadius: 1.5)
-                                .fill(Color.accentColor.opacity(0.65))
+                                .fill(Color.accentColor.opacity(0.55))
                                 .frame(width: 2.5)
                             Text(selectedPreview)
-                                .font(.system(size: 12.5))
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(3)
+                                .lineLimit(2)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
                         .background(
                             Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                         )
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel(language.text("Selected PDF text"))
@@ -2733,16 +2782,16 @@ struct NotesWindow: View {
                         axis: .vertical
                     )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: 13))
                     .lineLimit(2...4)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
                     .background(
                         Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
                     .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                             .allowsHitTesting(false)
                     }
@@ -2751,10 +2800,86 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-pdf-capture-commentary")
                     .disabled(pdfCaptureTask != nil)
 
-                    if (model.selected != nil && model.externalBody == nil) || !model.backlinks.isEmpty {
+                    if pdfCaptureCreatesNewNote {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(isChinese ? "新笔记名称" : "Note Name")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Image(systemName: "square.and.pencil")
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 12.5, weight: .regular))
+                                    .foregroundStyle(.secondary)
+                                TextField(
+                                    isChinese ? "输入新笔记名称…" : "New note name…",
+                                    text: $pdfCaptureNewNoteTitle
+                                )
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13))
+                                .onSubmit { createNoteFromPDFCapture() }
+                                .disabled(pdfCaptureTask != nil)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.03),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                                    .allowsHitTesting(false)
+                            }
+
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 10, weight: .regular))
+                                Text(isChinese
+                                     ? "保存位置：\(folderDisplay)/\(previewTitle).md"
+                                     : "Saves to: \(folderDisplay)/\(previewTitle).md")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .help(destinationDir.path)
+
+                            HStack {
+                                Spacer()
+                                Button(isChinese ? "取消" : "Cancel") {
+                                    closeQuickPicker()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .keyboardShortcut(.cancelAction)
+                                .disabled(pdfCaptureTask != nil)
+
+                                Button {
+                                    createNoteFromPDFCapture()
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        if pdfCaptureTask != nil {
+                                            ProgressView().controlSize(.mini)
+                                        }
+                                        Text(isChinese ? "新建并加入" : "Create & Add")
+                                            .font(.system(size: 12.5, weight: .medium))
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 30)
+                                    .background(Color.accentColor, in: Capsule())
+                                    .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(pdfCaptureTask != nil)
+                                .accessibilityIdentifier("pks-pdf-capture-new-note")
+                            }
+                            .padding(.top, 4)
+                        }
+                    } else if (model.selected != nil && model.externalBody == nil) || !model.backlinks.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(spacing: 6) {
-                                Text(isChinese ? "加入已关联笔记" : "Append to Linked Notes")
+                                Text(isChinese ? "点击直接加入已关联笔记" : "Quick-add to Linked Notes")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                 if pdfCaptureTask != nil {
@@ -2819,75 +2944,12 @@ struct NotesWindow: View {
                             .scrollIndicators(.hidden)
                         }
                     }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(isChinese ? "新建学习笔记" : "Create New Study Note")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            Image(systemName: "square.and.pencil")
-                                .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(.secondary)
-                            TextField(
-                                isChinese ? "输入新笔记名称…" : "New note name…",
-                                text: $pdfCaptureNewNoteTitle
-                            )
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .onSubmit { createNoteFromPDFCapture() }
-                            .disabled(pdfCaptureTask != nil)
-                            Button {
-                                createNoteFromPDFCapture()
-                            } label: {
-                                Text(isChinese ? "新建并加入" : "Create & Add")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 26)
-                                    .background(
-                                        (model.selected == nil ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)),
-                                        in: Capsule()
-                                    )
-                                    .foregroundStyle(model.selected == nil ? Color.white : Color.primary)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(pdfCaptureTask != nil)
-                            .accessibilityIdentifier("pks-pdf-capture-new-note")
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.03),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                                .allowsHitTesting(false)
-                        }
-                        HStack(spacing: 4) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 10, weight: .regular))
-                            Text(isChinese
-                                 ? "保存位置：\(folderDisplay)/\(previewTitle).md"
-                                 : "Saves to: \(folderDisplay)/\(previewTitle).md")
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .help(destinationDir.path)
-                    }
-
-                    Text(isChinese ? "或选择工作区其他笔记" : "Or choose another workspace note")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
-                .padding(.bottom, 6)
+                .padding(.bottom, pdfCaptureCreatesNewNote ? 18 : 6)
             }
+            if pdfCaptureRequest == nil || !pdfCaptureCreatesNewNote {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
@@ -3070,15 +3132,18 @@ struct NotesWindow: View {
             }
             .padding(.horizontal, 18)
             .frame(height: 28)
+            }
         }
         .frame(
             width: 560,
-            height: min(
-                620,
-                470
-                    + (pdfCaptureRequest == nil ? 0 : (selectedPreview == nil ? 104 : 148))
-                    + (linkingMindMapNode ? 44 : 0)
-            )
+            height: (pdfCaptureRequest != nil && pdfCaptureCreatesNewNote)
+                ? (selectedPreview == nil ? 340 : 400)
+                : min(
+                    620,
+                    470
+                        + (pdfCaptureRequest == nil ? 0 : (selectedPreview == nil ? 104 : 148))
+                        + (linkingMindMapNode ? 44 : 0)
+                )
         )
         .background(Color(nsColor: .windowBackgroundColor))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: matches.isEmpty)
