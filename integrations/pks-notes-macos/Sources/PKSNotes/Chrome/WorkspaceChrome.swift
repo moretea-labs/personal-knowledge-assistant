@@ -79,10 +79,24 @@ enum NotesGeometry {
     // shared across the window frame, PDF toolbar, and auxiliary chrome.
     static let toolbarSurfaceColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.114, green: 0.118, blue: 0.125, alpha: 1)
-            : NSColor(srgbRed: 0.961, green: 0.953, blue: 0.937, alpha: 1)
+            ? NSColor(red: 0.114, green: 0.118, blue: 0.125, alpha: 1)
+            : NSColor(red: 0.961, green: 0.953, blue: 0.937, alpha: 1)
     }
     static let workbenchColor = Color(nsColor: toolbarSurfaceColor)
+
+    /// Single canonical surface color for all secondary toolbars (PDF, Study Note,
+    /// Dual Note, Mind Map, Inspector headers) so adjacent split panes never shift
+    /// tint due to translucent material sampling different backing canvases.
+    static func secondaryToolbarSurface(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 0.145, green: 0.148, blue: 0.155)
+            : Color(red: 0.969, green: 0.970, blue: 0.974)
+    }
+
+    /// Single canonical 0.5pt hairline color for all split seams and toolbar borders.
+    static func chromeHairline(for colorScheme: ColorScheme) -> Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075)
+    }
 
     static func studySplitThreshold(showingMindMap: Bool) -> CGFloat {
         showingMindMap ? 940 : 820

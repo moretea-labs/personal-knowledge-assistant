@@ -132,10 +132,10 @@ struct SecondaryNotePaneView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: NotesGeometry.secondaryToolbarHeight)
-        .background(.ultraThinMaterial)
+        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(height: 0.5)
         }
     }

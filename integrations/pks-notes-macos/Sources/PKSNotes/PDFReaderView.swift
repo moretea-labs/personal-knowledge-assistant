@@ -1331,7 +1331,6 @@ struct NativePDFPreview: View {
                         .background(Color(nsColor: .controlBackgroundColor))
                         .accessibilityIdentifier("pks-pdf-selection-anchor-warning")
                     }
-                    Divider()
                     PDFCanvas(
                         document: document,
                         url: url,
@@ -1423,7 +1422,7 @@ struct NativePDFPreview: View {
         .symbolRenderingMode(.monochrome)
         .font(.system(size: NotesGeometry.symbolSize, weight: .regular))
         .frame(height: NotesGeometry.secondaryToolbarHeight)
-        .background(.ultraThinMaterial)
+        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -1440,7 +1439,7 @@ struct NativePDFPreview: View {
         }
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(height: 0.5)
         }
     }

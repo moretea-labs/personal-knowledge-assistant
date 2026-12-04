@@ -103,10 +103,11 @@ struct InspectorPanelView: View {
                 .accessibilityLabel(language.text("Close"))
             }
             .padding(.horizontal, 12)
-            .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
+            .frame(height: NotesGeometry.secondaryToolbarHeight)
+            .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
 
             Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(height: 0.5)
 
             ScrollView(.vertical) {
@@ -473,10 +474,11 @@ struct InspectorPanelView: View {
                 .accessibilityLabel(language.text("Close"))
             }
             .padding(.horizontal, 12)
-            .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
+            .frame(height: NotesGeometry.secondaryToolbarHeight)
+            .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
 
             Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(height: 0.5)
 
             HStack(spacing: 6) {

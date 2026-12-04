@@ -4851,7 +4851,35 @@ struct NotesWindow: View {
                     coordinateSpaceName: "leafspan-dual-md-split",
                     ratio: $dualMarkdownSplitRatio
                 ) {
-                    Group {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc.text")
+                                .symbolRenderingMode(.monochrome)
+                                .font(.system(size: NotesGeometry.symbolSize, weight: .regular))
+                                .foregroundStyle(.secondary)
+                            Text(model.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            LeafspanHoverIconButton(
+                                symbol: mode == .read ? "square.and.pencil" : "book",
+                                cornerRadius: 6
+                            ) {
+                                setReadingMode(mode == .read ? .edit : .read)
+                            }
+                            .help(language.text(mode == .read ? "Edit" : "Read"))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: NotesGeometry.secondaryToolbarHeight)
+                        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                                .frame(height: 0.5)
+                        }
+
                         if mode == .edit {
                             editor
                         } else {
@@ -4974,10 +5002,10 @@ struct NotesWindow: View {
                         }
                         .padding(.horizontal, 14)
                         .frame(height: NotesGeometry.secondaryToolbarHeight)
-                        .background(.ultraThinMaterial)
+                        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
                         .overlay(alignment: .bottom) {
                             Rectangle()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                                .fill(NotesGeometry.chromeHairline(for: colorScheme))
                                 .frame(height: 0.5)
                         }
 
@@ -5514,10 +5542,10 @@ struct NotesWindow: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: NotesGeometry.secondaryToolbarHeight)
-                .background(.ultraThinMaterial)
+                .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
                 .overlay(alignment: .bottom) {
                     Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                        .fill(NotesGeometry.chromeHairline(for: colorScheme))
                         .frame(height: 0.5)
                 }
             }
@@ -6113,7 +6141,7 @@ private struct LeafspanSplitDividerOverlay: View {
     var body: some View {
         ZStack {
             Rectangle()
-                .fill(Color.primary.opacity(isDragging ? 0.22 : (isHovering ? 0.14 : (colorScheme == .dark ? 0.10 : 0.06))))
+                .fill(isDragging ? Color.primary.opacity(0.22) : (isHovering ? Color.primary.opacity(0.14) : NotesGeometry.chromeHairline(for: colorScheme)))
                 .frame(width: isDragging || isHovering ? 1.5 : 0.5)
             Capsule()
                 .fill(Color.primary.opacity(isDragging ? 0.48 : (isHovering ? 0.28 : 0)))
