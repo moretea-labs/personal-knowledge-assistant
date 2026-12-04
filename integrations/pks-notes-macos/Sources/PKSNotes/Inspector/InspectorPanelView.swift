@@ -13,6 +13,7 @@ struct InspectorPanelView: View {
 
     let theme: NotesTheme
     @ObservedObject var pdfReaderController: PDFReaderController
+    @ObservedObject var pdfAnnotationStore: PDFAnnotationStore
     let outlineHeadings: [MarkdownOutlineHeading]
     let outgoingLinkPresentations: [RelationshipLinkPresentation]
     let showingMindMap: Bool
@@ -22,6 +23,7 @@ struct InspectorPanelView: View {
 
     @Binding var showingOutline: Bool
     @Binding var showingBacklinks: Bool
+    @Binding var showingPDFAnnotations: Bool
     @Binding var showingProUpsell: Bool
 
     let onJumpToOutlineHeading: (MarkdownOutlineHeading) -> Void
@@ -29,7 +31,10 @@ struct InspectorPanelView: View {
     let onOpenBacklinkLocation: (NoteBacklink, NoteBacklinkLocation) -> Void
     let onBeginMindMapLink: (Int, Bool) -> Void
     let onRevealMarkdownLine: (Int) -> Void
+    let onJumpToPDFAnnotation: (PDFStudyAnnotation) -> Void
+    let onExportPDFAnnotations: () -> Void
 
+    @State private var selectedAnnotationColorFilter: PDFHighlightColor?
     @Namespace private var inspectorTabNamespace
 
     var body: some View {
@@ -243,6 +248,7 @@ struct InspectorPanelView: View {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                     showingOutline = true
                     showingBacklinks = false
+                    showingPDFAnnotations = false
                 }
             } label: {
                 Text(language.text(showingMindMap ? "Node Details" : "Outline"))
@@ -272,10 +278,51 @@ struct InspectorPanelView: View {
             .buttonStyle(.plain)
             .disabled(!hasPrimaryInspectorContent)
 
+            if let pdf = model.previewPDF {
+                let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count
+                let isChinese = language.resolved == .simplifiedChinese
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        showingPDFAnnotations = true
+                        showingOutline = false
+                        showingBacklinks = false
+                    }
+                } label: {
+                    Text(count > 0
+                         ? "\(isChinese ? "批注" : "Notes") (\(count))"
+                         : (isChinese ? "批注" : "Notes"))
+                        .font(.system(size: 11.5, weight: showingPDFAnnotations ? .semibold : .medium))
+                        .foregroundStyle(showingPDFAnnotations ? .primary : .secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background {
+                            if showingPDFAnnotations {
+                                Capsule()
+                                    .fill(
+                                        colorScheme == .dark
+                                            ? Color.white.opacity(0.15)
+                                            : Color.white.opacity(0.92)
+                                    )
+                                    .shadow(
+                                        color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                                        radius: 3,
+                                        x: 0,
+                                        y: 1
+                                    )
+                                    .matchedGeometryEffect(id: "inspector-tab", in: inspectorTabNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("pks-inspector-tab-annotations")
+            }
+
             Button {
                 if ProAccess.allows(.relationships, unlocked: purchases.unlocked) {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         showingOutline = false
+                        showingPDFAnnotations = false
                         showingBacklinks = true
                     }
                     model.loadRelationships()
@@ -392,6 +439,8 @@ struct InspectorPanelView: View {
                         .accessibilityIdentifier("pks-outline-list")
                     }
                 }
+            } else if showingPDFAnnotations, let pdf = model.previewPDF {
+                pdfAnnotationsPanel(pdf: pdf)
             } else if showingBacklinks {
                 relationshipsPanel
             }
@@ -400,6 +449,185 @@ struct InspectorPanelView: View {
         .background(.ultraThinMaterial)
         .background(theme.canvas.opacity(colorScheme == .dark ? 0.48 : 0.58))
         .accessibilityIdentifier("pks-auxiliary-list-panel")
+    }
+
+    private func pdfAnnotationsPanel(pdf: URL) -> some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
+        let filtered = selectedAnnotationColorFilter == nil
+            ? allItems
+            : allItems.filter { $0.color == selectedAnnotationColorFilter }
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                auxiliaryInspectorSwitcher
+                Spacer()
+                LeafspanHoverIconButton(
+                    symbol: "xmark",
+                    size: 24,
+                    cornerRadius: 6,
+                    symbolSize: 11
+                ) {
+                    showingPDFAnnotations = false
+                }
+                .accessibilityLabel(language.text("Close"))
+            }
+            .padding(.horizontal, 12)
+            .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
+
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .frame(height: 0.5)
+
+            HStack(spacing: 6) {
+                Button {
+                    selectedAnnotationColorFilter = nil
+                } label: {
+                    Text(isChinese ? "全部" : "All")
+                        .font(.system(size: 11, weight: selectedAnnotationColorFilter == nil ? .semibold : .regular))
+                        .foregroundStyle(selectedAnnotationColorFilter == nil ? .primary : .secondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(
+                            selectedAnnotationColorFilter == nil
+                                ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                                : .clear,
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+
+                ForEach(PDFHighlightColor.allCases) { color in
+                    Button {
+                        selectedAnnotationColorFilter = (selectedAnnotationColorFilter == color) ? nil : color
+                    } label: {
+                        Circle()
+                            .fill(color.swiftUIColor)
+                            .frame(width: 12, height: 12)
+                            .overlay {
+                                if selectedAnnotationColorFilter == color {
+                                    Circle()
+                                        .strokeBorder(Color.primary, lineWidth: 1.5)
+                                        .padding(-2)
+                                }
+                            }
+                            .frame(width: 20, height: 22)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer()
+
+                if !allItems.isEmpty && model.root != nil {
+                    Button {
+                        onExportPDFAnnotations()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.system(size: 10.5, weight: .regular))
+                            Text(isChinese ? "汇总为笔记" : "Export Note")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 22)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(isChinese ? "将全部高亮与批注导出为一篇结构化 Markdown 笔记" : "Export all highlights and notes to a Markdown note")
+                    .accessibilityIdentifier("pks-pdf-export-annotations")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+            if filtered.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(allItems.isEmpty
+                         ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
+                         : (isChinese ? "该颜色下暂无批注" : "No highlights in this color"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    if allItems.isEmpty {
+                        Text(isChinese
+                             ? "选中 PDF 文字后，在底部悬浮栏点颜色圆点即可原位高亮或添加批注。"
+                             : "Select text in the PDF and pick a highlight color in the floating bar.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(filtered) { item in
+                            LeafspanHoverContainer { isHovered in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(alignment: .top, spacing: 8) {
+                                        RoundedRectangle(cornerRadius: 1.5)
+                                            .fill(item.color.swiftUIColor)
+                                            .frame(width: 3)
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            if !item.quote.isEmpty {
+                                                Text(item.quote)
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(4)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                            if !item.note.isEmpty {
+                                                Text(item.note)
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                            }
+                                            HStack(spacing: 6) {
+                                                Text("p.\(item.page)")
+                                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                                    .foregroundStyle(.tertiary)
+                                                Spacer()
+                                                if isHovered {
+                                                    Button {
+                                                        pdfAnnotationStore.delete(id: item.id, for: pdf, in: model.root)
+                                                    } label: {
+                                                        Image(systemName: "trash")
+                                                            .font(.system(size: 10.5, weight: .regular))
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .help(isChinese ? "删除批注" : "Delete highlight")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(10)
+                                .background(
+                                    Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.05) : (colorScheme == .dark ? 0.04 : 0.025)),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .onTapGesture {
+                                    onJumpToPDFAnnotation(item)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 18)
+                }
+                .scrollIndicators(.automatic)
+                .accessibilityIdentifier("pks-pdf-annotations-list")
+            }
+        }
     }
 
     @ViewBuilder

@@ -1534,6 +1534,8 @@ extension MindMapOutline {
         let parsedNodes = nodes(in: markdown, baseIndent: baseIndent)
         var nodeCursor = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
+        let refDefs = PDFCitationReferenceComposer.referenceDefinitions(in: markdown)
+        let refUseRegex = refDefs.isEmpty ? nil : (try? NSRegularExpression(pattern: #"\[([^\]]+)\]\[([^\]]+)\]"#))
         var result: [MarkdownLinkOccurrence] = []
         var activeFence: MarkdownFence?
         for (lineIndex, line) in lines.enumerated() {
@@ -1559,12 +1561,27 @@ extension MindMapOutline {
                   !listItemStartsWithIndentedCode(line),
                   line.contains("["), line.contains("]") else { continue }
             let matches = parsedLinks(in: line, includeImages: includeImages)
-            guard !matches.isEmpty else { continue }
+            var refLinks: [MindMapLink] = []
+            if let refUseRegex {
+                let nsLine = line as NSString
+                for m in refUseRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
+                where m.numberOfRanges >= 3 {
+                    let label = nsLine.substring(with: m.range(at: 1))
+                    let refKey = nsLine.substring(with: m.range(at: 2)).lowercased()
+                    if let target = refDefs[refKey] {
+                        refLinks.append(MindMapLink(label: label, target: target))
+                    }
+                }
+            }
+            guard !matches.isEmpty || !refLinks.isEmpty else { continue }
             let context = includeContext
                 ? backlinkContext(in: line, matches: matches, lines: lines, lineIndex: lineIndex)
                 : ""
             for item in matches {
                 result.append(.init(link: item.link, lineIndex: lineIndex, context: context))
+            }
+            for refLink in refLinks {
+                result.append(.init(link: refLink, lineIndex: lineIndex, context: context))
             }
         }
         return result

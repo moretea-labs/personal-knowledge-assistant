@@ -1,0 +1,469 @@
+import AppKit
+import Foundation
+import PDFKit
+import SwiftUI
+
+enum PDFHighlightColor: String, CaseIterable, Codable, Sendable, Identifiable {
+    case yellow
+    case green
+    case blue
+    case pink
+
+    var id: String { rawValue }
+
+    var swiftUIColor: Color {
+        switch self {
+        case .yellow: return Color(red: 0.96, green: 0.78, blue: 0.22)
+        case .green: return Color(red: 0.32, green: 0.76, blue: 0.48)
+        case .blue: return Color(red: 0.30, green: 0.62, blue: 0.96)
+        case .pink: return Color(red: 0.94, green: 0.44, blue: 0.58)
+        }
+    }
+
+    var pdfNSColor: NSColor {
+        switch self {
+        case .yellow: return NSColor(srgbRed: 0.99, green: 0.85, blue: 0.28, alpha: 0.38)
+        case .green: return NSColor(srgbRed: 0.36, green: 0.82, blue: 0.52, alpha: 0.32)
+        case .blue: return NSColor(srgbRed: 0.34, green: 0.66, blue: 0.98, alpha: 0.30)
+        case .pink: return NSColor(srgbRed: 0.96, green: 0.46, blue: 0.62, alpha: 0.32)
+        }
+    }
+
+    func label(chinese: Bool) -> String {
+        switch self {
+        case .yellow: return chinese ? "黄色" : "Yellow"
+        case .green: return chinese ? "绿色" : "Green"
+        case .blue: return chinese ? "蓝色" : "Blue"
+        case .pink: return chinese ? "粉色" : "Pink"
+        }
+    }
+}
+
+struct PDFStudyAnnotation: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    let pdfKey: String
+    let page: Int
+    let quote: String
+    var note: String
+    var color: PDFHighlightColor
+    let anchorFragment: String?
+    let createdAt: Date
+
+    var anchor: PDFSourceAnchor? {
+        guard let anchorFragment, !anchorFragment.isEmpty,
+              let syntheticURL = URL(string: "leafspan.pdf#\(anchorFragment)") else {
+            return nil
+        }
+        return PDFPageReference.anchor(from: syntheticURL)
+    }
+
+    init(
+        id: UUID = UUID(),
+        pdfKey: String,
+        page: Int,
+        quote: String,
+        note: String = "",
+        color: PDFHighlightColor = .yellow,
+        anchor: PDFSourceAnchor? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.pdfKey = pdfKey
+        self.page = page
+        self.quote = quote
+        self.note = note
+        self.color = color
+        self.anchorFragment = anchor?.fragment
+        self.createdAt = createdAt
+    }
+}
+
+struct PDFCitedRegion: Identifiable, Equatable, Sendable {
+    let id: String
+    let sourceNote: URL
+    let sourceTitle: String
+    let lineIndex: Int
+    let anchor: PDFSourceAnchor
+}
+
+/// Sidecar annotation store per workspace (`<root>/.leafspan/pdf-annotations.json`).
+/// Keeps original PDF files untouched while rendering live PDFKit highlights and
+/// enabling centralized review and one-click export to Markdown notes.
+@MainActor
+final class PDFAnnotationStore: ObservableObject {
+    @Published private(set) var annotationsByPDF: [String: [PDFStudyAnnotation]] = [:]
+    private var loadedRootPath: String?
+    private var saveTask: Task<Void, Never>?
+
+    private struct StorageEnvelope: Codable {
+        let version: Int
+        let annotations: [String: [PDFStudyAnnotation]]
+    }
+
+    static func pdfKey(for pdf: URL, in root: URL?) -> String {
+        let canonicalPDF = pdf.standardizedFileURL.resolvingSymlinksInPath()
+        if let root {
+            let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+            if canonicalPDF.path.hasPrefix(canonicalRoot.path + "/") {
+                return String(canonicalPDF.path.dropFirst(canonicalRoot.path.count + 1))
+            }
+        }
+        return canonicalPDF.path
+    }
+
+    private static func storeURL(for root: URL) -> URL {
+        root.standardizedFileURL
+            .appendingPathComponent(".leafspan", isDirectory: true)
+            .appendingPathComponent("pdf-annotations.json", isDirectory: false)
+    }
+
+    func load(for root: URL?) {
+        let nextPath = root?.standardizedFileURL.path
+        guard nextPath != loadedRootPath else { return }
+        loadedRootPath = nextPath
+        saveTask?.cancel()
+        saveTask = nil
+
+        guard let root else {
+            if !annotationsByPDF.isEmpty { annotationsByPDF = [:] }
+            return
+        }
+        let fileURL = Self.storeURL(for: root)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            if !annotationsByPDF.isEmpty { annotationsByPDF = [:] }
+            return
+        }
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let envelope = try JSONDecoder().decode(StorageEnvelope.self, from: data)
+            annotationsByPDF = envelope.annotations
+        } catch {
+            annotationsByPDF = [:]
+        }
+    }
+
+    func annotations(for pdf: URL, in root: URL?) -> [PDFStudyAnnotation] {
+        let key = Self.pdfKey(for: pdf, in: root)
+        return (annotationsByPDF[key] ?? []).sorted { lhs, rhs in
+            if lhs.page != rhs.page { return lhs.page < rhs.page }
+            return lhs.createdAt < rhs.createdAt
+        }
+    }
+
+    @discardableResult
+    func add(
+        pdf: URL,
+        in root: URL?,
+        page: Int,
+        quote: String,
+        note: String = "",
+        color: PDFHighlightColor = .yellow,
+        anchor: PDFSourceAnchor?
+    ) -> PDFStudyAnnotation {
+        let key = Self.pdfKey(for: pdf, in: root)
+        let entry = PDFStudyAnnotation(
+            pdfKey: key,
+            page: max(1, page),
+            quote: quote.trimmingCharacters(in: .whitespacesAndNewlines),
+            note: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            color: color,
+            anchor: anchor
+        )
+        var list = annotationsByPDF[key] ?? []
+        list.append(entry)
+        annotationsByPDF[key] = list
+        scheduleSave(for: root)
+        return entry
+    }
+
+    func updateNote(id: UUID, for pdf: URL, in root: URL?, note: String) {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard var list = annotationsByPDF[key],
+              let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        list[idx].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        annotationsByPDF[key] = list
+        scheduleSave(for: root)
+    }
+
+    func updateColor(id: UUID, for pdf: URL, in root: URL?, color: PDFHighlightColor) {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard var list = annotationsByPDF[key],
+              let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        list[idx].color = color
+        annotationsByPDF[key] = list
+        scheduleSave(for: root)
+    }
+
+    func delete(id: UUID, for pdf: URL, in root: URL?) {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard var list = annotationsByPDF[key] else { return }
+        list.removeAll { $0.id == id }
+        if list.isEmpty {
+            annotationsByPDF.removeValue(forKey: key)
+        } else {
+            annotationsByPDF[key] = list
+        }
+        scheduleSave(for: root)
+    }
+
+    func exportMarkdown(for pdf: URL, in root: URL, chinese: Bool) -> String {
+        let items = annotations(for: pdf, in: root)
+        let title = pdf.deletingPathExtension().lastPathComponent
+        var bodyLines: [String] = [
+            "# \(title) · \(chinese ? "批注汇总" : "Highlights")",
+            ""
+        ]
+        var refDefs: [String] = []
+        for (index, item) in items.enumerated() {
+            let refID = "pdf-\(index + 1)"
+            if let destination = PDFCitationReferenceComposer.destination(
+                for: pdf,
+                page: item.page,
+                root: root,
+                anchor: item.anchor
+            ) {
+                refDefs.append("[\(refID)]: \(destination)")
+                let quoteLine = item.quote
+                    .replacingOccurrences(of: "\r\n", with: "\n")
+                    .replacingOccurrences(of: "\r", with: "\n")
+                    .split(separator: "\n", omittingEmptySubsequences: false)
+                    .map { "> \($0)" }
+                    .joined(separator: "\n")
+                if !quoteLine.isEmpty {
+                    bodyLines.append("\(quoteLine) [p.\(item.page)][\(refID)]")
+                } else {
+                    bodyLines.append("- [p.\(item.page)][\(refID)]")
+                }
+            } else if !item.quote.isEmpty {
+                bodyLines.append("> \(item.quote)")
+            }
+            if !item.note.isEmpty {
+                bodyLines.append("")
+                bodyLines.append(item.note)
+            }
+            bodyLines.append("")
+        }
+        if !refDefs.isEmpty {
+            bodyLines.append(contentsOf: refDefs)
+            bodyLines.append("")
+        }
+        return bodyLines.joined(separator: "\n")
+    }
+
+    private func scheduleSave(for root: URL?) {
+        guard let root else { return }
+        let snapshot = annotationsByPDF
+        let fileURL = Self.storeURL(for: root)
+        saveTask?.cancel()
+        saveTask = Task.detached(priority: .utility) {
+            do {
+                let dir = fileURL.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let envelope = StorageEnvelope(version: 1, annotations: snapshot)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                let data = try encoder.encode(envelope)
+                try data.write(to: fileURL, options: .atomic)
+            } catch {
+                // Non-fatal: annotations remain in memory for the current session.
+            }
+        }
+    }
+}
+
+/// Composes clean Reference-style Markdown PDF citations (`[p.12][pdf-1]` in body,
+/// `[pdf-1]: /path.pdf#page=12&sel=...` at document bottom), compacts verbose PDF
+/// links for Read-mode micro-badge rendering, and extracts cited PDF regions for
+/// bidirectional PDF -> Note navigation.
+enum PDFCitationReferenceComposer {
+    static func destination(
+        for pdf: URL,
+        page: Int,
+        root: URL,
+        anchor: PDFSourceAnchor? = nil
+    ) -> String? {
+        guard let full = PDFPageReference.markdown(for: pdf, page: page, root: root, anchor: anchor),
+              let openParen = full.lastIndex(of: "("),
+              full.hasSuffix(")") else { return nil }
+        let start = full.index(after: openParen)
+        let end = full.index(before: full.endIndex)
+        guard start < end else { return nil }
+        return String(full[start..<end])
+    }
+
+    /// Find the next unused `pdf-N` reference identifier in a Markdown document.
+    static func nextReferenceID(in markdown: String) -> String {
+        let pattern = #"\[pdf-(\d+)\]:"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return "pdf-1" }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        var maxIndex = 0
+        for match in matches where match.numberOfRanges > 1 {
+            let numStr = ns.substring(with: match.range(at: 1))
+            if let num = Int(numStr), num > maxIndex {
+                maxIndex = num
+            }
+        }
+        return "pdf-\(maxIndex + 1)"
+    }
+
+    /// Insert a clean Reference-style citation at the end of `markdown` (body gets
+    /// `> quote [p.12][pdf-N]`, bottom gets `[pdf-N]: /encoded/path.pdf#page=12&sel=...`).
+    static func appendingReferenceCitation(
+        quote: String?,
+        commentary: String? = nil,
+        destination: String,
+        page: Int,
+        to markdown: String
+    ) -> String {
+        let refID = nextReferenceID(in: markdown)
+        let inlineTag = "[p.\(page)][\(refID)]"
+        let defLine = "[\(refID)]: \(destination)"
+
+        var blockParts: [String] = []
+        if let rawQuote = quote?.trimmingCharacters(in: .whitespacesAndNewlines), !rawQuote.isEmpty {
+            let normalized = rawQuote
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+            var quoted = lines.map { "> \($0)" }
+            if !quoted.isEmpty {
+                quoted[quoted.count - 1] += " \(inlineTag)"
+            }
+            blockParts.append(quoted.joined(separator: "\n"))
+        } else {
+            blockParts.append(inlineTag)
+        }
+        if let rawNote = commentary?.trimmingCharacters(in: .whitespacesAndNewlines), !rawNote.isEmpty {
+            blockParts.append(rawNote)
+        }
+        let bodyAddition = blockParts.joined(separator: "\n\n")
+
+        // Keep reference definitions grouped at the very bottom of the document.
+        let existingLines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var splitIndex = existingLines.count
+        while splitIndex > 0 {
+            let trimmed = existingLines[splitIndex - 1].trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.range(of: #"^\[pdf-\d+\]:\s+\S+"#, options: .regularExpression) != nil {
+                splitIndex -= 1
+            } else {
+                break
+            }
+        }
+
+        let bodySlice = existingLines[0..<splitIndex].joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let trailingDefs = existingLines[splitIndex..<existingLines.count]
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        var allDefs = trailingDefs
+        allDefs.append(defLine)
+
+        if bodySlice.isEmpty {
+            return "\(bodyAddition)\n\n\(allDefs.joined(separator: "\n"))\n"
+        }
+        return "\(bodySlice)\n\n\(bodyAddition)\n\n\(allDefs.joined(separator: "\n"))\n"
+    }
+
+    /// Compact verbose inline PDF links (`[Book.pdf · p. 12](/path.pdf#page=12...)`)
+    /// and reference-style PDF links (`[p.12][pdf-1]`) into sleek micro-badge labels
+    /// (`[📄 p.12](...)`) for Read-mode preview rendering without altering the underlying file.
+    static func compactPDFLinksForPreview(in markdown: String) -> String {
+        var output = markdown
+        // 1. Compact verbose inline PDF links: [Something.pdf · p. 12](/...pdf#page=12...)
+        let inlinePattern = #"\[[^\]\n]*?\.pdf(?:\s*·\s*|\s+)p\.\s*(\d+)\]\(([^)\n]+\.pdf#[^)\n]+)\)"#
+        if let regex = try? NSRegularExpression(pattern: inlinePattern, options: [.caseInsensitive]) {
+            let range = NSRange(location: 0, length: (output as NSString).length)
+            output = regex.stringByReplacingMatches(
+                in: output,
+                range: range,
+                withTemplate: "[📄 p.$1]($2)"
+            )
+        }
+        // 2. Compact reference-style PDF tags: [p.12][pdf-1] -> [📄 p.12][pdf-1]
+        let refPattern = #"\[p\.(\d+)\]\[(pdf-\d+)\]"#
+        if let regex = try? NSRegularExpression(pattern: refPattern, options: [.caseInsensitive]) {
+            let range = NSRange(location: 0, length: (output as NSString).length)
+            output = regex.stringByReplacingMatches(
+                in: output,
+                range: range,
+                withTemplate: "[📄 p.$1][$2]"
+            )
+        }
+        return output
+    }
+
+    /// Parse all `[ref]: /path.pdf#...` reference definitions in a Markdown string.
+    static func referenceDefinitions(in markdown: String) -> [String: String] {
+        let pattern = #"^\[([^\]]+)\]:\s*(\S+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else {
+            return [:]
+        }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        var defs: [String: String] = [:]
+        for match in matches where match.numberOfRanges >= 3 {
+            let key = ns.substring(with: match.range(at: 1)).lowercased()
+            let dest = ns.substring(with: match.range(at: 2))
+            defs[key] = dest
+        }
+        return defs
+    }
+
+    /// Extract all anchored regions of `pdf` referenced by workspace backlink notes
+    /// (supporting both inline links and Reference-style definitions) for Phase 3
+    /// bidirectional PDF -> Note jump.
+    static func extractCitedRegions(
+        for pdf: URL,
+        in root: URL,
+        backlinks: [NoteBacklink]
+    ) -> [PDFCitedRegion] {
+        let canonicalPDF = pdf.standardizedFileURL.resolvingSymlinksInPath()
+        var regions: [PDFCitedRegion] = []
+        var seen: Set<String> = []
+
+        let inlineRegex = try? NSRegularExpression(pattern: #"\]\(([^)\n]+\.pdf#[^)\n]+)\)"#, options: [.caseInsensitive])
+        let refUseRegex = try? NSRegularExpression(pattern: #"\[[^\]]+\]\[([^\]]+)\]"#)
+
+        for backlink in backlinks {
+            guard let content = try? String(contentsOf: backlink.source, encoding: .utf8) else { continue }
+            let defs = referenceDefinitions(in: content)
+            let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            for (lineIndex, line) in lines.enumerated() {
+                var destinations: [String] = []
+                let nsLine = line as NSString
+                let fullRange = NSRange(location: 0, length: nsLine.length)
+                if let inlineRegex {
+                    for m in inlineRegex.matches(in: line, range: fullRange) where m.numberOfRanges > 1 {
+                        destinations.append(nsLine.substring(with: m.range(at: 1)))
+                    }
+                }
+                if let refUseRegex, !defs.isEmpty {
+                    for m in refUseRegex.matches(in: line, range: fullRange) where m.numberOfRanges > 1 {
+                        let refKey = nsLine.substring(with: m.range(at: 1)).lowercased()
+                        if let dest = defs[refKey], dest.lowercased().contains(".pdf#") {
+                            destinations.append(dest)
+                        }
+                    }
+                }
+                for dest in destinations {
+                    guard let url = URL(string: dest),
+                          let resolved = WorkspaceFiles.resolve(url, from: backlink.source, in: root),
+                          resolved.standardizedFileURL.resolvingSymlinksInPath() == canonicalPDF,
+                          let anchor = PDFPageReference.anchor(from: url) else { continue }
+                    let regionID = "\(backlink.source.path):\(lineIndex):\(anchor.fragment)"
+                    guard seen.insert(regionID).inserted else { continue }
+                    regions.append(PDFCitedRegion(
+                        id: regionID,
+                        sourceNote: backlink.source.standardizedFileURL,
+                        sourceTitle: backlink.title,
+                        lineIndex: lineIndex,
+                        anchor: anchor
+                    ))
+                }
+            }
+        }
+        return regions
+    }
+}

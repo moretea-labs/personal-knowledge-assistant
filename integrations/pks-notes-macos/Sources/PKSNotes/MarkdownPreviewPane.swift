@@ -1028,7 +1028,7 @@ struct MarkdownPreviewPane: View {
                 catch { return }
             }
             guard !Task.isCancelled else { return }
-            let input = source
+            let input = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: source)
             let documentID = identity
             let documentRevision = revision
             let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)

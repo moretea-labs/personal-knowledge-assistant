@@ -1,0 +1,152 @@
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import PKSNotes
+
+final class PDFAnnotationAndCitationTests: XCTestCase {
+    private func makeTempWorkspace() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-ann-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func testReferenceCitationComposerKeepsBodyCleanAndAppendsDefinitionsAtBottom() {
+        let initial = "# Reading Notes\n\nSome personal thoughts."
+        let dest1 = "/papers/Attention.pdf#page=12&sel=0.1000,0.2000,0.5000,0.0300&fp=0123456789abcdef"
+        let step1 = PDFCitationReferenceComposer.appendingReferenceCitation(
+            quote: "Attention is all you need.",
+            destination: dest1,
+            page: 12,
+            to: initial
+        )
+        XCTAssertTrue(step1.contains("> Attention is all you need. [p.12][pdf-1]"))
+        XCTAssertTrue(step1.contains("[pdf-1]: \(dest1)"))
+        XCTAssertFalse(step1.contains("(\(dest1))"))
+
+        let dest2 = "/papers/Attention.pdf#page=15"
+        let step2 = PDFCitationReferenceComposer.appendingReferenceCitation(
+            quote: "Multi-head attention allows the model to jointly attend.",
+            commentary: "Core insight for transformer blocks",
+            destination: dest2,
+            page: 15,
+            to: step1
+        )
+        XCTAssertTrue(step2.contains("> Multi-head attention allows the model to jointly attend. [p.15][pdf-2]"))
+        XCTAssertTrue(step2.contains("Core insight for transformer blocks"))
+        XCTAssertTrue(step2.contains("[pdf-1]: \(dest1)"))
+        XCTAssertTrue(step2.contains("[pdf-2]: \(dest2)"))
+        let range1 = step2.range(of: "[pdf-1]:")!.lowerBound
+        let range2 = step2.range(of: "[pdf-2]:")!.lowerBound
+        let quote2Range = step2.range(of: "[p.15][pdf-2]")!.upperBound
+        XCTAssertTrue(quote2Range < range1)
+        XCTAssertTrue(range1 < range2)
+    }
+
+    func testCompactPDFLinksForPreviewRendersMicroBadgeForInlineAndReferenceLinks() {
+        let md = """
+        > Inline quote ([Attention.pdf p.12](/papers/Attention.pdf#page=12&sel=0.1,0.2,0.3,0.04&fp=0123456789abcdef))
+
+        > Reference quote [p.15][pdf-1]
+
+        [pdf-1]: /papers/Attention.pdf#page=15&sel=0.2,0.3,0.4,0.04&fp=fedcba9876543210
+        """
+        let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: md)
+        XCTAssertTrue(compacted.contains("[📄 p.12](/papers/Attention.pdf#page=12&sel=0.1,0.2,0.3,0.04&fp=0123456789abcdef)"))
+        XCTAssertTrue(compacted.contains("[📄 p.15][pdf-1]"))
+    }
+
+    func testMindMapOutlineLinkOccurrencesResolvesReferenceStylePDFLinks() {
+        let md = """
+        # Study Note
+
+        > Key theorem [p.7][pdf-1]
+
+        [pdf-1]: /papers/Guide.pdf#page=7
+        """
+        let links = MindMapOutline.linkOccurrences(in: md)
+        XCTAssertTrue(links.contains(where: { $0.link.target == "/papers/Guide.pdf#page=7" }))
+    }
+
+    @MainActor
+    func testPDFAnnotationStorePersistsReloadsAndExportsReferenceMarkdown() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdf = root.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdf)
+
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 4,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.04)],
+            fingerprint: "0123456789abcdef"
+        ))
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        let added = store.add(
+            pdf: pdf,
+            in: root,
+            page: 4,
+            quote: "Exact passage from page four.",
+            note: "Compare with baseline",
+            color: .green,
+            anchor: anchor
+        )
+        XCTAssertEqual(store.annotations(for: pdf, in: root).count, 1)
+        XCTAssertEqual(added.anchor, anchor)
+
+        let exported = store.exportMarkdown(for: pdf, in: root, chinese: true)
+        XCTAssertTrue(exported.contains("# Paper · 批注汇总"))
+        XCTAssertTrue(exported.contains("> Exact passage from page four. [p.4][pdf-1]"))
+        XCTAssertTrue(exported.contains("Compare with baseline"))
+        XCTAssertTrue(exported.contains("[pdf-1]: /Paper.pdf#page=4&"))
+
+        store.delete(id: added.id, for: pdf, in: root)
+        XCTAssertTrue(store.annotations(for: pdf, in: root).isEmpty)
+    }
+
+    func testExtractCitedRegionsFindsBothInlineAndReferenceAnchoredPassages() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdf = root.appendingPathComponent("Book.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdf)
+
+        let note = root.appendingPathComponent("Book Notes.md")
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.12, y: 0.30, width: 0.40, height: 0.03)],
+            fingerprint: "1111222233334444"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 5,
+            normalizedRects: [CGRect(x: 0.15, y: 0.60, width: 0.45, height: 0.03)],
+            fingerprint: "5555666677778888"
+        ))
+
+        let md = """
+        # Book Notes
+
+        > First quote [p.2][pdf-1]
+
+        > Second quote ([Book.pdf p.5](/Book.pdf#\(anchor2.fragment)))
+
+        [pdf-1]: /Book.pdf#\(anchor1.fragment)
+        """
+        try md.write(to: note, atomically: true, encoding: .utf8)
+
+        let backlinks = [NoteBacklink(source: note, sourceStamp: WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0), locations: [])]
+
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(
+            for: pdf,
+            in: root,
+            backlinks: backlinks
+        )
+        XCTAssertEqual(regions.count, 2)
+        XCTAssertEqual(regions[0].lineIndex, 2)
+        XCTAssertEqual(regions[0].anchor, anchor1)
+        XCTAssertEqual(regions[1].lineIndex, 4)
+        XCTAssertEqual(regions[1].anchor, anchor2)
+    }
+}

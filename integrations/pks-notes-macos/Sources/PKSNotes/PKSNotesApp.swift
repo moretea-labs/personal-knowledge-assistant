@@ -341,6 +341,8 @@ struct NotesWindow: View {
     @State private var loadedPDFIsDownloading = false
     @State private var compactStudyShowsStudyPane = false
     @StateObject private var pdfReaderController = PDFReaderController()
+    @StateObject private var pdfAnnotationStore = PDFAnnotationStore()
+    @State private var showingPDFAnnotations = false
     @State private var mindMapLinkNodeID: Int?
     @State private var linkRepairRequest: (source: URL, target: String, revision: UInt64)?
     @State private var mindMapLinkSectionMode = false
@@ -468,7 +470,7 @@ struct NotesWindow: View {
                         )
 
                     if model.externalBody == nil
-                        && inlineAuxiliary && (showingOutline || showingBacklinks) {
+                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
                         auxiliaryListPanel
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
                             .clipShape(RoundedRectangle(
@@ -503,9 +505,9 @@ struct NotesWindow: View {
                     get: {
                         model.externalBody == nil
                             && (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
-                            && (showingOutline || showingBacklinks)
+                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil))
                     },
-                    set: { if !$0 { showingOutline = false; showingBacklinks = false } }
+                    set: { if !$0 { showingOutline = false; showingBacklinks = false; showingPDFAnnotations = false } }
                 )) {
                     auxiliaryListPanel.frame(width: 550, height: 610)
                 }
@@ -1077,7 +1079,25 @@ struct NotesWindow: View {
                 model.loadExpandedFolders(expandedFolderPaths)
             }
         }
+        .onChange(of: model.root) { _, newRoot in
+            pdfAnnotationStore.load(for: newRoot)
+            syncPDFOverlays()
+        }
+        .onChange(of: pdfAnnotationStore.annotationsByPDF) { _, _ in
+            syncPDFOverlays()
+        }
+        .onChange(of: model.backlinks) { _, _ in
+            syncPDFOverlays()
+        }
+        .onChange(of: loadedPDFURL) { _, _ in
+            syncPDFOverlays()
+        }
         .onChange(of: model.previewPDF) { _, pdf in
+            if pdf == nil {
+                showingPDFAnnotations = false
+            } else {
+                pdfAnnotationStore.load(for: model.root)
+            }
             if showingBacklinks || (pdf != nil && model.root != nil && !model.isTransientExternalDocument) {
                 // Always keep linked notes warm for the active PDF so the toolbar
                 // and capture sheet immediately surface existing linked notes.
@@ -2599,7 +2619,8 @@ struct NotesWindow: View {
                 selectedText: capture.selectedText,
                 anchor: capture.anchor,
                 customTitle: pdfCaptureNewNoteTitle,
-                destinationFolder: capture.pdf.deletingLastPathComponent()
+                destinationFolder: capture.pdf.deletingLastPathComponent(),
+                useReferenceStyle: true
               ) else { return }
 
         closeQuickPicker()
@@ -4598,6 +4619,7 @@ struct NotesWindow: View {
         InspectorPanelView(
             theme: theme,
             pdfReaderController: pdfReaderController,
+            pdfAnnotationStore: pdfAnnotationStore,
             outlineHeadings: outlineHeadings,
             outgoingLinkPresentations: outgoingLinkPresentations,
             showingMindMap: showingMindMap,
@@ -4606,12 +4628,19 @@ struct NotesWindow: View {
             auxiliaryListPresentation: auxiliaryListPresentation,
             showingOutline: $showingOutline,
             showingBacklinks: $showingBacklinks,
+            showingPDFAnnotations: $showingPDFAnnotations,
             showingProUpsell: $showingProUpsell,
             onJumpToOutlineHeading: { jumpToOutlineHeading($0) },
             onBeginLinkRepair: { beginLinkRepair($0) },
             onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1) },
             onBeginMindMapLink: { beginMindMapLink(nodeID: $0, section: $1) },
-            onRevealMarkdownLine: { revealMarkdownLine($0) }
+            onRevealMarkdownLine: { revealMarkdownLine($0) },
+            onJumpToPDFAnnotation: { annotation in
+                pdfReaderController.jumpToAnnotation(annotation)
+            },
+            onExportPDFAnnotations: {
+                exportCurrentPDFAnnotationsToNote()
+            }
         )
     }
 
@@ -5065,10 +5094,26 @@ struct NotesWindow: View {
                         ? (mindMapSelectionLine ?? MindMapOutline.nodes(in: model.draft).first?.id)
                         : nil
                     Task { @MainActor in
-                        let saved = await model.appendPDFReference(
-                            pdf: url, page: page, selectedText: selectedText,
-                            anchor: anchor, to: note, mindMapNodeID: targetNode
-                        )
+                        let saved: Bool
+                        if targetNode == nil,
+                           let root = model.root,
+                           model.selected?.standardizedFileURL == note.standardizedFileURL,
+                           let destination = PDFCitationReferenceComposer.destination(
+                               for: url, page: page, root: root, anchor: anchor
+                           ) {
+                            model.draft = PDFCitationReferenceComposer.appendingReferenceCitation(
+                                quote: selectedText,
+                                destination: destination,
+                                page: page,
+                                to: model.draft
+                            )
+                            saved = true
+                        } else {
+                            saved = await model.appendPDFReference(
+                                pdf: url, page: page, selectedText: selectedText,
+                                anchor: anchor, to: note, mindMapNodeID: targetNode
+                            )
+                        }
                         guard saved, model.selected?.standardizedFileURL == note.standardizedFileURL else { return }
                         compactStudyShowsStudyPane = true
                         if targetNode != nil {
@@ -5092,9 +5137,96 @@ struct NotesWindow: View {
                     }
                 }
             },
+            onAddHighlight: { page, quote, noteText, color, anchor in
+                pdfAnnotationStore.add(
+                    pdf: url,
+                    in: model.root,
+                    page: page,
+                    quote: quote,
+                    note: noteText,
+                    color: color,
+                    anchor: anchor
+                )
+                syncPDFOverlays()
+            },
+            onJumpToCitedNote: { sourceNote, lineIndex in
+                showingMindMap = false
+                showingMindMapSourcePane = false
+                compactStudyShowsStudyPane = true
+                pendingMarkdownReveal = MarkdownEditorRevealRequest(
+                    note: sourceNote.standardizedFileURL,
+                    target: .line(lineIndex),
+                    keepsMindMapVisible: false
+                )
+                pendingEditorFocus = sourceNote
+                model.openStudyNote(sourceNote)
+                if model.selected?.standardizedFileURL == sourceNote.standardizedFileURL {
+                    pendingEditorFocus = nil
+                    setReadingMode(.edit, identity: sourceNote.path)
+                    Task { @MainActor in
+                        await Task.yield()
+                        applyPendingMarkdownReveal()
+                    }
+                }
+            },
             onReload: { model.reloadPreviewPDF() }
         )
         .id(model.previewPDFReloadSequence)
+    }
+
+    @MainActor
+    private func syncPDFOverlays() {
+        guard let pdf = model.previewPDF else {
+            pdfReaderController.syncOverlayAnnotations(highlights: [], citedRegions: [])
+            return
+        }
+        let highlights = pdfAnnotationStore.annotations(for: pdf, in: model.root)
+        let citedRegions: [PDFCitedRegion]
+        if let root = model.root {
+            citedRegions = PDFCitationReferenceComposer.extractCitedRegions(
+                for: pdf,
+                in: root,
+                backlinks: model.backlinks
+            )
+        } else {
+            citedRegions = []
+        }
+        pdfReaderController.syncOverlayAnnotations(
+            highlights: highlights,
+            citedRegions: citedRegions
+        )
+    }
+
+    @MainActor
+    private func exportCurrentPDFAnnotationsToNote() {
+        guard let pdf = model.previewPDF, let root = model.root else { return }
+        let isChinese = language.resolved == .simplifiedChinese
+        let markdown = pdfAnnotationStore.exportMarkdown(for: pdf, in: root, chinese: isChinese)
+        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+        let pdfStem = pdf.deletingPathExtension().lastPathComponent
+        let baseName = isChinese ? "\(pdfStem) 批注汇总" : "\(pdfStem) Highlights"
+        let folder = pdf.deletingLastPathComponent()
+        var candidate = folder.appendingPathComponent("\(baseName).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(baseName) \(suffix).md")
+            suffix += 1
+        }
+        do {
+            try markdown.write(to: candidate, atomically: true, encoding: .utf8)
+            model.refresh()
+            model.openStudyNote(candidate)
+            showingMindMap = false
+            compactStudyShowsStudyPane = true
+            setReadingMode(.read, identity: candidate.path)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                syncPDFOverlays()
+            }
+        } catch {
+            return
+        }
     }
 
     @ViewBuilder

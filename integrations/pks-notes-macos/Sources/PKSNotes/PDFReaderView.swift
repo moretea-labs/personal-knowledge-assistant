@@ -134,7 +134,7 @@ enum PDFCitationPasteboard {
     }
 }
 
-struct PDFSourceAnchor: Equatable {
+struct PDFSourceAnchor: Equatable, Sendable {
     static let maxRects = 32
     static let maxFragmentBytes = 4_096
 
@@ -809,6 +809,69 @@ final class PDFReaderController: ObservableObject {
         syncFromView()
     }
 
+    func jumpToAnnotation(_ annotation: PDFStudyAnnotation) {
+        if let anchor = annotation.anchor {
+            applyRequestedSource(page: anchor.page, anchor: anchor)
+        } else {
+            goToPage(annotation.page)
+        }
+    }
+
+    func clearCurrentSelection() {
+        pdfView?.currentSelection = nil
+        syncSelectionStatus()
+    }
+
+    /// Dynamically overlay user highlights and note-cited region underlines on PDFKit
+    /// pages without modifying the underlying PDF file on disk.
+    func syncOverlayAnnotations(
+        highlights: [PDFStudyAnnotation],
+        citedRegions: [PDFCitedRegion]
+    ) {
+        guard let document else { return }
+        if let studyView = pdfView as? StudyPDFView {
+            studyView.citedRegions = citedRegions
+        }
+        for pageIdx in 0..<document.pageCount {
+            guard let page = document.page(at: pageIdx) else { continue }
+            for existing in page.annotations {
+                if let tag = existing.userName,
+                   (tag.hasPrefix("leafspan-highlight:") || tag.hasPrefix("leafspan-cited:")) {
+                    page.removeAnnotation(existing)
+                }
+            }
+        }
+        for item in highlights {
+            guard let anchor = item.anchor else { continue }
+            let idx = anchor.page - 1
+            guard idx >= 0, idx < document.pageCount,
+                  let page = document.page(at: idx) else { continue }
+            let pageBounds = page.bounds(for: .cropBox)
+            for rect in anchor.rects(in: pageBounds) {
+                let annot = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
+                annot.color = item.color.pdfNSColor
+                annot.userName = "leafspan-highlight:\(item.id.uuidString)"
+                if !item.note.isEmpty {
+                    annot.contents = item.note
+                }
+                page.addAnnotation(annot)
+            }
+        }
+        for region in citedRegions {
+            let idx = region.anchor.page - 1
+            guard idx >= 0, idx < document.pageCount,
+                  let page = document.page(at: idx) else { continue }
+            let pageBounds = page.bounds(for: .cropBox)
+            for rect in region.anchor.rects(in: pageBounds) {
+                let annot = PDFAnnotation(bounds: rect, forType: .underline, withProperties: nil)
+                annot.color = NSColor.controlAccentColor.withAlphaComponent(0.55)
+                annot.userName = "leafspan-cited:\(region.id)"
+                annot.contents = region.sourceTitle
+                page.addAnnotation(annot)
+            }
+        }
+    }
+
     func goToOutline(_ entry: PDFOutlineEntry) {
         goToPage(entry.pageIndex + 1)
     }
@@ -1195,6 +1258,8 @@ struct NativePDFPreview: View {
     let navigationSequence: UInt64
     let onAddPageToNote: (Int, String?, PDFSourceAnchor?) -> Void
     let onQuoteToCurrentNote: ((Int, String?, PDFSourceAnchor?) -> Void)?
+    var onAddHighlight: ((Int, String, String, PDFHighlightColor, PDFSourceAnchor?) -> Void)? = nil
+    var onJumpToCitedNote: ((URL, Int) -> Void)? = nil
     let onReload: () -> Void
 
     @State private var pageText = "1"
@@ -1202,6 +1267,9 @@ struct NativePDFPreview: View {
     @FocusState private var pdfSearchFocused: Bool
     @State private var copiedPage: Int?
     @State private var copiedSelectionQuote = false
+    @State private var showingQuickNotePopover = false
+    @State private var quickNoteText = ""
+    @State private var quickNoteColor: PDFHighlightColor = .yellow
     @State private var showingCompactSearch = false
     @State private var readerToolbarWidth: CGFloat = 860
 
@@ -1272,7 +1340,8 @@ struct NativePDFPreview: View {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(citation, forType: .string)
                             }
-                        }
+                        },
+                        onJumpToCitedNote: onJumpToCitedNote
                     )
                     .accessibilityIdentifier("pks-pdf-canvas")
                     .overlay(alignment: .bottom) {
@@ -1748,6 +1817,111 @@ struct NativePDFPreview: View {
     private func pdfSelectionFloatingBar(root: URL) -> some View {
         let isChinese = language.resolved == .simplifiedChinese
         HStack(spacing: 4) {
+            if let onAddHighlight {
+                HStack(spacing: 5) {
+                    ForEach(PDFHighlightColor.allCases) { color in
+                        Button {
+                            let anchor = controller.selectedSourceAnchor()
+                            let page = anchor?.page ?? controller.referencePageForCurrentSelection()
+                            let quote = controller.selectedText() ?? ""
+                            guard !quote.isEmpty else { return }
+                            onAddHighlight(page, quote, "", color, anchor)
+                            controller.clearCurrentSelection()
+                        } label: {
+                            Circle()
+                                .fill(color.swiftUIColor)
+                                .frame(width: 14, height: 14)
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5)
+                                }
+                                .frame(width: 22, height: 22)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(isChinese ? "高亮（\(color.label(chinese: true))）" : "Highlight (\(color.label(chinese: false)))")
+                    }
+
+                    Button {
+                        quickNoteText = ""
+                        showingQuickNotePopover = true
+                    } label: {
+                        Image(systemName: "text.bubble")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isChinese ? "高亮并添加批注" : "Highlight with note")
+                    .popover(isPresented: $showingQuickNotePopover, arrowEdge: .top) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text(isChinese ? "添加 PDF 批注" : "Add PDF Note")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                Spacer()
+                                ForEach(PDFHighlightColor.allCases) { color in
+                                    Button {
+                                        quickNoteColor = color
+                                    } label: {
+                                        Circle()
+                                            .fill(color.swiftUIColor)
+                                            .frame(width: 14, height: 14)
+                                            .overlay {
+                                                if quickNoteColor == color {
+                                                    Circle()
+                                                        .strokeBorder(Color.primary, lineWidth: 1.5)
+                                                        .padding(-2)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            TextField(
+                                isChinese ? "输入批注内容…" : "Write your note…",
+                                text: $quickNoteText,
+                                axis: .vertical
+                            )
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .lineLimit(2...5)
+                            .padding(8)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                            HStack {
+                                Spacer()
+                                Button(isChinese ? "取消" : "Cancel") {
+                                    showingQuickNotePopover = false
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                Button(isChinese ? "保存批注" : "Save") {
+                                    let anchor = controller.selectedSourceAnchor()
+                                    let page = anchor?.page ?? controller.referencePageForCurrentSelection()
+                                    let quote = controller.selectedText() ?? ""
+                                    if !quote.isEmpty {
+                                        onAddHighlight(page, quote, quickNoteText, quickNoteColor, anchor)
+                                        controller.clearCurrentSelection()
+                                    }
+                                    showingQuickNotePopover = false
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(14)
+                        .frame(width: 280)
+                    }
+                }
+                .padding(.leading, 4)
+
+                Divider()
+                    .frame(height: 14)
+                    .opacity(0.35)
+            }
+
             // Reliable draggable citation grip that never competes with PDFView mouseDown selection
             HStack(spacing: 5) {
                 Image(systemName: "hand.draw")
@@ -1886,6 +2060,34 @@ final class StudyPDFView: PDFView {
     var copyCitationTitle = "Copy Quote with Source"
     var onQuoteToCurrentNote: (() -> Void)?
     var onCopySelectedCitation: (() -> Void)?
+    var citedRegions: [PDFCitedRegion] = []
+    var onJumpToCitedNote: ((URL, Int) -> Void)?
+    private var pendingMenuCitedRegion: PDFCitedRegion?
+
+    private func citedRegion(at windowPoint: NSPoint) -> PDFCitedRegion? {
+        let viewPoint = convert(windowPoint, from: nil)
+        guard let page = page(for: viewPoint, nearest: false),
+              let doc = document else { return nil }
+        let pageNumber = doc.index(for: page) + 1
+        let pagePoint = convert(viewPoint, to: page)
+        let pageBounds = page.bounds(for: .cropBox)
+        for region in citedRegions where region.anchor.page == pageNumber {
+            if region.anchor.rects(in: pageBounds).contains(where: { $0.insetBy(dx: -4, dy: -4).contains(pagePoint) }) {
+                return region
+            }
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.option),
+           let region = citedRegion(at: event.locationInWindow),
+           let onJumpToCitedNote {
+            onJumpToCitedNote(region.sourceNote, region.lineIndex)
+            return
+        }
+        super.mouseDown(with: event)
+    }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         var actions = super.accessibilityCustomActions() ?? []
@@ -1917,12 +2119,25 @@ final class StudyPDFView: PDFView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let standard = super.menu(for: event)
-        guard onQuoteToCurrentNote != nil || onCopySelectedCitation != nil,
-              let selectedText = currentSelection?.string,
-              !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let hitRegion = citedRegion(at: event.locationInWindow)
+        let hasSelection = (currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        let wantsQuoteActions = (onQuoteToCurrentNote != nil || onCopySelectedCitation != nil) && hasSelection
+        guard hitRegion != nil || wantsQuoteActions else {
             return standard
         }
         let menu = (standard?.copy() as? NSMenu) ?? NSMenu()
+        if let hitRegion, onJumpToCitedNote != nil {
+            pendingMenuCitedRegion = hitRegion
+            let isChinese = AppLanguage.current.resolved == .simplifiedChinese
+            let title = isChinese
+                ? "跳回引用笔记「\(hitRegion.sourceTitle)」L\(hitRegion.lineIndex + 1)"
+                : "Jump to Citing Note \"\(hitRegion.sourceTitle)\" L\(hitRegion.lineIndex + 1)"
+            let jumpItem = NSMenuItem(title: title, action: #selector(jumpToCitedNoteAction(_:)), keyEquivalent: "")
+            jumpItem.target = self
+            menu.insertItem(NSMenuItem.separator(), at: 0)
+            menu.insertItem(jumpItem, at: 0)
+        }
+        guard wantsQuoteActions else { return menu }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         if onQuoteToCurrentNote != nil {
             let item = NSMenuItem(title: quoteTitle,
@@ -1945,6 +2160,11 @@ final class StudyPDFView: PDFView {
 
     @objc private func copySelectedCitation(_ sender: NSMenuItem) {
         onCopySelectedCitation?()
+    }
+
+    @objc private func jumpToCitedNoteAction(_ sender: NSMenuItem) {
+        guard let region = pendingMenuCitedRegion else { return }
+        onJumpToCitedNote?(region.sourceNote, region.lineIndex)
     }
 }
 
@@ -1992,6 +2212,7 @@ private struct PDFCanvas: NSViewRepresentable {
     let copyCitationTitle: String
     let onQuoteToCurrentNote: (() -> Void)?
     let onCopySelectedCitation: (() -> Void)?
+    let onJumpToCitedNote: ((URL, Int) -> Void)?
 
     @MainActor
     final class Coordinator: NSObject, NSGestureRecognizerDelegate, NSDraggingSource {
@@ -2063,6 +2284,7 @@ private struct PDFCanvas: NSViewRepresentable {
         view.copyCitationTitle = copyCitationTitle
         view.onQuoteToCurrentNote = onQuoteToCurrentNote
         view.onCopySelectedCitation = onCopySelectedCitation
+        view.onJumpToCitedNote = onJumpToCitedNote
         context.coordinator.view = view
         context.coordinator.pdf = url
         context.coordinator.root = root
@@ -2087,6 +2309,7 @@ private struct PDFCanvas: NSViewRepresentable {
             view.copyCitationTitle = copyCitationTitle
             view.onQuoteToCurrentNote = onQuoteToCurrentNote
             view.onCopySelectedCitation = onCopySelectedCitation
+            view.onJumpToCitedNote = onJumpToCitedNote
         }
         context.coordinator.pdf = url
         context.coordinator.root = root

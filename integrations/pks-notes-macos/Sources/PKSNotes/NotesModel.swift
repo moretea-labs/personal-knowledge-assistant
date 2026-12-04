@@ -2576,14 +2576,32 @@ final class NotesModel: ObservableObject {
         selectedText: String?,
         anchor: PDFSourceAnchor?,
         customTitle: String? = nil,
-        destinationFolder: URL? = nil
+        destinationFolder: URL? = nil,
+        useReferenceStyle: Bool = false
     ) -> URL? {
         guard let root,
-              WorkspaceFiles.contains(pdf, in: root),
-              let snippet = PDFPageReference.noteSnippet(
-                for: pdf, page: page, root: root, commentary: commentary,
-                selectedText: selectedText, anchor: anchor
-              ) else {
+              WorkspaceFiles.contains(pdf, in: root) else {
+            message = AppLanguage.current.text("Could not add PDF page to note.")
+            return nil
+        }
+        let initialBody: String
+        if useReferenceStyle,
+           let destination = PDFCitationReferenceComposer.destination(
+            for: pdf, page: page, root: root, anchor: anchor
+           ) {
+            initialBody = PDFCitationReferenceComposer.appendingReferenceCitation(
+                quote: selectedText,
+                commentary: commentary,
+                destination: destination,
+                page: page,
+                to: ""
+            )
+        } else if let snippet = PDFPageReference.noteSnippet(
+            for: pdf, page: page, root: root, commentary: commentary,
+            selectedText: selectedText, anchor: anchor
+        ) {
+            initialBody = "\(snippet)\n"
+        } else {
             message = AppLanguage.current.text("Could not add PDF page to note.")
             return nil
         }
@@ -2604,7 +2622,7 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Could not add PDF page to note.")
             return nil
         }
-        return newNote(named: filename, in: targetFolder, initialContent: "\(snippet)\n",
+        return newNote(named: filename, in: targetFolder, initialContent: initialBody,
                        preservePDFPreview: true)
     }
 
