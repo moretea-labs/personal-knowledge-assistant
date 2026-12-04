@@ -22,31 +22,32 @@ struct ReadingModePickerView: View {
                     onSelect(choice)
                 } label: {
                     Image(systemName: choice.symbol)
-                        .font(.system(size: 12, weight: .medium))
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 12.5, weight: .regular))
                         .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity, minHeight: 29)
+                        .padding(.horizontal, 7)
+                        .frame(maxWidth: .infinity, minHeight: 28)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                Capsule()
                                     .fill(
                                         colorScheme == .dark
-                                            ? Color.white.opacity(0.14)
+                                            ? Color.white.opacity(0.15)
                                             : Color.white.opacity(0.92)
                                     )
                                     .shadow(
-                                        color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.07),
-                                        radius: 2,
+                                        color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                                        radius: 3,
                                         x: 0,
-                                        y: 0.5
+                                        y: 1
                                     )
                                     .matchedGeometryEffect(id: "reading-mode", in: readingModeNamespace)
                             } else if hoveredReadingMode == choice {
-                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045))
+                                Capsule()
+                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04))
                             }
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -66,14 +67,11 @@ struct ReadingModePickerView: View {
             }
         }
         .padding(2.5)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045))
-        )
+        .background(.ultraThinMaterial, in: Capsule())
         .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            Capsule()
                 .strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                    Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
                     lineWidth: 0.5
                 )
                 .allowsHitTesting(false)

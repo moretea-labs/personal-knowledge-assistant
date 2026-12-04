@@ -29,9 +29,9 @@ struct SidebarIconRailView: View {
             .padding(.bottom, 7)
 
             Spacer(minLength: 12)
-            VStack(spacing: 4) {
+            VStack(spacing: 2) {
                 Button(action: onQuickOpen) {
-                    railIcon("doc.text.magnifyingglass", hovered: hoveringQuickOpen)
+                    railIcon("magnifyingglass", hovered: hoveringQuickOpen, inGlassPill: true)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringQuickOpen = $0 }
@@ -40,7 +40,7 @@ struct SidebarIconRailView: View {
                 .accessibilityIdentifier("pks-sidebar-quick-open")
 
                 SettingsLink {
-                    railIcon("gearshape", hovered: hoveringSettings)
+                    railIcon("gearshape", hovered: hoveringSettings, inGlassPill: true)
                 }
                 .buttonStyle(.plain)
                 .onHover { hoveringSettings = $0 }
@@ -48,33 +48,47 @@ struct SidebarIconRailView: View {
                 .accessibilityLabel(language.text("Settings…"))
                 .accessibilityIdentifier("pks-sidebar-settings")
             }
-            .padding(.bottom, 10)
+            .padding(3)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.05),
+                radius: 6,
+                x: 0,
+                y: 2
+            )
+            .padding(.bottom, 12)
         }
         .frame(width: 46)
         .frame(maxHeight: .infinity)
     }
 
-    private func railIcon(_ symbol: String, selected: Bool = false, hovered: Bool) -> some View {
-        Image(systemName: symbol)
+    private func railIcon(
+        _ symbol: String,
+        selected: Bool = false,
+        hovered: Bool,
+        inGlassPill: Bool = false
+    ) -> some View {
+        let size: CGFloat = inGlassPill ? 30 : 34
+        return Image(systemName: symbol)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .medium))
+            .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .regular))
             .foregroundStyle(NotesGeometry.railSymbolTint(selected: selected, hovered: hovered))
-            .frame(width: 34, height: 34)
+            .frame(width: size, height: size)
             .background(
                 selected
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.075)
-                    : (hovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05) : .clear),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)
+                    : (hovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045) : .clear),
+                in: Circle()
             )
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule()
-                        .fill(theme.brandAccent)
-                        .frame(width: 2.5, height: 15)
-                        .offset(x: -4)
-                }
-            }
-            .contentShape(Rectangle())
+            .contentShape(Circle())
     }
 
     private func railButton(_ tab: SidebarTab, symbol: String, title: String) -> some View {

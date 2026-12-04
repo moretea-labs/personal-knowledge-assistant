@@ -221,16 +221,16 @@ struct LeafspanHoverIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
-                .font(.system(size: symbolSize, weight: .medium))
+                .font(.system(size: symbolSize, weight: .regular))
                 .frame(width: size, height: size)
                 .foregroundStyle(isActive || isHovered ? Color.primary : Color.secondary)
                 .background(
                     isActive
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.075)
                         : (isHovered
-                           ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                           ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
                            : .clear),
-                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: max(cornerRadius, 8), style: .continuous)
                 )
                 .contentShape(Rectangle())
         }

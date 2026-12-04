@@ -252,22 +252,22 @@ struct InspectorPanelView: View {
                     .padding(.vertical, 4)
                     .background {
                         if showingOutline {
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            Capsule()
                                 .fill(
                                     colorScheme == .dark
-                                        ? Color.white.opacity(0.14)
+                                        ? Color.white.opacity(0.15)
                                         : Color.white.opacity(0.92)
                                 )
                                 .shadow(
-                                    color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.07),
-                                    radius: 2,
+                                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                                    radius: 3,
                                     x: 0,
-                                    y: 0.5
+                                    y: 1
                                 )
                                 .matchedGeometryEffect(id: "inspector-tab", in: inspectorTabNamespace)
                         }
                     }
-                    .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .disabled(!hasPrimaryInspectorContent)
@@ -290,30 +290,35 @@ struct InspectorPanelView: View {
                     .padding(.vertical, 4)
                     .background {
                         if showingBacklinks {
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            Capsule()
                                 .fill(
                                     colorScheme == .dark
-                                        ? Color.white.opacity(0.14)
+                                        ? Color.white.opacity(0.15)
                                         : Color.white.opacity(0.92)
                                 )
                                 .shadow(
-                                    color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.07),
-                                    radius: 2,
+                                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                                    radius: 3,
                                     x: 0,
-                                    y: 0.5
+                                    y: 1
                                 )
                                 .matchedGeometryEffect(id: "inspector-tab", in: inspectorTabNamespace)
                         }
                     }
-                    .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain)
         }
         .padding(2.5)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-        )
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                    lineWidth: 0.5
+                )
+                .allowsHitTesting(false)
+        }
     }
 
     private var auxiliaryListPanel: some View {
@@ -392,7 +397,8 @@ struct InspectorPanelView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.canvas)
+        .background(.ultraThinMaterial)
+        .background(theme.canvas.opacity(colorScheme == .dark ? 0.48 : 0.58))
         .accessibilityIdentifier("pks-auxiliary-list-panel")
     }
 

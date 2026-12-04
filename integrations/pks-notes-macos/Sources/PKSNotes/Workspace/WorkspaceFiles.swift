@@ -606,9 +606,14 @@ enum WorkspaceFiles {
             : [note.deletingLastPathComponent().standardizedFileURL, canonicalRoot]
         var seen: Set<String> = []
         return bases.compactMap { base in
-            let candidate = URL(fileURLWithPath: relativePath, relativeTo: base)
+            let rawCandidate = URL(fileURLWithPath: relativePath, relativeTo: base)
                 .standardizedFileURL
-                .resolvingSymlinksInPath()
+            var info = Darwin.stat()
+            if rawCandidate.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                return nil
+            }
+            let candidate = rawCandidate.resolvingSymlinksInPath()
             guard contains(candidate, in: canonicalRoot),
                   seen.insert(candidate.path).inserted else { return nil }
             return candidate
@@ -701,6 +706,11 @@ enum WorkspaceFiles {
         if let exactMarkdown = localPathCandidates(path, from: note, in: root)
             .flatMap({ markdownCandidates(for: $0) })
             .first(where: { candidate in
+                var info = Darwin.stat()
+                if candidate.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+                   (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                    return false
+                }
                 let normalized = candidate.standardizedFileURL.resolvingSymlinksInPath()
                 return ["md", "markdown"].contains(normalized.pathExtension.lowercased())
                     && contains(normalized, in: root)

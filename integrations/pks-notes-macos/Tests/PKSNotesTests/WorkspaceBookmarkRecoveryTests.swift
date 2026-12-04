@@ -91,7 +91,7 @@ final class WorkspaceBookmarkRecoveryTests: XCTestCase {
         XCTAssertEqual(model.root, base.standardizedFileURL.resolvingSymlinksInPath())
         XCTAssertEqual(
             model.message,
-            AppLanguage.current.text("Switch to another Workspace before removing the current one.")
+            AppLanguage.current.text("Switch to another directory before removing the current one.")
         )
     }
 }

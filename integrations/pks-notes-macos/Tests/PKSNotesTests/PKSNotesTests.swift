@@ -275,7 +275,7 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertFalse(model.searching, "Workspace search should finish even when the optional service is offline.")
         XCTAssertEqual(model.hits.map(\.uri), [note.path])
         XCTAssertFalse(model.searchFailed, "The optional service must not make local search fail.")
-        XCTAssertTrue(model.searchStatus.contains("Workspace"))
+        XCTAssertTrue(model.searchStatus.contains("Directory"))
         XCTAssertTrue(model.searchStatus.contains("Library search unavailable"))
     }
 
@@ -300,8 +300,8 @@ final class PKSNotesTests: XCTestCase {
             NotesGeometry.workspaceTitle(URL(fileURLWithPath: "/tmp/学习笔记管理"), language: .english),
             "学习笔记管理"
         )
-        XCTAssertEqual(NotesGeometry.workspaceTitle(nil, language: .english), "Knowledge Library")
-        XCTAssertEqual(NotesGeometry.workspaceTitle(nil, language: .simplifiedChinese), "知识资料库")
+        XCTAssertEqual(NotesGeometry.workspaceTitle(nil, language: .english), "Choose Workspace…")
+        XCTAssertEqual(NotesGeometry.workspaceTitle(nil, language: .simplifiedChinese), "选择工作区…")
     }
 
     func testBackgroundMarkdownPreviewParsingAndSearchHeadingNavigation() async {
@@ -827,7 +827,7 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertTrue(result[1].isPDF)
         XCTAssertFalse(result[1].isMarkdown)
         XCTAssertTrue(result[2].isMarkdown)
-        XCTAssertEqual(result.first?.children?.first?.iconName, "doc")
+        XCTAssertEqual(result.first?.children?.first?.iconName, "photo")
 
         let shallow = WorkspaceFiles.tree(in: base, recursive: false)
         XCTAssertEqual(shallow.map { $0.name }, ["分组", "Guide.pdf", "README"])
@@ -1757,7 +1757,7 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertNil(model.selected)
         XCTAssertEqual(model.draft, "# ")
         XCTAssertEqual(AnonymousDraftStore.title(from: "# "), "Untitled Draft")
-        XCTAssertEqual(model.displayTitle, "Untitled Draft")
+        XCTAssertEqual(model.displayTitle, "Untitled")
         XCTAssertTrue(model.isAnonymousDraft)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Untitled 2.md").path))
         XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "# Do not overwrite me")
@@ -1769,7 +1769,8 @@ final class PKSNotesTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(try store.load(firstID), firstContent)
-        XCTAssertEqual(model.displayTitle, "Direct writing")
+        XCTAssertEqual(AnonymousDraftStore.title(from: model.draft), "Direct writing")
+        XCTAssertEqual(model.displayTitle, "Untitled")
         XCTAssertFalse(model.isDirty, "The private scratch Markdown should autosave after typing becomes idle.")
         XCTAssertTrue(model.hasAnonymousDraftContent)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Untitled 2.md").path))
@@ -1835,7 +1836,8 @@ final class PKSNotesTests: XCTestCase {
         }
         XCTAssertEqual(try store.load(mapID), mapTemplate)
         XCTAssertFalse(model.autoSavePending)
-        XCTAssertEqual(model.displayTitle, "Mind Map")
+        XCTAssertEqual(AnonymousDraftStore.title(from: model.draft), "Mind Map")
+        XCTAssertEqual(model.displayTitle, "Untitled")
         XCTAssertTrue(model.hasAnonymousDraftContent)
     }
 
@@ -2236,7 +2238,7 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertEqual(NoteTreePresentation.quickOpenFolder(for: backup, in: root),
                        "导入暂存/backup/技术学习")
         XCTAssertEqual(NoteTreePresentation.quickOpenFolder(
-            for: root.appendingPathComponent("Home.md"), in: root), "Workspace Root")
+            for: root.appendingPathComponent("Home.md"), in: root), "Root")
         XCTAssertEqual(NoteTreePresentation.quickOpenFolder(for: canonical, in: nil), "技术学习")
     }
 

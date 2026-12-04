@@ -495,7 +495,8 @@ struct NotesWindow: View {
                     }
                 }
                 .padding(NotesGeometry.workspacePanelInset)
-                .background(NotesGeometry.workbenchColor)
+                .background(.ultraThinMaterial)
+                .background(NotesGeometry.workbenchColor.opacity(colorScheme == .dark ? 0.42 : 0.52))
                 .sheet(isPresented: Binding(
                     get: {
                         model.externalBody == nil
@@ -510,7 +511,7 @@ struct NotesWindow: View {
         }
         .background(WindowCloseGuard(model: model).frame(width: 0, height: 0))
         .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
-        .toolbarBackground(NotesGeometry.workbenchColor, for: .windowToolbar)
+        .toolbarBackground(.ultraThinMaterial, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 HStack(spacing: 3) {
@@ -3027,18 +3028,18 @@ struct NotesWindow: View {
                                             Image(systemName: row.item.iconName)
                                                 .font(.system(
                                                     size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
-                                                    weight: .medium
+                                                    weight: .regular
                                                 ))
                                                 .symbolRenderingMode(.monochrome)
-                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.85))
                                         } else {
                                             Image(systemName: row.item.iconName)
                                                 .font(.system(
                                                     size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
-                                                    weight: .medium
+                                                    weight: .regular
                                                 ))
                                                 .symbolRenderingMode(.monochrome)
-                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.85))
                                                 .draggable(row.item.url)
                                                 }
                                     }
@@ -3786,7 +3787,8 @@ struct NotesWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(NotesGeometry.workbenchColor)
+        .background(.ultraThinMaterial)
+        .background(NotesGeometry.workbenchColor.opacity(colorScheme == .dark ? 0.36 : 0.46))
     }
 
     private func revealTreeRowIfAvailable(_ path: String, using proxy: ScrollViewProxy) {
