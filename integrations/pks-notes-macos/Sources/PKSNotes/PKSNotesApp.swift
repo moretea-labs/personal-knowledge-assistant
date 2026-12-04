@@ -2802,7 +2802,9 @@ struct NotesWindow: View {
                                 .accessibilityIdentifier("pks-quick-open-\(item.id)")
                             }
                         }
-                        .padding(8)
+                        .padding(.leading, 8)
+                        .padding(.trailing, 16)
+                        .padding(.vertical, 8)
                     }
                     .onChange(of: quickOpenQuery) { _, _ in
                         guard !matches.isEmpty else { return }
@@ -2956,7 +2958,9 @@ struct NotesWindow: View {
                             .accessibilityIdentifier("pks-mind-map-section-\(heading.id)")
                         }
                     }
-                    .padding(8)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 8)
                 }
             }
         }
@@ -3695,7 +3699,8 @@ struct NotesWindow: View {
                     }
                     }
                     .scrollTargetLayout()
-                    .padding(.horizontal, 10)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 18)
                     .padding(.bottom, 16)
                 }
                 .trackTreeScroll(treeScrollTracking)

@@ -14,67 +14,94 @@ struct MarkdownScrollOutline: View {
     @State private var pointerInside = false
     @State private var hovering = false
     @State private var recentlyScrolled = false
-    @State private var hoverIntent: UInt64 = 0
+    @State private var hoverCloseTask: Task<Void, Never>?
     @FocusState private var focusedID: Int?
 
     private var expanded: Bool { hovering || focusedID != nil }
 
     var body: some View {
         GeometryReader { geometry in
-            HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 if expanded {
                     let minimumHeadingLevel = headings.map(\.level).min() ?? 1
                     ScrollViewReader { proxy in
                         ScrollView(.vertical) {
                             LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(headings) { heading in
-                                    Button {
-                                        onSelect(heading)
-                                        hovering = false
-                                        focusedID = nil
-                                    } label: {
-                                        Text(verbatim: heading.title)
-                                            .font(.system(size: 12, weight: heading.id == activeID ? .semibold : .regular))
-                                            .foregroundStyle(ink.opacity(heading.id == activeID ? 0.95 : 0.68))
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.leading, heading.level == minimumHeadingLevel ? 0 : 10)
-                                            .padding(.vertical, 4)
-                                            .contentShape(Rectangle())
+                                    LeafspanHoverContainer { isRowHovered in
+                                        Button {
+                                            onSelect(heading)
+                                            hoverCloseTask?.cancel()
+                                            hoverCloseTask = nil
+                                            hovering = false
+                                            focusedID = nil
+                                        } label: {
+                                            Text(verbatim: heading.title)
+                                                .font(.system(size: 12, weight: heading.id == activeID ? .semibold : .regular))
+                                                .foregroundStyle(ink.opacity(heading.id == activeID ? 0.96 : (isRowHovered ? 0.92 : 0.70)))
+                                                .lineLimit(1)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.leading, heading.level == minimumHeadingLevel ? 6 : 16)
+                                                .padding(.trailing, 6)
+                                                .padding(.vertical, 4)
+                                                .background(
+                                                    (isRowHovered || heading.id == activeID)
+                                                        ? ink.opacity(isRowHovered ? 0.09 : 0.05)
+                                                        : .clear,
+                                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                )
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .focused($focusedID, equals: heading.id)
+                                        .accessibilityAddTraits(heading.id == activeID ? .isSelected : [])
+                                        .accessibilityIdentifier("pks-scroll-outline-heading-\(heading.id)")
                                     }
-                                    .buttonStyle(.plain)
-                                    .focused($focusedID, equals: heading.id)
-                                    .accessibilityAddTraits(heading.id == activeID ? .isSelected : [])
-                                    .accessibilityIdentifier("pks-scroll-outline-heading-\(heading.id)")
                                     .id(heading.id)
                                 }
                             }
-                            .padding(10)
+                            .padding(.leading, 8)
+                            .padding(.trailing, 10)
+                            .padding(.vertical, 8)
                         }
                         .scrollIndicators(.hidden)
-                        .frame(width: min(220, max(80, geometry.size.width - 60)),
-                               height: min(CGFloat(headings.count) * 26 + 20, max(40, min(260, geometry.size.height - 48))))
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .frame(width: min(240, max(100, geometry.size.width - 72)),
+                               height: min(CGFloat(headings.count) * 28 + 16, max(44, min(320, geometry.size.height - 48))))
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(ink.opacity(0.08), lineWidth: 0.5)
+                        )
+                        .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
                         .onAppear {
                             if let activeID { proxy.scrollTo(activeID, anchor: .center) }
                         }
                     }
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96, anchor: .trailing)))
                 }
                 Button {
-                    hovering = true
+                    hoverCloseTask?.cancel()
+                    hoverCloseTask = nil
+                    hovering.toggle()
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 3.5) {
                         Circle()
-                            .fill(ink.opacity(0.28))
+                            .fill(ink.opacity(expanded || pointerInside ? 0.45 : 0.30))
                             .frame(width: 4, height: 4)
                         Circle()
-                            .fill(ink.opacity(0.50))
+                            .fill(ink.opacity(expanded || pointerInside ? 0.78 : 0.52))
                             .frame(width: 5, height: 5)
                         Circle()
-                            .fill(ink.opacity(0.28))
+                            .fill(ink.opacity(expanded || pointerInside ? 0.45 : 0.30))
                             .frame(width: 4, height: 4)
                     }
-                    .frame(width: 30, height: 38)
+                    .frame(width: 28, height: 40)
+                    .background(
+                        (expanded || pointerInside)
+                            ? ink.opacity(0.07)
+                            : .clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -83,28 +110,33 @@ struct MarkdownScrollOutline: View {
             .contentShape(Rectangle())
             .onHover { isInside in
                 pointerInside = isInside
+                hoverCloseTask?.cancel()
+                hoverCloseTask = nil
                 if isInside {
-                    hoverIntent &+= 1
+                    hovering = true
                 } else {
-                    hovering = false
+                    hoverCloseTask = Task { @MainActor in
+                        do {
+                            try await Task.sleep(for: .milliseconds(180))
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled, !pointerInside else { return }
+                        hovering = false
+                    }
                 }
             }
-            .task(id: hoverIntent) {
-                guard hoverIntent > 0, pointerInside, !hovering else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(320))
-                } catch {
-                    return
-                }
-                guard pointerInside else { return }
-                hovering = true
+            .onDisappear {
+                hoverCloseTask?.cancel()
+                hoverCloseTask = nil
             }
-            .opacity((recentlyScrolled || pointerInside || hovering || focusedID != nil) ? 1 : 0.32)
+            .opacity((recentlyScrolled || pointerInside || hovering || focusedID != nil) ? 1 : 0.38)
             .allowsHitTesting(true)
             .accessibilityHidden(false)
-            .padding(.trailing, 12)
+            // Keep clear of the vertical scrollbar gutter on the trailing edge.
+            .padding(.trailing, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expanded)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: recentlyScrolled)
         }
         .task(id: activity) {

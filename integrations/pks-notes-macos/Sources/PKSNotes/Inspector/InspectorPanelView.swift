@@ -229,8 +229,9 @@ struct InspectorPanelView: View {
                 }
                 }
             }
+            .padding(.trailing, 10)
             }
-            .scrollIndicators(.visible)
+            .scrollIndicators(.automatic)
             .accessibilityIdentifier("pks-relationships-scroll")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -377,10 +378,12 @@ struct InspectorPanelView: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.leading, 10)
+                            .padding(.trailing, 18)
                             .padding(.top, 6)
                             .padding(.bottom, 18)
                         }
+                        .scrollIndicators(.automatic)
                         .accessibilityIdentifier("pks-outline-list")
                     }
                 }
@@ -441,10 +444,12 @@ struct InspectorPanelView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.leading, 10)
+                .padding(.trailing, 18)
                 .padding(.top, 6)
                 .padding(.bottom, 18)
             }
+            .scrollIndicators(.automatic)
             .accessibilityIdentifier("pks-pdf-inspector-outline-list")
         }
     }

@@ -657,8 +657,8 @@ struct MindMapCanvas: View {
         }
     }
 
-    private static let livePanRenderMargin: CGFloat = 320
-    private static let livePanRebaseThreshold: CGFloat = 240
+    private static let livePanRenderMargin: CGFloat = 560
+    private static let livePanRebaseThreshold: CGFloat = 420
 
     private var transientPan: CGSize {
         CGSize(
@@ -674,11 +674,15 @@ struct MindMapCanvas: View {
         )
     }
 
+    /// Anchor node culling to the committed viewport offset with a generous overscan
+    /// margin (560pt vs 420pt rebase threshold -> >=140pt offscreen buffer at all times).
+    /// This keeps MapNodeCardsSnapshot invariant across every live drag/wheel frame so
+    /// panning only translates GPU layers without mid-drag SwiftUI card diffing.
     private var viewportVisibleNodeIDs: Set<Int> {
         MindMapViewportGeometry.visibleNodeIDs(
             in: mapLayout,
             viewport: viewportSize,
-            offset: liveViewportOffset,
+            offset: viewportOffset,
             zoom: zoom,
             overscan: Self.livePanRenderMargin
         )
@@ -738,7 +742,9 @@ struct MindMapCanvas: View {
                                     state = value.translation
                                 }
                                 .onChanged { value in
-                                    commitWheelPan()
+                                    if wheelPan != .zero {
+                                        commitWheelPan()
+                                    }
                                     rebaseLiveDragIfNeeded(value.translation)
                                 }
                                 .onEnded { value in
@@ -2146,11 +2152,7 @@ struct MindMapCanvas: View {
                     .frame(width: placement.size.width, height: placement.size.height)
                     .position(placement.center)
                     .id(placement.id)
-                    .transition(
-                        reduceMotion || exporting
-                            ? .identity
-                            : .opacity.combined(with: .scale(scale: 0.985, anchor: .leading))
-                    )
+                    .transition(.identity)
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
@@ -2876,7 +2878,7 @@ struct MindMapCanvas: View {
         let generation = wheelPanCommitGeneration
         wheelPanCommitTask?.cancel()
         wheelPanCommitTask = Task { @MainActor in
-            do { try await Task.sleep(for: .milliseconds(70)) }
+            do { try await Task.sleep(for: .milliseconds(140)) }
             catch { return }
             guard !Task.isCancelled, generation == wheelPanCommitGeneration else { return }
             wheelPanCommitTask = nil

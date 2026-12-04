@@ -935,7 +935,8 @@ struct MarkdownPreviewPane: View {
                     }
                     .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
-                    .padding(.horizontal, horizontalInset)
+                    .padding(.leading, horizontalInset)
+                    .padding(.trailing, max(horizontalInset, scrollHeadings.isEmpty ? 24 : 38))
                     .padding(.vertical, NotesGeometry.documentInset)
                     .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleClick() })
                 }

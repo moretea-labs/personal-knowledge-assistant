@@ -36,7 +36,7 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
     }
 
     var body: some View {
-        Canvas { context, _ in
+        Canvas(rendersAsynchronously: true) { context, _ in
             let viewportBounds = CGRect(origin: .zero, size: size)
             for placement in placements {
                 let center = MindMapViewportConnectorSnapshot.mapToScreen(
@@ -81,6 +81,7 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
             }
         }
         .frame(width: size.width, height: size.height)
+        .drawingGroup()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)

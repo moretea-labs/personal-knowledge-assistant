@@ -158,7 +158,8 @@ struct SecondaryNotePaneView: View {
             .tint(theme.linkColor)
             .scrollContentBackground(.hidden)
             .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
-            .padding(.horizontal, 24)
+            .padding(.leading, 24)
+            .padding(.trailing, 28)
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas)
@@ -202,7 +203,8 @@ struct SecondaryNotePaneView: View {
             }
             .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
             .frame(maxWidth: .infinity, alignment: .top)
-            .padding(.horizontal, 24)
+            .padding(.leading, 24)
+            .padding(.trailing, 28)
             .padding(.vertical, 20)
             .simultaneousGesture(TapGesture(count: 2).onEnded {
                 session.readingMode = .edit

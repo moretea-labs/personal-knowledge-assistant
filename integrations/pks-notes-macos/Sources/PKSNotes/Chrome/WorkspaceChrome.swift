@@ -51,7 +51,7 @@ enum NotesGeometry {
     static let selectionCorner: CGFloat = 9
 
     static func configureMarkdownEditorTextView(_ textView: NSTextView) {
-        textView.textContainerInset = NSSize(width: 0, height: markdownSectionVerticalInset)
+        textView.textContainerInset = NSSize(width: 6, height: markdownSectionVerticalInset)
         textView.textContainer?.lineFragmentPadding = markdownLineFragmentPadding
         // Enable non-contiguous glyph layout so jumping/scrolling in long Markdown notes
         // never stalls the main thread laying out every preceding line.

@@ -138,7 +138,7 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
       connectors: connectors, style: style, mapSize: mapSize,
       viewportSize: size, offset: viewportOffset, zoom: zoom
     )
-    Canvas { context, _ in
+    Canvas(rendersAsynchronously: true) { context, _ in
       for run in runs {
         let color =
           style.usesBranchColors
@@ -153,6 +153,7 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
       }
     }
     .frame(width: size.width, height: size.height)
+    .drawingGroup()
     .allowsHitTesting(false)
     .accessibilityHidden(true)
   }
