@@ -71,9 +71,7 @@ struct NotesAppearanceSettings: View {
 
             settingsGroup(title: language.text("Reading Theme")) {
                 preferenceChoices(NotesTheme.allCases, selected: theme) { option in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
-                        themeID = option.rawValue
-                    }
+                    themeID = option.rawValue
                 } label: { option in
                     language.text(option.name)
                 } symbol: { option in

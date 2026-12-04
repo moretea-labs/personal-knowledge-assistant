@@ -80,7 +80,17 @@ struct PKSNotesApp: App {
                 .environmentObject(purchases)
                 .environment(\.notesLanguage, language)
                 .environment(\.locale, language.locale)
-                .preferredColorScheme(appearance.colorScheme)
+                .onAppear {
+                    NSApp.appearance = appearance.nsAppearance
+                }
+                .onChange(of: appearanceID) { _, newValue in
+                    let target = AppAppearance.restored(newValue).nsAppearance
+                    DispatchQueue.main.async {
+                        if NSApp.appearance != target {
+                            NSApp.appearance = target
+                        }
+                    }
+                }
                 .task { await purchases.start() }
                 .onAppear { appDelegate.notesModel = model }
                 .frame(minWidth: 920, minHeight: 620)
@@ -93,7 +103,6 @@ struct PKSNotesApp: App {
                 .environmentObject(purchases)
                 .environment(\.notesLanguage, language)
                 .environment(\.locale, language.locale)
-                .preferredColorScheme(appearance.colorScheme)
         }
         .commands {
             // Notes, folders and workspace selection are native File-menu operations.
@@ -505,7 +514,7 @@ struct NotesWindow: View {
                 }
                 .padding(NotesGeometry.workspacePanelInset)
                 .background(.ultraThinMaterial)
-                .background(NotesGeometry.workbenchColor.opacity(colorScheme == .dark ? 0.42 : 0.52))
+                .background(colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.10))
                 .sheet(isPresented: Binding(
                     get: {
                         model.externalBody == nil
@@ -4078,7 +4087,7 @@ struct NotesWindow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(.ultraThinMaterial)
-        .background(NotesGeometry.workbenchColor.opacity(colorScheme == .dark ? 0.36 : 0.46))
+        .background(colorScheme == .dark ? Color.black.opacity(0.06) : Color.white.opacity(0.08))
     }
 
     private func revealTreeRowIfAvailable(_ path: String, using proxy: ScrollViewProxy) {

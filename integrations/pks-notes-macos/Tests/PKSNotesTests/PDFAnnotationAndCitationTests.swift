@@ -52,8 +52,8 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         [pdf-1]: /papers/Attention.pdf#page=15&sel=0.2,0.3,0.4,0.04&fp=fedcba9876543210
         """
         let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: md)
-        XCTAssertTrue(compacted.contains("[↗ p.12](/papers/Attention.pdf#page=12&sel=0.1,0.2,0.3,0.04&fp=0123456789abcdef)"))
-        XCTAssertTrue(compacted.contains("[↗ p.15][pdf-1]"))
+        XCTAssertTrue(compacted.contains("[↗ Attention · p.12](/papers/Attention.pdf#page=12&sel=0.1,0.2,0.3,0.04&fp=0123456789abcdef)"))
+        XCTAssertTrue(compacted.contains("[↗ Attention · p.15][pdf-1]"))
     }
 
     func testMindMapOutlineLinkOccurrencesResolvesReferenceStylePDFLinks() {
@@ -161,8 +161,8 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         test 这个引用
         """
         let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: md)
-        XCTAssertTrue(compacted.contains("> are claimed as trademarks.  [↗ p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3&sel=0.1,0.2,0.5,0.03&fp=0123456789abcdef)"))
-        XCTAssertTrue(compacted.contains("test 这个引用  [↗ p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3)"))
+        XCTAssertTrue(compacted.contains("> are claimed as trademarks.  [↗ Spring Boot in Action · p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3&sel=0.1,0.2,0.5,0.03&fp=0123456789abcdef)"))
+        XCTAssertTrue(compacted.contains("test 这个引用  [↗ Spring Boot in Action · p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3)"))
         XCTAssertFalse(compacted.contains("📄"))
     }
 }

@@ -1261,22 +1261,12 @@ extension Theme {
                 BackgroundColor(theme.codeBackground)
             }
             .codeBlock { configuration in
-                ScrollView(.horizontal) {
-                    configuration.label
-                        .fixedSize(horizontal: false, vertical: true)
-                        .relativeLineSpacing(.em(0.24))
-                        .markdownTextStyle {
-                            FontFamilyVariant(.monospaced)
-                            FontSize(.em(theme.codeBlockScale))
-                        }
-                        .padding(type.codePadding)
-                }
-                .background(theme.codeBackground)
-                .clipShape(RoundedRectangle(cornerRadius: type.codeCorner))
-                .overlay {
-                    RoundedRectangle(cornerRadius: type.codeCorner)
-                        .strokeBorder(theme.ink.opacity(0.08), lineWidth: 0.5)
-                }
+                LeafspanCodeBlockView(
+                    configuration: configuration,
+                    theme: theme,
+                    codePadding: type.codePadding,
+                    codeCorner: type.codeCorner
+                )
                 .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
             }
             .listItem { configuration in
@@ -1300,5 +1290,81 @@ extension Theme {
                     .relativePadding(.horizontal, length: .em(0.68))
                     .relativePadding(.vertical, length: .em(0.4))
             }
+    }
+}
+
+
+private struct LeafspanCodeBlockView: View {
+    let configuration: CodeBlockConfiguration
+    let theme: NotesTheme
+    let codePadding: CGFloat
+    let codeCorner: CGFloat
+
+    @Environment(\.notesLanguage) private var language
+    @State private var copied = false
+
+    private var languageLabel: String {
+        let raw = (configuration.language ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "CODE" : raw.uppercased()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(languageLabel)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(theme.ink.opacity(0.52))
+                Spacer(minLength: 8)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(configuration.content, forType: .string)
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        copied = false
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 10.5, weight: .regular))
+                        Text(copied
+                             ? (language.resolved == .simplifiedChinese ? "已复制" : "Copied")
+                             : (language.resolved == .simplifiedChinese ? "复制" : "Copy"))
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundStyle(copied ? Color.accentColor : theme.ink.opacity(0.62))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(theme.ink.opacity(0.05), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(theme.ink.opacity(0.032))
+
+            Rectangle()
+                .fill(theme.ink.opacity(0.07))
+                .frame(height: 0.5)
+
+            ScrollView(.horizontal) {
+                configuration.label
+                    .fixedSize(horizontal: false, vertical: true)
+                    .relativeLineSpacing(.em(0.24))
+                    .markdownTextStyle {
+                        FontFamilyVariant(.monospaced)
+                        FontSize(.em(theme.codeBlockScale))
+                    }
+                    .padding(codePadding)
+            }
+        }
+        .background(theme.codeBackground)
+        .clipShape(RoundedRectangle(cornerRadius: max(8, codeCorner), style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: max(8, codeCorner), style: .continuous)
+                .strokeBorder(theme.ink.opacity(0.09), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
     }
 }

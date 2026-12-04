@@ -370,34 +370,68 @@ enum PDFCitationReferenceComposer {
     /// and reference-style PDF links (`[p.12][pdf-1]`) into sleek typographic micro-badges
     /// (`[↗ p.12](...)`), and fold detached citation-above-quote lines onto the end of their
     /// blockquote so every citation visually anchors to its quoted passage in Read mode.
+    private static func shortPDFSourceName(from destination: String) -> String? {
+        let pathPart = destination.split(separator: "#", maxSplits: 1).first.map(String.init) ?? destination
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
+        let fileName = (decoded as NSString).lastPathComponent
+        guard !fileName.isEmpty else { return nil }
+        let stem = (fileName as NSString).deletingPathExtension
+        let clean = stem.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        if clean.count <= 22 {
+            return clean
+        }
+        return String(clean.prefix(21)) + "…"
+    }
+
     static func compactPDFLinksForPreview(in markdown: String) -> String {
         var output = markdown
+        let defs = referenceDefinitions(in: markdown)
+
         // 1. Compact verbose inline PDF links: [Something.pdf · p. 12](/...pdf#page=12...)
         let inlinePattern = #"\[[^\]\n]*?\.pdf(?:\s*·\s*|\s+)p\.\s*(\d+)\]\(([^)\n]+\.pdf#[^)\n]+)\)"#
         if let regex = try? NSRegularExpression(pattern: inlinePattern, options: [.caseInsensitive]) {
-            let range = NSRange(location: 0, length: (output as NSString).length)
-            output = regex.stringByReplacingMatches(
-                in: output,
-                range: range,
-                withTemplate: "[↗ p.$1]($2)"
-            )
+            let ns = output as NSString
+            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
+            for match in matches.reversed() where match.numberOfRanges > 2 {
+                let page = ns.substring(with: match.range(at: 1))
+                let dest = ns.substring(with: match.range(at: 2))
+                let label: String
+                if let source = shortPDFSourceName(from: dest) {
+                    label = "[↗ \(source) · p.\(page)](\(dest))"
+                } else {
+                    label = "[↗ p.\(page)](\(dest))"
+                }
+                if let swiftRange = Range(match.range, in: output) {
+                    output.replaceSubrange(swiftRange, with: label)
+                }
+            }
         }
-        // 2. Compact reference-style PDF tags: [p.12][pdf-1] -> [↗ p.12][pdf-1]
+        // 2. Compact reference-style PDF tags: [p.12][pdf-1] -> [↗ Source · p.12][pdf-1]
         let refPattern = #"\[p\.(\d+)\]\[(pdf-\d+)\]"#
         if let regex = try? NSRegularExpression(pattern: refPattern, options: [.caseInsensitive]) {
-            let range = NSRange(location: 0, length: (output as NSString).length)
-            output = regex.stringByReplacingMatches(
-                in: output,
-                range: range,
-                withTemplate: "[↗ p.$1][$2]"
-            )
+            let ns = output as NSString
+            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
+            for match in matches.reversed() where match.numberOfRanges > 2 {
+                let page = ns.substring(with: match.range(at: 1))
+                let refID = ns.substring(with: match.range(at: 2))
+                let label: String
+                if let dest = defs[refID.lowercased()], let source = shortPDFSourceName(from: dest) {
+                    label = "[↗ \(source) · p.\(page)][\(refID)]"
+                } else {
+                    label = "[↗ p.\(page)][\(refID)]"
+                }
+                if let swiftRange = Range(match.range, in: output) {
+                    output.replaceSubrange(swiftRange, with: label)
+                }
+            }
         }
 
-        // 3. Fold detached standalone `[↗ p.N](...)` or `[↗ p.N][pdf-i]` lines that sit
+        // 3. Fold detached standalone `[↗ ...p.N](...)` or `[↗ ...p.N][pdf-i]` lines that sit
         //    directly above a blockquote (`> ...`) or immediately above a single note line
         //    so the citation badge sits inline at the end of its paragraph instead of floating.
         let standaloneBadgeRegex = try? NSRegularExpression(
-            pattern: #"^\s*(\[↗ p\.\d+\](?:\([^)\n]+\)|\[[^\]\n]+\]))\s*$"#
+            pattern: #"^\s*(\[↗ [^\]\n]*p\.\d+\](?:\([^)\n]+\)|\[[^\]\n]+\]))\s*$"#
         )
         let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var merged: [String] = []
