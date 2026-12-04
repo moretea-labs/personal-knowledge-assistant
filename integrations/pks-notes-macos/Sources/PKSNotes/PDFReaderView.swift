@@ -525,7 +525,7 @@ final class PDFReaderController: ObservableObject {
         let documentChanged = self.document !== document || documentURL != url
         if viewChanged || documentChanged {
             // Persist the outgoing document before replacing its PDFView or identity.
-            syncPageFromView()
+            syncPageFromView(immediatePersist: true)
         }
         if viewChanged {
             removeViewObservers()
@@ -696,7 +696,7 @@ final class PDFReaderController: ObservableObject {
         guard pdfView === view else { return }
         deferredPresentationTask?.cancel()
         deferredPresentationTask = nil
-        syncPageFromView()
+        syncPageFromView(immediatePersist: true)
         removeViewObservers()
         pdfView = nil
         if selectionNeedsPageOnlyReference {
@@ -973,7 +973,13 @@ final class PDFReaderController: ObservableObject {
         let percent = max(10, Int((view.scaleFactor * 100).rounded()))
         guard scalePercent != percent else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if immediate || (now - lastScalePublishTime) >= 0.08 {
+        if immediate {
+            pendingScaleSyncTask?.cancel()
+            pendingScaleSyncTask = nil
+            scalePercent = percent
+            return
+        }
+        if (now - lastScalePublishTime) >= 0.08 {
             pendingScaleSyncTask?.cancel()
             pendingScaleSyncTask = nil
             lastScalePublishTime = now
@@ -991,7 +997,7 @@ final class PDFReaderController: ObservableObject {
     }
 
     private func syncFromView() {
-        syncPageFromView()
+        syncPageFromView(immediatePersist: true)
         syncScaleFromView()
         syncSelectionStatus()
     }
@@ -1059,7 +1065,7 @@ final class PDFReaderController: ObservableObject {
         // previous page even after the search match is revealed. The match's
         // own page is the canonical navigation destination for toolbar state
         // and persisted reading position.
-        syncPageFromView(preferredPage: selection.pages.first)
+        syncPageFromView(preferredPage: selection.pages.first, immediatePersist: true)
         syncScaleFromView()
     }
 
@@ -1614,6 +1620,7 @@ struct NativePDFPreview: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.searchMatchCount == 0)
+                .help(language.text("Previous Search Match"))
                 .accessibilityLabel(language.text("Previous Search Match"))
                 .accessibilityIdentifier("pks-pdf-search-previous")
                 Button { controller.nextSearchMatch() } label: {
@@ -1621,6 +1628,7 @@ struct NativePDFPreview: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(controller.searchMatchCount == 0)
+                .help(language.text("Next Search Match"))
                 .accessibilityLabel(language.text("Next Search Match"))
                 .accessibilityIdentifier("pks-pdf-search-next")
             }

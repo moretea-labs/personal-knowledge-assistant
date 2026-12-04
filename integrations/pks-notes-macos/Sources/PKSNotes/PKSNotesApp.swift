@@ -5051,7 +5051,8 @@ struct NotesWindow: View {
                     .tint(theme.linkColor)
                     .scrollContentBackground(.hidden)
                     .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
-                    .padding(.horizontal, horizontalInset)
+                    .padding(.leading, horizontalInset)
+                    .padding(.trailing, max(horizontalInset, 28))
                     .padding(.top, NotesGeometry.editorContentTopInset(
                         showingFormattingToolbar: showMarkdownToolbar
                     ))
