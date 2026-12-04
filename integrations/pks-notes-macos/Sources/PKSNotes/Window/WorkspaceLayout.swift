@@ -1,0 +1,105 @@
+import Foundation
+
+/// Explicit algebraic state machine for Leafspan's main workspace canvas.
+/// Enforces the max-2-pane design rule at the type level and eliminates
+/// ad-hoc boolean priority chains across PDF, Note, and MindMap modes.
+enum WorkspaceSurface: Equatable {
+    case loading
+    case welcome
+    case transientImage(URL)
+    case transientPDF(URL)
+    case transientMarkdown
+    case image(URL)
+    case pdfOnly(URL)
+    case pdfStudy(pdf: URL, note: URL, showingMindMap: Bool)
+    case dualMarkdown(primary: URL, secondary: URL)
+    case mindMap(showSource: Bool)
+    case markdown(ReadingMode)
+    case externalPreview
+
+    var isDualPane: Bool {
+        switch self {
+        case .pdfStudy, .dualMarkdown, .mindMap(showSource: true), .markdown(.split):
+            true
+        default:
+            false
+        }
+    }
+
+    /// Only standalone MindMap may open a Markdown source split; embedded PDF Study
+    /// MindMap is already the second pane and never nests a third column.
+    var allowsMindMapSourceSplit: Bool {
+        if case .mindMap = self { return true }
+        return false
+    }
+
+    var minimumMainWidth: CGFloat {
+        switch self {
+        case .pdfStudy(_, _, let showingMindMap):
+            NotesGeometry.studySplitThreshold(showingMindMap: showingMindMap)
+        case .dualMarkdown:
+            740
+        default:
+            NotesGeometry.standardMainMinimumWidth
+        }
+    }
+
+    static func resolve(
+        loadingNote: Bool,
+        selected: URL?,
+        secondaryNoteURL: URL? = nil,
+        isAnonymousDraft: Bool,
+        hasActiveMarkdownDocument: Bool,
+        externalBody: String?,
+        transientExternalURL: URL?,
+        previewImage: URL?,
+        previewPDF: URL?,
+        showingMindMap: Bool,
+        showingMindMapSourcePane: Bool,
+        mindMapAllowed: Bool,
+        mode: ReadingMode
+    ) -> WorkspaceSurface {
+        if loadingNote && selected == nil && !isAnonymousDraft
+            && previewPDF == nil && previewImage == nil && externalBody == nil {
+            return .loading
+        }
+        if selected == nil && !isAnonymousDraft
+            && previewPDF == nil && previewImage == nil && externalBody == nil
+            && transientExternalURL == nil {
+            return .welcome
+        }
+        if let transient = transientExternalURL {
+            if WorkspaceFiles.isSupportedImage(transient) {
+                return .transientImage(transient)
+            }
+            if transient.pathExtension.lowercased() == "pdf" {
+                return .transientPDF(transient)
+            }
+            return .transientMarkdown
+        }
+        if let image = previewImage {
+            return .image(image)
+        }
+        if let pdf = previewPDF {
+            if let note = selected, externalBody == nil {
+                return .pdfStudy(
+                    pdf: pdf,
+                    note: note,
+                    showingMindMap: showingMindMap && mindMapAllowed
+                )
+            }
+            return .pdfOnly(pdf)
+        }
+        if showingMindMap && mindMapAllowed && hasActiveMarkdownDocument && externalBody == nil {
+            return .mindMap(showSource: showingMindMapSourcePane)
+        }
+        if externalBody != nil {
+            return .externalPreview
+        }
+        if let primary = selected, let secondary = secondaryNoteURL,
+           primary.standardizedFileURL != secondary.standardizedFileURL {
+            return .dualMarkdown(primary: primary, secondary: secondary)
+        }
+        return .markdown(mode)
+    }
+}

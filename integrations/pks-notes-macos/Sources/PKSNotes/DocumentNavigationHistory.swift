@@ -39,22 +39,27 @@ struct ReadingPositionRestoration: ViewModifier {
     let history: DocumentNavigationHistory
     let ready: Bool
     let hasExplicitTarget: Bool
+    var enabled: Bool = true
     @State private var section: Int?
     @State private var restored = false
 
     func body(content: Content) -> some View {
-        content
-            .scrollPosition(id: $section, anchor: .top)
-            .onChange(of: section) { _, value in
-                if ready, restored, let value { history.readingSections[identity] = value }
-            }
-            .task(id: ready) {
-                guard ready, !restored else { return }
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                if !hasExplicitTarget { section = history.readingSections[identity] }
-                restored = true
-            }
+        if enabled {
+            content
+                .scrollPosition(id: $section, anchor: .top)
+                .onChange(of: section) { _, value in
+                    if ready, restored, let value { history.readingSections[identity] = value }
+                }
+                .task(id: ready) {
+                    guard ready, !restored else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if !hasExplicitTarget { section = history.readingSections[identity] }
+                    restored = true
+                }
+        } else {
+            content
+        }
     }
 }
 

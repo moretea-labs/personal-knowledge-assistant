@@ -228,11 +228,17 @@ enum MarkdownPreviewParsing {
         ).sections
     }
 
+    private struct SectionReuseKey: Hashable {
+        let isDocumentTitle: Bool
+        let markdown: String
+    }
+
     static func preparation(
         _ text: String,
         match: SearchHit?,
         anchorFragment: String? = nil,
         codeLines suppliedCodeLines: [Bool]? = nil,
+        previousSections: [ParsedMarkdownSection] = [],
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> MarkdownPreviewPreparation {
         let cancelled = MarkdownPreviewPreparation(sections: [], sectionedForNavigation: false)
@@ -263,6 +269,31 @@ enum MarkdownPreviewParsing {
         }
         guard !isCancelled() else { return cancelled }
 
+        var reuseByKey: [SectionReuseKey: MarkdownContent] = [:]
+        if !previousSections.isEmpty {
+            reuseByKey.reserveCapacity(previousSections.count)
+            for section in previousSections {
+                let key = SectionReuseKey(
+                    isDocumentTitle: section.isDocumentTitle,
+                    markdown: section.source.markdown
+                )
+                if reuseByKey[key] == nil {
+                    reuseByKey[key] = section.content
+                }
+            }
+        }
+
+        func parsedContent(for markdown: String, isDocumentTitle: Bool) -> MarkdownContent {
+            let key = SectionReuseKey(isDocumentTitle: isDocumentTitle, markdown: markdown)
+            if let cached = reuseByKey[key] {
+                return cached
+            }
+            if isDocumentTitle {
+                return MarkdownContent(markdown)
+            }
+            return MarkdownContent(MindMapOutline.previewMarkdown(in: markdown))
+        }
+
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
               !(hasSharedDefinitions && !shouldSplit) else {
             var parsedSections: [ParsedMarkdownSection] = []
@@ -271,7 +302,7 @@ enum MarkdownPreviewParsing {
                 if index.isMultiple(of: 8), isCancelled() { return cancelled }
                 parsedSections.append(ParsedMarkdownSection(
                     source: part,
-                    content: MarkdownContent(MindMapOutline.previewMarkdown(in: part.markdown))
+                    content: parsedContent(for: part.markdown, isDocumentTitle: false)
                 ))
             }
             guard !isCancelled() else { return cancelled }
@@ -284,7 +315,7 @@ enum MarkdownPreviewParsing {
         var result = [
             ParsedMarkdownSection(
                 source: MarkdownSection(id: Int.min, heading: title.title, markdown: title.markdown),
-                content: MarkdownContent(title.markdown),
+                content: parsedContent(for: title.markdown, isDocumentTitle: true),
                 isDocumentTitle: true
             )
         ]
@@ -294,14 +325,14 @@ enum MarkdownPreviewParsing {
             let bodySection = MarkdownSection(id: first.id, heading: nil, markdown: firstBody)
             result.append(ParsedMarkdownSection(
                 source: bodySection,
-                content: MarkdownContent(MindMapOutline.previewMarkdown(in: bodySection.markdown))
+                content: parsedContent(for: bodySection.markdown, isDocumentTitle: false)
             ))
         }
         for (index, part) in parts.dropFirst().enumerated() {
             if index.isMultiple(of: 8), isCancelled() { return cancelled }
             result.append(ParsedMarkdownSection(
                 source: part,
-                content: MarkdownContent(MindMapOutline.previewMarkdown(in: part.markdown))
+                content: parsedContent(for: part.markdown, isDocumentTitle: false)
             ))
         }
         guard !isCancelled() else { return cancelled }
@@ -333,12 +364,138 @@ struct MarkdownPreviewSnapshot {
 }
 
 /// The one Markdown preview renderer owns the visual soft-break policy shared by Read and Split.
-struct MarkdownPreviewContentView: View {
+struct MarkdownPreviewContentView: View, Equatable {
     let content: MarkdownContent
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.content == rhs.content
+    }
 
     var body: some View {
         Markdown(content)
             .markdownSoftBreakMode(.lineBreak)
+    }
+}
+
+/// Bounded main-actor cache for Theme.pksReading so Split-mode keystrokes and
+/// ScrollView updates reuse pre-built MarkdownUI Theme values in O(1) instead of
+/// reconstructing ~15 view-builder closures per section on every body evaluation.
+@MainActor
+enum MarkdownReadingThemeCache {
+    struct Key: Hashable {
+        let themeID: String
+        let fontAdjustmentBits: UInt64
+        let lineAdjustmentBits: UInt64
+        let centerDocumentTitle: Bool
+        let headingSectionID: Int?
+        let trackedHeadingLevelsMask: UInt8
+
+        init(
+            theme: NotesTheme,
+            fontAdjustment: Double,
+            lineAdjustment: Double,
+            centerDocumentTitle: Bool,
+            headingSectionID: Int?,
+            trackedHeadingLevels: Set<Int>
+        ) {
+            self.themeID = theme.rawValue
+            self.fontAdjustmentBits = fontAdjustment.bitPattern
+            self.lineAdjustmentBits = lineAdjustment.bitPattern
+            self.centerDocumentTitle = centerDocumentTitle
+            self.headingSectionID = headingSectionID
+            var mask: UInt8 = 0
+            for level in trackedHeadingLevels where level >= 1 && level <= 6 {
+                mask |= (1 << UInt8(level - 1))
+            }
+            self.trackedHeadingLevelsMask = mask
+        }
+    }
+
+    private static var entries: [Key: Theme] = [:]
+    private static let maxEntries = 96
+
+    static func theme(
+        for notesTheme: NotesTheme,
+        fontAdjustment: Double,
+        lineAdjustment: Double,
+        centerDocumentTitle: Bool,
+        headingSectionID: Int?,
+        trackedHeadingLevels: Set<Int>
+    ) -> Theme {
+        let key = Key(
+            theme: notesTheme,
+            fontAdjustment: fontAdjustment,
+            lineAdjustment: lineAdjustment,
+            centerDocumentTitle: centerDocumentTitle,
+            headingSectionID: headingSectionID,
+            trackedHeadingLevels: trackedHeadingLevels
+        )
+        if let cached = entries[key] {
+            return cached
+        }
+        if entries.count >= maxEntries {
+            entries.removeAll(keepingCapacity: true)
+        }
+        let built = Theme.pksReading(
+            notesTheme,
+            fontAdjustment: fontAdjustment,
+            lineAdjustment: lineAdjustment,
+            centerDocumentTitle: centerDocumentTitle,
+            headingSectionID: headingSectionID,
+            trackedHeadingLevels: trackedHeadingLevels
+        )
+        entries[key] = built
+        return built
+    }
+}
+
+/// Equatable wrapper for an entire Markdown preview section row so unchanged
+/// sections skip Theme lookup, modifier diffing, and MarkdownUI body evaluation
+/// during Split-mode typing or unrelated NotesModel updates.
+private struct MarkdownPreviewSectionRow: View, Equatable {
+    let part: ParsedMarkdownSection
+    let theme: NotesTheme
+    let fontAdjustment: Double
+    let lineAdjustment: Double
+    let trackedHeadingLevels: Set<Int>
+    let bodyFont: Font
+    let notePath: String?
+    let rootPath: String?
+    let imageProvider: LocalMarkdownImageProvider
+    let openURLAction: OpenURLAction
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.part.id == rhs.part.id
+            && lhs.part.isDocumentTitle == rhs.part.isDocumentTitle
+            && lhs.part.source.heading == rhs.part.source.heading
+            && lhs.part.source.isContinuation == rhs.part.source.isContinuation
+            && lhs.part.content == rhs.part.content
+            && lhs.theme == rhs.theme
+            && lhs.fontAdjustment == rhs.fontAdjustment
+            && lhs.lineAdjustment == rhs.lineAdjustment
+            && lhs.trackedHeadingLevels == rhs.trackedHeadingLevels
+            && lhs.notePath == rhs.notePath
+            && lhs.rootPath == rhs.rootPath
+    }
+
+    var body: some View {
+        let partTheme = MarkdownReadingThemeCache.theme(
+            for: theme,
+            fontAdjustment: fontAdjustment,
+            lineAdjustment: lineAdjustment,
+            centerDocumentTitle: part.isDocumentTitle,
+            headingSectionID: part.source.heading == nil ? nil : part.id,
+            trackedHeadingLevels: trackedHeadingLevels
+        )
+        MarkdownPreviewContentView(content: part.content)
+            .equatable()
+            .markdownTheme(partTheme)
+            .font(bodyFont)
+            .markdownImageProvider(imageProvider)
+            .environment(\.openURL, openURLAction)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, part.source.isContinuation ? 0 : NotesGeometry.markdownSectionVerticalInset)
     }
 }
 
@@ -403,6 +560,55 @@ private final class MarkdownLinkHoverTrackingNSView: NSView {
 
     private var hoverTrackingArea: NSTrackingArea?
     private var hoveredURL: URL?
+    private var lastHoverCheckTime: TimeInterval = 0
+    private var lastHoverCheckPoint: NSPoint = .zero
+    private var scrollObservers: [NSObjectProtocol] = []
+    private var isLiveScrolling = false
+    private var lastLiveScrollEndTime: TimeInterval = 0
+
+    deinit {
+        let center = NotificationCenter.default
+        scrollObservers.forEach(center.removeObserver)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        scrollObservers.forEach(center.removeObserver)
+        scrollObservers.removeAll()
+        isLiveScrolling = false
+        guard window != nil else { return }
+        scrollObservers.append(
+            center.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          let scrollView = note.object as? NSScrollView,
+                          scrollView.window === self.window else { return }
+                    self.isLiveScrolling = true
+                    self.clearHover()
+                }
+            }
+        )
+        scrollObservers.append(
+            center.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          let scrollView = note.object as? NSScrollView,
+                          scrollView.window === self.window else { return }
+                    self.isLiveScrolling = false
+                    self.lastLiveScrollEndTime = ProcessInfo.processInfo.systemUptime
+                }
+            }
+        )
+    }
 
     override var isFlipped: Bool { true }
 
@@ -458,7 +664,28 @@ private final class MarkdownLinkHoverTrackingNSView: NSView {
             clearHover()
             return
         }
-        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        // Skip expensive Accessibility tree hit-testing while scrolling, dragging, or at high cursor cadence.
+        if isLiveScrolling || NSEvent.pressedMouseButtons != 0 {
+            return
+        }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if (uptime - lastLiveScrollEndTime) < 0.18 {
+            return
+        }
+        let now = event.timestamp
+        let loc = event.locationInWindow
+        let dx = abs(loc.x - lastHoverCheckPoint.x)
+        let dy = abs(loc.y - lastHoverCheckPoint.y)
+        if hoveredURL == nil && (now - lastHoverCheckTime) < 0.08 && dx < 4 && dy < 4 {
+            return
+        }
+        if (now - lastHoverCheckTime) < 0.06 && dx < 2.5 && dy < 2.5 {
+            return
+        }
+        lastHoverCheckTime = now
+        lastHoverCheckPoint = loc
+
+        let screenPoint = window.convertPoint(toScreen: loc)
         let candidate = Self.linkURL(at: screenPoint, in: window).flatMap { url in
             acceptsURL(url) ? url : nil
         }
@@ -517,6 +744,38 @@ private struct MarkdownLinkHoverTip: View {
     }
 }
 
+/// Owns hover tooltip @State in an isolated overlay so hovering links never
+/// invalidates MarkdownPreviewPane.body or its ScrollView/ForEach hierarchy.
+private struct MarkdownLinkHoverOverlay: View {
+    let containerSize: CGSize
+    let language: AppLanguage
+    let linkPresentation: (URL) -> MarkdownHoverLinkPresentation?
+    @State private var hoveredMarkdownLink: MarkdownHoveredLink?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            MarkdownLinkHoverTrackingView(
+                acceptsURL: { linkPresentation($0) != nil },
+                onHover: { url, location in
+                    if let url, linkPresentation(url) != nil {
+                        hoveredMarkdownLink = MarkdownHoveredLink(url: url, location: location)
+                    } else {
+                        hoveredMarkdownLink = nil
+                    }
+                }
+            )
+            if let hoveredMarkdownLink,
+               let presentation = linkPresentation(hoveredMarkdownLink.url) {
+                MarkdownLinkHoverTip(presentation: presentation, language: language)
+                    .offset(
+                        x: min(max(8, hoveredMarkdownLink.location.x + 14), max(8, containerSize.width - 190)),
+                        y: min(max(8, hoveredMarkdownLink.location.y + 18), max(8, containerSize.height - 38))
+                    )
+            }
+        }
+    }
+}
+
 /// Native preview uses a window-owned parsed snapshot, independent of view lifetime.
 struct MarkdownPreviewPane: View {
     @EnvironmentObject private var model: NotesModel
@@ -532,6 +791,7 @@ struct MarkdownPreviewPane: View {
     let widthAdjustment: Double
     let onRepairLink: (String) -> Void
     var onDoubleClick: () -> Void = {}
+    var onAttachScrollView: ((NSScrollView) -> Void)? = nil
     @Binding var cache: MarkdownPreviewSnapshot?
 
     private struct RenderKey: Hashable {
@@ -545,7 +805,6 @@ struct MarkdownPreviewPane: View {
     @State private var renderedRevision = 0
     @State private var preparedAnchorSequence: UInt64?
     @State private var lastAnchorJumpSequence: UInt64?
-    @State private var hoveredMarkdownLink: MarkdownHoveredLink?
     @State private var headingLocationStore = MarkdownHeadingLocationStore()
 
     private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
@@ -603,6 +862,24 @@ struct MarkdownPreviewPane: View {
         GeometryReader { geometry in
         let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : NotesGeometry.documentInset
         let trackedHeadingLevels = Set(scrollHeadings.map(\.level))
+        let bodyFont = Font.system(
+            size: theme.typography.bodySize + fontAdjustment,
+            design: theme.typography.design
+        )
+        let notePath = model.selected?.path
+        let rootPath = model.root?.path
+        let imageProvider = LocalMarkdownImageProvider(note: model.selected, root: model.root)
+        let markdownOpenURL = OpenURLAction { url in
+            if url.scheme == nil || url.isFileURL {
+                _ = model.openInternalLink(
+                    url,
+                    onUnresolved: { onRepairLink(url.relativeString) }
+                )
+                return .handled
+            }
+            return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+                ? .systemAction : .discarded
+        }
         ScrollViewReader { scroll in
             ScrollView {
                 if rendered.isEmpty {
@@ -617,45 +894,43 @@ struct MarkdownPreviewPane: View {
                                 .accessibilityIdentifier("pks-markdown-preview-updating")
                         }
                         ForEach(rendered) { part in
-                            MarkdownPreviewContentView(content: part.content)
-                                .markdownTheme(.pksReading(
-                                theme,
+                            MarkdownPreviewSectionRow(
+                                part: part,
+                                theme: theme,
                                 fontAdjustment: fontAdjustment,
                                 lineAdjustment: lineAdjustment,
-                                centerDocumentTitle: part.isDocumentTitle,
-                                headingSectionID: part.source.heading == nil ? nil : part.id,
-                                trackedHeadingLevels: trackedHeadingLevels
-                            ))
-                                .font(.system(size: theme.typography.bodySize + fontAdjustment,
-                                              design: theme.typography.design))
-                                .markdownImageProvider(LocalMarkdownImageProvider(note: model.selected, root: model.root))
-                                .environment(\.openURL, OpenURLAction { url in
-                                    if url.scheme == nil || url.isFileURL {
-                                        _ = model.openInternalLink(
-                                            url,
-                                            onUnresolved: { onRepairLink(url.relativeString) }
-                                        )
-                                        return .handled
-                                    }
-                                    return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
-                                        ? .systemAction : .discarded
-                                })
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, part.source.isContinuation ? 0 : NotesGeometry.markdownSectionVerticalInset)
-                                .id(part.id)
+                                trackedHeadingLevels: trackedHeadingLevels,
+                                bodyFont: bodyFont,
+                                notePath: notePath,
+                                rootPath: rootPath,
+                                imageProvider: imageProvider,
+                                openURLAction: markdownOpenURL
+                            )
+                            .equatable()
+                            .id(part.id)
                         }
                     }
                     .scrollTargetLayout()
                     .coordinateSpace(.named("markdown-reading-content"))
                     .background {
-                        GeometryReader { contentGeometry in
-                            Color.clear.preference(
-                                key: MarkdownContentOriginKey.self,
-                                value: contentGeometry.frame(
+                        if !scrollHeadings.isEmpty {
+                            GeometryReader { contentGeometry in
+                                let rawMinY = contentGeometry.frame(
                                     in: .named("markdown-reading-viewport")
                                 ).minY
-                            )
+                                // Quantize to 24pt buckets to avoid high-frequency preference churn during smooth scrolling.
+                                let quantizedMinY = (rawMinY / 24).rounded() * 24
+                                Color.clear.preference(
+                                    key: MarkdownContentOriginKey.self,
+                                    value: quantizedMinY
+                                )
+                            }
+                        }
+                    }
+                    .background {
+                        if let onAttachScrollView {
+                            EnclosingScrollViewProbe(onResolve: onAttachScrollView)
+                                .frame(width: 0, height: 0)
                         }
                     }
                     .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
@@ -669,7 +944,8 @@ struct MarkdownPreviewPane: View {
                 identity: identity, history: model.navigationHistory,
                 ready: !rendered.isEmpty,
                 hasExplicitTarget: model.activeMatch != nil
-                    || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity
+                    || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity,
+                enabled: !live
             ))
             .coordinateSpace(.named("markdown-reading-viewport"))
             .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
@@ -703,7 +979,9 @@ struct MarkdownPreviewPane: View {
                 headingLocationStore.reset()
             }
             .onChange(of: renderedRevision) { _, _ in
-                headingLocationStore.reset()
+                if !live {
+                    headingLocationStore.reset()
+                }
                 jumpToNavigation(scroll)
             }
             .onChange(of: model.matchJumpSequence) { _, _ in
@@ -714,26 +992,11 @@ struct MarkdownPreviewPane: View {
             }
         }
         .overlay {
-            MarkdownLinkHoverTrackingView(
-                acceptsURL: isInteractiveMarkdownURL,
-                onHover: { url, location in
-                    if let url, linkPresentation(for: url) != nil {
-                        hoveredMarkdownLink = MarkdownHoveredLink(url: url, location: location)
-                    } else {
-                        hoveredMarkdownLink = nil
-                    }
-                }
+            MarkdownLinkHoverOverlay(
+                containerSize: geometry.size,
+                language: language,
+                linkPresentation: linkPresentation
             )
-        }
-        .overlay(alignment: .topLeading) {
-            if let hoveredMarkdownLink,
-               let presentation = linkPresentation(for: hoveredMarkdownLink.url) {
-                MarkdownLinkHoverTip(presentation: presentation, language: language)
-                    .offset(
-                        x: min(max(8, hoveredMarkdownLink.location.x + 14), max(8, geometry.size.width - 190)),
-                        y: min(max(8, hoveredMarkdownLink.location.y + 18), max(8, geometry.size.height - 38))
-                    )
-            }
         }
         }
         .background(theme.canvas)
@@ -765,6 +1028,9 @@ struct MarkdownPreviewPane: View {
             let input = source
             let documentID = identity
             let documentRevision = revision
+            let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)
+                ? (cache?.sections ?? [])
+                : []
             let parser = Task.detached(priority: .userInitiated) {
                 guard !Task.isCancelled else { return nil as (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? }
                 // Fenced/indented code recognition is the expensive structural scan used by
@@ -775,7 +1041,8 @@ struct MarkdownPreviewPane: View {
                     input,
                     match: match,
                     anchorFragment: anchor?.fragment,
-                    codeLines: codeLines
+                    codeLines: codeLines,
+                    previousSections: reusableSections
                 )
                 guard !Task.isCancelled else { return nil }
                 let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)

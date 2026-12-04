@@ -1,0 +1,270 @@
+import SwiftUI
+import MarkdownUI
+
+/// Independent secondary Markdown pane for Note A + Note B dual-pane对照写作.
+/// Driven directly by an @Observable DocumentSession so edits never re-evaluate
+/// the primary document pane or the root window chrome.
+struct SecondaryNotePaneView: View {
+    @Environment(\.notesLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
+
+    let session: DocumentSession
+    let theme: NotesTheme
+    let fontAdjustment: Double
+    let lineAdjustment: Double
+    let widthAdjustment: Double
+    let root: URL?
+    let onSwapWithPrimary: () -> Void
+    let onPromoteToPrimary: () -> Void
+    let onClose: () -> Void
+
+    private struct PreviewParseKey: Hashable {
+        let sessionID: UUID
+        let revision: UInt64
+    }
+
+    @State private var saveTask: Task<Void, Never>?
+    @State private var saveError: String?
+    @State private var parsedContent: MarkdownContent?
+    @State private var parsedRevision: UInt64?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            if let saveError {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text(saveError).font(.caption).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button(language.text("Dismiss")) { self.saveError = nil }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .background(Color(nsColor: .controlBackgroundColor))
+            }
+
+            if session.readingMode == .read {
+                previewContent
+            } else {
+                editorContent
+            }
+        }
+        .background(theme.canvas)
+        .onDisappear {
+            saveTask?.cancel()
+            flushSaveIfNeeded()
+        }
+        .accessibilityIdentifier("pks-secondary-note-pane")
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "doc.text")
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(session.displayTitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(session.fileURL?.path ?? session.displayTitle)
+            if session.isDirty {
+                Circle()
+                    .fill(theme.brandAccent)
+                    .frame(width: 6, height: 6)
+                    .help(language.text("Unsaved changes"))
+            }
+            Spacer(minLength: 8)
+
+            LeafspanHoverIconButton(
+                symbol: session.readingMode == .read ? "square.and.pencil" : "book",
+                cornerRadius: 6
+            ) {
+                if session.readingMode == .edit {
+                    flushSaveIfNeeded()
+                    session.readingMode = .read
+                } else {
+                    session.readingMode = .edit
+                }
+            }
+            .help(language.text(session.readingMode == .read ? "Edit" : "Read"))
+            .accessibilityLabel(language.text(session.readingMode == .read ? "Edit" : "Read"))
+            .accessibilityIdentifier("pks-secondary-note-mode-toggle")
+
+            LeafspanHoverIconButton(
+                symbol: "arrow.left.arrow.right",
+                cornerRadius: 6
+            ) {
+                flushSaveIfNeeded()
+                onSwapWithPrimary()
+            }
+            .help(language.text("Swap panes"))
+            .accessibilityLabel(language.text("Swap panes"))
+            .accessibilityIdentifier("pks-secondary-note-swap")
+
+            LeafspanHoverIconButton(
+                symbol: "arrow.up.right.square",
+                cornerRadius: 6
+            ) {
+                flushSaveIfNeeded()
+                onPromoteToPrimary()
+            }
+            .help(language.text("Open note only"))
+            .accessibilityLabel(language.text("Open note only"))
+            .accessibilityIdentifier("pks-secondary-note-promote")
+
+            LeafspanHoverIconButton(
+                symbol: "xmark",
+                size: 24,
+                cornerRadius: 6,
+                symbolSize: 11
+            ) {
+                flushSaveIfNeeded()
+                onClose()
+            }
+            .help(language.text("Close split pane"))
+            .accessibilityLabel(language.text("Close split pane"))
+            .accessibilityIdentifier("pks-secondary-note-close")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: NotesGeometry.secondaryToolbarHeight)
+        .background(NotesGeometry.workbenchColor)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                .frame(height: 0.5)
+        }
+    }
+
+    private var editorContent: some View {
+        let draftBinding = Binding<String>(
+            get: { session.draft },
+            set: { newValue in
+                session.updateDraft(newValue)
+                scheduleAutoSave()
+            }
+        )
+        return TextEditor(text: draftBinding)
+            .font(.system(
+                size: theme.typography.bodySize + fontAdjustment,
+                design: theme.typography.design
+            ))
+            .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
+            .foregroundColor(theme.ink)
+            .tint(theme.linkColor)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.canvas)
+            .background {
+                EditorTextViewProbe { textView, _ in
+                    NotesGeometry.configureMarkdownEditorTextView(textView)
+                }
+                .frame(width: 0, height: 0)
+            }
+            .accessibilityIdentifier("pks-secondary-note-editor")
+    }
+
+    private var previewContent: some View {
+        ScrollView {
+            Group {
+                if let parsedContent {
+                    MarkdownPreviewContentView(content: parsedContent)
+                        .equatable()
+                        .markdownTheme(MarkdownReadingThemeCache.theme(
+                            for: theme,
+                            fontAdjustment: fontAdjustment,
+                            lineAdjustment: lineAdjustment,
+                            centerDocumentTitle: false,
+                            headingSectionID: nil,
+                            trackedHeadingLevels: []
+                        ))
+                        .font(.system(
+                            size: theme.typography.bodySize + fontAdjustment,
+                            design: theme.typography.design
+                        ))
+                        .markdownImageProvider(LocalMarkdownImageProvider(note: session.fileURL, root: root))
+                        .environment(\.openURL, OpenURLAction { url in
+                            ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+                                ? .systemAction : .discarded
+                        })
+                        .textSelection(.enabled)
+                } else {
+                    ProgressView(language.text("Preparing Markdown preview…"))
+                        .frame(maxWidth: .infinity, minHeight: 160)
+                }
+            }
+            .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                session.readingMode = .edit
+            })
+        }
+        .background(theme.canvas)
+        .overlay {
+            theme.splitPreviewWash
+                .allowsHitTesting(false)
+        }
+        .task(id: PreviewParseKey(sessionID: session.id, revision: session.revision)) {
+            if parsedContent != nil && parsedRevision == session.revision {
+                return
+            }
+            let raw = session.draft
+            let rev = session.revision
+            let parsed = await Task.detached(priority: .userInitiated) {
+                MarkdownContent(MindMapOutline.previewMarkdown(in: raw))
+            }.value
+            guard !Task.isCancelled else { return }
+            parsedContent = parsed
+            parsedRevision = rev
+        }
+        .accessibilityIdentifier("pks-secondary-note-preview")
+    }
+
+    private func scheduleAutoSave() {
+        saveTask?.cancel()
+        saveTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(700)) }
+            catch { return }
+            guard !Task.isCancelled, session.isDirty, let url = session.fileURL else { return }
+            let snapshot = session.draft
+            let revision = session.revision
+            let writeError: String? = await Task.detached(priority: .utility) {
+                do {
+                    try snapshot.write(to: url, atomically: true, encoding: .utf8)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            if let writeError {
+                saveError = writeError
+            } else {
+                if session.revision == revision {
+                    session.markSaved()
+                }
+                saveError = nil
+            }
+        }
+    }
+
+    private func flushSaveIfNeeded() {
+        guard session.isDirty, let url = session.fileURL else { return }
+        do {
+            try session.draft.write(to: url, atomically: true, encoding: .utf8)
+            session.markSaved()
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+}

@@ -5,1112 +5,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import OSLog
 
-struct SearchHit: Decodable, Identifiable, Sendable {
-    let documentId: String
-    let chunkId: String?
-    let title: String
-    let uri: String
-    let sourceType: String?
-    let snippet: String?
-    let score: Double?
-    let headingPath: String?
-
-    var id: String { chunkId ?? documentId }
-
-    // The related-knowledge index may contain workspace files and other user-owned files.
-    // Never interpret network/opaque source URIs as local filesystem paths.
-    var localFileURL: URL? {
-        guard ["local", "managed"].contains(sourceType?.lowercased() ?? ""),
-              uri.hasPrefix("/"), !uri.hasPrefix("//"), !uri.contains("\0") else { return nil }
-        return URL(fileURLWithPath: uri).standardizedFileURL
-    }
-
-    var webURL: URL? {
-        guard let url = URL(string: uri),
-              ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-              url.host != nil else { return nil }
-        return url
-    }
-
-    var sourceLabel: String {
-        if let file = localFileURL {
-            return file.path.contains("/Mobile Documents/") ? "iCloud Drive" : "Local file"
-        }
-        if webURL != nil { return "Web page" }
-        return sourceType?.capitalized ?? "Source"
-    }
-
-    var sourceLocation: String {
-        if let file = localFileURL { return file.deletingLastPathComponent().lastPathComponent }
-        if let url = webURL { return url.host ?? uri }
-        return uri
-    }
-}
-
-struct ReadResponse: Decodable {
-    let content: String
-    let truncated: Bool?
-}
-
-struct NoteItem: Identifiable, Hashable, Sendable {
-    let url: URL
-    let children: [NoteItem]?
-
-    var id: String { url.path }
-    var isFolder: Bool { children != nil }
-    var isMindMapPackage: Bool { !isFolder && ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) }
-    var isMarkdown: Bool { !isFolder && ["md", "markdown"].contains(url.pathExtension.lowercased()) }
-    var isPDF: Bool { !isFolder && url.pathExtension.lowercased() == "pdf" }
-    var isImage: Bool { !isFolder && WorkspaceFiles.isSupportedImage(url) }
-    var name: String { isFolder ? url.lastPathComponent : isMarkdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent }
-    var iconName: String {
-        isFolder ? "folder" : isPDF ? "doc.richtext" : isMarkdown ? "doc.text"
-            : isImage ? "photo" : isMindMapPackage ? "point.3.connected.trianglepath.dotted" : "doc"
-    }
-
-    static func == (lhs: NoteItem, rhs: NoteItem) -> Bool { lhs.url == rhs.url }
-    func hash(into hasher: inout Hasher) { hasher.combine(url) }
-}
-
-struct WorkspaceFileStamp: Equatable, Sendable {
-    let device: UInt64
-    let inode: UInt64
-    let size: Int64
-    let modificationSeconds: Int64
-    let modificationNanoseconds: Int64
-    let changeSeconds: Int64
-    let changeNanoseconds: Int64
-}
-
-enum WorkspaceFiles {
-    static func fileStamp(_ url: URL) -> WorkspaceFileStamp? {
-        var info = Darwin.stat()
-        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return nil }
-        return WorkspaceFileStamp(
-            device: UInt64(info.st_dev),
-            inode: UInt64(info.st_ino),
-            size: Int64(info.st_size),
-            modificationSeconds: Int64(info.st_mtimespec.tv_sec),
-            modificationNanoseconds: Int64(info.st_mtimespec.tv_nsec),
-            changeSeconds: Int64(info.st_ctimespec.tv_sec),
-            changeNanoseconds: Int64(info.st_ctimespec.tv_nsec)
-        )
-    }
-
-    /// Validate containment and capture the final POSIX stamp in one path walk.
-    /// Search uses this to avoid repeating lstat on each candidate's leaf.
-    static func fileStampIfContained(
-        _ candidate: URL,
-        inRootPath rootPath: String,
-        canonicalRootPath: String
-    ) -> WorkspaceFileStamp? {
-        let path = candidate.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard path.hasPrefix(prefix) else { return nil }
-        let components = Array(path.dropFirst(prefix.count).split(separator: "/"))
-        guard !components.isEmpty else { return nil }
-
-        var cursor = URL(fileURLWithPath: canonicalRootPath, isDirectory: true)
-        var finalStamp: WorkspaceFileStamp?
-        for (index, component) in components.enumerated() {
-            cursor.appendPathComponent(String(component))
-            var info = Darwin.stat()
-            guard cursor.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-                  (info.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else {
-                return nil
-            }
-            guard index == components.count - 1 else { continue }
-            finalStamp = WorkspaceFileStamp(
-                device: UInt64(info.st_dev),
-                inode: UInt64(info.st_ino),
-                size: Int64(info.st_size),
-                modificationSeconds: Int64(info.st_mtimespec.tv_sec),
-                modificationNanoseconds: Int64(info.st_mtimespec.tv_nsec),
-                changeSeconds: Int64(info.st_ctimespec.tv_sec),
-                changeNanoseconds: Int64(info.st_ctimespec.tv_nsec)
-            )
-        }
-        return finalStamp
-    }
-
-    /// NSTextView canonicalizes CRLF/CR into LF. Normalize once at the file/editor
-    /// boundary so merely mounting the native editor never creates a false dirty draft.
-    static func editorText(_ content: String) -> String {
-        guard content.utf8.contains(13) else { return content }
-        return content
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-    }
-
-    static func defaultVault() -> URL {
-        let root = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/学习笔记管理", isDirectory: true)
-        return root
-    }
-
-    /// Only dataless placeholders require a File Provider download. Asking for a
-    /// download of an already-materialized file can report a transient status and
-    /// turn a perfectly readable first click into a false file-open failure.
-    static func hydrateUbiquitousItemIfNeeded(
-        _ url: URL,
-        timeout: Duration = .seconds(10)
-    ) async throws {
-        guard FileManager.default.isUbiquitousItem(at: url),
-              isDataless(url) else { return }
-
-        try FileManager.default.startDownloadingUbiquitousItem(at: url)
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            try Task.checkCancellation()
-            // On modern File Provider, the POSIX dataless flag is the actual
-            // read-readiness authority; resourceValues can remain "NotDownloaded"
-            // until the transfer has completely materialized.
-            if !isDataless(url) { return }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        if !isDataless(url) { return }
-        throw CocoaError(.fileReadUnknown)
-    }
-
-    /// The file itself remains canonical. Read locally available Markdown on
-    /// the first click without an unnecessary iCloud handshake. After hydration,
-    /// allow a few short metadata-settling attempts instead of failing instantly
-    /// when File Provider updates ctime during the read.
-    static func readUTF8ForOpening(_ url: URL) async throws -> (content: String, stamp: WorkspaceFileStamp) {
-        if isDataless(url) {
-            try await hydrateUbiquitousItemIfNeeded(url)
-        }
-
-        for attempt in 0..<4 {
-            try Task.checkCancellation()
-            guard let before = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            let content = try String(contentsOf: url, encoding: .utf8)
-            guard let after = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            if before == after { return (content, after) }
-            if attempt < 3 {
-                try await Task.sleep(for: .milliseconds(40))
-            }
-        }
-        // Do not accept an unstable document or disguise concurrent writes.
-        throw CocoaError(.fileReadUnknown)
-    }
-
-    /// Returns the real, existing directory URL used as the identity of an open space.
-    static func canonicalDirectoryURL(_ url: URL) -> URL? {
-        guard url.isFileURL else { return nil }
-        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: canonical.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else { return nil }
-        return canonical
-    }
-
-    static func contains(_ candidate: URL, in root: URL) -> Bool {
-        contains(
-            candidate,
-            inCanonicalRootPath: root.standardizedFileURL.resolvingSymlinksInPath().path
-        )
-    }
-
-    /// Resolve FSEvents paths through the Vault's directory identity rather than
-    /// lexical prefixes. macOS can report a deleted leaf through /private/var
-    /// while the selected Vault URL uses /var; the missing leaf cannot resolve
-    /// that alias itself. Match the nearest existing ancestor to the Vault by
-    /// device/inode, then preserve the remaining components and reject symlinks.
-    static func observedPath(_ path: String, in root: URL) -> String? {
-        let candidate = URL(fileURLWithPath: path).standardizedFileURL
-        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
-
-        var rootInfo = Darwin.stat()
-        guard canonicalRoot.path.withCString({ Darwin.lstat($0, &rootInfo) }) == 0,
-              (rootInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { return nil }
-
-        var ancestor = candidate
-        var relativeComponents: [String] = []
-        while true {
-            var ancestorInfo = Darwin.stat()
-            if ancestor.path.withCString({ Darwin.lstat($0, &ancestorInfo) }) == 0,
-               ancestorInfo.st_dev == rootInfo.st_dev,
-               ancestorInfo.st_ino == rootInfo.st_ino {
-                break
-            }
-
-            let parent = ancestor.deletingLastPathComponent()
-            guard parent != ancestor else { return nil }
-            relativeComponents.insert(ancestor.lastPathComponent, at: 0)
-            ancestor = parent
-        }
-
-        // Reject symlinks at the matched Vault root and in every relative component.
-        var ancestorInfo = Darwin.stat()
-        if ancestor.path.withCString({ Darwin.lstat($0, &ancestorInfo) }) == 0,
-           (ancestorInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
-            return nil
-        }
-
-        var cursor = ancestor
-        for component in relativeComponents {
-            cursor.appendPathComponent(component)
-            var info = Darwin.stat()
-            let status = cursor.path.withCString { Darwin.lstat($0, &info) }
-            if status == 0 {
-                guard (info.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else { return nil }
-            } else if errno != ENOENT && errno != ENOTDIR {
-                return nil
-            }
-        }
-
-        return relativeComponents.reduce(canonicalRoot) {
-            $0.appendingPathComponent($1)
-        }.standardizedFileURL.path
-    }
-
-    /// Search walks one already-selected workspace snapshot. Resolve its root
-    /// once per query, while still checking every candidate path component for
-    /// symlinks so the optimization does not weaken workspace containment.
-    static func contains(_ candidate: URL, inCanonicalRootPath canonicalRoot: String) -> Bool {
-        let path = candidate.standardizedFileURL.path
-        let prefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
-        guard path != canonicalRoot, path.hasPrefix(prefix) else { return false }
-        let relativePath = path.dropFirst(prefix.count)
-        guard !relativePath.isEmpty else { return false }
-
-        // Check each path component with lstat: resolvingSymlinksInPath does not
-        // reliably resolve a symlinked parent when the final file is missing.
-        var cursor = URL(fileURLWithPath: canonicalRoot, isDirectory: true)
-        for part in relativePath.split(separator: "/") {
-            cursor.appendPathComponent(String(part))
-            var info = stat()
-            if lstat(cursor.path, &info) == 0,
-               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private static var scanCancelled: Bool {
-        withUnsafeCurrentTask { $0?.isCancelled ?? false }
-    }
-
-    private enum DirectoryEntryKind {
-        case directory
-        case regular
-    }
-
-    private struct DirectoryEntry {
-        let url: URL
-        let kind: DirectoryEntryKind
-    }
-
-    /// POSIX directory enumeration avoids one lstat syscall per normal APFS/
-    /// File Provider entry. d_type is authoritative when available; unusual
-    /// filesystems fall back to lstat only for DT_UNKNOWN.
-    private static func directoryEntries(in folder: URL) -> [DirectoryEntry] {
-        guard !scanCancelled, let directory = Darwin.opendir(folder.path) else { return [] }
-        defer { Darwin.closedir(directory) }
-
-        var result: [DirectoryEntry] = []
-        while !scanCancelled, let entry = Darwin.readdir(directory) {
-            let length = Int(entry.pointee.d_namlen)
-            guard length > 0 else { continue }
-            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
-                pointer.withMemoryRebound(to: CChar.self, capacity: length + 1) {
-                    String(cString: $0)
-                }
-            }
-            guard name != ".", name != "..", !name.hasPrefix(".") else { continue }
-
-            let url = folder.appendingPathComponent(name)
-            switch Int32(entry.pointee.d_type) {
-            case DT_DIR:
-                result.append(.init(url: url, kind: .directory))
-            case DT_REG:
-                result.append(.init(url: url, kind: .regular))
-            case DT_LNK:
-                continue
-            case DT_UNKNOWN:
-                var info = Darwin.stat()
-                guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { continue }
-                switch info.st_mode & mode_t(S_IFMT) {
-                case mode_t(S_IFDIR):
-                    result.append(.init(url: url, kind: .directory))
-                case mode_t(S_IFREG):
-                    result.append(.init(url: url, kind: .regular))
-                default:
-                    continue
-                }
-            default:
-                continue
-            }
-        }
-        return result
-    }
-
-    static func isOpaqueDocumentPackage(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "mindnode"
-    }
-
-    static func isSupportedImage(_ url: URL) -> Bool {
-        let ext = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !ext.isEmpty,
-              let type = UTType(filenameExtension: ext),
-              type.conforms(to: .image) else { return false }
-        return NSImage.imageTypes.contains(type.identifier)
-    }
-
-    static func opensInsideLeafspan(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        return ["md", "markdown", "pdf"].contains(ext) || isSupportedImage(url)
-    }
-
-    static func tree(in root: URL, recursive: Bool = true) -> [NoteItem] {
-        directoryEntries(in: root).compactMap { entry -> NoteItem? in
-            guard !scanCancelled else { return nil }
-            switch entry.kind {
-            case .directory:
-                if isOpaqueDocumentPackage(entry.url) {
-                    return NoteItem(url: entry.url, children: nil)
-                }
-                let children = recursive ? tree(in: entry.url, recursive: true) : []
-                return NoteItem(url: entry.url, children: children)
-            case .regular:
-                return NoteItem(url: entry.url, children: nil)
-            }
-        }.sorted { a, b in
-            if a.isFolder != b.isFolder { return a.isFolder }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
-        }
-    }
-
-    /// One filesystem-authoritative flat traversal shared by all complete-vault
-    /// transient projections. Callers decide which lightweight derived buffers to keep.
-    static func visitFlatFiles(in root: URL, _ visit: (URL) -> Void) {
-        var pending = [root]
-        while let folder = pending.popLast() {
-            guard !scanCancelled else { break }
-            for entry in directoryEntries(in: folder) {
-                guard !scanCancelled else { return }
-                switch entry.kind {
-                case .directory:
-                    if isOpaqueDocumentPackage(entry.url) {
-                        visit(entry.url)
-                    } else {
-                        pending.append(entry.url)
-                    }
-                case .regular:
-                    visit(entry.url)
-                }
-            }
-        }
-    }
-
-    /// Flat, transient full-vault files for compatibility/fallback callers.
-    static func flatFiles(in root: URL) -> [NoteItem] {
-        var result: [NoteItem] = []
-        visitFlatFiles(in: root) { url in
-            result.append(NoteItem(url: url, children: nil))
-        }
-        return result
-    }
-
-    /// Reconcile one filesystem-authoritative shallow listing with already
-    /// loaded descendants. Only a directory that still exists at the exact same
-    /// path may retain its in-memory children.
-    static func preservingLoadedChildren(
-        _ fresh: [NoteItem],
-        from previous: [NoteItem]
-    ) -> [NoteItem] {
-        let previousByPath = Dictionary(uniqueKeysWithValues: previous.map {
-            ($0.url.standardizedFileURL.path, $0)
-        })
-        return fresh.map { item in
-            guard item.isFolder,
-                  let old = previousByPath[item.url.standardizedFileURL.path],
-                  let loaded = old.children else { return item }
-            return NoteItem(url: item.url, children: loaded)
-        }
-    }
-
-    /// Replace one loaded folder while preserving every other loaded subtree and
-    /// any already-loaded descendants whose direct directory path still exists.
-    static func replacingChildren(
-        in items: [NoteItem],
-        folder: URL,
-        with children: [NoteItem]
-    ) -> [NoteItem] {
-        let target = folder.standardizedFileURL.path
-        return items.map { item in
-            let itemPath = item.url.standardizedFileURL.path
-            if itemPath == target, item.isFolder {
-                return NoteItem(
-                    url: item.url,
-                    children: preservingLoadedChildren(children, from: item.children ?? [])
-                )
-            }
-            guard target.hasPrefix(itemPath + "/"), let current = item.children else {
-                return item
-            }
-            return NoteItem(
-                url: item.url,
-                children: replacingChildren(in: current, folder: folder, with: children)
-            )
-        }
-    }
-
-    /// Resolves local links and attachment paths from the source note or the selected workspace.
-    static func resolve(_ value: URL, from note: URL, in root: URL) -> URL? {
-        if let scheme = value.scheme, scheme != "file" { return nil }
-        if value.isFileURL {
-            let normalized = value.standardizedFileURL.resolvingSymlinksInPath()
-            return contains(normalized, in: root) ? normalized : nil
-        }
-        guard value.host == nil,
-              let path = localLinkPath(value.relativeString),
-              let candidate = localPathCandidates(path, from: note, in: root).first
-        else { return nil }
-        return candidate
-    }
-
-    /// Build one deterministic root-relative WikiLink target for a Markdown file.
-    /// The existing resolver treats a leading slash as workspace-root relative.
-    static func canonicalWikiTarget(for target: URL, in root: URL) -> String? {
-        let canonicalRoot = root.standardizedFileURL
-        let canonicalTarget = target.standardizedFileURL
-        guard contains(canonicalTarget, in: canonicalRoot),
-              ["md", "markdown"].contains(canonicalTarget.pathExtension.lowercased())
-        else { return nil }
-
-        let prefix = canonicalRoot.path + "/"
-        guard canonicalTarget.path.hasPrefix(prefix) else { return nil }
-        var relative = String(canonicalTarget.path.dropFirst(prefix.count))
-        let ext = canonicalTarget.pathExtension
-        if !ext.isEmpty {
-            relative.removeLast(ext.count + 1)
-        }
-        guard !relative.isEmpty else { return nil }
-
-        var allowed = CharacterSet.urlPathAllowed
-        // This canonical target is also reused when repairing ordinary
-        // Markdown destinations, where raw parentheses terminate the URL.
-        allowed.remove(charactersIn: "#?[]|%()")
-        guard let encoded = relative.addingPercentEncoding(withAllowedCharacters: allowed),
-              !encoded.isEmpty else { return nil }
-        return "/" + encoded
-    }
-
-    /// Canonical workspace-local target for a linkable file. Markdown keeps
-    /// the existing extensionless Wiki target; PDFs and other regular files
-    /// retain their extension. This is path canonicalization only—the caller
-    /// decides whether the destination must already exist.
-    static func canonicalLinkTarget(for target: URL, in root: URL) -> String? {
-        let canonicalRoot = root.standardizedFileURL
-        let canonicalTarget = target.standardizedFileURL
-        guard contains(canonicalTarget, in: canonicalRoot) else { return nil }
-        if ["md", "markdown"].contains(canonicalTarget.pathExtension.lowercased()) {
-            return canonicalWikiTarget(for: canonicalTarget, in: canonicalRoot)
-        }
-
-        let prefix = canonicalRoot.path + "/"
-        guard canonicalTarget.path.hasPrefix(prefix) else { return nil }
-        let relative = String(canonicalTarget.path.dropFirst(prefix.count))
-        guard !relative.isEmpty else { return nil }
-        var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "#?[]|%()")
-        guard let encoded = relative.addingPercentEncoding(withAllowedCharacters: allowed),
-              !encoded.isEmpty else { return nil }
-        return "/" + encoded
-    }
-
-    /// File-tree drops use the same canonical workspace paths as existing links.
-    static func markdownLinkForDrop(for file: URL, in root: URL) -> String? {
-        guard file.isFileURL else { return nil }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue,
-              let destination = canonicalLinkTarget(for: file, in: root) else { return nil }
-        let markdownNote = ["md", "markdown"].contains(file.pathExtension.lowercased())
-        let title = markdownNote ? file.deletingPathExtension().lastPathComponent : file.lastPathComponent
-        return "[\(MindMapOutline.escapeMarkdownLinkLabel(title))](\(destination))"
-    }
-
-    static func canonicalWikiTarget(
-        for target: URL,
-        in root: URL,
-        heading: String
-    ) -> String? {
-        guard let base = canonicalWikiTarget(for: target, in: root) else { return nil }
-        let clean = heading.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return nil }
-
-        var allowed = CharacterSet.urlFragmentAllowed
-        allowed.remove(charactersIn: "#%[]|")
-        guard let encoded = clean.addingPercentEncoding(withAllowedCharacters: allowed),
-              !encoded.isEmpty else { return nil }
-        return "\(base)#\(encoded)"
-    }
-
-    static func linkableMarkdownHeadings(at target: URL, in root: URL) -> [MarkdownOutlineHeading]? {
-        let file = target.standardizedFileURL
-        guard contains(file, in: root),
-              ["md", "markdown"].contains(file.pathExtension.lowercased())
-        else { return nil }
-
-        var info = Darwin.stat()
-        guard file.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              let source = try? String(contentsOf: file, encoding: .utf8)
-        else { return nil }
-        return MarkdownOutline.linkableHeadings(in: source)
-    }
-
-    static func knowledgeFragment(in rawTarget: String) -> String? {
-        guard let marker = rawTarget.firstIndex(of: "#") else { return nil }
-        let raw = String(rawTarget[rawTarget.index(after: marker)...])
-        let decoded = (raw.removingPercentEncoding ?? raw)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return decoded.isEmpty ? nil : decoded
-    }
-
-    /// Extracts a local path while preserving encoded path separators and removing navigation hints.
-    private static func localLinkPath(_ rawTarget: String) -> String? {
-        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        let withoutFragment = String(trimmed.split(
-            separator: "#",
-            maxSplits: 1,
-            omittingEmptySubsequences: false
-        ).first ?? "")
-        let pathPart = String(withoutFragment.split(
-            separator: "?",
-            maxSplits: 1,
-            omittingEmptySubsequences: false
-        ).first ?? "")
-        guard !pathPart.isEmpty, URL(string: pathPart)?.scheme == nil else { return nil }
-        let decoded = pathPart.removingPercentEncoding ?? pathPart
-        return decoded.isEmpty ? nil : decoded
-    }
-
-    /// Absolute-looking Markdown paths are workspace-root relative; ordinary paths are
-    /// source-note relative first, with a directory-root fallback for existing conventions.
-    private static func localPathCandidates(_ path: String, from note: URL, in root: URL) -> [URL] {
-        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
-        let isRootRelative = path.hasPrefix("/")
-        let relativePath = isRootRelative ? String(path.dropFirst()) : path
-        guard !relativePath.isEmpty else { return [] }
-
-        let bases = isRootRelative
-            ? [canonicalRoot]
-            : [note.deletingLastPathComponent().standardizedFileURL, canonicalRoot]
-        var seen: Set<String> = []
-        return bases.compactMap { base in
-            let candidate = URL(fileURLWithPath: relativePath, relativeTo: base)
-                .standardizedFileURL
-                .resolvingSymlinksInPath()
-            guard contains(candidate, in: canonicalRoot),
-                  seen.insert(candidate.path).inserted else { return nil }
-            return candidate
-        }
-    }
-
-    private static func markdownCandidates(for base: URL) -> [URL] {
-        if !base.pathExtension.isEmpty { return [base] }
-        return [base.appendingPathExtension("md"), base.appendingPathExtension("markdown")]
-    }
-
-    static func resolveKnowledgeTarget(
-        _ rawTarget: String,
-        from note: URL,
-        in root: URL,
-        candidates suppliedCandidates: [URL]? = nil,
-        candidateBasenames suppliedCandidateBasenames: [String: [URL]]? = nil
-    ) -> URL? {
-        guard let decoded = localLinkPath(rawTarget) else { return nil }
-
-        var seen: Set<String> = []
-        for base in localPathCandidates(decoded, from: note, in: root) {
-            for candidate in markdownCandidates(for: base) {
-                let normalized = candidate.standardizedFileURL.resolvingSymlinksInPath()
-                guard seen.insert(normalized.path).inserted,
-                      contains(normalized, in: root),
-                      FileManager.default.fileExists(atPath: normalized.path),
-                      ["md", "markdown"].contains(normalized.pathExtension.lowercased())
-                else { continue }
-                return normalized
-            }
-        }
-
-        guard !decoded.contains("/") else { return nil }
-        let wanted = URL(fileURLWithPath: decoded).deletingPathExtension().lastPathComponent
-        let candidates = suppliedCandidates ?? flatFiles(in: root)
-            .filter(\.isMarkdown)
-            .map { $0.url.standardizedFileURL }
-        let matches = suppliedCandidateBasenames?[wanted] ?? candidates.filter {
-            $0.deletingPathExtension().lastPathComponent == wanted
-        }
-        return matches.count == 1 ? matches[0].standardizedFileURL : nil
-    }
-
-    /// One local-link resolver for Markdown notes and other files such as PDFs.
-    /// Fragments are navigation hints and never become part of the filesystem path.
-    static func resolveLinkedTarget(
-        _ rawTarget: String,
-        from note: URL,
-        in root: URL,
-        candidates: [URL]? = nil,
-        candidateBasenames: [String: [URL]]? = nil
-    ) -> URL? {
-        let value = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return nil }
-
-        if let markdown = resolveKnowledgeTarget(
-            value,
-            from: note,
-            in: root,
-            candidates: candidates,
-            candidateBasenames: candidateBasenames
-        ) {
-            return markdown
-        }
-
-        if let link = URL(string: value), link.isFileURL,
-           let resolved = resolve(link, from: note, in: root),
-           FileManager.default.fileExists(atPath: resolved.path) {
-            return resolved
-        }
-
-        guard let path = localLinkPath(value) else { return nil }
-        return localPathCandidates(path, from: note, in: root).first {
-            FileManager.default.fileExists(atPath: $0.path)
-        }
-    }
-
-    /// Backlink matching shares the same source-relative/root-relative precedence as navigation.
-    static func linkedTargetMatches(
-        _ rawTarget: String,
-        from note: URL,
-        target: URL,
-        in root: URL,
-        candidateBasenames: [String: [URL]]
-    ) -> Bool {
-        let target = target.standardizedFileURL.resolvingSymlinksInPath()
-        guard let path = localLinkPath(rawTarget) else { return false }
-
-        if let exactMarkdown = localPathCandidates(path, from: note, in: root)
-            .flatMap({ markdownCandidates(for: $0) })
-            .first(where: { candidate in
-                let normalized = candidate.standardizedFileURL.resolvingSymlinksInPath()
-                return ["md", "markdown"].contains(normalized.pathExtension.lowercased())
-                    && contains(normalized, in: root)
-                    && candidateBasenames[normalized.deletingPathExtension().lastPathComponent]?
-                        .contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath() == normalized }) == true
-            }) {
-            return exactMarkdown.standardizedFileURL.resolvingSymlinksInPath() == target
-        }
-
-        if !path.contains("/") {
-            let wanted = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-            if let matches = candidateBasenames[wanted], matches.count == 1 {
-                return matches[0].standardizedFileURL.resolvingSymlinksInPath() == target
-            }
-        }
-
-        if let link = URL(string: rawTarget), link.isFileURL {
-            return resolve(link, from: note, in: root) == target
-        }
-        guard let localPath = localLinkPath(rawTarget) else { return false }
-        return localPathCandidates(localPath, from: note, in: root).contains { $0 == target }
-    }
-
-    /// Deterministic collision-safe suggestion; O_EXCL remains the final writer guard.
-    static func nextAvailableNoteName(basedOn name: String, in folder: URL) -> String? {
-        guard let normalized = safeNewNoteName(name) else { return nil }
-        let stem = String(normalized.dropLast(3))
-        for index in 0..<10_000 {
-            let base = index == 0 ? stem : "\(stem) \(index + 1)"
-            let filename = base + ".md"
-            if !FileManager.default.fileExists(atPath: folder.appendingPathComponent(filename).path) {
-                return filename
-            }
-        }
-        return nil
-    }
-
-    static func nextUntitledName(in folder: URL) -> String? {
-        nextAvailableNoteName(basedOn: "Untitled", in: folder)
-    }
-
-    static func storeAttachment(
-        _ data: Data, for note: URL, in root: URL, stem: String, fileExtension: String
-    ) -> String? {
-        let ext = fileExtension.lowercased()
-        guard contains(note, in: root),
-              ["md", "markdown"].contains(note.pathExtension.lowercased()),
-              ["png", "pdf"].contains(ext), !data.isEmpty,
-              stem.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
-            return nil
-        }
-        let folder = note.deletingLastPathComponent()
-            .appendingPathComponent("attachments", isDirectory: true)
-
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard contains(folder, in: root) else { return nil }
-            for index in 1...10_000 {
-                let suffix = index == 1 ? "" : "-\(index)"
-                let filename = stem + suffix + "." + ext
-                let destination = folder.appendingPathComponent(filename)
-                let descriptor = destination.path.withCString {
-                    Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
-                }
-                if descriptor < 0 {
-                    if errno == EEXIST { continue }
-                    return nil
-                }
-                let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                do {
-                    try handle.write(contentsOf: data)
-                    try handle.close()
-                    return "attachments/" + filename
-                } catch {
-                    try? handle.close()
-                    if (try? Data(contentsOf: destination)) == data {
-                        try? FileManager.default.removeItem(at: destination)
-                    }
-                    return nil
-                }
-            }
-        } catch {
-            return nil
-        }
-        return nil
-    }
-
-    static func isDataless(_ url: URL) -> Bool {
-        var info = Darwin.stat()
-        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return false }
-        return (info.st_flags & UInt32(SF_DATALESS)) != 0
-    }
-
-    static func safeNewNoteName(_ name: String) -> String? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..",
-              !trimmed.contains("/"), !trimmed.contains("\\"), !trimmed.hasPrefix("."),
-              !trimmed.contains("\0") else { return nil }
-        let base = trimmed.hasSuffix(".md") ? String(trimmed.dropLast(3)) : trimmed
-        return base.isEmpty ? nil : base + ".md"
-    }
-}
-
-struct NoteBacklinkLocation: Identifiable, Equatable {
-    let lineIndex: Int
-    let count: Int
-    let context: String
-
-    init(lineIndex: Int, count: Int, context: String = "") {
-        self.lineIndex = lineIndex
-        self.count = count
-        self.context = context
-    }
-
-    var id: Int { lineIndex }
-}
-
-struct NoteBacklink: Identifiable, Equatable {
-    let source: URL
-    let sourceStamp: WorkspaceFileStamp
-    let locations: [NoteBacklinkLocation]
-
-    var id: String { source.path }
-    var title: String { source.deletingPathExtension().lastPathComponent }
-    var count: Int { locations.reduce(0) { $0 + $1.count } }
-}
-
-struct BacklinkScanResult: Equatable {
-    let backlinks: [NoteBacklink]
-    let skippedDatalessFiles: Int
-    let skippedUnavailableFiles: Int
-}
-
-/// Transient projection of the complete vault file index for link resolution.
-/// Markdown/filesystem data remains authoritative; this only removes repeated
-/// O(N) filter/map/grouping work from every backlink scan and link activation.
-struct WorkspaceLinkCandidateIndex: Sendable {
-    let markdownFiles: [URL]
-    let byBasename: [String: [URL]]
-
-    init(markdownFiles: [URL]) {
-        var standardized: [URL] = []
-        standardized.reserveCapacity(markdownFiles.count)
-        var grouped: [String: [URL]] = [:]
-        grouped.reserveCapacity(markdownFiles.count)
-
-        for url in markdownFiles {
-            let normalized = url.standardizedFileURL
-            standardized.append(normalized)
-            grouped[normalized.deletingPathExtension().lastPathComponent, default: []].append(normalized)
-        }
-
-        self.markdownFiles = standardized
-        self.byBasename = grouped
-    }
-
-    static let empty = WorkspaceLinkCandidateIndex(markdownFiles: [])
-}
-
-private struct GlobalFileIndexSnapshot {
-    let quickOpenEntries: [NoteTreePresentation.QuickOpenEntry]
-    let linkCandidates: WorkspaceLinkCandidateIndex
-}
-
-/// Session-only memoization of raw outgoing Markdown links. The file itself
-/// remains authoritative: every lookup validates the existing POSIX stamp and
-/// target-specific backlink resolution is still recomputed by WorkspaceBacklinks.
-final class WorkspaceBacklinkParseCache: @unchecked Sendable {
-    struct Lookup {
-        let stamp: WorkspaceFileStamp
-        let occurrences: [MarkdownLinkOccurrence]
-        let hit: Bool
-
-        var links: [MindMapLink] { occurrences.map(\.link) }
-    }
-
-    private final class Node {
-        let key: String
-        weak var previous: Node?
-        var next: Node?
-
-        init(key: String) {
-            self.key = key
-        }
-    }
-
-    private struct Entry {
-        let stamp: WorkspaceFileStamp
-        let occurrences: [MarkdownLinkOccurrence]
-        let node: Node
-    }
-
-    private let lock = NSLock()
-    private let capacity: Int
-    private var entries: [String: Entry] = [:]
-    private var leastRecent: Node?
-    private var mostRecent: Node?
-
-    init(capacity: Int = 1_024) {
-        self.capacity = max(1, capacity)
-    }
-
-    private func unlink(_ node: Node) {
-        let previous = node.previous
-        let next = node.next
-        previous?.next = next
-        next?.previous = previous
-        if leastRecent === node { leastRecent = next }
-        if mostRecent === node { mostRecent = previous }
-        node.previous = nil
-        node.next = nil
-    }
-
-    private func markMostRecent(_ node: Node) {
-        guard mostRecent !== node else { return }
-        unlink(node)
-        node.previous = mostRecent
-        mostRecent?.next = node
-        mostRecent = node
-        if leastRecent == nil { leastRecent = node }
-    }
-
-    private func removeEntry(forKey key: String) {
-        guard let removed = entries.removeValue(forKey: key) else { return }
-        unlink(removed.node)
-    }
-
-    private func insertEntry(
-        key: String,
-        stamp: WorkspaceFileStamp,
-        occurrences: [MarkdownLinkOccurrence]
-    ) {
-        if entries[key] == nil, entries.count >= capacity, let victim = leastRecent {
-            removeEntry(forKey: victim.key)
-        }
-        if let existing = entries[key] {
-            unlink(existing.node)
-        }
-        let node = Node(key: key)
-        entries[key] = Entry(stamp: stamp, occurrences: occurrences, node: node)
-        markMostRecent(node)
-    }
-
-    func lookup(_ source: URL) -> Lookup? {
-        let url = source.standardizedFileURL
-        let key = url.path
-        guard let stamp = WorkspaceFiles.fileStamp(url) else { return nil }
-
-        lock.lock()
-        if let cached = entries[key] {
-            if cached.stamp == stamp {
-                markMostRecent(cached.node)
-                let occurrences = cached.occurrences
-                lock.unlock()
-                return Lookup(stamp: stamp, occurrences: occurrences, hit: true)
-            }
-            removeEntry(forKey: key)
-        }
-        lock.unlock()
-
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-        let occurrences = MindMapOutline.linkOccurrences(in: content, includeContext: true)
-
-        // If another editor changed the file while it was being read, use this
-        // parse for the current scan but do not memoize it under a stale stamp.
-        guard WorkspaceFiles.fileStamp(url) == stamp else {
-            return Lookup(stamp: stamp, occurrences: occurrences, hit: false)
-        }
-
-        lock.lock()
-        insertEntry(key: key, stamp: stamp, occurrences: occurrences)
-        lock.unlock()
-        return Lookup(stamp: stamp, occurrences: occurrences, hit: false)
-    }
-
-    func removeAll() {
-        lock.lock()
-        entries.removeAll(keepingCapacity: true)
-        leastRecent = nil
-        mostRecent = nil
-        lock.unlock()
-    }
-
-    var entryCount: Int {
-        lock.lock()
-        let count = entries.count
-        lock.unlock()
-        return count
-    }
-}
-
-enum WorkspaceBacklinks {
-    static func markdownFiles(_ items: [NoteItem]) -> [URL] {
-        var result: [URL] = []
-        func collect(_ nodes: [NoteItem]) {
-            for item in nodes {
-                if let children = item.children {
-                    collect(children)
-                } else if item.isMarkdown {
-                    result.append(item.url.standardizedFileURL)
-                }
-            }
-        }
-        collect(items)
-        return result
-    }
-
-    static func scan(
-        target: URL,
-        root: URL,
-        files: [NoteItem],
-        candidateIndex suppliedCandidateIndex: WorkspaceLinkCandidateIndex? = nil,
-        parseCache: WorkspaceBacklinkParseCache? = nil
-    ) -> BacklinkScanResult {
-        let target = target.standardizedFileURL
-        guard WorkspaceFiles.contains(target, in: root),
-              FileManager.default.fileExists(atPath: target.path) else {
-            return .init(
-                backlinks: [],
-                skippedDatalessFiles: 0,
-                skippedUnavailableFiles: 0
-            )
-        }
-
-        let candidateIndex = suppliedCandidateIndex
-            ?? WorkspaceLinkCandidateIndex(markdownFiles: markdownFiles(files))
-        let candidates = candidateIndex.markdownFiles
-        let candidateBasenames = candidateIndex.byBasename
-        var result: [NoteBacklink] = []
-        var skippedDatalessFiles = 0
-        var skippedUnavailableFiles = 0
-
-        for source in candidates where source != target {
-            if WorkspaceFiles.isDataless(source) {
-                skippedDatalessFiles += 1
-                continue
-            }
-            let sourceStamp: WorkspaceFileStamp
-            let occurrences: [MarkdownLinkOccurrence]
-            if let parseCache {
-                guard let cached = parseCache.lookup(source) else {
-                    skippedUnavailableFiles += 1
-                    continue
-                }
-                sourceStamp = cached.stamp
-                occurrences = cached.occurrences
-            } else {
-                guard let stamp = WorkspaceFiles.fileStamp(source),
-                      let content = try? String(contentsOf: source, encoding: .utf8)
-                else {
-                    skippedUnavailableFiles += 1
-                    continue
-                }
-                let parsed = MindMapOutline.linkOccurrences(in: content, includeContext: true)
-                guard WorkspaceFiles.fileStamp(source) == stamp else {
-                    skippedUnavailableFiles += 1
-                    continue
-                }
-                sourceStamp = stamp
-                occurrences = parsed
-            }
-
-            var lineCounts: [Int: Int] = [:]
-            var lineContexts: [Int: String] = [:]
-            for occurrence in occurrences where WorkspaceFiles.linkedTargetMatches(
-                occurrence.link.target,
-                from: source,
-                target: target,
-                in: root,
-                candidateBasenames: candidateBasenames
-            ) {
-                lineCounts[occurrence.lineIndex, default: 0] += 1
-                if lineContexts[occurrence.lineIndex] == nil {
-                    lineContexts[occurrence.lineIndex] = occurrence.context
-                }
-            }
-            guard !lineCounts.isEmpty else { continue }
-            let locations = lineCounts.keys.sorted().map {
-                NoteBacklinkLocation(
-                    lineIndex: $0,
-                    count: lineCounts[$0] ?? 0,
-                    context: lineContexts[$0] ?? ""
-                )
-            }
-            result.append(.init(source: source, sourceStamp: sourceStamp, locations: locations))
-        }
-
-        let backlinks = result.sorted {
-            if $0.count != $1.count { return $0.count > $1.count }
-            return $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
-        return .init(
-            backlinks: backlinks,
-            skippedDatalessFiles: skippedDatalessFiles,
-            skippedUnavailableFiles: skippedUnavailableFiles
-        )
-    }
-
-    static func find(target: URL, root: URL, files: [NoteItem]) -> [NoteBacklink] {
-        scan(target: target, root: root, files: files).backlinks
-    }
-}
-
-struct MarkdownAnchorRequest: Equatable {
-    let note: URL
-    let fragment: String
-    let sectionID: Int?
-    let sequence: UInt64
-}
-
 @MainActor
 final class NotesModel: ObservableObject {
     private static let workspaceLogger = Logger(
@@ -1302,7 +196,7 @@ final class NotesModel: ObservableObject {
         return externalTitle ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
             ?? selected?.deletingPathExtension().lastPathComponent ?? previewSource?.title ?? "Leafspan"
     }
-    var isDirty: Bool { (selected != nil || isAnonymousDraft) && draft != baseline }
+    var isDirty: Bool { (selected != nil || isAnonymousDraft) && (draft.utf8.count != baseline.utf8.count || draft != baseline) }
     var title: String {
         externalTitle ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
             ?? selected?.lastPathComponent
@@ -1341,11 +235,12 @@ final class NotesModel: ObservableObject {
     /// Markdown scratch file outside the workspace until the first explicit Save.
     private func scheduleAutoSave() {
         autoSaveTask?.cancel()
-        guard !loadingNote, selected != nil || isAnonymousDraft, draft != baseline else {
-            autoSavePending = false
+        let dirty = draft.utf8.count != baseline.utf8.count || draft != baseline
+        guard !loadingNote, selected != nil || isAnonymousDraft, dirty else {
+            if autoSavePending { autoSavePending = false }
             return
         }
-        autoSavePending = true
+        if !autoSavePending { autoSavePending = true }
         let revision = draftRevision
         let note = selected
         let draftID = anonymousDraftID
@@ -1355,10 +250,10 @@ final class NotesModel: ObservableObject {
             guard !Task.isCancelled, let self,
                   self.selected == note, self.anonymousDraftID == draftID,
                   self.draftRevision == revision, self.draft != self.baseline else { return }
-            if draftID != nil {
-                _ = self.persistAnonymousDraft()
+            if let draftID {
+                await self.autoSaveAnonymousDraft(id: draftID, expectedRevision: revision)
             } else {
-                self.save()
+                await self.autoSaveNamedNote(expectedNote: note, expectedRevision: revision)
             }
         }
     }
@@ -1521,12 +416,12 @@ final class NotesModel: ObservableObject {
         transientExternalOpenTask?.cancel()
         transientExternalOpenTask = nil
         replaceTransientExternalAccess(with: nil)
-        transientExternalURL = nil
-        externalTitle = nil
-        externalBody = nil
-        previewSource = nil
-        activeMatch = nil
-        matchedQuery = ""
+        if transientExternalURL != nil { transientExternalURL = nil }
+        if externalTitle != nil { externalTitle = nil }
+        if externalBody != nil { externalBody = nil }
+        if previewSource != nil { previewSource = nil }
+        if activeMatch != nil { activeMatch = nil }
+        if !matchedQuery.isEmpty { matchedQuery = "" }
     }
 
     private func cancelPendingLibraryWorkspaceOpen() {
@@ -1845,7 +740,7 @@ final class NotesModel: ObservableObject {
         noteCache.removeValue(forKey: oldNote.path)
         noteCacheOrder.removeAll { $0 == oldNote.path }
         autoSaveTask?.cancel()
-        autoSavePending = false
+        if autoSavePending { autoSavePending = false }
         loadNote(newNote, preservePDFPreview: true)
     }
 
@@ -2322,7 +1217,7 @@ final class NotesModel: ObservableObject {
             rememberAnonymousDraftFolder(folder, id: anonymousDraftID)
         }
         baseline = "# "
-        autoSavePending = false
+        if autoSavePending { autoSavePending = false }
         draft = initialContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "# "
             : initialContent
@@ -2489,6 +1384,37 @@ final class NotesModel: ObservableObject {
         return true
     }
 
+    private func autoSaveAnonymousDraft(id: UUID, expectedRevision: UInt64) async {
+        guard !loadingNote, anonymousDraftID == id else { return }
+        let snapshot = draft
+        let store = anonymousDraftStore
+        let hasContent = AnonymousDraftStore.hasContent(snapshot)
+        let writeError: String? = await Task.detached(priority: .utility) {
+            do {
+                if hasContent {
+                    try store.save(snapshot, id: id)
+                } else {
+                    try store.remove(id)
+                }
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }.value
+
+        guard anonymousDraftID == id else { return }
+        if let writeError {
+            if autoSavePending { autoSavePending = false }
+            message = AppLanguage.current.text("Save failed") + ": " + writeError
+        } else {
+            baseline = snapshot
+            if draftRevision == expectedRevision, autoSavePending {
+                autoSavePending = false
+            }
+            refreshSavedDrafts()
+        }
+    }
+
     private func persistAnonymousDraft() -> Bool {
         guard let id = anonymousDraftID else { return true }
         do {
@@ -2498,11 +1424,11 @@ final class NotesModel: ObservableObject {
                 try anonymousDraftStore.remove(id)
             }
             baseline = draft
-            autoSavePending = false
+            if autoSavePending { autoSavePending = false }
             refreshSavedDrafts()
             return true
         } catch {
-            autoSavePending = false
+            if autoSavePending { autoSavePending = false }
             message = AppLanguage.current.text("Save failed") + ": " + error.localizedDescription
             return false
         }
@@ -2524,7 +1450,7 @@ final class NotesModel: ObservableObject {
         savedFileStamp = nil
         baseline = ""
         draft = ""
-        autoSavePending = false
+        if autoSavePending { autoSavePending = false }
         refreshSavedDrafts()
     }
 
@@ -2583,7 +1509,7 @@ final class NotesModel: ObservableObject {
         savedFileStamp = nil
         baseline = content
         draft = content
-        autoSavePending = false
+        if autoSavePending { autoSavePending = false }
         UserDefaults.standard.set(id.uuidString, forKey: Self.activeAnonymousDraftDefaultsKey)
         refreshSavedDrafts()
         message = nil
@@ -2909,7 +1835,9 @@ final class NotesModel: ObservableObject {
             }
             // Publish the new PDF identity last so the first SwiftUI render sees
             // the final page/anchor and already-cleared neighboring UI state.
-            previewImage = nil
+            if previewImage != nil {
+                previewImage = nil
+            }
             previewPDF = url
             recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
         } else if WorkspaceFiles.isSupportedImage(url) {
@@ -3195,6 +2123,21 @@ final class NotesModel: ObservableObject {
         loadingBacklinks = false
     }
 
+    func closeStudyNote() {
+        guard let pdf = previewPDF, selected != nil else { return }
+        if isDirty {
+            save()
+        }
+        selected = nil
+        draft = ""
+        baseline = ""
+        if autoSavePending { autoSavePending = false }
+        backlinkTask?.cancel()
+        backlinks = []
+        loadingBacklinks = false
+        refreshBacklinks(for: pdf)
+    }
+
     func reloadPreviewPDF() {
         let transientPDF = transientExternalURL?.pathExtension.lowercased() == "pdf"
         guard previewPDF != nil || transientPDF else { return }
@@ -3364,6 +2307,62 @@ final class NotesModel: ObservableObject {
         }
     }
 
+    private enum AsyncAutoSaveOutcome: Sendable {
+        case saved(WorkspaceFileStamp)
+        case conflict
+        case failed(String)
+    }
+
+    /// Off-main atomic file write for debounced autosave so pausing typing never stalls
+    /// the UI thread on APFS or iCloud Drive, while preserving the exact conflict checks
+    /// and single-writer authority of synchronous save().
+    private func autoSaveNamedNote(expectedNote: URL?, expectedRevision: UInt64) async {
+        guard !loadingNote, isDirty,
+              let root, let note = selected, note == expectedNote else {
+            if !isDirty, autoSavePending { autoSavePending = false }
+            return
+        }
+        let snapshot = draft
+        let expectedBaseline = baseline
+        let expectedStamp = savedFileStamp
+        let outcome = await Task.detached(priority: .utility) { () -> AsyncAutoSaveOutcome in
+            guard WorkspaceFiles.contains(note, in: root) else { return .conflict }
+            do {
+                guard let actualStamp = WorkspaceFiles.fileStamp(note) else { return .conflict }
+                if actualStamp != expectedStamp {
+                    guard let diskContent = try? String(contentsOf: note, encoding: .utf8),
+                          WorkspaceFiles.editorText(diskContent) == expectedBaseline else {
+                        return .conflict
+                    }
+                }
+                try snapshot.write(to: note, atomically: true, encoding: .utf8)
+                guard let updatedStamp = WorkspaceFiles.fileStamp(note) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                return .saved(updatedStamp)
+            } catch {
+                return .failed(error.localizedDescription)
+            }
+        }.value
+
+        guard selected == note else { return }
+        switch outcome {
+        case .saved(let updatedStamp):
+            baseline = snapshot
+            savedFileStamp = updatedStamp
+            cacheNote(note, content: snapshot, stamp: updatedStamp)
+            if draftRevision == expectedRevision, autoSavePending {
+                autoSavePending = false
+            }
+        case .conflict:
+            if autoSavePending { autoSavePending = false }
+            message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
+        case .failed(let description):
+            if autoSavePending { autoSavePending = false }
+            message = "\(AppLanguage.current.text("Save failed")): \(description)"
+        }
+    }
+
     func save() {
         guard !loadingNote else { return }
         if isAnonymousDraft {
@@ -3374,7 +2373,7 @@ final class NotesModel: ObservableObject {
         guard isDirty, let root, let selected else { return }
         autoSaveTask?.cancel()
         autoSaveTask = nil
-        defer { autoSavePending = false }
+        defer { if autoSavePending { autoSavePending = false } }
         guard WorkspaceFiles.contains(selected, in: root) else {
             message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
             return
@@ -4155,7 +3154,7 @@ final class NotesModel: ObservableObject {
                 cancelNoteLoad()
                 previewTask?.cancel()
                 autoSaveTask?.cancel()
-                autoSavePending = false
+                if autoSavePending { autoSavePending = false }
                 selected = nil
                 previewPDF = nil
                 previewImage = nil
@@ -4311,7 +3310,7 @@ final class NotesModel: ObservableObject {
                 baseline = edit.updated
                 draft = edit.updated
                 autoSaveTask?.cancel()
-                autoSavePending = false
+                if autoSavePending { autoSavePending = false }
                 savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
             }
             if let newSelected = rebased(oldSelected) ?? rebased(oldRequested) {
@@ -4630,7 +3629,7 @@ final class NotesModel: ObservableObject {
                 baseline = edit.updated
                 draft = edit.updated
                 autoSaveTask?.cancel()
-                autoSavePending = false
+                if autoSavePending { autoSavePending = false }
                 savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
             }
             if let newSelected = rebased(oldSelected) ?? rebased(oldRequested) {

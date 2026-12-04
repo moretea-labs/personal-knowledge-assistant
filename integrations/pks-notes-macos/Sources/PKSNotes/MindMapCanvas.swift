@@ -379,7 +379,10 @@ struct MindMapCanvas: View {
     let validateSource: (UInt64, String) -> Bool
     let hidesNodeDetails: Bool
     let sourcePaneVisible: Bool
+    let allowsSourcePaneToggle: Bool
+    let showsToolbarPath: Bool
     let toggleSourcePane: () -> Void
+    let onToggleNodeDetails: (() -> Void)?
     let pathBreadcrumb: String?
     let pathFullPath: String?
     let activeMarkdownTextView: () -> NSTextView?
@@ -397,7 +400,6 @@ struct MindMapCanvas: View {
     @State private var createdNodeDraftSnapshot: String?
     @State private var interchangeError: String?
     @State private var showingShortcuts = false
-    @State private var hoveringToolbarPath = false
     @State private var copiedToolbarPath = false
     @State private var branchDeleteCandidate: MindMapBranchDeleteCandidate?
     @State private var collapsed: Set<Int> = []
@@ -409,6 +411,7 @@ struct MindMapCanvas: View {
     @State private var dragRebaseTranslation: CGSize = .zero
     @State private var wheelPan: CGSize = .zero
     @State private var wheelPanCommitGeneration = 0
+    @State private var wheelPanCommitTask: Task<Void, Never>?
     @State private var showingNodeDetails = false
     @State private var didInitializeViewport = false
     @State private var mapContentVersion = 0
@@ -1204,15 +1207,19 @@ struct MindMapCanvas: View {
 
     private var fullToolbar: some View {
         HStack(spacing: 8) {
-            toolbarPath(maxWidth: 320)
+            if showsToolbarPath {
+                toolbarPath(maxWidth: 320)
+            }
             if !projectionIsCurrent {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel(language.text("Preparing mind map…"))
             }
             Spacer(minLength: 8)
-            sourcePaneToggleButton
-            Divider().frame(height: 18)
+            if allowsSourcePaneToggle {
+                sourcePaneToggleButton
+                Divider().frame(height: 18)
+            }
             Button {
                 addChild()
             } label: {
@@ -1247,10 +1254,14 @@ struct MindMapCanvas: View {
             .accessibilityIdentifier("pks-mind-map-rename")
 
             Menu {
-                if !hidesNodeDetails {
+                if onToggleNodeDetails != nil || !hidesNodeDetails {
                     Button {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                            showingNodeDetails.toggle()
+                        if let onToggleNodeDetails {
+                            onToggleNodeDetails()
+                        } else {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                showingNodeDetails.toggle()
+                            }
                         }
                         restoreCanvasFocusAfterMenu()
                     } label: {
@@ -1349,13 +1360,15 @@ struct MindMapCanvas: View {
 
             exportMenu
         }
-        .padding(.horizontal, 12)
-        .frame(height: 40)
+        .padding(.horizontal, 14)
+        .frame(height: NotesGeometry.secondaryToolbarHeight)
     }
 
     private var compactToolbar: some View {
         HStack(spacing: 6) {
-            toolbarPath(maxWidth: 170)
+            if showsToolbarPath {
+                toolbarPath(maxWidth: 170)
+            }
             if !projectionIsCurrent {
                 ProgressView()
                     .controlSize(.small)
@@ -1364,11 +1377,13 @@ struct MindMapCanvas: View {
             Spacer(minLength: 0)
             compactNodeActionsMenu
             viewportMenu(accessibilityIdentifier: "pks-mind-map-compact-zoom-level")
-            sourcePaneToggleButton
+            if allowsSourcePaneToggle {
+                sourcePaneToggleButton
+            }
             exportMenu
         }
-        .padding(.horizontal, 10)
-        .frame(height: 40)
+        .padding(.horizontal, 14)
+        .frame(height: NotesGeometry.secondaryToolbarHeight)
     }
 
     private var sourcePaneToggleButton: some View {
@@ -1483,10 +1498,14 @@ struct MindMapCanvas: View {
                 beginRename()
             }
             .disabled(selectedID == nil)
-            if !hidesNodeDetails {
+            if onToggleNodeDetails != nil || !hidesNodeDetails {
                 Button(language.text("Node Details"), systemImage: "info.circle") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                        showingNodeDetails.toggle()
+                    if let onToggleNodeDetails {
+                        onToggleNodeDetails()
+                    } else {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                            showingNodeDetails.toggle()
+                        }
                     }
                     restoreCanvasFocusAfterMenu()
                 }
@@ -1565,48 +1584,49 @@ struct MindMapCanvas: View {
     @ViewBuilder
     private func toolbarPath(maxWidth: CGFloat) -> some View {
         if let pathBreadcrumb, !pathBreadcrumb.isEmpty {
-            HStack(spacing: 3) {
-                Text(pathBreadcrumb)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            LeafspanHoverContainer { isHovered in
+                HStack(spacing: 3) {
+                    Text(pathBreadcrumb)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let pathFullPath, !pathFullPath.isEmpty {
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(pathFullPath, forType: .string)
-                        copiedToolbarPath = true
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(1200))
-                            copiedToolbarPath = false
+                    if let pathFullPath, !pathFullPath.isEmpty {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(pathFullPath, forType: .string)
+                            copiedToolbarPath = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(1200))
+                                copiedToolbarPath = false
+                            }
+                        } label: {
+                            Image(systemName: copiedToolbarPath ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .frame(width: 18, height: 18)
+                                .background(
+                                    isHovered
+                                        ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                        : .clear,
+                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
                         }
-                    } label: {
-                        Image(systemName: copiedToolbarPath ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .frame(width: 18, height: 18)
-                            .background(
-                                hoveringToolbarPath
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .frame(width: 20, height: 20)
+                        .foregroundStyle(copiedToolbarPath || isHovered ? .primary : .secondary)
+                        .opacity(isHovered ? 1 : 0)
+                        .allowsHitTesting(isHovered)
+                        .help(language.text("Copy Absolute Path"))
+                        .accessibilityLabel(language.text("Copy Absolute Path"))
+                        .accessibilityIdentifier("pks-mind-map-path-copy")
                     }
-                    .buttonStyle(.plain)
-                    .frame(width: 20, height: 20)
-                    .foregroundStyle(copiedToolbarPath || hoveringToolbarPath ? .primary : .secondary)
-                    .opacity(hoveringToolbarPath ? 1 : 0)
-                    .allowsHitTesting(hoveringToolbarPath)
-                    .help(language.text("Copy Absolute Path"))
-                    .accessibilityLabel(language.text("Copy Absolute Path"))
-                    .accessibilityIdentifier("pks-mind-map-path-copy")
                 }
+                .frame(maxWidth: maxWidth, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: maxWidth, alignment: .leading)
-            .contentShape(Rectangle())
-            .onHover { hoveringToolbarPath = $0 }
             .help(pathFullPath ?? pathBreadcrumb)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(pathBreadcrumb)
@@ -2854,15 +2874,19 @@ struct MindMapCanvas: View {
 
         wheelPanCommitGeneration &+= 1
         let generation = wheelPanCommitGeneration
-
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(70))
-            guard generation == wheelPanCommitGeneration else { return }
+        wheelPanCommitTask?.cancel()
+        wheelPanCommitTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(70)) }
+            catch { return }
+            guard !Task.isCancelled, generation == wheelPanCommitGeneration else { return }
+            wheelPanCommitTask = nil
             commitWheelPan()
         }
     }
 
     private func commitWheelPan() {
+        wheelPanCommitTask?.cancel()
+        wheelPanCommitTask = nil
         guard wheelPan != .zero else { return }
         viewportOffset.width += wheelPan.width
         viewportOffset.height += wheelPan.height

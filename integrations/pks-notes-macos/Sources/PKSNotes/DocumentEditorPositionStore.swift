@@ -86,6 +86,8 @@ final class MarkdownEditorOutlineActivity: ObservableObject {
 final class MarkdownEditorPositionTracker: ObservableObject {
     // Only the small outline overlay subscribes to scroll presentation changes.
     let outlineActivity = MarkdownEditorOutlineActivity()
+    /// Disable expensive glyph-layout outline queries when the editor outline rail is hidden (e.g. Split mode).
+    var tracksOutlineActivity = true
     private weak var textView: NSTextView?
     private weak var clipView: NSClipView?
     private var identity = ""
@@ -120,7 +122,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
                 object: textView,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in self?.captureAndSchedulePersist() }
+                MainActor.assumeIsolated { self?.captureAndSchedulePersist() }
             }
         )
         if let clipView {
@@ -130,7 +132,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
                     object: clipView,
                     queue: .main
                 ) { [weak self] _ in
-                    Task { @MainActor in self?.captureAndSchedulePersist() }
+                    MainActor.assumeIsolated { self?.captureAndSchedulePersist() }
                 }
             )
         }
@@ -158,7 +160,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         guard !isRestoring, !identity.isEmpty, let position = snapshot() else { return }
         guard position != latestPosition else { return }
 
-        if position.scrollY != latestPosition?.scrollY {
+        if position.scrollY != latestPosition?.scrollY, tracksOutlineActivity {
             if let previous = latestPosition?.scrollY,
                outlineScrollGate.record(delta: CGFloat(position.scrollY - previous)) {
                 outlineActivity.scrollActivity &+= 1
@@ -179,7 +181,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
             }
         }
         pendingPersist = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.60, execute: work)
     }
 
     private func updateVisiblePosition(scrollY: Double? = nil, force: Bool = false) {
@@ -187,7 +189,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         let visible = textView.visibleRect
         let currentScrollY = scrollY ?? Double(max(0, visible.minY))
         if !force, let previous = lastVisiblePositionScrollY,
-           abs(currentScrollY - previous) < 8 {
+           abs(currentScrollY - previous) < 24 {
             return
         }
         lastVisiblePositionScrollY = currentScrollY

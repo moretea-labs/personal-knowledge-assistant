@@ -166,6 +166,29 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         }
     }
 
+    /// Low-saturation warm apricot brand accent shared across Leafspan chrome.
+    var brandAccent: Color {
+        Self.adaptive(
+            light: Self.rgb(0.722, 0.475, 0.310),
+            dark: Self.rgb(0.910, 0.694, 0.549)
+        )
+    }
+
+    var brandAccentFill: Color {
+        Self.adaptive(
+            light: NSColor(srgbRed: 0.910, green: 0.694, blue: 0.549, alpha: 0.16),
+            dark: NSColor(srgbRed: 0.910, green: 0.694, blue: 0.549, alpha: 0.20)
+        )
+    }
+
+    /// Subtle tonal wash differentiating the Preview pane from the Editor in Split mode.
+    var splitPreviewWash: Color {
+        Self.adaptive(
+            light: NSColor(srgbRed: 0.15, green: 0.13, blue: 0.11, alpha: 0.018),
+            dark: NSColor(srgbRed: 1.0, green: 0.98, blue: 0.95, alpha: 0.022)
+        )
+    }
+
     static func restored(_ value: String) -> NotesTheme {
         NotesTheme(rawValue: value) ?? .system
     }

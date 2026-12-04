@@ -294,764 +294,17 @@ struct PKSNotesApp: App {
     }
 }
 
-private struct PKSNotesSettingsView: View {
-    @EnvironmentObject private var purchases: ProPurchases
-    @Environment(\.notesLanguage) private var language
-    @State private var showingPro = false
-    @State private var showingGlobalSearch = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                settingsPaneButton(
-                    title: language.text("Appearance"),
-                    symbol: "textformat.size",
-                    selected: !showingPro && !showingGlobalSearch
-                ) {
-                    showingPro = false
-                    showingGlobalSearch = false
-                }
-                settingsPaneButton(
-                    title: language.text("Pro"),
-                    symbol: "checkmark.seal",
-                    selected: showingPro
-                ) {
-                    showingPro = true
-                    showingGlobalSearch = false
-                }
-                settingsPaneButton(
-                    title: language.resolved == .simplifiedChinese ? "搜索" : "Search",
-                    symbol: "magnifyingglass",
-                    selected: showingGlobalSearch
-                ) {
-                    showingGlobalSearch = true
-                    showingPro = false
-                }
-            }
-            .frame(width: 350)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
-
-            Divider()
-
-            Group {
-                if showingGlobalSearch {
-                    GlobalSearchSettingsView()
-                } else if showingPro {
-                    ProSettingsView()
-                        .environmentObject(purchases)
-                } else {
-                    NotesAppearanceSettings()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(width: 470, height: 700)
-    }
-
-    private func settingsPaneButton(
-        title: String,
-        symbol: String,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(
-                    selected ? Color.accentColor.opacity(0.14) : .clear,
-                    in: RoundedRectangle(cornerRadius: 7)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(selected ? "pks-settings-selected-pane" : "pks-settings-other-pane")
-    }
-}
-
-/// Local geometry authority for the native toolbar and folder/file tree.
-enum NotesGeometry {
-    static let disclosureWidth: CGFloat = 16
-    static let treeIconWidth: CGFloat = 20
-    static let treeTextGap: CGFloat = 8
-    static let treeIndent: CGFloat = 16
-    static let treeRowHeight: CGFloat = 32
-    static let sidebarInset: CGFloat = 14
-    static let symbolSize: CGFloat = 14
-    static let treeSymbolSize: CGFloat = 16
-    static let toolbarTarget: CGFloat = 28
-    static let railSymbolSize: CGFloat = 19.5
-    static let railSymbolIdleOpacity: Double = 0.72
-    static let railSymbolHoverOpacity: Double = 0.88
-
-    /// SF Symbols have different visual mass at the same point size. Apply
-    /// small optical corrections without enclosing every glyph in a badge.
-    static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
-        switch symbol {
-        case "doc.text": railSymbolSize - 1.0
-        case "star": railSymbolSize - 1.5
-        case "clock", "folder", "folder.badge.plus": railSymbolSize - 0.5
-        default: railSymbolSize
-        }
-    }
-
-    static func treeSymbolOpticalSize(_ symbol: String) -> CGFloat {
-        switch symbol {
-        case "folder", "doc.richtext": treeSymbolSize - 0.5
-        case "point.3.connected.trianglepath.dotted": treeSymbolSize - 1.0
-        default: treeSymbolSize
-        }
-    }
-
-    static func railSymbolTint(selected: Bool, hovered: Bool) -> Color {
-        Color.primary.opacity(
-            selected ? 1.0 : hovered ? railSymbolHoverOpacity : railSymbolIdleOpacity
-        )
-    }
-
-    static let documentInset: CGFloat = 32
-    static let markdownFormattingToolbarHeight: CGFloat = 32
-    static let markdownFormattingToolbarTarget: CGFloat = 30
-    static let markdownFormattingSymbolSize: CGFloat = 16
-    static let markdownSectionVerticalInset: CGFloat = 4
-    static let markdownLineFragmentPadding: CGFloat = 0
-    static let selectionCorner: CGFloat = 9
-
-    static func configureMarkdownEditorTextView(_ textView: NSTextView) {
-        textView.textContainerInset = NSSize(width: 0, height: markdownSectionVerticalInset)
-        textView.textContainer?.lineFragmentPadding = markdownLineFragmentPadding
-    }
-
-    static func editorContentTopInset(showingFormattingToolbar: Bool) -> CGFloat {
-        showingFormattingToolbar
-            ? documentInset - markdownFormattingToolbarHeight
-            : documentInset
-    }
-    static let workspacePanelRadius: CGFloat = 14
-    static let workspacePanelInset: CGFloat = 9
-    static let workspacePanelGap: CGFloat = 9
-    // Keep the Outline/Backlinks side pane usable at the default 1220pt
-    // window width; study/PDF layouts retain their larger dedicated thresholds.
-    static let auxiliaryPanelWidth: CGFloat = 280
-    static let auxiliaryPanelHeaderHeight: CGFloat = 40
-    static let standardMainMinimumWidth: CGFloat = 520
-    // Share the native window surface with the PDF reader's toolbar. Keep
-    // document canvases theme-driven; only the study controls use app chrome.
-    static let toolbarSurfaceColor = NSColor.windowBackgroundColor
-    static let workbenchColor = Color(nsColor: .windowBackgroundColor)
-
-    static func studySplitThreshold(showingMindMap: Bool) -> CGFloat {
-        showingMindMap ? 940 : 820
-    }
-
-    static func fitsInlineAuxiliary(availableWidth: CGFloat, minimumMainWidth: CGFloat) -> Bool {
-        availableWidth >= minimumMainWidth + auxiliaryPanelWidth
-            + workspacePanelInset * 2 + workspacePanelGap
-    }
-
-    static func workspaceTitle(_ root: URL?, language: AppLanguage) -> String {
-        guard let root else { return language.text("Choose Workspace…") }
-        let name = root.lastPathComponent
-        return name == "com~apple~CloudDocs" ? language.text("iCloud Drive") : name
-    }
-}
-
-enum MarkdownShortcut {
-    static func command(for event: NSEvent) -> String? {
-        command(
-            key: event.charactersIgnoringModifiers?.lowercased(),
-            modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        )
-    }
-
-    static func command(key: String?, modifiers: NSEvent.ModifierFlags) -> String? {
-        if modifiers == .command {
-            switch key {
-            case "b": return "bold"
-            case "i": return "italic"
-            case "e": return "code"
-            case "k": return "link"
-            default: return nil
-            }
-        }
-        if modifiers == [.command, .shift] {
-            switch key {
-            case "1": return "h1"
-            case "2": return "h2"
-            case "3": return "h3"
-            case "7": return "ordered"
-            case "8": return "bullet"
-            case "9": return "task"
-            default: return nil
-            }
-        }
-        return nil
-    }
-}
-
-enum MarkdownNativeCommand {
-    /// Reset old-document undo only while the editor still holds the same draft.
-    /// A deferred reset must never erase undo for a user's first keystroke/IME edit.
-    @discardableResult
-    static func resetUndoBaselineIfUnchanged(
-        in textView: NSTextView,
-        expectedText: String,
-        currentText: String,
-        expectedRevision: UInt64,
-        currentRevision: UInt64
-    ) -> Bool {
-        guard expectedRevision == currentRevision,
-              currentText == expectedText,
-              textView.string == expectedText,
-              !textView.hasMarkedText() else { return false }
-        textView.undoManager?.removeAllActions()
-        return true
-    }
-
-    static func activeTextView() -> NSTextView? {
-        let responder = (NSApp.keyWindow ?? NSApp.mainWindow)?.firstResponder
-        guard let textView = responder as? NSTextView,
-              textView.isEditable, !textView.isFieldEditor else { return nil }
-        return textView
-    }
-
-    @discardableResult
-    static func insertText(_ value: String, at location: Int, in textView: NSTextView) -> Bool {
-        guard textView.isEditable, !textView.isFieldEditor,
-              !textView.hasMarkedText(), !value.isEmpty else { return false }
-        let original = textView.string
-        let length = (original as NSString).length
-        let range = NSRange(location: min(max(location, 0), length), length: 0)
-        let result = MarkdownEditing.insert(value, into: original, selection: range)
-        apply(result, from: original, in: textView)
-        return true
-    }
-
-    @discardableResult
-    static func replaceSelection(_ value: String, in textView: NSTextView) -> Bool {
-        guard textView.isEditable, !textView.isFieldEditor,
-              !textView.hasMarkedText(), !value.isEmpty else { return false }
-        let original = textView.string
-        let result = MarkdownEditing.insert(value, into: original, selection: textView.selectedRange())
-        apply(result, from: original, in: textView)
-        return true
-    }
-
-    @discardableResult
-    static func insertAtCaret(_ value: String, in textView: NSTextView) -> Bool {
-        guard textView.selectedRange().length == 0 else { return false }
-        return insertText(value, at: textView.selectedRange().location, in: textView)
-    }
-
-    @discardableResult
-    static func perform(_ value: String) -> Bool {
-        perform(value, in: activeTextView())
-    }
-
-    @discardableResult
-    static func perform(_ value: String, in textView: NSTextView?) -> Bool {
-        guard let textView, textView.isEditable, !textView.isFieldEditor,
-              !textView.hasMarkedText(),
-              let command = editCommand(for: value) else { return false }
-        let original = textView.string
-        let result = MarkdownEditing.apply(command, to: original, selection: textView.selectedRange())
-        apply(result, from: original, in: textView)
-        return true
-    }
-
-    private static func apply(_ result: MarkdownEditResult, from original: String, in textView: NSTextView) {
-        guard let replacement = MarkdownEditing.minimalChange(from: original, to: result.text) else { return }
-        textView.insertText(replacement.text, replacementRange: replacement.range)
-        textView.didChangeText()
-        // Selection is part of the same native edit transaction. Deferring it
-        // to the next main-queue turn lets a fast follow-up keystroke use the
-        // insertion-end caret instead of replacing the formatted selection.
-        textView.setSelectedRange(result.selection)
-        textView.scrollRangeToVisible(result.selection)
-    }
-
-    private static func editCommand(for value: String) -> MarkdownEditCommand? {
-        switch value {
-        case "bold": .bold
-        case "italic": .italic
-        case "code": .inlineCode
-        case "codeBlock": .codeBlock
-        case "link": .link
-        case "h1": .heading(1)
-        case "h2": .heading(2)
-        case "h3": .heading(3)
-        case "bullet": .bullet
-        case "task": .task
-        case "ordered": .ordered
-        case "quote": .quote
-        case "table": .table
-        default: nil
-        }
-    }
-}
-
-@MainActor
-final class PDFCitationDropTarget {
-    private weak var textView: NSTextView?
-    private weak var window: NSWindow?
-    private let note: URL
-    private let draftRevision: UInt64
-    private let originalText: String
-    let insertionIndex: Int
-
-    static func window(at screenPoint: NSPoint, in orderedWindows: [NSWindow]) -> NSWindow? {
-        orderedWindows.first { $0.frame.contains(screenPoint) }
-    }
-
-    static func editableTextView(at screenPoint: NSPoint, in window: NSWindow) -> NSTextView? {
-        guard let contentView = window.contentView else { return nil }
-        let windowPoint = window.convertPoint(fromScreen: screenPoint)
-        let contentPoint = contentView.convert(windowPoint, from: nil)
-        var candidate = contentView.hitTest(contentPoint)
-        while let view = candidate {
-            let textView = (view as? NSTextView)
-                ?? (view as? NSScrollView).flatMap {
-                    editableTextView(in: $0.documentView, window: window)
-                }
-            if let textView,
-               textView.isEditable, !textView.isFieldEditor,
-               !textView.isHiddenOrHasHiddenAncestor,
-               textView.window === window {
-                if let scrollView = textView.enclosingScrollView,
-                   !isInsideEditorViewport(windowPoint, scrollView: scrollView) {
-                    return nil
-                }
-                // In a short Markdown note the native NSTextView can be
-                // shorter than its enclosing scroll viewport. Accept drops
-                // in that blank editor space without accepting other panes.
-                return textView
-            }
-            candidate = view.superview
-        }
-        return nil
-    }
-
-    private static func isInsideEditorViewport(
-        _ windowPoint: NSPoint, scrollView: NSScrollView
-    ) -> Bool {
-        let scrollPoint = scrollView.convert(windowPoint, from: nil)
-        let scrollers = [scrollView.verticalScroller, scrollView.horizontalScroller].compactMap { $0 }
-        guard !scrollers.contains(where: {
-            !$0.isHidden && $0.frame.contains(scrollPoint)
-        }) else { return false }
-        let clipPoint = scrollView.contentView.convert(windowPoint, from: nil)
-        return scrollView.contentView.bounds.contains(clipPoint)
-    }
-
-    private static func editableTextView(in view: NSView?, window: NSWindow) -> NSTextView? {
-        guard let view else { return nil }
-        if let textView = view as? NSTextView,
-           textView.isEditable, !textView.isFieldEditor,
-           !textView.isHiddenOrHasHiddenAncestor,
-           textView.window === window {
-            return textView
-        }
-        for child in view.subviews {
-            if let textView = editableTextView(in: child, window: window) {
-                return textView
-            }
-        }
-        return nil
-    }
-
-    init?(screenPoint: NSPoint, note: URL, draftRevision: UInt64, textView: NSTextView) {
-        guard textView.isEditable, !textView.isFieldEditor,
-              let window = textView.window else { return nil }
-        let windowPoint = window.convertPoint(fromScreen: screenPoint)
-        let textPoint = textView.convert(windowPoint, from: nil)
-        let insertionIndex = textView.characterIndexForInsertion(at: textPoint)
-        guard insertionIndex != NSNotFound,
-              !MindMapOutline.isInsideCode(in: textView.string, at: insertionIndex) else { return nil }
-
-        self.textView = textView
-        self.window = window
-        self.note = note
-        self.draftRevision = draftRevision
-        self.originalText = textView.string
-        self.insertionIndex = insertionIndex
-    }
-
-    /// A drop on any structural node title attaches to that node's body rather than
-    /// splitting its title at the pointer. Drops in ordinary body text keep the
-    /// exact pointer-derived insertion offset.
-    nonisolated static func citationInsertionOffset(in markdown: String, at offset: Int) -> Int {
-        let source = markdown as NSString
-        let safeOffset = min(max(0, offset), source.length)
-        guard let nodeID = MindMapOutline.nodeID(atUTF16Offset: safeOffset, in: markdown) else {
-            return safeOffset
-        }
-        let lineIndex = markdown.utf16.prefix(safeOffset).reduce(into: 0) { index, unit in
-            if unit == 10 { index += 1 }
-        }
-        // List and heading titles are both structural node labels. Attach a
-        // citation to their body rather than splitting the title at the pointer.
-        guard nodeID == lineIndex else { return safeOffset }
-
-        var lineStart = 0
-        var lineEnd = 0
-        var contentsEnd = 0
-        source.getLineStart(
-            &lineStart,
-            end: &lineEnd,
-            contentsEnd: &contentsEnd,
-            for: NSRange(location: safeOffset, length: 0)
-        )
-        return contentsEnd
-    }
-
-    nonisolated static func citationForInsertion(_ citation: String, in markdown: String, at offset: Int) -> String {
-        let source = markdown as NSString
-        let safeOffset = min(max(0, offset), source.length)
-        // Adapt only the inserted PDFKit payload; the Markdown file stays untouched.
-        let lineEnding = markdown.contains("\r\n") ? "\r\n" : "\n"
-        let normalizedCitation = citation.replacingOccurrences(of: "\r\n", with: "\n")
-        let adaptedCitation = normalizedCitation.replacingOccurrences(of: "\n", with: lineEnding)
-        guard let nodeID = MindMapOutline.nodeID(atUTF16Offset: safeOffset, in: markdown),
-              MindMapOutline.isListNode(in: markdown, nodeID: nodeID) else {
-            return adaptedCitation
-        }
-
-        let lines = markdown.components(separatedBy: "\n")
-        let currentLineIndex = markdown.utf16.prefix(safeOffset).reduce(into: 0) { index, unit in
-            if unit == 10 { index += 1 }
-        }
-        guard lines.indices.contains(nodeID), lines.indices.contains(currentLineIndex) else {
-            return adaptedCitation
-        }
-
-        guard let continuationIndent = MindMapOutline.listContinuationIndent(
-            in: markdown, nodeID: nodeID
-        ) else { return adaptedCitation }
-        let currentLine = lines[currentLineIndex]
-        let currentLineIndent = currentLine.prefix(while: { $0 == " " }).count
-        let blankContinuation = currentLineIndex > nodeID
-            && currentLine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && lines[(nodeID + 1)..<currentLineIndex].allSatisfy {
-                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || $0.prefix(while: { $0 == " " }).count >= continuationIndent
-            }
-        // Only indent on the list item, an indented continuation, or a blank
-        // line still bounded by that item's indented content. Root-level blocks
-        // and unindented code remain outside the earlier list item.
-        guard currentLineIndex == nodeID
-                || currentLineIndent >= continuationIndent
-                || blankContinuation else {
-            return adaptedCitation
-        }
-
-        return normalizedCitation.components(separatedBy: "\n").map { line in
-            line.isEmpty ? line : String(repeating: " ", count: continuationIndent) + line
-        }.joined(separator: lineEnding)
-    }
-
-    /// Insert a PDF citation into the selected node's own Markdown body.
-    /// The first following outline node bounds that body, so descendants and
-    /// siblings remain separate and the existing Markdown writer stays canonical.
-    nonisolated static func citationForNodeInsertion(
-        _ citation: String, in markdown: String, nodeID: Int
-    ) -> String? {
-        MindMapOutline.appendBlockToNodeBody(citation, in: markdown, nodeID: nodeID)
-    }
-
-    /// The menu action uses the same structural-node placement as a PDF drag,
-    /// without moving the editor's caret before the native undoable insertion.
-    @discardableResult
-    static func insertAtCaret(_ citation: String, in textView: NSTextView) -> Bool {
-        let selection = textView.selectedRange()
-        guard selection.length == 0,
-              !MindMapOutline.isInsideCode(in: textView.string, at: selection.location) else {
-            return false
-        }
-        let insertionIndex = citationInsertionOffset(in: textView.string, at: selection.location)
-        let formatted = citationForInsertion(citation, in: textView.string, at: insertionIndex)
-        return MarkdownNativeCommand.insertText(formatted, at: insertionIndex, in: textView)
-    }
-
-    @discardableResult
-    func insert(
-        _ citation: String,
-        currentNote: URL?,
-        currentDraftRevision: UInt64,
-        canEdit: Bool,
-        asFileLink: Bool = false
-    ) -> Bool {
-        guard canEdit,
-              currentNote == note,
-              currentDraftRevision == draftRevision,
-              let textView,
-              textView.string == originalText,
-              let window,
-              textView.window === window,
-              window.makeFirstResponder(textView) else { return false }
-        let targetIndex = Self.citationInsertionOffset(in: textView.string, at: insertionIndex)
-        // Ordinary file drops insert at the pointer. A drop on a node title
-        // becomes a body link rather than silently rewriting the heading.
-        let linkOnTitle = asFileLink && targetIndex != insertionIndex
-        let payload = linkOnTitle ? "\n\n\(citation)\n\n" : citation
-        let formatted = asFileLink && !linkOnTitle
-            ? payload : Self.citationForInsertion(payload, in: textView.string, at: targetIndex)
-        return MarkdownNativeCommand.insertText(formatted, at: targetIndex, in: textView)
-    }
-}
-
-enum NotesMenuEvent {
-    static let quickOpen = Notification.Name("PKSNotesMenuQuickOpen")
-    static let newNote = Notification.Name("PKSNotesMenuNewNote")
-    static let newFolder = Notification.Name("PKSNotesMenuNewFolder")
-    static let newMindMap = Notification.Name("PKSNotesMenuNewMindMap")
-    static let importXMind = Notification.Name("PKSNotesMenuImportXMind")
-    static let importMindNode = Notification.Name("PKSNotesMenuImportMindNode")
-    static let importOPML = Notification.Name("PKSNotesMenuImportOPML")
-    static let openWorkspace = Notification.Name("PKSNotesMenuOpenWorkspace")
-    static let renameNote = Notification.Name("PKSNotesMenuRenameNote")
-    static let copyFileName = Notification.Name("PKSNotesMenuCopyFileName")
-    static let copyAbsolutePath = Notification.Name("PKSNotesMenuCopyAbsolutePath")
-    static let findCurrentFile = Notification.Name("PKSNotesFindCurrentFile")
-    static let search = Notification.Name("PKSNotesMenuSearch")
-    static let toggleEdit = Notification.Name("PKSNotesToggleEditPreview")
-    static let toggleMindMap = Notification.Name("PKSNotesToggleMindMap")
-    static let paste = Notification.Name("PKSNotesPaste")
-    static let revealCurrentFile = Notification.Name("PKSNotesRevealCurrentFile")
-    static let insertPDFCitationAtCursor = Notification.Name("PKSNotesInsertPDFCitationAtCursor")
-}
-
-private enum SidebarTab: String, CaseIterable {
-    case notes = "Notes"
-    case recent = "Recent"
-    case favorites = "Favorites"
-    case search = "Search"
-}
-
-enum ReadingMode: String, CaseIterable {
-    case edit = "Edit"
-    case split = "Split"
-    case read = "Read"
-
-    var symbol: String {
-        switch self {
-        case .edit: "square.and.pencil"
-        case .split: "rectangle.split.2x1"
-        case .read: "book"
-        }
-    }
-
-    var shortcut: KeyEquivalent {
-        switch self {
-        case .edit: "1"
-        case .split: "2"
-        case .read: "3"
-        }
-    }
-}
-
-private struct OutlineWarmupKey: Hashable {
-    let identity: String
-    let revision: UInt64
-    let enabled: Bool
-}
-
-private struct RelationshipWarmupKey: Hashable {
-    let identity: String
-    let revision: UInt64
-    let enabled: Bool
-}
-
-struct MarkdownEditorRevealRequest: Equatable {
-    enum Target: Equatable {
-        case line(Int)
-        case end
-    }
-
-    let note: URL
-    let target: Target
-    let keepsMindMapVisible: Bool
-
-    func selectionRange(
-        in source: String,
-        selectedNote: URL?,
-        selectedNodeLine: Int?
-    ) -> NSRange? {
-        guard let selectedNote,
-              selectedNote.standardizedFileURL == note.standardizedFileURL else { return nil }
-        switch target {
-        case .line(let line):
-            let targetLine = keepsMindMapVisible ? selectedNodeLine ?? line : line
-            return MarkdownOutline.lineRange(in: source, lineIndex: targetLine)
-        case .end:
-            return NSRange(location: (source as NSString).length, length: 0)
-        }
-    }
-}
-
-private struct PDFCaptureRequest: Equatable {
-    let id = UUID()
-    let pdf: URL
-    let page: Int
-    let selectedText: String?
-    let anchor: PDFSourceAnchor?
-    let selectionWasUnanchored: Bool
-}
-
-private struct MarkdownToolbarCommandButton: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-    let title: String
-    let symbol: String
-    let identifier: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .symbolRenderingMode(.monochrome)
-                .font(.system(size: NotesGeometry.markdownFormattingSymbolSize, weight: .medium))
-                .foregroundStyle(isHovered ? .primary : .secondary)
-                .frame(
-                    width: NotesGeometry.markdownFormattingToolbarTarget,
-                    height: NotesGeometry.markdownFormattingToolbarTarget
-                )
-                .background(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                        : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-private enum RelationshipLinkKind: Equatable, Sendable {
-    case currentDocument
-    case leafspanNote
-    case leafspanPDF
-    case workspaceFile
-    case web(host: String)
-    case unavailable
-
-    var symbol: String {
-        switch self {
-        case .currentDocument: "number"
-        case .leafspanNote: "doc.text"
-        case .leafspanPDF: "doc.richtext"
-        case .workspaceFile: "doc"
-        case .web: "arrow.up.right"
-        case .unavailable: "exclamationmark.circle"
-        }
-    }
-
-    func label(language: AppLanguage) -> String {
-        switch self {
-        case .currentDocument: language.text("This document")
-        case .leafspanNote: language.text("Leafspan note")
-        case .leafspanPDF: language.text("Leafspan PDF")
-        case .workspaceFile: language.text("Workspace file")
-        case .web(let host): host.isEmpty ? language.text("Web page") : host
-        case .unavailable: language.text("Target not found")
-        }
-    }
-
-    func interactionHint(language: AppLanguage) -> String {
-        switch self {
-        case .currentDocument:
-            language.text("Jump within this document")
-        case .leafspanNote, .leafspanPDF, .workspaceFile:
-            language.text("Open in Leafspan")
-        case .web:
-            language.text("Open in browser")
-        case .unavailable:
-            language.text("Repair link")
-        }
-    }
-
-    func hoverActionTitle(language: AppLanguage) -> String? {
-        self == .unavailable ? language.text("Repair") : nil
-    }
-}
-
-private struct RelationshipLinkPresentation: Equatable, Sendable {
-    let link: MindMapLink
-    let kind: RelationshipLinkKind
-
-    func detail(language: AppLanguage) -> String {
-        "\(kind.label(language: language)) · \(link.target)"
-    }
-}
-
-private struct RelationshipRowButton: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var isHovered = false
-    let title: String
-    let detail: String
-    let symbol: String
-    let hoverActionTitle: String?
-    let interactionHint: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isHovered ? .primary : .secondary)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                if isHovered, let hoverActionTitle {
-                    Text(hoverActionTitle)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                isHovered
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                    : .clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 6)
-        .onHover { isHovered = $0 }
-        .pointingHandCursor()
-        .help(interactionHint ?? detail)
-        .accessibilityHint(interactionHint ?? "")
-    }
-}
-
 struct NotesWindow: View {
     @EnvironmentObject private var model: NotesModel
     @EnvironmentObject private var purchases: ProPurchases
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var readingModeNamespace
     @State private var mode: ReadingMode = .read
+    @State private var workbenchState = DualPaneWorkbenchState()
+    @State private var secondarySession: DocumentSession?
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
+    @State private var splitScrollSynchronizer = SplitScrollSynchronizer()
     @State private var showingMindMap = false
     @State private var showingMindMapSourcePane = false
     @State private var mindMapSelectionLine: Int?
@@ -1065,6 +318,7 @@ struct NotesWindow: View {
     @State private var outlineHeadings: [MarkdownOutlineHeading] = []
     @State private var outgoingLinkPresentations: [RelationshipLinkPresentation] = []
     @State private var visibleTreeRows: [NoteTreePresentation.Row] = []
+    @State private var visibleTreeRevision: UInt64 = 0
     @State private var quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
     @State private var quickOpenMatches: [NoteItem] = []
     @State private var showingQuickOpen = false
@@ -1075,7 +329,6 @@ struct NotesWindow: View {
     @State private var showingProUpsell = false
     @State private var quickOpenQuery = ""
     @State private var quickOpenIndex = 0
-    @State private var quickOpenHoveredID: String?
     @State private var quickOpenFallbackRescanRequested = false
     @State private var pdfCaptureRequest: PDFCaptureRequest?
     @State private var pdfCaptureCommentary = ""
@@ -1136,7 +389,6 @@ struct NotesWindow: View {
     }
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var sidebarTab: SidebarTab = .notes
-    @State private var hoveredRailTab: SidebarTab?
     @State private var pendingEditorFocus: URL?
     @State private var pendingBacklinkNote: URL?
     @State private var pendingBacklinkLine: Int?
@@ -1152,26 +404,11 @@ struct NotesWindow: View {
     @State private var showingVaultManager = false
     @State private var showingWorkspaceSwitcher = false
     @State private var draftToDiscard: UUID?
-    @State private var hoveredSavedDraftID: UUID?
     @State private var documentTitleDraftID: UUID?
     @State private var documentTitleDraft = ""
     @State private var editingDocumentTitle = false
-    @State private var hoveringDocumentTitle = false
-    @State private var hoveringDocumentTitleCopy = false
     @State private var copiedDocumentTitle = false
-    @State private var hoveringDocumentPath = false
     @State private var copiedDocumentPath = false
-    @State private var hoveringMindMapToggle = false
-    @State private var hoveringOutlineButton = false
-    @State private var hoveringRelationshipsButton = false
-    @State private var hoveringMoreActions = false
-    @State private var hoveredReadingMode: ReadingMode?
-    @State private var hoveringSidebarQuickOpen = false
-    @State private var hoveringNewItemMenu = false
-    @State private var hoveringFormatMenu = false
-    @State private var hoveringInsertMenu = false
-    @State private var hoveringStudyModeToggle = false
-    @State private var hoveringStudyNoteOnly = false
     @State private var cancellingDocumentTitleEdit = false
     @State private var folderTrashCandidate: URL?
     @State private var confirmingFolderTrash = false
@@ -1180,12 +417,7 @@ struct NotesWindow: View {
     @StateObject private var treeScrollTracking = TreeScrollTracking()
     @State private var pendingTreeScrollRestorePath: String?
     @State private var fileDropTargetPath: String?
-    @State private var hoveredTreeRowPath: String?
-    @State private var hoveredSavedNotePath: String?
-    @State private var hoveredOutlineHeadingID: Int?
-    @State private var hoveredSearchHitID: String?
     @State private var keyboardSearchResultID: String?
-    @State private var hoveredWorkspaceSelector = false
     @State private var treeRevealRequest: String?
     @FocusState private var searchFieldFocused: Bool
     @FocusState private var treeFocused: Bool
@@ -1197,13 +429,10 @@ struct NotesWindow: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
-                .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 420)
+                .navigationSplitViewColumnWidth(min: 268, ideal: 312, max: 420)
         } detail: {
             GeometryReader { geometry in
-                let minimumMainWidth = model.previewPDF != nil && model.selected != nil
-                    && model.externalBody == nil
-                    ? NotesGeometry.studySplitThreshold(showingMindMap: showingMindMap)
-                    : NotesGeometry.standardMainMinimumWidth
+                let minimumMainWidth = currentSurface.minimumMainWidth
                 let inlineAuxiliary = auxiliaryListPresentation != "sheet"
                     && NotesGeometry.fitsInlineAuxiliary(
                         availableWidth: geometry.size.width, minimumMainWidth: minimumMainWidth
@@ -1222,11 +451,19 @@ struct NotesWindow: View {
                                 style: .continuous
                             )
                             .strokeBorder(
-                                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                colorScheme == .dark
+                                    ? Color.white.opacity(0.09)
+                                    : Color.black.opacity(0.07),
                                 lineWidth: 0.5
                             )
                             .allowsHitTesting(false)
                         }
+                        .shadow(
+                            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
+                            radius: colorScheme == .dark ? 8 : 7,
+                            x: 0,
+                            y: colorScheme == .dark ? 2 : 1.5
+                        )
 
                     if model.externalBody == nil
                         && inlineAuxiliary && (showingOutline || showingBacklinks) {
@@ -1242,11 +479,19 @@ struct NotesWindow: View {
                                     style: .continuous
                                 )
                                 .strokeBorder(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                    colorScheme == .dark
+                                        ? Color.white.opacity(0.09)
+                                        : Color.black.opacity(0.07),
                                     lineWidth: 0.5
                                 )
                                 .allowsHitTesting(false)
                             }
+                            .shadow(
+                                color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
+                                radius: colorScheme == .dark ? 8 : 7,
+                                x: 0,
+                                y: colorScheme == .dark ? 2 : 1.5
+                            )
                     }
                 }
                 .padding(NotesGeometry.workspacePanelInset)
@@ -1285,69 +530,90 @@ struct NotesWindow: View {
                     && model.previewImage == nil
                     && !model.isTransientExternalDocument
                     && !showingMindMap {
-                    readingModePicker()
-                        .accessibilityElement(children: .contain)
-                        .frame(width: 112, height: 35)
+                    ReadingModePickerView(
+                        mode: mode,
+                        showingMindMap: showingMindMap,
+                        showingMindMapSourcePane: showingMindMapSourcePane,
+                        onSelect: { switchReadingMode(to: $0) }
+                    )
+                    .accessibilityElement(children: .contain)
+                    .frame(width: 112, height: 35)
                 }
 
                 if model.hasActiveMarkdownDocument && model.externalBody == nil
                     && model.previewImage == nil
                     && !model.isTransientExternalDocument {
-                    Button {
+                    LeafspanHoverIconButton(
+                        symbol: "point.3.connected.trianglepath.dotted",
+                        isActive: showingMindMap
+                    ) {
                         mindMapToggleBinding.wrappedValue.toggle()
-                    } label: {
-                        toolbarSymbol("point.3.connected.trianglepath.dotted")
-                            .foregroundStyle(
-                                showingMindMap || hoveringMindMapToggle
-                                    ? Color.primary : Color.secondary
-                            )
-                            .background(
-                                showingMindMap
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
-                                    : (hoveringMindMapToggle
-                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                       : .clear),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .onHover { hoveringMindMapToggle = $0 }
                     .help(language.text("Mind Map"))
                     .accessibilityLabel(language.text("Mind Map"))
                     .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
                     .accessibilityIdentifier("pks-mind-map-toggle")
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
+                        .frame(width: 0.5, height: 15)
+                        .padding(.horizontal, 2)
                 }
 
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewPDF == nil
-                    && model.previewImage == nil
-                    && !model.isTransientExternalDocument
-                    && !showingMindMap {
-                    Button {
-                        showingOutline.toggle()
-                        if showingOutline { showingBacklinks = false }
-                    } label: {
-                        toolbarSymbol("list.bullet.indent")
-                            .foregroundStyle(
-                                showingOutline || hoveringOutlineButton
-                                    ? Color.primary : Color.secondary
-                            )
+                if let pdf = model.previewPDF,
+                   model.selected == nil,
+                   model.externalBody == nil,
+                   model.root != nil,
+                   !model.isTransientExternalDocument {
+                    LeafspanHoverContainer { isHovered in
+                        Button {
+                            let page = pdfReaderController.referencePageForCurrentSelection()
+                            let selectedText = pdfReaderController.selectedText()
+                            let anchor = pdfReaderController.selectedSourceAnchor()
+                            beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text(language.text("Study Note"))
+                                    .font(.system(size: 12, weight: .medium))
+                            }
+                            .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                            .padding(.horizontal, 9)
+                            .frame(height: 28)
                             .background(
-                                showingOutline
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
-                                    : (hoveringOutlineButton
-                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                       : .clear),
+                                isHovered
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                    : Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03),
                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                             )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .onHover { hoveringOutlineButton = $0 }
-                    .frame(width: 28, height: 28)
-                    .disabled(outlineHeadings.isEmpty)
+                    .help(language.text("Open or create a study note beside this PDF"))
+                    .accessibilityLabel(language.text("Study Note"))
+                    .accessibilityIdentifier("pks-pdf-open-study-note")
+                }
+
+                if ((model.hasActiveMarkdownDocument
+                        && model.previewImage == nil
+                        && !model.isTransientExternalDocument)
+                    || model.previewPDF != nil)
+                    && model.externalBody == nil {
+                    let primaryInspectorAvailable = hasPrimaryInspectorContent
+                    LeafspanHoverIconButton(
+                        symbol: showingMindMap ? "sidebar.right" : "list.bullet.indent",
+                        isActive: showingOutline
+                    ) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            showingOutline.toggle()
+                            if showingOutline { showingBacklinks = false }
+                        }
+                    }
+                    .disabled(!primaryInspectorAvailable)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .help(language.text("Document Outline"))
-                    .accessibilityLabel(language.text("Document Outline"))
+                    .help(language.text(showingMindMap ? "Node Details" : "Document Outline"))
+                    .accessibilityLabel(language.text(showingMindMap ? "Node Details" : "Document Outline"))
                     .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
                     .accessibilityAddTraits(showingOutline ? .isSelected : [])
                     .accessibilityIdentifier("pks-outline-menu")
@@ -1358,26 +624,12 @@ struct NotesWindow: View {
                         && !model.isTransientExternalDocument)
                     || model.previewPDF != nil)
                     && model.externalBody == nil {
-                    Button {
+                    LeafspanHoverIconButton(
+                        symbol: "link",
+                        isActive: showingBacklinks
+                    ) {
                         toggleRelationships()
-                    } label: {
-                        toolbarSymbol("link")
-                            .foregroundStyle(
-                                showingBacklinks || hoveringRelationshipsButton
-                                    ? Color.primary : Color.secondary
-                            )
-                            .background(
-                                showingBacklinks
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
-                                    : (hoveringRelationshipsButton
-                                       ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                       : .clear),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .onHover { hoveringRelationshipsButton = $0 }
-                    .frame(width: 28, height: 28)
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                     .help(language.text("Links and related notes"))
                     .accessibilityLabel(language.text("Links and related notes"))
@@ -1436,18 +688,19 @@ struct NotesWindow: View {
                         }
                     }
                 } label: {
-                    toolbarSymbol("ellipsis.circle")
-                        .foregroundStyle(hoveringMoreActions ? Color.primary : Color.secondary)
-                        .background(
-                            hoveringMoreActions
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                : .clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
+                    LeafspanHoverContainer { isHovered in
+                        toolbarSymbol("ellipsis.circle")
+                            .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                            .background(
+                                isHovered
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                    }
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .onHover { hoveringMoreActions = $0 }
                 .frame(width: 28, height: 28)
                 .help(language.text("More Actions"))
                 .accessibilityLabel(language.text("More Actions"))
@@ -1474,6 +727,18 @@ struct NotesWindow: View {
         }
         .onChange(of: showingMindMap) { _, visible in
             if !visible { showingMindMapSourcePane = false }
+            if visible { closeSecondaryNote() }
+            syncSplitScrollEnabled()
+        }
+        .onChange(of: mode) { _, _ in
+            syncSplitScrollEnabled()
+        }
+        .onChange(of: model.previewPDF) { _, pdf in
+            if pdf != nil { closeSecondaryNote() }
+            syncSplitScrollEnabled()
+        }
+        .onChange(of: model.root) { _, _ in
+            closeSecondaryNote()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.quickOpen)) { _ in
             openQuickPicker()
@@ -1524,7 +789,8 @@ struct NotesWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.toggleEdit)) { _ in
             if showingMindMap {
-                NotificationCenter.default.post(name: .pksMindMapToggleTask, object: nil)
+                setMindMapVisible(false)
+                setReadingMode(.edit)
             } else {
                 toggleEditPreview()
             }
@@ -1571,7 +837,7 @@ struct NotesWindow: View {
         )) {
             guard model.externalBody == nil, model.previewPDF == nil,
                   let identity = model.selected?.path else {
-                outlineHeadings = []
+                if !outlineHeadings.isEmpty { outlineHeadings = [] }
                 return
             }
             let input = model.draft
@@ -1589,7 +855,7 @@ struct NotesWindow: View {
             let headings = await scanner.value
             guard !Task.isCancelled, model.selected?.path == identity,
                   model.draftRevision == revision else { return }
-            outlineHeadings = headings
+            if outlineHeadings != headings { outlineHeadings = headings }
         }
         .task(id: RelationshipWarmupKey(
             identity: showingBacklinks && model.previewPDF == nil ? (model.selected?.path ?? "") : "",
@@ -1599,7 +865,7 @@ struct NotesWindow: View {
             guard showingBacklinks, model.previewPDF == nil, model.externalBody == nil,
                   let sourceNote = model.selected,
                   let root = model.root else {
-                outgoingLinkPresentations = []
+                if !outgoingLinkPresentations.isEmpty { outgoingLinkPresentations = [] }
                 return
             }
             let identity = sourceNote.path
@@ -1663,10 +929,11 @@ struct NotesWindow: View {
             let presentations = await scanner.value
             guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
                   model.selected?.path == identity, model.draftRevision == revision else { return }
-            outgoingLinkPresentations = presentations
+            if outgoingLinkPresentations != presentations { outgoingLinkPresentations = presentations }
         }
         .onReceive(model.$files) { files in
             visibleTreeRows = NoteTreePresentation.visibleRows(files, expandedPaths: expandedFolderPaths)
+            visibleTreeRevision &+= 1
             if showingQuickOpen, !model.globalFileIndexReady {
                 // Folding/sorting the local tree is useful only while Quick Open is
                 // visible. Directory expansion and file mutations should not pay this
@@ -1717,9 +984,11 @@ struct NotesWindow: View {
         }
         .onDisappear {
             editorPositionTracker.detach()
+            splitScrollSynchronizer.detachAll()
         }
         .onChange(of: expandedFolderPaths) { _, expanded in
             visibleTreeRows = NoteTreePresentation.visibleRows(model.files, expandedPaths: expanded)
+            visibleTreeRevision &+= 1
             model.loadExpandedFolders(expanded)
             if let root = model.root {
                 NoteNavigationStore.setExpandedFolders(expanded, in: root)
@@ -1784,15 +1053,15 @@ struct NotesWindow: View {
         }
         .onChange(of: model.documentIdentity) { _, newIdentity in
             editorPositionTracker.detach()
-            hoveringMindMapToggle = false
-            hoveringOutlineButton = false
-            hoveringRelationshipsButton = false
-            hoveringMoreActions = false
-            hoveredReadingMode = nil
             guard model.hasActiveMarkdownDocument else { return }
             scheduleEditorPositionTracking(expectedIdentity: newIdentity)
         }
         .onChange(of: model.selected) { oldNote, note in
+            if let note,
+               let secondaryURL = secondarySession?.fileURL,
+               note.standardizedFileURL == secondaryURL.standardizedFileURL {
+                closeSecondaryNote()
+            }
             showingMindMapSourcePane = false
             mindMapSelectionLine = nil
             let openAsMap = note != nil && note == pendingMindMapOpen
@@ -1984,163 +1253,36 @@ struct NotesWindow: View {
         .frame(width: 18, height: 18)
     }
 
-    private func readingModePicker() -> some View {
-        HStack(spacing: 2) {
-            ForEach(ReadingMode.allCases, id: \.self) { choice in
-                let selected = showingMindMap ? choice == .split && showingMindMapSourcePane : mode == choice
-                Button {
-                    switchReadingMode(to: choice)
-                } label: {
-                    Image(systemName: choice.symbol)
-                        .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 29)
-                    .background {
-                        if selected {
-                            Capsule()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09))
-                                .matchedGeometryEffect(id: "reading-mode", in: readingModeNamespace)
-                        } else if hoveredReadingMode == choice {
-                            Capsule()
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045))
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    if hovering {
-                        hoveredReadingMode = choice
-                    } else if hoveredReadingMode == choice {
-                        hoveredReadingMode = nil
-                    }
-                }
-                .keyboardShortcut(choice.shortcut, modifiers: .command)
-                .help(showingMindMap && choice == .split ? language.text("Show Markdown Beside Map") : "\(language.text(choice.rawValue)) Markdown")
-                .accessibilityLabel(language.text(choice.rawValue))
-                .accessibilityAddTraits((showingMindMap ? choice == .split && showingMindMapSourcePane : mode == choice) ? .isSelected : [])
-                .accessibilityIdentifier("pks-mode-\(choice.rawValue.lowercased())")
-            }
-        }
-        .padding(3)
-        .background(
-            Capsule()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035))
-        )
-        .overlay {
-            Capsule()
-                .strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.07),
-                    lineWidth: 0.5
-                )
-                .allowsHitTesting(false)
-        }
-    }
-
     private var documentTitleToolbar: some View {
-        HStack(spacing: 6) {
-            if model.isAnonymousDraft, model.previewPDF == nil, model.externalBody == nil {
-                if editingDocumentTitle, documentTitleDraftID == model.anonymousDraftID {
-                    TextField(language.text("Note Name"), text: $documentTitleDraft)
-                        .textFieldStyle(.plain)
-                        .frame(maxWidth: .infinity)
-                        .focused($documentTitleFocused)
-                        .onSubmit { commitDocumentTitleEditing() }
-                        .onExitCommand { cancelDocumentTitleEditing() }
-                        .accessibilityIdentifier("pks-document-title-field")
-                } else {
-                    Text(localizedDocumentTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { beginDocumentTitleEditing() }
-                        .accessibilityAction(named: Text(language.text("Rename Note"))) {
-                            beginDocumentTitleEditing()
-                        }
-                        .accessibilityLabel("\(localizedDocumentTitle), \(language.text("Draft"))")
-                        .accessibilityIdentifier("pks-document-title-control")
-                        .help(language.text("Double-click to rename"))
-                }
-                Text(language.text("Draft"))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(
-                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    )
-                    .help(language.text("Not saved as a file yet. Press ⌘S to save."))
-            } else if hasActiveDocumentTitle {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(toolbarDocumentFileName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                        .truncationMode(.middle)
-                        .accessibilityLabel(toolbarDocumentFileName)
-                        .accessibilityIdentifier("pks-document-title-control")
-
-                    if !showingMindMap, let path = documentPathPresentation {
-                        HStack(spacing: 4) {
-                            Text(path.breadcrumb)
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .help(path.fullPath)
-                                .accessibilityLabel(path.breadcrumb)
-                                .accessibilityIdentifier("pks-document-path-toolbar")
-
-                            Button {
-                                copyCurrentAbsolutePath()
-                                copiedDocumentPath = true
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .milliseconds(1200))
-                                    copiedDocumentPath = false
-                                }
-                            } label: {
-                                Image(systemName: copiedDocumentPath ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .frame(width: 18, height: 18)
-                                    .background(
-                                        hoveringDocumentPath
-                                            ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
-                                            : .clear,
-                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    )
-                                    .contentShape(Rectangle())
+        LeafspanHoverContainer { isTitleHovered in
+            HStack(spacing: 6) {
+                if model.isAnonymousDraft, model.previewPDF == nil, model.externalBody == nil {
+                    if editingDocumentTitle, documentTitleDraftID == model.anonymousDraftID {
+                        TextField(language.text("Note Name"), text: $documentTitleDraft)
+                            .textFieldStyle(.plain)
+                            .frame(maxWidth: .infinity)
+                            .focused($documentTitleFocused)
+                            .onSubmit { commitDocumentTitleEditing() }
+                            .onExitCommand { cancelDocumentTitleEditing() }
+                            .accessibilityIdentifier("pks-document-title-field")
+                    } else {
+                        Text(localizedDocumentTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { beginDocumentTitleEditing() }
+                            .accessibilityAction(named: Text(language.text("Rename Note"))) {
+                                beginDocumentTitleEditing()
                             }
-                            .buttonStyle(.plain)
-                            .frame(width: 20, height: 20)
-                            .foregroundStyle(copiedDocumentPath || hoveringDocumentPath ? .primary : .secondary)
-                            .opacity(hoveringDocumentPath && !editingDocumentTitle
-                                     && activeDocumentFileURL != nil ? 1 : 0)
-                            .allowsHitTesting(hoveringDocumentPath && !editingDocumentTitle
-                                              && activeDocumentFileURL != nil)
-                            .help(language.text("Copy Absolute Path"))
-                            .accessibilityRepresentation {
-                                Button(language.text("Copy Absolute Path")) {
-                                    copyCurrentAbsolutePath()
-                                }
-                                .accessibilityIdentifier("pks-document-path-copy")
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onHover { hoveringDocumentPath = $0 }
+                            .accessibilityLabel("\(localizedDocumentTitle), \(language.text("Draft"))")
+                            .accessibilityIdentifier("pks-document-title-control")
+                            .help(language.text("Double-click to rename"))
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
-
-                if model.isTransientExternalDocument {
-                    Text(language.resolved == .simplifiedChinese ? "临时" : "Temporary")
-                        .font(.system(size: 9.5, weight: .medium))
+                    Text(language.text("Draft"))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
@@ -2148,66 +1290,142 @@ struct NotesWindow: View {
                             Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
                             in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                         )
-                        .help(language.resolved == .simplifiedChinese
-                              ? "仅本次打开，不会加入工作区或在下次启动恢复。"
-                              : "Open for this session only. It is not added to the Workspace or restored next launch.")
+                        .help(language.text("Not saved as a file yet. Press ⌘S to save."))
+                } else if hasActiveDocumentTitle {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(toolbarDocumentFileName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .truncationMode(.middle)
+                            .accessibilityLabel(toolbarDocumentFileName)
+                            .accessibilityIdentifier("pks-document-title-control")
 
+                        if !showingMindMap, let path = documentPathPresentation {
+                            LeafspanHoverContainer { isPathHovered in
+                                HStack(spacing: 4) {
+                                    Text(path.breadcrumb)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .help(path.fullPath)
+                                        .accessibilityLabel(path.breadcrumb)
+                                        .accessibilityIdentifier("pks-document-path-toolbar")
+
+                                    Button {
+                                        copyCurrentAbsolutePath()
+                                        copiedDocumentPath = true
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .milliseconds(1200))
+                                            copiedDocumentPath = false
+                                        }
+                                    } label: {
+                                        Image(systemName: copiedDocumentPath ? "checkmark" : "doc.on.doc")
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .frame(width: 18, height: 18)
+                                            .background(
+                                                isPathHovered
+                                                    ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                                    : .clear,
+                                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            )
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .frame(width: 20, height: 20)
+                                    .foregroundStyle(copiedDocumentPath || isPathHovered ? .primary : .secondary)
+                                    .opacity(isPathHovered && !editingDocumentTitle
+                                             && activeDocumentFileURL != nil ? 1 : 0)
+                                    .allowsHitTesting(isPathHovered && !editingDocumentTitle
+                                                      && activeDocumentFileURL != nil)
+                                    .help(language.text("Copy Absolute Path"))
+                                    .accessibilityRepresentation {
+                                        Button(language.text("Copy Absolute Path")) {
+                                            copyCurrentAbsolutePath()
+                                        }
+                                        .accessibilityIdentifier("pks-document-path-copy")
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
+
+                    if model.isTransientExternalDocument {
+                        Text(language.resolved == .simplifiedChinese ? "临时" : "Temporary")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            )
+                            .help(language.resolved == .simplifiedChinese
+                                  ? "仅本次打开，不会加入工作区或在下次启动恢复。"
+                                  : "Open for this session only. It is not added to the Workspace or restored next launch.")
+
+                        Button {
+                            model.closeTransientExternalDocument()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
+                        .accessibilityLabel(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
+                        .accessibilityIdentifier("pks-close-transient-document")
+                    }
+                } else {
+                    Color.clear.frame(maxWidth: .infinity)
+                }
+
+                LeafspanHoverContainer { isCopyHovered in
                     Button {
-                        model.closeTransientExternalDocument()
+                        copyCurrentFileName()
+                        copiedDocumentTitle = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(1200))
+                            copiedDocumentTitle = false
+                        }
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9.5, weight: .semibold))
+                        Image(systemName: copiedDocumentTitle ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 10.5, weight: .medium))
                             .frame(width: 18, height: 18)
+                            .background(
+                                isCopyHovered
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
+                                    : .clear,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
-                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
-                    .accessibilityIdentifier("pks-close-transient-document")
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(copiedDocumentTitle || isCopyHovered ? .primary : .secondary)
                 }
-            } else {
-                Color.clear.frame(maxWidth: .infinity)
-            }
-
-            Button {
-                copyCurrentFileName()
-                copiedDocumentTitle = true
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(1200))
-                    copiedDocumentTitle = false
+                .opacity(isTitleHovered && !editingDocumentTitle
+                         && activeDocumentFileURL != nil ? 1 : 0)
+                .allowsHitTesting(isTitleHovered && !editingDocumentTitle
+                                  && activeDocumentFileURL != nil)
+                .help(language.text("Copy File Name"))
+                .accessibilityRepresentation {
+                    Button(language.text("Copy File Name")) {
+                        copyCurrentFileName()
+                    }
+                    .accessibilityIdentifier("pks-document-title-copy")
                 }
-            } label: {
-                Image(systemName: copiedDocumentTitle ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .frame(width: 18, height: 18)
-                    .background(
-                        hoveringDocumentTitleCopy
-                            ? Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.055)
-                            : .clear,
-                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    )
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .onHover { hoveringDocumentTitleCopy = $0 }
-            .frame(width: 20, height: 20)
-            .foregroundStyle(copiedDocumentTitle || hoveringDocumentTitleCopy ? .primary : .secondary)
-            .opacity(hoveringDocumentTitle && !editingDocumentTitle
-                     && activeDocumentFileURL != nil ? 1 : 0)
-            .allowsHitTesting(hoveringDocumentTitle && !editingDocumentTitle
-                              && activeDocumentFileURL != nil)
-            .help(language.text("Copy File Name"))
-            .accessibilityRepresentation {
-                Button(language.text("Copy File Name")) {
-                    copyCurrentFileName()
-                }
-                .accessibilityIdentifier("pks-document-title-copy")
-            }
+            // Keep a stable, generous title slot so normal long filenames remain
+            // fully readable without pushing the primary document actions around.
+            .frame(width: 360, alignment: .leading)
         }
-        // Keep a stable, generous title slot so normal long filenames remain
-        // fully readable without pushing the primary document actions around.
-        .frame(width: 360, alignment: .leading)
-        .onHover { hoveringDocumentTitle = $0 }
         .accessibilityHidden(!hasActiveDocumentTitle)
     }
 
@@ -2329,6 +1547,8 @@ struct NotesWindow: View {
                   let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else { return }
             NotesGeometry.configureMarkdownEditorTextView(textView)
             editorPositionTracker.attach(to: textView, identity: expectedIdentity)
+            syncSplitScrollEnabled()
+            splitScrollSynchronizer.attachEditor(textView.enclosingScrollView)
         }
     }
 
@@ -2909,7 +2129,6 @@ struct NotesWindow: View {
         resetMindMapLinkState()
         quickOpenQuery = ""
         quickOpenIndex = 0
-        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2932,7 +2151,6 @@ struct NotesWindow: View {
         loadingMindMapSectionHeadings = false
         quickOpenQuery = ""
         quickOpenIndex = 0
-        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2965,7 +2183,6 @@ struct NotesWindow: View {
         pdfCaptureCommentary = ""
         quickOpenQuery = ""
         quickOpenIndex = 0
-        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2989,7 +2206,6 @@ struct NotesWindow: View {
         let decoded = path.removingPercentEncoding ?? path
         quickOpenQuery = URL(fileURLWithPath: decoded).deletingPathExtension().lastPathComponent
         quickOpenIndex = 0
-        quickOpenHoveredID = nil
         prepareQuickOpenPresentation()
     }
 
@@ -2999,7 +2215,6 @@ struct NotesWindow: View {
         showingQuickOpen = false
         linkRepairRequest = nil
         quickOpenMatches = []
-        quickOpenHoveredID = nil
         quickOpenFallbackRescanRequested = false
         pdfCaptureRequest = nil
         pdfCaptureCommentary = ""
@@ -3537,57 +2752,51 @@ struct NotesWindow: View {
                         LazyVStack(spacing: 2) {
                             ForEach(matches.indices, id: \.self) { i in
                                 let item = matches[i]
-                                Button {
-                                    openQuickMatch(item)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: item.iconName)
-                                            .font(.system(size: NotesGeometry.symbolSize))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: NotesGeometry.treeIconWidth)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(item.name)
-                                                .font(.system(
-                                                    size: 14,
-                                                    weight: i == quickOpenIndex ? .semibold : .regular
-                                                ))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            Text(NoteTreePresentation.quickOpenFolder(for: item.url, in: model.root))
-                                                .font(.system(size: 11))
+                                LeafspanHoverContainer(onHoverChanged: { if $0 { model.prefetchFile(item.url) } }) { isHovered in
+                                    Button {
+                                        openQuickMatch(item)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: item.iconName)
+                                                .font(.system(size: NotesGeometry.symbolSize))
                                                 .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                                .help(NoteTreePresentation.quickOpenFolder(for: item.url, in: model.root))
+                                                .frame(width: NotesGeometry.treeIconWidth)
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(item.name)
+                                                    .font(.system(
+                                                        size: 14,
+                                                        weight: i == quickOpenIndex ? .semibold : .regular
+                                                    ))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                Text(NoteTreePresentation.quickOpenFolder(for: item.url, in: model.root))
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                    .help(NoteTreePresentation.quickOpenFolder(for: item.url, in: model.root))
+                                            }
+                                            Spacer()
+                                            if i == quickOpenIndex {
+                                                Image(systemName: "return")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(.tertiary)
+                                            }
                                         }
-                                        Spacer()
-                                        if i == quickOpenIndex {
-                                            Image(systemName: "return")
-                                                .font(.system(size: 11))
-                                                .foregroundStyle(.tertiary)
-                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 8)
+                                        .background(
+                                            i == quickOpenIndex
+                                                ? theme.linkColor.opacity(0.12)
+                                                : (isHovered
+                                                   ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                                   : .clear),
+                                            in: RoundedRectangle(cornerRadius: 8)
+                                        )
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        i == quickOpenIndex
-                                            ? theme.linkColor.opacity(0.12)
-                                            : (quickOpenHoveredID == item.id
-                                               ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                               : .clear),
-                                        in: RoundedRectangle(cornerRadius: 8)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(pdfCaptureTask != nil)
-                                .onHover { hovering in
-                                    if hovering {
-                                        quickOpenHoveredID = item.id
-                                        model.prefetchFile(item.url)
-                                    } else if quickOpenHoveredID == item.id {
-                                        quickOpenHoveredID = nil
-                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(pdfCaptureTask != nil)
                                 }
                                 .id(i)
                                 .accessibilityIdentifier("pks-quick-open-\(item.id)")
@@ -3650,7 +2859,6 @@ struct NotesWindow: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: matches.isEmpty)
         .onChange(of: quickOpenQuery) { _, _ in
             quickOpenIndex = 0
-            quickOpenHoveredID = nil
         }
         .onAppear {
             if pdfCaptureRequest != nil {
@@ -3763,190 +2971,185 @@ struct NotesWindow: View {
                         let isSelected = model.selected == row.item.url
                             || model.previewPDF == row.item.url
                             || model.previewImage == row.item.url
-                        return Group {
-                            if !row.item.isFolder {
-                                fileTreeDocumentRow(row, isSelected: isSelected)
-                            } else {
-                                HStack(spacing: 0) {
-                            // Both folders and documents reserve the same disclosure column.
-                            if row.item.isFolder {
-                                Button {
-                                    treeCursorPath = row.id
-                                    treeFocused = true
-                                    toggleFolder(row.item.url)
-                                } label: {
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .rotationEffect(.degrees(expandedFolderPaths.contains(row.item.id) ? 90 : 0))
-                                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expandedFolderPaths.contains(row.item.id))
-                                        .frame(width: NotesGeometry.disclosureWidth,
-                                               height: NotesGeometry.treeRowHeight)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .help(language.text(expandedFolderPaths.contains(row.item.id)
-                                      ? "Collapse folder" : "Expand folder"))
-                                .accessibilityLabel(
-                                    language.text(expandedFolderPaths.contains(row.item.id) ? "Collapse" : "Expand")
-                                    + " " + row.item.name
-                                )
-                            } else {
-                                Color.clear.frame(width: NotesGeometry.disclosureWidth,
-                                                  height: NotesGeometry.treeRowHeight)
-                            }
-
-                            if model.fileOperationInProgress?.standardizedFileURL == row.item.url.standardizedFileURL {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .frame(width: NotesGeometry.treeIconWidth,
-                                           height: NotesGeometry.treeRowHeight)
-                                    .accessibilityLabel(language.text("Updating files…"))
-                            } else if model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL {
-                                ProgressView()
-                                    .controlSize(.mini)
-                                    .frame(width: NotesGeometry.treeIconWidth,
-                                           height: NotesGeometry.treeRowHeight)
-                                    .accessibilityLabel(language.text("Opening note…"))
-                            } else {
-                                Group {
-                                    if row.item.isFolder {
-                                        Image(systemName: row.item.iconName)
-                                            .font(.system(
-                                                size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
-                                                weight: .medium
-                                            ))
-                                            .symbolRenderingMode(.monochrome)
-                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                    } else {
-                                        Image(systemName: row.item.iconName)
-                                            .font(.system(
-                                                size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
-                                                weight: .medium
-                                            ))
-                                            .symbolRenderingMode(.monochrome)
-                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                            .draggable(row.item.url)
-                                            }
-                                }
-                                .frame(width: NotesGeometry.treeIconWidth,
-                                       height: NotesGeometry.treeRowHeight)
-                            }
-
-                            if row.item.isFolder {
-                                Text(row.item.name)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .lineLimit(1)
-                                    .frame(height: NotesGeometry.treeRowHeight)
-                                    .padding(.leading, NotesGeometry.treeTextGap)
-                                    .contentShape(Rectangle())
-                                    .draggable(row.item.url)
-                                    .dropDestination(for: URL.self) { urls, _ in
-                                        guard model.fileOperationInProgress == nil,
-                                              let source = urls.first?.standardizedFileURL,
-                                              model.canManage(source),
-                                              source != row.item.url else { return false }
-                                        Task { @MainActor in
-                                            let moved = await model.moveItem(source, to: row.item.url)
-                                            if moved != nil {
-                                                expandedFolderPaths.insert(row.item.url.path)
-                                            }
-                                            fileDropTargetPath = nil
-                                        }
-                                        return true
-                                    } isTargeted: { targeted in
-                                        fileDropTargetPath = targeted ? row.id : nil
-                                    }
-                                    .onTapGesture(count: 2) {
+                        return LeafspanHoverContainer { isHovered in
+                            Group {
+                                if !row.item.isFolder {
+                                    fileTreeDocumentRow(row, isSelected: isSelected)
+                                } else {
+                                    HStack(spacing: 0) {
+                                // Both folders and documents reserve the same disclosure column.
+                                if row.item.isFolder {
+                                    Button {
                                         treeCursorPath = row.id
                                         treeFocused = true
                                         toggleFolder(row.item.url)
-                                    }
-                                    .simultaneousGesture(TapGesture(count: 1).onEnded {
-                                        treeCursorPath = row.id
-                                        treeFocused = true
-                                    })
-                                    .help(language.text("Double-click to expand or collapse"))
-                                    .accessibilityHint(language.text("Activate to expand or collapse"))
-                                    .accessibilityAddTraits(.isButton)
-                                    .accessibilityValue(language.text(
-                                        expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed"
-                                    ))
-                                    .accessibilityAction(.default) {
-                                        toggleFolder(row.item.url)
-                                    }
-                                Button {
-                                        beginNewNote(in: row.item.url)
                                     } label: {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 11, weight: .medium))
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 10, weight: .semibold))
                                             .foregroundStyle(.secondary)
-                                            .frame(width: 22, height: 22)
+                                            .rotationEffect(.degrees(expandedFolderPaths.contains(row.item.id) ? 90 : 0))
+                                            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expandedFolderPaths.contains(row.item.id))
+                                            .frame(width: NotesGeometry.disclosureWidth,
+                                                   height: NotesGeometry.treeRowHeight)
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .padding(.trailing, 4)
-                                    .help(language.text("New Note Here"))
-                                    .accessibilityLabel(language.text("New Note Here"))
-                                    .opacity(
-                                        hoveredTreeRowPath == row.id
-                                            || (treeFocused && treeCursorPath == row.id) ? 1 : 0
+                                    .help(language.text(expandedFolderPaths.contains(row.item.id)
+                                          ? "Collapse folder" : "Expand folder"))
+                                    .accessibilityLabel(
+                                        language.text(expandedFolderPaths.contains(row.item.id) ? "Collapse" : "Expand")
+                                        + " " + row.item.name
                                     )
-                                    .allowsHitTesting(
-                                        hoveredTreeRowPath == row.id
-                                            || (treeFocused && treeCursorPath == row.id)
-                                    )
-                            } else {
-                                Button {
-                                    treeCursorPath = row.id
-                                    model.openFile(row.item.url)
-                                } label: {
+                                } else {
+                                    Color.clear.frame(width: NotesGeometry.disclosureWidth,
+                                                      height: NotesGeometry.treeRowHeight)
+                                }
+
+                                if model.fileOperationInProgress?.standardizedFileURL == row.item.url.standardizedFileURL {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .frame(width: NotesGeometry.treeIconWidth,
+                                               height: NotesGeometry.treeRowHeight)
+                                        .accessibilityLabel(language.text("Updating files…"))
+                                } else if model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .frame(width: NotesGeometry.treeIconWidth,
+                                               height: NotesGeometry.treeRowHeight)
+                                        .accessibilityLabel(language.text("Opening note…"))
+                                } else {
+                                    Group {
+                                        if row.item.isFolder {
+                                            Image(systemName: row.item.iconName)
+                                                .font(.system(
+                                                    size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
+                                                    weight: .medium
+                                                ))
+                                                .symbolRenderingMode(.monochrome)
+                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                        } else {
+                                            Image(systemName: row.item.iconName)
+                                                .font(.system(
+                                                    size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
+                                                    weight: .medium
+                                                ))
+                                                .symbolRenderingMode(.monochrome)
+                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                                .draggable(row.item.url)
+                                                }
+                                    }
+                                    .frame(width: NotesGeometry.treeIconWidth,
+                                           height: NotesGeometry.treeRowHeight)
+                                }
+
+                                if row.item.isFolder {
                                     Text(row.item.name)
-                                        .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                                        .font(.system(size: 12.5, weight: .medium))
                                         .foregroundStyle(.primary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .lineLimit(1)
                                         .frame(height: NotesGeometry.treeRowHeight)
                                         .padding(.leading, NotesGeometry.treeTextGap)
                                         .contentShape(Rectangle())
+                                        .draggable(row.item.url)
+                                        .dropDestination(for: URL.self) { urls, _ in
+                                            guard model.fileOperationInProgress == nil,
+                                                  let source = urls.first?.standardizedFileURL,
+                                                  model.canManage(source),
+                                                  source != row.item.url else { return false }
+                                            Task { @MainActor in
+                                                let moved = await model.moveItem(source, to: row.item.url)
+                                                if moved != nil {
+                                                    expandedFolderPaths.insert(row.item.url.path)
+                                                }
+                                                fileDropTargetPath = nil
+                                            }
+                                            return true
+                                        } isTargeted: { targeted in
+                                            fileDropTargetPath = targeted ? row.id : nil
+                                        }
+                                        .onTapGesture(count: 2) {
+                                            treeCursorPath = row.id
+                                            treeFocused = true
+                                            toggleFolder(row.item.url)
+                                        }
+                                        .simultaneousGesture(TapGesture(count: 1).onEnded {
+                                            treeCursorPath = row.id
+                                            treeFocused = true
+                                        })
+                                        .help(language.text("Double-click to expand or collapse"))
+                                        .accessibilityHint(language.text("Activate to expand or collapse"))
+                                        .accessibilityAddTraits(.isButton)
+                                        .accessibilityValue(language.text(
+                                            expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed"
+                                        ))
+                                        .accessibilityAction(.default) {
+                                            toggleFolder(row.item.url)
+                                        }
+                                    Button {
+                                            beginNewNote(in: row.item.url)
+                                        } label: {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 22, height: 22)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.trailing, 4)
+                                        .help(language.text("New Note Here"))
+                                        .accessibilityLabel(language.text("New Note Here"))
+                                        .opacity(
+                                            isHovered
+                                                || (treeFocused && treeCursorPath == row.id) ? 1 : 0
+                                        )
+                                        .allowsHitTesting(
+                                            isHovered
+                                                || (treeFocused && treeCursorPath == row.id)
+                                        )
+                                } else {
+                                    Button {
+                                        treeCursorPath = row.id
+                                        model.openFile(row.item.url)
+                                    } label: {
+                                        Text(row.item.name)
+                                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                                            .foregroundStyle(.primary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .lineLimit(1)
+                                            .frame(height: NotesGeometry.treeRowHeight)
+                                            .padding(.leading, NotesGeometry.treeTextGap)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("pks-note-\(row.item.name)")
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("pks-note-\(row.item.name)")
+                            }
                             }
                         }
-                        }
-                    }
-                        .padding(.leading, CGFloat(row.depth) * NotesGeometry.treeIndent)
-                        .background(
-                            isSelected
-                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
-                                : fileDropTargetPath == row.id
-                                    ? theme.linkColor.opacity(0.12)
-                                    : treeFocused && treeCursorPath == row.id
-                                        ? Color.accentColor.opacity(0.075)
-                                        : hoveredTreeRowPath == row.id
-                                            ? Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035)
-                                            : .clear,
-                            in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
-                        )
-                        .overlay {
-                            if row.item.isFolder && fileDropTargetPath == row.id {
-                                RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
-                                    .stroke(theme.linkColor.opacity(0.75), lineWidth: 1.5)
-                                    .allowsHitTesting(false)
+                            .padding(.leading, CGFloat(row.depth) * NotesGeometry.treeIndent)
+                            .background(
+                                isSelected
+                                    ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
+                                    : fileDropTargetPath == row.id
+                                        ? theme.linkColor.opacity(0.12)
+                                        : treeFocused && treeCursorPath == row.id
+                                            ? Color.accentColor.opacity(0.075)
+                                            : isHovered
+                                                ? Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035)
+                                                : .clear,
+                                in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+                            )
+                            .overlay {
+                                if row.item.isFolder && fileDropTargetPath == row.id {
+                                    RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+                                        .stroke(theme.linkColor.opacity(0.75), lineWidth: 1.5)
+                                        .allowsHitTesting(false)
+                                }
                             }
-                        }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            if hovering {
-                                hoveredTreeRowPath = row.id
-                            } else if hoveredTreeRowPath == row.id {
-                                hoveredTreeRowPath = nil
-                            }
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .contentShape(Rectangle())
                         }
                         .pointingHandCursor()
                         .contextMenu {
@@ -4018,80 +3221,75 @@ struct NotesWindow: View {
                             let isKeyboardSelected = searchFieldFocused
                                 && keyboardSearchResultID == group.id
                             VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .top, spacing: 6) {
-                                Button {
-                                    openSearchResult(hit)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: hit.localFileURL != nil ? "doc.text" :
-                                                  hit.webURL != nil ? "globe" : "doc.richtext")
-                                                .font(.system(size: NotesGeometry.symbolSize))
-                                                .frame(width: NotesGeometry.treeIconWidth)
-                                                .foregroundStyle(.secondary)
-                                            highlighted(hit.title, query: model.query)
-                                                .font(.system(size: 12, weight: .medium))
-                                                .lineLimit(2)
-                                        }
-                                        Text(language.text(hit.sourceLabel) + " · " + hit.sourceLocation)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                        if let heading = hit.headingPath, !heading.isEmpty {
-                                            Text(heading)
+                            LeafspanHoverContainer { isHovered in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Button {
+                                        openSearchResult(hit)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            HStack(spacing: 6) {
+                                                Image(systemName: hit.localFileURL != nil ? "doc.text" :
+                                                      hit.webURL != nil ? "globe" : "doc.richtext")
+                                                    .font(.system(size: NotesGeometry.symbolSize))
+                                                    .frame(width: NotesGeometry.treeIconWidth)
+                                                    .foregroundStyle(.secondary)
+                                                highlighted(hit.title, query: model.query)
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .lineLimit(2)
+                                            }
+                                            Text(language.text(hit.sourceLabel) + " · " + hit.sourceLocation)
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)
+                                            if let heading = hit.headingPath, !heading.isEmpty {
+                                                Text(heading)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                            if let snippet = hit.snippet, !snippet.isEmpty {
+                                                highlighted(snippet.replacingOccurrences(of: "\n", with: " "), query: model.query)
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(2)
+                                            }
                                         }
-                                        if let snippet = hit.snippet, !snippet.isEmpty {
-                                            highlighted(snippet.replacingOccurrences(of: "\n", with: " "), query: model.query)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            isSelected
+                                                ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
+                                                : (isKeyboardSelected
+                                                   ? Color.accentColor.opacity(colorScheme == .dark ? 0.11 : 0.065)
+                                                   : (isHovered
+                                                      ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                                      : .clear)),
+                                            in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+                                        )
+                                        .contentShape(Rectangle())
                                     }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        isSelected
-                                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
-                                            : (isKeyboardSelected
-                                               ? Color.accentColor.opacity(colorScheme == .dark ? 0.11 : 0.065)
-                                               : (hoveredSearchHitID == hit.id
-                                                  ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                                  : .clear)),
-                                        in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(
+                                        isSelected || isKeyboardSelected ? .isSelected : []
                                     )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(
-                                    isSelected || isKeyboardSelected ? .isSelected : []
-                                )
-                                .accessibilityIdentifier("pks-result-\(hit.documentId)")
+                                    .accessibilityIdentifier("pks-result-\(hit.documentId)")
 
-                                Menu {
-                                    resultActions(hit)
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .font(.system(size: NotesGeometry.symbolSize))
-                                        .frame(width: NotesGeometry.toolbarTarget)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .menuStyle(.borderlessButton)
-                                .menuIndicator(.hidden)
-                                .frame(width: NotesGeometry.toolbarTarget)
-                                .opacity(hoveredSearchHitID == hit.id ? 1 : 0)
-                                .allowsHitTesting(hoveredSearchHitID == hit.id)
-                                .help(language.text("Source actions"))
-                                .accessibilityLabel(language.text("Source actions"))
-                            }
-                            .onHover { hovering in
-                                if hovering {
-                                    hoveredSearchHitID = hit.id
-                                } else if hoveredSearchHitID == hit.id {
-                                    hoveredSearchHitID = nil
+                                    Menu {
+                                        resultActions(hit)
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.system(size: NotesGeometry.symbolSize))
+                                            .frame(width: NotesGeometry.toolbarTarget)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .menuStyle(.borderlessButton)
+                                    .menuIndicator(.hidden)
+                                    .frame(width: NotesGeometry.toolbarTarget)
+                                    .opacity(isHovered ? 1 : 0)
+                                    .allowsHitTesting(isHovered)
+                                    .help(language.text("Source actions"))
+                                    .accessibilityLabel(language.text("Source actions"))
                                 }
                             }
                             .pointingHandCursor()
@@ -4158,29 +3356,30 @@ struct NotesWindow: View {
     // The icon rail and file/search surface share one continuous native material;
     // selection is expressed on each control rather than a floating rail container.
     private var workspaceSelector: some View {
-        Button {
-            searchFieldFocused = false
-            showingWorkspaceSwitcher.toggle()
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: model.root == nil ? "folder.badge.plus" : "folder")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(hoveredWorkspaceSelector ? Color.primary : Color.secondary)
-                Text(NotesGeometry.workspaceTitle(model.root, language: language))
-                    .font(.system(size: 15, weight: .semibold))
-                    .tracking(-0.25)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.primary)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
+        LeafspanHoverContainer { isHovered in
+            Button {
+                searchFieldFocused = false
+                showingWorkspaceSwitcher.toggle()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: model.root == nil ? "folder.badge.plus" : "folder")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                    Text(NotesGeometry.workspaceTitle(model.root, language: language))
+                        .font(.system(size: 15, weight: .semibold))
+                        .tracking(-0.25)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .onHover { hoveredWorkspaceSelector = $0 }
         .popover(isPresented: $showingWorkspaceSwitcher, arrowEdge: .bottom) {
             WorkspaceSwitcher(
                 vaults: model.registeredVaults,
@@ -4213,30 +3412,25 @@ struct NotesWindow: View {
 
     private var sidebar: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                VStack(spacing: 5) {
-                    railButton(.notes, symbol: "doc.text", title: language.text("Notes"))
-                    railButton(.recent, symbol: "clock", title: language.text("Recent"))
-                    railButton(.favorites, symbol: "star", title: language.text("Favorites"))
-                }
-                .padding(.horizontal, 5)
-                // Align the first navigation control with the adjacent 48pt title row.
-                .padding(.top, 8)
-                .padding(.bottom, 7)
-
-                Spacer(minLength: 12)
-                Button(action: openQuickPicker) {
-                    sidebarRailIcon("folder", hovered: hoveringSidebarQuickOpen)
-                }
-                .buttonStyle(.plain)
-                .onHover { hoveringSidebarQuickOpen = $0 }
-                .help(language.text("Quick Open a file in the current workspace") + " (⌘P)")
-                .accessibilityLabel(language.text("Quick Open a file in the current workspace"))
-                .accessibilityIdentifier("pks-sidebar-quick-open")
-                .padding(.bottom, 12)
-            }
-            .frame(width: 54)
-            .frame(maxHeight: .infinity)
+            SidebarIconRailView(
+                theme: theme,
+                selectedTab: $sidebarTab,
+                onSelectTab: { tab in
+                    if tab == .search {
+                        searchFieldFocused = true
+                    } else {
+                        keyboardSearchResultID = nil
+                        if !model.query.isEmpty {
+                            model.query = ""
+                            model.search()
+                        }
+                        if searchFieldFocused {
+                            searchFieldFocused = false
+                        }
+                    }
+                },
+                onQuickOpen: openQuickPicker
+            )
 
             Rectangle()
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
@@ -4277,17 +3471,19 @@ struct NotesWindow: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(hoveringNewItemMenu ? Color.primary : Color.secondary)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                hoveringNewItemMenu
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
+                        LeafspanHoverContainer { isHovered in
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    isHovered
+                                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                                        : .clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
+                                .contentShape(Rectangle())
+                        }
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -4296,7 +3492,6 @@ struct NotesWindow: View {
                     .frame(width: 28, height: 28)
                     .fixedSize()
                     .layoutPriority(2)
-                    .onHover { hoveringNewItemMenu = $0 }
                     .help(language.text("Create"))
                     .accessibilityLabel(language.text("Create"))
                     .accessibilityIdentifier("pks-new-item-menu")
@@ -4382,9 +3577,9 @@ struct NotesWindow: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
                         searchFieldFocused
-                            ? Color.accentColor.opacity(0.45)
+                            ? theme.brandAccent.opacity(0.65)
                             : Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
-                        lineWidth: searchFieldFocused ? 1 : 0.5
+                        lineWidth: searchFieldFocused ? 1.25 : 0.5
                     )
                     .allowsHitTesting(false)
             }
@@ -4412,61 +3607,59 @@ struct NotesWindow: View {
                                 .padding(.horizontal, 10)
                                 .padding(.top, 8)
                             ForEach(model.savedDrafts) { savedDraft in
-                                HStack(spacing: 2) {
-                                    Button {
-                                        searchFieldFocused = false
-                                        guard model.openAnonymousDraft(savedDraft.id) else { return }
-                                        showingMindMap = false
-                                        setReadingMode(.edit)
-                                        focusEditorAtEnd()
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            Image(systemName: "doc.text")
-                                                .foregroundStyle(.secondary)
-                                            Text(savedDraft.title == "Untitled"
-                                                 ? language.text("Untitled")
-                                                 : savedDraft.title)
-                                                .lineLimit(1)
-                                            Spacer(minLength: 8)
-                                            Text(savedDraft.modifiedAt, style: .relative)
-                                                .font(.caption2)
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                        .font(.system(size: 12))
-                                        .padding(.leading, 10)
-                                        .padding(.vertical, 7)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .accessibilityIdentifier("pks-saved-draft-" + savedDraft.id.uuidString)
-
-                                    Button {
-                                        draftToDiscard = savedDraft.id
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 26, height: 26)
+                                LeafspanHoverContainer { isHovered in
+                                    HStack(spacing: 2) {
+                                        Button {
+                                            searchFieldFocused = false
+                                            guard model.openAnonymousDraft(savedDraft.id) else { return }
+                                            showingMindMap = false
+                                            setReadingMode(.edit)
+                                            focusEditorAtEnd()
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: "doc.text")
+                                                    .foregroundStyle(.secondary)
+                                                Text(savedDraft.title == "Untitled"
+                                                     ? language.text("Untitled")
+                                                     : savedDraft.title)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 8)
+                                                Text(savedDraft.modifiedAt, style: .relative)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                            .font(.system(size: 12))
+                                            .padding(.leading, 10)
+                                            .padding(.vertical, 7)
                                             .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .accessibilityIdentifier("pks-saved-draft-" + savedDraft.id.uuidString)
+
+                                        Button {
+                                            draftToDiscard = savedDraft.id
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 26, height: 26)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .opacity(isHovered ? 1 : 0)
+                                        .allowsHitTesting(isHovered)
+                                        .help(language.text("Discard Draft…"))
+                                        .accessibilityLabel(language.text("Discard Draft…"))
+                                        .accessibilityIdentifier("pks-discard-draft-" + savedDraft.id.uuidString)
                                     }
-                                    .buttonStyle(.plain)
-                                    .opacity(hoveredSavedDraftID == savedDraft.id ? 1 : 0)
-                                    .allowsHitTesting(hoveredSavedDraftID == savedDraft.id)
-                                    .help(language.text("Discard Draft…"))
-                                    .accessibilityLabel(language.text("Discard Draft…"))
-                                    .accessibilityIdentifier("pks-discard-draft-" + savedDraft.id.uuidString)
-                                }
-                                .padding(.trailing, 5)
-                                .background(
-                                    hoveredSavedDraftID == savedDraft.id
-                                        ? Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
-                                        : .clear,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                )
-                                .onHover { hovering in
-                                    hoveredSavedDraftID = hovering ? savedDraft.id
-                                        : (hoveredSavedDraftID == savedDraft.id ? nil : hoveredSavedDraftID)
+                                    .padding(.trailing, 5)
+                                    .background(
+                                        isHovered
+                                            ? Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
+                                            : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
                                 }
                                 .pointingHandCursor()
                                 .contextMenu {
@@ -4520,8 +3713,9 @@ struct NotesWindow: View {
                     guard let path else { return }
                     revealTreeRowIfAvailable(path, using: proxy)
                 }
-                .onChange(of: visibleTreeRows.map(\.id)) { _, ids in
-                    if let pending = pendingTreeScrollRestorePath, ids.contains(pending) {
+                .onChange(of: visibleTreeRevision) { _, _ in
+                    if let pending = pendingTreeScrollRestorePath,
+                       visibleTreeRows.contains(where: { $0.id == pending }) {
                         treeScrollTracking.restore(pending)
                         pendingTreeScrollRestorePath = nil
                     }
@@ -4588,53 +3782,6 @@ struct NotesWindow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(NotesGeometry.workbenchColor)
-    }
-
-    private func sidebarRailIcon(_ symbol: String, selected: Bool = false, hovered: Bool) -> some View {
-        Image(systemName: symbol)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .medium))
-            .foregroundStyle(NotesGeometry.railSymbolTint(selected: selected, hovered: hovered))
-            .frame(width: 36, height: 36)
-            .background(
-                selected
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.085)
-                    : (hovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05) : .clear),
-                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-            )
-            .contentShape(Rectangle())
-    }
-
-    private func railButton(_ tab: SidebarTab, symbol: String, title: String) -> some View {
-        let selected = sidebarTab == tab
-        return Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { sidebarTab = tab }
-            if tab == .search {
-                searchFieldFocused = true
-            } else {
-                keyboardSearchResultID = nil
-                if !model.query.isEmpty {
-                    model.query = ""
-                    model.search()
-                }
-                if searchFieldFocused {
-                    searchFieldFocused = false
-                }
-            }
-        } label: {
-            sidebarRailIcon(symbol, selected: selected, hovered: hoveredRailTab == tab)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if hovering {
-                hoveredRailTab = tab
-            } else if hoveredRailTab == tab {
-                hoveredRailTab = nil
-            }
-        }
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("pks-sidebar-\(tab.rawValue.lowercased())")
     }
 
     private func revealTreeRowIfAvailable(_ path: String, using proxy: ScrollViewProxy) {
@@ -4724,6 +3871,14 @@ struct NotesWindow: View {
                 if includesOpenInLeafspanAction {
                     Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
                         model.openTransientFile(url)
+                    }
+                }
+                if ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()),
+                   let current = model.selected,
+                   current.standardizedFileURL != url.standardizedFileURL,
+                   model.previewPDF == nil {
+                    Button(language.text("Open Beside Current Note"), systemImage: "rectangle.split.2x1") {
+                        openSecondaryNote(url)
                     }
                 }
             } else {
@@ -5109,6 +4264,9 @@ struct NotesWindow: View {
 
         // Outline navigation is a locator, not a mode switch. Read scrolls the
         // preview, Edit moves the native text cursor, and Split synchronizes both.
+        if mode == .split {
+            splitScrollSynchronizer.suppressSync(for: 0.32)
+        }
         if mode == .read || mode == .split {
             model.requestMarkdownHeadingNavigation(heading)
         }
@@ -5156,46 +4314,40 @@ struct NotesWindow: View {
                 .padding(.vertical, 12)
         } else {
             ForEach(notes, id: \.path) { note in
-                Button {
-                    searchFieldFocused = false
-                    model.openFile(note)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: model.favoriteNotes.contains(note.standardizedFileURL) ? "star.fill" : "doc.text")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 16)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(note.deletingPathExtension().lastPathComponent)
-                                .font(.system(size: 12.5, weight: model.selected == note ? .semibold : .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(NoteTreePresentation.quickOpenFolder(for: note, in: model.root))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
+                LeafspanHoverContainer(onHoverChanged: { if $0 { model.prefetchFile(note) } }) { isHovered in
+                    Button {
+                        searchFieldFocused = false
+                        model.openFile(note)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: model.favoriteNotes.contains(note.standardizedFileURL) ? "star.fill" : "doc.text")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(note.deletingPathExtension().lastPathComponent)
+                                    .font(.system(size: 12.5, weight: model.selected == note ? .semibold : .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(NoteTreePresentation.quickOpenFolder(for: note, in: model.root))
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
                         }
-                        Spacer(minLength: 4)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(model.selected == note
+                                    ? Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.075)
+                                    : (isHovered
+                                       ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                       : .clear),
+                                    in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner))
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(model.selected == note
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.075)
-                                : (hoveredSavedNotePath == note.path
-                                   ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                   : .clear),
-                                in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(model.selected == note ? .isSelected : [])
-                .onHover { hovering in
-                    if hovering {
-                        hoveredSavedNotePath = note.path
-                        model.prefetchFile(note)
-                    } else if hoveredSavedNotePath == note.path {
-                        hoveredSavedNotePath = nil
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(model.selected == note ? .isSelected : [])
                 }
                 .pointingHandCursor()
                 .contextMenu {
@@ -5210,489 +4362,53 @@ struct NotesWindow: View {
         }
     }
 
-    @ViewBuilder
-    private func relationshipSectionTitle(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.tertiary)
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 5)
-    }
-
-    @ViewBuilder
-    private func relationshipEmpty(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-    }
-
-    @ViewBuilder
-    private func relationshipButton(
-        title: String,
-        detail: String,
-        symbol: String,
-        hoverActionTitle: String? = nil,
-        interactionHint: String? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        RelationshipRowButton(
-            title: title,
-            detail: detail,
-            symbol: symbol,
-            hoverActionTitle: hoverActionTitle,
-            interactionHint: interactionHint,
-            action: action
-        )
-    }
-
-
-    private var relationshipsPanel: some View {
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    if model.previewPDF == nil && !outlineHeadings.isEmpty {
-                        auxiliaryInspectorSwitcher
-                    } else {
-                        Text(language.text("Relationships")).font(.headline)
-                    }
-                    Spacer()
-                    if model.loadingBacklinks || model.loadingRelated {
-                        ProgressView().controlSize(.small)
-                    }
-                    Button {
-                        showingBacklinks = false
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(language.text("Close"))
-                }
-                .padding(.horizontal, 14)
-                .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
-
-                Rectangle()
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                    .frame(height: 0.5)
-                    .padding(.bottom, 4)
-
-                Label(model.title, systemImage: "doc.text")
-                    .font(.subheadline.weight(.medium)).lineLimit(1)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                if model.previewPDF == nil {
-                    relationshipSectionTitle(language.text("Links from this note"))
-                    if outgoingLinkPresentations.isEmpty {
-                        relationshipEmpty(language.text("No links from this note."))
-                    } else {
-                        ForEach(Array(outgoingLinkPresentations.enumerated()), id: \.offset) { _, presentation in
-                            let link = presentation.link
-                            relationshipButton(
-                                title: MindMapOutline.displayMarkdownLinkLabel(link.label),
-                                detail: presentation.detail(language: language),
-                                symbol: presentation.kind.symbol,
-                                hoverActionTitle: presentation.kind.hoverActionTitle(language: language),
-                                interactionHint: presentation.kind.interactionHint(language: language)
-                            ) {
-                                if presentation.kind == .unavailable {
-                                    beginLinkRepair(link.target)
-                                } else {
-                                    showingBacklinks = false
-                                    _ = model.openKnowledgeLink(
-                                        link.target,
-                                        onUnresolved: { beginLinkRepair(link.target) }
-                                    )
-                                }
-                            }
-                            .contextMenu {
-                                Button(language.text("Change link target…")) {
-                                    beginLinkRepair(link.target)
-                                }
-                            }
-                        }
-                    }
-                    Color.clear.frame(height: 10)
-                }
-
-                relationshipSectionTitle(language.text(model.previewPDF == nil
-                                                      ? "Notes linking here"
-                                                      : "Linked Notes"))
-                if model.loadingBacklinks {
-                    relationshipEmpty(language.text(model.previewPDF == nil
-                                                    ? "Finding notes that link here…"
-                                                    : "Finding notes linked to this PDF…"))
-                } else if model.backlinks.isEmpty {
-                    relationshipEmpty(language.text(model.backlinkSkippedCloudFiles > 0
-                                                    ? "No local backlinks found yet."
-                                                    : (model.previewPDF == nil
-                                                        ? "No backlinks in this workspace."
-                                                        : "No notes link to this PDF yet.")))
-                } else {
-                    ForEach(model.backlinks) { backlink in
-                        ForEach(backlink.locations) { location in
-                            let lineLabel = location.count > 1
-                                ? "L\(location.lineIndex + 1) · \(location.count) \(language.text("references"))"
-                                : "L\(location.lineIndex + 1)"
-                            let detail = location.context.isEmpty
-                                ? lineLabel
-                                : "\(lineLabel) · \(location.context)"
-                            relationshipButton(
-                                title: backlink.title,
-                                detail: detail,
-                                symbol: "arrow.turn.up.left",
-                                interactionHint: language.text("Open in Leafspan")
-                            ) {
-                                openBacklinkLocation(backlink, location: location)
-                            }
-                        }
-                    }
-                }
-                if model.backlinkSkippedCloudFiles > 0 {
-                    relationshipEmpty(String(
-                        format: language.text("Cloud-only notes skipped: %d"),
-                        model.backlinkSkippedCloudFiles
-                    ))
-                    Button(language.text("Check up to 6 more cloud notes")) {
-                        model.loadMoreCloudBacklinks()
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(model.loadingBacklinks)
-                    .help(language.text("Download a small batch only when requested."))
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-                }
-
-                if model.previewPDF == nil {
-                    Divider()
-                        .opacity(0.42)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                    relationshipSectionTitle(language.text("Suggested by content"))
-                    Text(language.text("Suggestions based on content; not direct links."))
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 4)
-                    if model.loadingRelated {
-                        relationshipEmpty(language.text("Finding related knowledge…"))
-                    } else if let error = model.relatedError {
-                        relationshipEmpty(language.text(error))
-                    } else if model.relatedHits.isEmpty {
-                        relationshipEmpty(language.text("No related results."))
-                    } else {
-                        ForEach(model.relatedHits) { hit in
-                            let source = language.text(hit.sourceLabel)
-                            let snippet = hit.snippet?.trimmingCharacters(in: .whitespacesAndNewlines)
-                            relationshipButton(
-                                title: hit.title,
-                                detail: snippet.flatMap { $0.isEmpty ? nil : "\(source) · \($0)" }
-                                    ?? source,
-                                symbol: hit.webURL == nil ? "doc.text.magnifyingglass" : "globe",
-                                interactionHint: language.text(
-                                    hit.webURL == nil ? "Open in Leafspan" : "Open in browser"
-                                )
-                            ) {
-                                showingBacklinks = false
-                                model.openResult(hit)
-                        }
-                    }
-                }
-            }
+    private var hasPrimaryInspectorContent: Bool {
+        if showingMindMap {
+            return mindMapSelectionLine != nil || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+        if model.previewPDF != nil {
+            return !pdfReaderController.outline.isEmpty
         }
-        .scrollIndicators(.visible)
-        .accessibilityIdentifier("pks-relationships-scroll")
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        return !outlineHeadings.isEmpty
     }
 
-    private var auxiliaryInspectorSwitcher: some View {
-        HStack(spacing: 2) {
-            Button {
-                showingOutline = true
-                showingBacklinks = false
-            } label: {
-                Text(language.text("Outline"))
-                    .font(.system(size: 11.5, weight: showingOutline ? .semibold : .medium))
-                    .foregroundStyle(showingOutline ? .primary : .secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        showingOutline
-                            ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                            : .clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
-            }
-            .buttonStyle(.plain)
-            .disabled(model.previewPDF != nil || outlineHeadings.isEmpty)
-
-            Button {
-                if ProAccess.allows(.relationships, unlocked: purchases.unlocked) {
-                    showingOutline = false
-                    showingBacklinks = true
-                    model.loadRelationships()
-                } else {
-                    showingProUpsell = true
-                }
-            } label: {
-                Text(language.text("Links"))
-                    .font(.system(size: 11.5, weight: showingBacklinks ? .semibold : .medium))
-                    .foregroundStyle(showingBacklinks ? .primary : .secondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        showingBacklinks
-                            ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                            : .clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(2)
-        .background(
-            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+    private var currentSurface: WorkspaceSurface {
+        WorkspaceSurface.resolve(
+            loadingNote: model.loadingNote,
+            selected: model.selected,
+            secondaryNoteURL: secondarySession?.fileURL,
+            isAnonymousDraft: model.isAnonymousDraft,
+            hasActiveMarkdownDocument: model.hasActiveMarkdownDocument,
+            externalBody: model.externalBody,
+            transientExternalURL: model.transientExternalURL,
+            previewImage: model.previewImage,
+            previewPDF: model.previewPDF,
+            showingMindMap: showingMindMap,
+            showingMindMapSourcePane: showingMindMapSourcePane,
+            mindMapAllowed: ProAccess.allows(.mindMap, unlocked: purchases.unlocked),
+            mode: mode
         )
     }
 
     private var auxiliaryListPanel: some View {
-        Group {
-            if showingOutline {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        auxiliaryInspectorSwitcher
-                        Spacer()
-                        Button {
-                            showingOutline = false
-                        } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(language.text("Close"))
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                        .frame(height: 0.5)
-
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(outlineHeadings) { heading in
-                                let indent = CGFloat(max(0, min(heading.level - 1, 4))) * 12
-                                Button {
-                                    jumpToOutlineHeading(heading)
-                                    if auxiliaryListPresentation == "sheet" { showingOutline = false }
-                                } label: {
-                                    Text(heading.title)
-                                        .font(.system(
-                                            size: heading.level == 1 ? 13 : 12.5,
-                                            weight: heading.level == 1 ? .semibold : (heading.level == 2 ? .medium : .regular)
-                                        ))
-                                        .foregroundStyle(heading.level <= 2 ? .primary : .secondary)
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.leading, 12 + indent)
-                                        .padding(.trailing, 12)
-                                        .padding(.vertical, heading.level == 1 ? 8 : 6)
-                                        .background(
-                                            hoveredOutlineHeadingID == heading.id
-                                                ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                                : .clear,
-                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        )
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .onHover { hovering in
-                                    if hovering {
-                                        hoveredOutlineHeadingID = heading.id
-                                    } else if hoveredOutlineHeadingID == heading.id {
-                                        hoveredOutlineHeadingID = nil
-                                    }
-                                }
-                                .accessibilityIdentifier("pks-outline-heading-\(heading.id)")
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
-                        .padding(.bottom, 18)
-                    }
-                    .accessibilityIdentifier("pks-outline-list")
-                }
-            } else if showingBacklinks {
-                relationshipsPanel
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.canvas)
-        .accessibilityIdentifier("pks-auxiliary-list-panel")
-    }
-
-    private var welcomeRecentColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(language.text("Recent"))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 10)
-
-            if model.recentNotes.isEmpty {
-                Button {
-                    beginNewNote()
-                } label: {
-                    Label(language.text("New Note"), systemImage: "square.and.pencil")
-                        .font(.system(size: 13))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.plain)
-            } else {
-                ForEach(Array(model.recentNotes.prefix(6)), id: \.path) { note in
-                    Button {
-                        searchFieldFocused = false
-                        model.openFile(note)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 18)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(note.deletingPathExtension().lastPathComponent)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(NoteTreePresentation.quickOpenFolder(for: note, in: model.root))
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .contentShape(Rectangle())
-                        .padding(.vertical, 9)
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
-                    .accessibilityIdentifier("pks-welcome-recent-\(note.lastPathComponent)")
-                }
-            }
-        }
-    }
-
-    private var welcomeSecondaryColumn: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if !model.favoriteNotes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(language.text("Favorites"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 4)
-                    ForEach(Array(model.favoriteNotes.prefix(5)), id: \.path) { note in
-                        Button {
-                            searchFieldFocused = false
-                            model.openFile(note)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                Text(note.deletingPathExtension().lastPathComponent)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .pointingHandCursor()
-                    }
-                }
-            }
-
-            if !model.savedDrafts.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(language.text("Drafts"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 4)
-                    ForEach(Array(model.savedDrafts.prefix(4))) { draft in
-                        Button {
-                            searchFieldFocused = false
-                            guard model.openAnonymousDraft(draft.id) else { return }
-                            showingMindMap = false
-                            setReadingMode(.edit)
-                            focusEditorAtEnd()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc.text")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                Text(draft.title == "Untitled" ? language.text("Untitled") : draft.title)
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .pointingHandCursor()
-                        .contextMenu {
-                            Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
-                                draftToDiscard = draft.id
-                            }
-                        }
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(language.text("Shortcuts"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 2)
-                welcomeShortcutRow("⌘P", label: language.text("Quick Open…"))
-                welcomeShortcutRow("⇧⌘F", label: language.text("Search"))
-                welcomeShortcutRow("⌘↩", label: language.text("Toggle Edit / Preview"))
-                welcomeShortcutRow("⇧⌘O", label: language.text("Document Outline"))
-            }
-            .padding(12)
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.025),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-        }
-    }
-
-    private func welcomeShortcutRow(_ shortcut: String, label: String) -> some View {
-        HStack {
-            Text(label)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Text(shortcut)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(
-                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                )
-        }
+        InspectorPanelView(
+            theme: theme,
+            pdfReaderController: pdfReaderController,
+            outlineHeadings: outlineHeadings,
+            outgoingLinkPresentations: outgoingLinkPresentations,
+            showingMindMap: showingMindMap,
+            mindMapSelectionLine: mindMapSelectionLine,
+            hasPrimaryInspectorContent: hasPrimaryInspectorContent,
+            auxiliaryListPresentation: auxiliaryListPresentation,
+            showingOutline: $showingOutline,
+            showingBacklinks: $showingBacklinks,
+            showingProUpsell: $showingProUpsell,
+            onJumpToOutlineHeading: { jumpToOutlineHeading($0) },
+            onBeginLinkRepair: { beginLinkRepair($0) },
+            onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1) },
+            onBeginMindMapLink: { beginMindMapLink(nodeID: $0, section: $1) },
+            onRevealMarkdownLine: { revealMarkdownLine($0) }
+        )
     }
 
     private var detail: some View {
@@ -5710,101 +4426,24 @@ struct NotesWindow: View {
             } else if model.selected == nil && !model.isAnonymousDraft
                 && model.previewPDF == nil && model.previewImage == nil
                 && model.externalBody == nil {
-                // Responsive reading desk: two columns when space allows, single column when narrow.
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("Leafspan")
-                            .font(.system(size: 38, weight: .regular, design: .serif))
-                            .tracking(-1.0)
-                            .foregroundStyle(.primary)
-                        if let root = model.root {
-                            Text(NotesGeometry.workspaceTitle(root, language: language))
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
-                                    in: Capsule()
-                                )
-                        }
+                WelcomeDeskView(
+                    theme: theme,
+                    onChooseWorkspace: { model.chooseWorkspace() },
+                    onNewNote: { beginNewNote() },
+                    onNewMindMap: { beginNewMindMap() },
+                    onQuickOpen: { openQuickPicker() },
+                    onOpenFile: { note in
+                        searchFieldFocused = false
+                        model.openFile(note)
+                    },
+                    onOpenDraft: { draftID in
+                        searchFieldFocused = false
+                        guard model.openAnonymousDraft(draftID) else { return }
+                        showingMindMap = false
+                        setReadingMode(.edit)
+                        focusEditorAtEnd()
                     }
-                    .padding(.bottom, 20)
-
-                    if model.root == nil {
-                        Text(language.text("Open a notes folder"))
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.bottom, 16)
-                        Button(language.text("Choose Workspace…")) { model.chooseWorkspace() }
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        HStack(spacing: 10) {
-                            Button {
-                                beginNewNote()
-                            } label: {
-                                Label(language.text("New Note"), systemImage: "square.and.pencil")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.055),
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                beginNewMindMap()
-                            } label: {
-                                Label(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                openQuickPicker()
-                            } label: {
-                                Label(language.text("Quick Open…"), systemImage: "folder")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.bottom, 28)
-
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 36) {
-                                welcomeRecentColumn
-                                    .frame(minWidth: 320, maxWidth: .infinity, alignment: .leading)
-                                welcomeSecondaryColumn
-                                    .frame(width: 236, alignment: .leading)
-                            }
-                            .frame(minWidth: 600)
-
-                            VStack(alignment: .leading, spacing: 24) {
-                                welcomeRecentColumn
-                                welcomeSecondaryColumn
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: 740, alignment: .leading)
-                .padding(.horizontal, 44)
-                .padding(.top, 64)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                )
             } else {
                 reader
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -5887,87 +4526,64 @@ struct NotesWindow: View {
 
     @ViewBuilder
     private var reader: some View {
-        if let transient = model.transientExternalURL {
-            if WorkspaceFiles.isSupportedImage(transient) {
-                ImageReaderView(url: transient, language: language)
-            } else if transient.pathExtension.lowercased() == "pdf" {
-                pdfReader(transient)
-            } else {
-                renderedNote
-            }
-        } else if let image = model.previewImage {
-            ImageReaderView(url: image, language: language)
-        } else if let url = model.previewPDF {
-            if let note = model.selected, model.externalBody == nil {
-                // Never squeeze a PDF into a thin third column beside the sidebar.
-                // Small windows show one full-width surface; larger windows provide
-                // a balanced, user-resizable PDF + note workspace.
-                GeometryReader { geometry in
-                    let splitThreshold = NotesGeometry.studySplitThreshold(showingMindMap: showingMindMap)
-                    let secondaryMinimumWidth: CGFloat = showingMindMap ? 460 : 340
-                    if geometry.size.width >= splitThreshold {
-                        HSplitView {
-                            pdfReader(url)
-                                .accessibilityIdentifier("pks-pdf-pane")
-                                .frame(
-                                minWidth: 420,
-                                idealWidth: geometry.size.width * (showingMindMap ? 0.50 : 0.55)
-                            )
-                            studyNotePane(note)
-                                .frame(
-                                    minWidth: secondaryMinimumWidth,
-                                    idealWidth: geometry.size.width * (showingMindMap ? 0.50 : 0.45)
-                                )
-                        }
+        switch currentSurface {
+        case .loading, .welcome:
+            EmptyView()
+        case .transientImage(let url), .image(let url):
+            ImageReaderView(url: url, language: language)
+        case .transientPDF(let url), .pdfOnly(let url):
+            pdfReader(url)
+        case .transientMarkdown, .externalPreview, .markdown(.read):
+            renderedNote
+        case .markdown(.edit):
+            editor
+        case .dualMarkdown:
+            HSplitView {
+                Group {
+                    if mode == .edit {
+                        editor
                     } else {
-                        VStack(spacing: 0) {
-                            HStack(spacing: 12) {
-                                Picker("", selection: $compactStudyShowsStudyPane) {
-                                    Text("PDF").tag(false)
-                                    Text(language.text(showingMindMap ? "Mind Map" : "Study Note")).tag(true)
-                                }
-                                .pickerStyle(.segmented)
-                                .labelsHidden()
-                                .frame(width: 224)
-                                .accessibilityIdentifier("pks-study-compact-picker")
-                                Spacer(minLength: 0)
-                                Text(compactStudyShowsStudyPane
-                                     ? note.deletingPathExtension().lastPathComponent
-                                     : url.lastPathComponent)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .help(compactStudyShowsStudyPane ? note.path : url.path)
-                                if compactStudyShowsStudyPane {
-                                    if model.autoSavePending {
-                                        ProgressView()
-                                            .controlSize(.mini)
-                                            .accessibilityLabel(language.text("Save"))
-                                    }
-                                    studyNoteHeaderActions
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(height: 42)
-                            .background(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.025))
-
-                            if compactStudyShowsStudyPane {
-                                studyNotePane(note, showsHeader: false)
-                            } else {
-                                pdfReader(url)
-                            }
-                        }
+                        renderedNote
                     }
                 }
-                .accessibilityIdentifier("pks-study-workspace")
-            } else {
-                pdfReader(url)
+                .frame(minWidth: 320)
+                .background(theme.canvas)
+                .accessibilityIdentifier("pks-dual-primary-note-pane")
+
+                if let secondary = secondarySession {
+                    SecondaryNotePaneView(
+                        session: secondary,
+                        theme: theme,
+                        fontAdjustment: fontAdjustment,
+                        lineAdjustment: lineAdjustment,
+                        widthAdjustment: widthAdjustment,
+                        root: model.root,
+                        onSwapWithPrimary: { swapPrimaryAndSecondaryNote() },
+                        onPromoteToPrimary: { promoteSecondaryNote() },
+                        onClose: { closeSecondaryNote() }
+                    )
+                    .frame(minWidth: 320)
+                }
             }
-        } else if showingMindMap
-                    && ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
-                    && model.hasActiveMarkdownDocument && model.externalBody == nil {
-            if showingMindMapSourcePane {
+            .accessibilityIdentifier("pks-dual-markdown-workspace")
+        case .markdown(.split):
+            HSplitView {
+                editor
+                    .frame(minWidth: 270)
+                    .background(theme.canvas)
+                    .accessibilityIdentifier("pks-markdown-edit-pane")
+
+                renderedNote
+                    .frame(minWidth: 270)
+                    .background(theme.canvas)
+                    .overlay {
+                        theme.splitPreviewWash
+                            .allowsHitTesting(false)
+                    }
+                    .accessibilityIdentifier("pks-markdown-read-pane")
+            }
+        case .mindMap(let showSource):
+            if showSource {
                 HSplitView {
                     mindMapPane
                         .frame(minWidth: 320, idealWidth: 500)
@@ -5979,27 +4595,174 @@ struct NotesWindow: View {
                 mindMapPane
                     .accessibilityIdentifier("pks-mind-map-workspace")
             }
-        } else if model.externalBody != nil || mode == .read {
-            renderedNote
-        } else if mode == .edit {
-            editor
-        } else {
-            HSplitView {
-                editor
-                    .frame(minWidth: 270)
-                    .background(theme.canvas)
-                    .accessibilityIdentifier("pks-markdown-edit-pane")
+        case .pdfStudy(let url, let note, let studyMindMap):
+            // Never squeeze a PDF into a thin third column beside the sidebar.
+            // Small windows show one full-width surface; larger windows provide
+            // a balanced, user-resizable PDF + note/mindmap workspace.
+            GeometryReader { geometry in
+                let splitThreshold = NotesGeometry.studySplitThreshold(showingMindMap: studyMindMap)
+                let secondaryMinimumWidth: CGFloat = studyMindMap ? 460 : 340
+                if geometry.size.width >= splitThreshold {
+                    HSplitView {
+                        pdfReader(url)
+                            .accessibilityIdentifier("pks-pdf-pane")
+                            .frame(
+                                minWidth: 420,
+                                idealWidth: geometry.size.width * (studyMindMap ? 0.50 : 0.55)
+                            )
+                        studyNotePane(note)
+                            .frame(
+                                minWidth: secondaryMinimumWidth,
+                                idealWidth: geometry.size.width * (studyMindMap ? 0.50 : 0.45)
+                            )
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 12) {
+                            Picker("", selection: $compactStudyShowsStudyPane) {
+                                Text("PDF").tag(false)
+                                Text(language.text(studyMindMap ? "Mind Map" : "Study Note")).tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 224)
+                            .accessibilityIdentifier("pks-study-compact-picker")
+                            Spacer(minLength: 0)
+                            Text(compactStudyShowsStudyPane
+                                 ? note.deletingPathExtension().lastPathComponent
+                                 : url.lastPathComponent)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(compactStudyShowsStudyPane ? note.path : url.path)
+                            if compactStudyShowsStudyPane {
+                                if model.autoSavePending {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .accessibilityLabel(language.text("Save"))
+                                }
+                                studyNoteHeaderActions
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: NotesGeometry.secondaryToolbarHeight)
+                        .background(NotesGeometry.workbenchColor)
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                                .frame(height: 0.5)
+                        }
 
-                renderedNote
-                    .frame(minWidth: 270)
-                    .background(theme.canvas)
-                    .accessibilityIdentifier("pks-markdown-read-pane")
+                        if compactStudyShowsStudyPane {
+                            studyNotePane(note, showsHeader: false)
+                        } else {
+                            pdfReader(url)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("pks-study-workspace")
+        }
+    }
+
+    private func syncSplitScrollEnabled() {
+        let isSplitMarkdown = (
+            mode == .split
+            && !showingMindMap
+            && model.previewPDF == nil
+            && secondarySession == nil
+            && model.externalBody == nil
+        )
+        splitScrollSynchronizer.isEnabled = isSplitMarkdown
+        editorPositionTracker.tracksOutlineActivity = (mode == .edit && !showingMindMap)
+    }
+
+    private func openSecondaryNote(_ url: URL) {
+        guard ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()) else { return }
+        let targetURL = url.standardizedFileURL
+        if let primary = model.selected,
+           primary.standardizedFileURL == targetURL {
+            return
+        }
+        if let existing = secondarySession, existing.isDirty, let existingURL = existing.fileURL {
+            try? existing.draft.write(to: existingURL, atomically: true, encoding: .utf8)
+            existing.markSaved()
+        }
+        Task { @MainActor in
+            let loaded: Result<String, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(targetURL, timeout: .seconds(30))
+                    let raw = try String(contentsOf: targetURL, encoding: .utf8)
+                    return .success(WorkspaceFiles.editorText(raw))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            switch loaded {
+            case .success(let content):
+                if let primary = model.selected, primary.standardizedFileURL == targetURL {
+                    return
+                }
+                let session = DocumentSession(fileURL: targetURL, draft: content, readingMode: .read)
+                showingMindMap = false
+                if model.previewPDF != nil {
+                    model.closePDFPreview()
+                }
+                secondarySession = session
+                if model.selected != nil {
+                    workbenchState.openPrimary(.markdown(UUID()))
+                }
+                workbenchState.openSecondary(.markdown(session.id))
+                syncSplitScrollEnabled()
+            case .failure(let error):
+                model.message = "\(language.text("Could not open note")): \(error.localizedDescription)"
             }
         }
     }
 
+    private func closeSecondaryNote() {
+        if let existing = secondarySession, existing.isDirty, let existingURL = existing.fileURL {
+            try? existing.draft.write(to: existingURL, atomically: true, encoding: .utf8)
+            existing.markSaved()
+        }
+        secondarySession = nil
+        workbenchState.closeSecondary()
+        syncSplitScrollEnabled()
+    }
+
+    private func promoteSecondaryNote() {
+        guard let targetURL = secondarySession?.fileURL else { return }
+        closeSecondaryNote()
+        model.openFile(targetURL)
+    }
+
+    private func swapPrimaryAndSecondaryNote() {
+        guard let oldPrimaryURL = model.selected,
+              let oldSecondary = secondarySession,
+              let oldSecondaryURL = oldSecondary.fileURL,
+              oldPrimaryURL.standardizedFileURL != oldSecondaryURL.standardizedFileURL else { return }
+        if model.isDirty {
+            model.save()
+        }
+        if oldSecondary.isDirty {
+            try? oldSecondary.draft.write(to: oldSecondaryURL, atomically: true, encoding: .utf8)
+            oldSecondary.markSaved()
+        }
+        let oldPrimaryDraft = model.draft
+        let swappedSecondary = DocumentSession(
+            fileURL: oldPrimaryURL,
+            draft: oldPrimaryDraft,
+            readingMode: mode == .edit ? .edit : .read
+        )
+        secondarySession = swappedSecondary
+        workbenchState.swapPanes()
+        syncSplitScrollEnabled()
+        model.openFile(oldSecondaryURL)
+    }
+
     private var mindMapPane: some View {
-        mindMapCanvas
+        mindMapCanvas(embeddedInStudy: false)
             .background(theme.canvas)
             .accessibilityIdentifier("pks-mind-map-pane")
     }
@@ -6010,7 +4773,7 @@ struct NotesWindow: View {
             .accessibilityIdentifier("pks-mind-map-source-pane")
     }
 
-    private var mindMapCanvas: some View {
+    private func mindMapCanvas(embeddedInStudy: Bool) -> some View {
         let sourceIdentity = model.documentIdentity
         return MindMapCanvas(
             source: $model.draft,
@@ -6024,9 +4787,17 @@ struct NotesWindow: View {
                     && !model.loadingNote
                     && model.externalBody == nil
             },
-            hidesNodeDetails: showingMindMapSourcePane,
+            hidesNodeDetails: false,
             sourcePaneVisible: showingMindMapSourcePane,
+            allowsSourcePaneToggle: !embeddedInStudy,
+            showsToolbarPath: !embeddedInStudy,
             toggleSourcePane: toggleMindMapSourcePane,
+            onToggleNodeDetails: {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    showingOutline.toggle()
+                    if showingOutline { showingBacklinks = false }
+                }
+            },
             pathBreadcrumb: documentPathPresentation?.breadcrumb,
             pathFullPath: documentPathPresentation?.fullPath,
             activeMarkdownTextView: { markdownTextView(in: NSApp.keyWindow?.contentView) },
@@ -6086,7 +4857,9 @@ struct NotesWindow: View {
                     guard PDFStudyNoteTarget.resolve(
                         note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody
                     )?.standardizedFileURL == note.standardizedFileURL else { return }
-                    let targetNode = showingMindMap ? mindMapSelectionLine : nil
+                    let targetNode = showingMindMap
+                        ? (mindMapSelectionLine ?? MindMapOutline.nodes(in: model.draft).first?.id)
+                        : nil
                     Task { @MainActor in
                         let saved = await model.appendPDFReference(
                             pdf: url, page: page, selectedText: selectedText,
@@ -6123,60 +4896,103 @@ struct NotesWindow: View {
     @ViewBuilder
     private var studyNoteHeaderActions: some View {
         if !showingMindMap {
-            Button {
+            LeafspanHoverIconButton(
+                symbol: mode == .read ? "square.and.pencil" : "book",
+                cornerRadius: 6
+            ) {
                 setReadingMode(mode == .read ? .edit : .read)
                 if mode == .edit {
                     Task { @MainActor in editorFocused = true }
                 }
-            } label: {
-                toolbarSymbol(mode == .read ? "square.and.pencil" : "book")
-                    .foregroundStyle(hoveringStudyModeToggle ? Color.primary : Color.secondary)
-                    .background(
-                        hoveringStudyModeToggle
-                            ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                            : .clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
             }
-            .buttonStyle(.plain)
-            .onHover { hoveringStudyModeToggle = $0 }
             .help(language.text(mode == .read ? "Edit" : "Read"))
             .accessibilityLabel(language.text(mode == .read ? "Edit" : "Read"))
             .accessibilityIdentifier("pks-study-note-mode-toggle")
         }
 
-        Button {
-            showingMindMap = false
+        LeafspanHoverIconButton(
+            symbol: "arrow.up.right.square",
+            cornerRadius: 6
+        ) {
+            let keepMindMap = showingMindMap
             model.closePDFPreview()
-            setReadingMode(.edit)
-            Task { @MainActor in editorFocused = true }
-        } label: {
-            toolbarSymbol("arrow.up.right.square")
-                .foregroundStyle(hoveringStudyNoteOnly ? Color.primary : Color.secondary)
-                .background(
-                    hoveringStudyNoteOnly
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                        : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
+            if !keepMindMap {
+                setReadingMode(.edit)
+                Task { @MainActor in editorFocused = true }
+            }
         }
-        .buttonStyle(.plain)
-        .onHover { hoveringStudyNoteOnly = $0 }
         .help(language.text("Open note only"))
         .accessibilityLabel(language.text("Open note only"))
         .accessibilityIdentifier("pks-study-note-only")
+
+        LeafspanHoverIconButton(
+            symbol: "xmark",
+            size: 24,
+            cornerRadius: 6,
+            symbolSize: 11
+        ) {
+            showingMindMap = false
+            model.closeStudyNote()
+        }
+        .help(language.text("Close study pane"))
+        .accessibilityLabel(language.text("Close study pane"))
+        .accessibilityIdentifier("pks-study-close-note")
     }
 
     private func studyNotePane(_ note: URL, showsHeader: Bool = true) -> some View {
         VStack(spacing: 0) {
             if showsHeader {
                 HStack(spacing: 8) {
-                    Image(systemName: showingMindMap ? "point.3.connected.trianglepath.dotted" : "note.text")
-                        .symbolRenderingMode(.monochrome)
-                        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                        HStack(spacing: 2) {
+                            Button {
+                                setMindMapVisible(false)
+                            } label: {
+                                Text(language.text("Note"))
+                                    .font(.system(size: 11, weight: showingMindMap ? .medium : .semibold))
+                                    .foregroundStyle(showingMindMap ? .secondary : .primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        showingMindMap
+                                            ? Color.clear
+                                            : (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92)),
+                                        in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                setMindMapVisible(true)
+                            } label: {
+                                Text(language.text("Mind Map"))
+                                    .font(.system(size: 11, weight: showingMindMap ? .semibold : .medium))
+                                    .foregroundStyle(showingMindMap ? .primary : .secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        showingMindMap
+                                            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92))
+                                            : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(2)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
+                            in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        )
+                    } else {
+                        Image(systemName: "note.text")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
                     Text(note.deletingPathExtension().lastPathComponent)
                         .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(note.path)
@@ -6190,8 +5006,8 @@ struct NotesWindow: View {
                     studyNoteHeaderActions
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 38)
-                .background(Color(nsColor: NotesGeometry.toolbarSurfaceColor))
+                .frame(height: NotesGeometry.secondaryToolbarHeight)
+                .background(NotesGeometry.workbenchColor)
                 .overlay(alignment: .bottom) {
                     Rectangle()
                         .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
@@ -6201,7 +5017,7 @@ struct NotesWindow: View {
             // The note and map are two views of the same canonical Markdown draft.
             // Preserve the normal read/edit mode whenever the map is not visible.
             if showingMindMap {
-                mindMapCanvas
+                mindMapCanvas(embeddedInStudy: true)
             } else if mode == .read {
                 renderedNote
             } else {
@@ -6219,7 +5035,7 @@ struct NotesWindow: View {
                 : NotesGeometry.documentInset
             VStack(spacing: 0) {
                 if showMarkdownToolbar {
-                    markdownFormattingToolbar
+                    markdownFormattingToolbar(horizontalInset: horizontalInset)
                 }
                 TextEditor(text: $model.draft)
                     .focused($editorFocused)
@@ -6237,6 +5053,17 @@ struct NotesWindow: View {
                     .padding(.bottom, NotesGeometry.documentInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.canvas)
+                    .background {
+                        EditorTextViewProbe { textView, scrollView in
+                            NotesGeometry.configureMarkdownEditorTextView(textView)
+                            if !model.documentIdentity.isEmpty, !model.loadingNote {
+                                editorPositionTracker.attach(to: textView, identity: model.documentIdentity)
+                            }
+                            syncSplitScrollEnabled()
+                            splitScrollSynchronizer.attachEditor(scrollView)
+                        }
+                        .frame(width: 0, height: 0)
+                    }
                     // Only the blank 20pt page gutter toggles back to Preview.
                     // Double-clicking actual NSTextView text must still select a word.
                     .overlay(alignment: .leading) {
@@ -6305,7 +5132,7 @@ struct NotesWindow: View {
         }
     }
 
-    private var markdownFormattingToolbar: some View {
+    private func markdownFormattingToolbar(horizontalInset: CGFloat) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
                 markdownCommandButton(
@@ -6365,10 +5192,11 @@ struct NotesWindow: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .leading)
+        .padding(.horizontal, horizontalInset)
+        .frame(maxWidth: .infinity, alignment: .center)
         .buttonStyle(.plain)
         .controlSize(.small)
-        .padding(.horizontal, NotesGeometry.documentInset)
         .frame(height: NotesGeometry.markdownFormattingToolbarHeight)
         .background(theme.canvas)
         .overlay(alignment: .bottom) {
@@ -6397,27 +5225,28 @@ struct NotesWindow: View {
             Button(language.text("Inline Code")) { applyMarkdownFormatting("code") }
             Button(language.text("Code Block")) { applyMarkdownFormatting("codeBlock") }
         } label: {
-            HStack(spacing: 4) {
-                toolbarSymbol(
-                    "textformat",
-                    size: NotesGeometry.markdownFormattingSymbolSize,
-                    target: NotesGeometry.markdownFormattingToolbarTarget
+            LeafspanHoverContainer { isHovered in
+                HStack(spacing: 4) {
+                    toolbarSymbol(
+                        "textformat",
+                        size: NotesGeometry.markdownFormattingSymbolSize,
+                        target: NotesGeometry.markdownFormattingToolbarTarget
+                    )
+                    Text(language.text("Format"))
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .padding(.trailing, 6)
+                .background(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                        : .clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
-                Text(language.text("Format"))
-                    .font(.caption.weight(.medium))
             }
-            .foregroundStyle(hoveringFormatMenu ? Color.primary : Color.secondary)
-            .padding(.trailing, 6)
-            .background(
-                hoveringFormatMenu
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                    : .clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .onHover { hoveringFormatMenu = $0 }
         .help(language.text("Format"))
         .accessibilityLabel(language.text("Format"))
         .accessibilityIdentifier("pks-markdown-format-compact")
@@ -6436,22 +5265,23 @@ struct NotesWindow: View {
             }
             pdfCitationInsertMenuSection
         } label: {
-            toolbarSymbol(
-                "plus",
-                size: NotesGeometry.markdownFormattingSymbolSize,
-                target: NotesGeometry.markdownFormattingToolbarTarget
-            )
-            .foregroundStyle(hoveringInsertMenu ? Color.primary : Color.secondary)
-            .background(
-                hoveringInsertMenu
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                    : .clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
+            LeafspanHoverContainer { isHovered in
+                toolbarSymbol(
+                    "plus",
+                    size: NotesGeometry.markdownFormattingSymbolSize,
+                    target: NotesGeometry.markdownFormattingToolbarTarget
+                )
+                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .background(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                        : .clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+            }
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .onHover { hoveringInsertMenu = $0 }
         .help(language.text("Insert"))
         .accessibilityLabel(language.text("Insert"))
         .accessibilityIdentifier("pks-markdown-format-insert")
@@ -6624,6 +5454,10 @@ struct NotesWindow: View {
                                 if mode == .read, model.hasActiveMarkdownDocument, model.externalBody == nil {
                                     switchReadingMode(to: .edit)
                                 }
+                            },
+                            onAttachScrollView: { scrollView in
+                                syncSplitScrollEnabled()
+                                splitScrollSynchronizer.attachPreview(scrollView)
                             },
                             cache: $previewCache)
             // A different note must never briefly display another file's parsed document.

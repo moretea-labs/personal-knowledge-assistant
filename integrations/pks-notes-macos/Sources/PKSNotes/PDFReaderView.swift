@@ -491,6 +491,11 @@ final class PDFReaderController: ObservableObject {
     @Published private(set) var invalidRequestedPage: Int?
     @Published private(set) var invalidRequestedSelection = false
     @Published private(set) var selectionNeedsPageOnlyReference = false
+    private var pendingPageSaveTask: Task<Void, Never>?
+    private var lastPersistedPageURL: URL?
+    private var lastPersistedPageIndex: Int?
+    private var lastScalePublishTime: TimeInterval = 0
+    private var pendingScaleSyncTask: Task<Void, Never>?
 
     private weak var pdfView: PDFView?
     private var document: PDFDocument?
@@ -684,6 +689,10 @@ final class PDFReaderController: ObservableObject {
     }
 
     func detach(view: PDFView) {
+        pendingPageSaveTask?.cancel()
+        pendingPageSaveTask = nil
+        pendingScaleSyncTask?.cancel()
+        pendingScaleSyncTask = nil
         guard pdfView === view else { return }
         deferredPresentationTask?.cancel()
         deferredPresentationTask = nil
@@ -908,7 +917,7 @@ final class PDFReaderController: ObservableObject {
         syncFromView()
     }
 
-    private func syncPageFromView(preferredPage: PDFPage? = nil) {
+    private func syncPageFromView(preferredPage: PDFPage? = nil, immediatePersist: Bool = false) {
         guard let view = pdfView,
               let document,
               let page = preferredPage ?? view.currentPage else { return }
@@ -919,16 +928,50 @@ final class PDFReaderController: ObservableObject {
         if currentPageIndex != pageIndex {
             currentPageIndex = pageIndex
         }
-        if let url = documentURL {
+        guard let url = documentURL else { return }
+        if immediatePersist {
+            pendingPageSaveTask?.cancel()
+            pendingPageSaveTask = nil
+            if lastPersistedPageURL != url || lastPersistedPageIndex != pageIndex {
+                PDFReadingPositionStore.save(pageIndex: pageIndex, for: url)
+                lastPersistedPageURL = url
+                lastPersistedPageIndex = pageIndex
+            }
+            return
+        }
+        guard lastPersistedPageURL != url || lastPersistedPageIndex != pageIndex else { return }
+        pendingPageSaveTask?.cancel()
+        pendingPageSaveTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) }
+            catch { return }
+            guard !Task.isCancelled, let self,
+                  self.documentURL == url else { return }
             PDFReadingPositionStore.save(pageIndex: pageIndex, for: url)
+            self.lastPersistedPageURL = url
+            self.lastPersistedPageIndex = pageIndex
+            self.pendingPageSaveTask = nil
         }
     }
 
-    private func syncScaleFromView() {
+    private func syncScaleFromView(immediate: Bool = true) {
         guard let view = pdfView else { return }
         let percent = max(10, Int((view.scaleFactor * 100).rounded()))
-        if scalePercent != percent {
+        guard scalePercent != percent else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if immediate || (now - lastScalePublishTime) >= 0.08 {
+            pendingScaleSyncTask?.cancel()
+            pendingScaleSyncTask = nil
+            lastScalePublishTime = now
             scalePercent = percent
+            return
+        }
+        guard pendingScaleSyncTask == nil else { return }
+        pendingScaleSyncTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(80)) }
+            catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.pendingScaleSyncTask = nil
+            self.syncScaleFromView(immediate: true)
         }
     }
 
@@ -966,7 +1009,7 @@ final class PDFReaderController: ObservableObject {
                 Task { @MainActor in self?.syncPageFromView() }
             },
             center.addObserver(forName: .PDFViewScaleChanged, object: view, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.syncScaleFromView() }
+                Task { @MainActor in self?.syncScaleFromView(immediate: false) }
             },
             center.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.syncSelectionStatus() }
@@ -1244,15 +1287,15 @@ struct NativePDFPreview: View {
                 Divider().frame(height: 18)
                 pdfZoomControls
             }
-            .padding(.horizontal, 12)
-            .frame(minWidth: 860, minHeight: 38)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 860, minHeight: NotesGeometry.secondaryToolbarHeight)
 
             compactPDFToolbar
         }
         .controlSize(.small)
         .symbolRenderingMode(.monochrome)
         .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(NotesGeometry.workbenchColor)
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -1283,8 +1326,8 @@ struct NativePDFPreview: View {
             compactPDFSearchButton
             compactPDFZoomMenu
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 38)
+        .padding(.horizontal, 14)
+        .frame(minHeight: NotesGeometry.secondaryToolbarHeight)
     }
 
     @ViewBuilder

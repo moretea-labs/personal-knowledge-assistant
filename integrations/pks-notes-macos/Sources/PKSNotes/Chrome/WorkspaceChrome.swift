@@ -1,0 +1,267 @@
+import SwiftUI
+import AppKit
+
+/// Local geometry authority for the native toolbar and folder/file tree.
+enum NotesGeometry {
+    static let disclosureWidth: CGFloat = 16
+    static let treeIconWidth: CGFloat = 20
+    static let treeTextGap: CGFloat = 8
+    static let treeIndent: CGFloat = 16
+    static let treeRowHeight: CGFloat = 32
+    static let sidebarInset: CGFloat = 14
+    static let symbolSize: CGFloat = 14
+    static let treeSymbolSize: CGFloat = 16
+    static let toolbarTarget: CGFloat = 28
+    static let railSymbolSize: CGFloat = 19.5
+    static let railSymbolIdleOpacity: Double = 0.72
+    static let railSymbolHoverOpacity: Double = 0.88
+
+    /// SF Symbols have different visual mass at the same point size. Apply
+    /// small optical corrections without enclosing every glyph in a badge.
+    static func railSymbolOpticalSize(_ symbol: String) -> CGFloat {
+        switch symbol {
+        case "doc.text": railSymbolSize - 1.0
+        case "star": railSymbolSize - 1.5
+        case "clock", "folder", "folder.badge.plus": railSymbolSize - 0.5
+        default: railSymbolSize
+        }
+    }
+
+    static func treeSymbolOpticalSize(_ symbol: String) -> CGFloat {
+        switch symbol {
+        case "folder", "doc.richtext": treeSymbolSize - 0.5
+        case "point.3.connected.trianglepath.dotted": treeSymbolSize - 1.0
+        default: treeSymbolSize
+        }
+    }
+
+    static func railSymbolTint(selected: Bool, hovered: Bool) -> Color {
+        Color.primary.opacity(
+            selected ? 1.0 : hovered ? railSymbolHoverOpacity : railSymbolIdleOpacity
+        )
+    }
+
+    static let documentInset: CGFloat = 32
+    static let secondaryToolbarHeight: CGFloat = 38
+    static let markdownFormattingToolbarHeight: CGFloat = 38
+    static let markdownFormattingToolbarTarget: CGFloat = 30
+    static let markdownFormattingSymbolSize: CGFloat = 16
+    static let markdownSectionVerticalInset: CGFloat = 4
+    static let markdownLineFragmentPadding: CGFloat = 0
+    static let selectionCorner: CGFloat = 9
+
+    static func configureMarkdownEditorTextView(_ textView: NSTextView) {
+        textView.textContainerInset = NSSize(width: 0, height: markdownSectionVerticalInset)
+        textView.textContainer?.lineFragmentPadding = markdownLineFragmentPadding
+        // Enable non-contiguous glyph layout so jumping/scrolling in long Markdown notes
+        // never stalls the main thread laying out every preceding line.
+        textView.layoutManager?.allowsNonContiguousLayout = true
+        // Prevent macOS smart punctuation from corrupting Markdown fences, dashes, and quotes.
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
+    }
+
+    static func editorContentTopInset(showingFormattingToolbar: Bool) -> CGFloat {
+        showingFormattingToolbar ? 18 : documentInset
+    }
+    static let workspacePanelRadius: CGFloat = 12
+    static let workspacePanelInset: CGFloat = 8
+    static let workspacePanelGap: CGFloat = 8
+    // Keep the Outline/Backlinks side pane usable at the default 1220pt
+    // window width; study/PDF layouts retain their larger dedicated thresholds.
+    static let auxiliaryPanelWidth: CGFloat = 280
+    static let auxiliaryPanelHeaderHeight: CGFloat = 38
+    static let standardMainMinimumWidth: CGFloat = 520
+    // Warm alabaster-ivory workbench surface in Light mode and deep graphite in Dark mode,
+    // shared across the window frame, PDF toolbar, and auxiliary chrome.
+    static let toolbarSurfaceColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.114, green: 0.118, blue: 0.125, alpha: 1)
+            : NSColor(srgbRed: 0.961, green: 0.953, blue: 0.937, alpha: 1)
+    }
+    static let workbenchColor = Color(nsColor: toolbarSurfaceColor)
+
+    static func studySplitThreshold(showingMindMap: Bool) -> CGFloat {
+        showingMindMap ? 940 : 820
+    }
+
+    static func fitsInlineAuxiliary(availableWidth: CGFloat, minimumMainWidth: CGFloat) -> Bool {
+        availableWidth >= minimumMainWidth + auxiliaryPanelWidth
+            + workspacePanelInset * 2 + workspacePanelGap
+    }
+
+    static func workspaceTitle(_ root: URL?, language: AppLanguage) -> String {
+        guard let root else { return language.text("Choose Workspace…") }
+        let name = root.lastPathComponent
+        return name == "com~apple~CloudDocs" ? language.text("iCloud Drive") : name
+    }
+}
+
+
+enum NotesMenuEvent {
+    static let quickOpen = Notification.Name("PKSNotesMenuQuickOpen")
+    static let newNote = Notification.Name("PKSNotesMenuNewNote")
+    static let newFolder = Notification.Name("PKSNotesMenuNewFolder")
+    static let newMindMap = Notification.Name("PKSNotesMenuNewMindMap")
+    static let importXMind = Notification.Name("PKSNotesMenuImportXMind")
+    static let importMindNode = Notification.Name("PKSNotesMenuImportMindNode")
+    static let importOPML = Notification.Name("PKSNotesMenuImportOPML")
+    static let openWorkspace = Notification.Name("PKSNotesMenuOpenWorkspace")
+    static let renameNote = Notification.Name("PKSNotesMenuRenameNote")
+    static let copyFileName = Notification.Name("PKSNotesMenuCopyFileName")
+    static let copyAbsolutePath = Notification.Name("PKSNotesMenuCopyAbsolutePath")
+    static let findCurrentFile = Notification.Name("PKSNotesFindCurrentFile")
+    static let search = Notification.Name("PKSNotesMenuSearch")
+    static let toggleEdit = Notification.Name("PKSNotesToggleEditPreview")
+    static let toggleMindMap = Notification.Name("PKSNotesToggleMindMap")
+    static let paste = Notification.Name("PKSNotesPaste")
+    static let revealCurrentFile = Notification.Name("PKSNotesRevealCurrentFile")
+    static let insertPDFCitationAtCursor = Notification.Name("PKSNotesInsertPDFCitationAtCursor")
+}
+
+enum SidebarTab: String, CaseIterable {
+    case notes = "Notes"
+    case recent = "Recent"
+    case favorites = "Favorites"
+    case search = "Search"
+}
+
+enum ReadingMode: String, CaseIterable {
+    case edit = "Edit"
+    case split = "Split"
+    case read = "Read"
+
+    var symbol: String {
+        switch self {
+        case .edit: "square.and.pencil"
+        case .split: "rectangle.split.2x1"
+        case .read: "book"
+        }
+    }
+
+    var shortcut: KeyEquivalent {
+        switch self {
+        case .edit: "1"
+        case .split: "2"
+        case .read: "3"
+        }
+    }
+}
+
+
+struct MarkdownToolbarCommandButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isHovered = false
+    let title: String
+    let symbol: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: NotesGeometry.markdownFormattingSymbolSize, weight: .medium))
+                .foregroundStyle(isHovered ? .primary : .secondary)
+                .frame(
+                    width: NotesGeometry.markdownFormattingToolbarTarget,
+                    height: NotesGeometry.markdownFormattingToolbarTarget
+                )
+                .background(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                        : .clear,
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+
+
+/// Self-contained hoverable toolbar/chrome icon button.
+/// Isolates hover state locally so pointer movement never re-evaluates NotesWindow.body.
+struct LeafspanHoverIconButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let symbol: String
+    let isActive: Bool
+    let size: CGFloat
+    let cornerRadius: CGFloat
+    let symbolSize: CGFloat
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    init(
+        symbol: String,
+        isActive: Bool = false,
+        size: CGFloat = NotesGeometry.toolbarTarget,
+        cornerRadius: CGFloat = 7,
+        symbolSize: CGFloat = NotesGeometry.symbolSize,
+        action: @escaping () -> Void
+    ) {
+        self.symbol = symbol
+        self.isActive = isActive
+        self.size = size
+        self.cornerRadius = cornerRadius
+        self.symbolSize = symbolSize
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: symbolSize, weight: .medium))
+                .frame(width: size, height: size)
+                .foregroundStyle(isActive || isHovered ? Color.primary : Color.secondary)
+                .background(
+                    isActive
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.09)
+                        : (isHovered
+                           ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
+                           : .clear),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+
+/// Isolates hover @State inside a leaf view so moving the pointer across lists,
+/// toolbars, or breadcrumbs never invalidates parent window or canvas bodies.
+struct LeafspanHoverContainer<Content: View>: View {
+    @State private var isHovered = false
+    let onHoverChanged: ((Bool) -> Void)?
+    @ViewBuilder let content: (Bool) -> Content
+
+    init(
+        onHoverChanged: ((Bool) -> Void)? = nil,
+        @ViewBuilder content: @escaping (Bool) -> Content
+    ) {
+        self.onHoverChanged = onHoverChanged
+        self.content = content
+    }
+
+    var body: some View {
+        content(isHovered)
+            .onHover { hovering in
+                if isHovered != hovering {
+                    isHovered = hovering
+                }
+                onHoverChanged?(hovering)
+            }
+    }
+}

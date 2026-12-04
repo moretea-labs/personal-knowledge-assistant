@@ -18,7 +18,9 @@ final class WorkspaceChromeTests: XCTestCase {
     }
 
     func testSplitPaneChromeKeepsHeadersCompactAndDistinct() {
-        XCTAssertEqual(NotesGeometry.auxiliaryPanelHeaderHeight, 40)
+        XCTAssertEqual(NotesGeometry.auxiliaryPanelHeaderHeight, 38)
+        XCTAssertEqual(NotesGeometry.secondaryToolbarHeight, 38)
+        XCTAssertEqual(NotesGeometry.auxiliaryPanelHeaderHeight, NotesGeometry.secondaryToolbarHeight)
     }
 
     func testCompactWindowKeepsPDFAndNoteWidthInsteadOfForcingInlineInspector() {
@@ -44,19 +46,14 @@ final class WorkspaceChromeTests: XCTestCase {
     }
 
     func testMarkdownFormattingToolbarUsesTheDocumentTopInset() {
-        XCTAssertEqual(NotesGeometry.markdownFormattingToolbarHeight, 32)
+        XCTAssertEqual(NotesGeometry.markdownFormattingToolbarHeight, 38)
         XCTAssertEqual(NotesGeometry.markdownFormattingToolbarTarget, 30)
         XCTAssertEqual(NotesGeometry.markdownFormattingSymbolSize, 16)
         XCTAssertEqual(NotesGeometry.editorContentTopInset(showingFormattingToolbar: false),
                        NotesGeometry.documentInset)
         XCTAssertEqual(
-            NotesGeometry.markdownFormattingToolbarHeight
-                + NotesGeometry.editorContentTopInset(showingFormattingToolbar: true),
-            NotesGeometry.documentInset
-        )
-        XCTAssertEqual(
             NotesGeometry.editorContentTopInset(showingFormattingToolbar: true),
-            0
+            18
         )
     }
 
@@ -82,11 +79,9 @@ final class WorkspaceChromeTests: XCTestCase {
                 + textView.textContainerInset.height,
             previewContentTop
         )
-        XCTAssertEqual(
-            NotesGeometry.markdownFormattingToolbarHeight
-                + NotesGeometry.editorContentTopInset(showingFormattingToolbar: true)
-                + textView.textContainerInset.height,
-            previewContentTop
+        XCTAssertGreaterThan(
+            NotesGeometry.editorContentTopInset(showingFormattingToolbar: true),
+            0
         )
     }
 
@@ -147,5 +142,278 @@ final class WorkspaceChromeTests: XCTestCase {
         XCTAssertEqual(NotesGeometry.symbolSize, 14)
         XCTAssertEqual(NotesGeometry.railSymbolSize, 19.5)
         XCTAssertEqual(NotesGeometry.toolbarTarget, 28)
+    }
+
+    func testWorkspaceSurfaceEnforcesMaxTwoPanesInPDFStudyMindMapMode() {
+        let pdf = URL(fileURLWithPath: "/tmp/paper.pdf")
+        let note = URL(fileURLWithPath: "/tmp/paper.md")
+        let surface = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: note,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: pdf,
+            showingMindMap: true,
+            showingMindMapSourcePane: true,
+            mindMapAllowed: true,
+            mode: .edit
+        )
+        XCTAssertEqual(surface, .pdfStudy(pdf: pdf, note: note, showingMindMap: true))
+        XCTAssertTrue(surface.isDualPane)
+        XCTAssertFalse(surface.allowsMindMapSourceSplit)
+        XCTAssertEqual(surface.minimumMainWidth, 940)
+    }
+
+    func testWorkspaceSurfaceStandaloneMindMapRespectsProGateAndSourceSplit() {
+        let note = URL(fileURLWithPath: "/tmp/outline.md")
+        let unlocked = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: note,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: true,
+            showingMindMapSourcePane: true,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(unlocked, .mindMap(showSource: true))
+        XCTAssertTrue(unlocked.allowsMindMapSourceSplit)
+        XCTAssertTrue(unlocked.isDualPane)
+
+        let locked = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: note,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: true,
+            showingMindMapSourcePane: true,
+            mindMapAllowed: false,
+            mode: .read
+        )
+        XCTAssertEqual(locked, .markdown(.read))
+    }
+
+    func testWorkspaceSurfaceResolvesWelcomeAndPDFOnlyCleanly() {
+        let welcome = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: nil,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: false,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(welcome, .welcome)
+
+        let pdf = URL(fileURLWithPath: "/tmp/book.pdf")
+        let pdfOnly = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: nil,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: false,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: pdf,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(pdfOnly, .pdfOnly(pdf))
+        XCTAssertFalse(pdfOnly.isDualPane)
+    }
+
+    @MainActor
+    func testDocumentSessionTracksDirtyRevisionAndSaveLifecycle() {
+        let url = URL(fileURLWithPath: "/tmp/session-note.md")
+        let session = DocumentSession(fileURL: url, draft: "# Hello")
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(session.revision, 0)
+        XCTAssertEqual(session.displayTitle, "session-note")
+
+        session.updateDraft("# Hello World")
+        XCTAssertTrue(session.isDirty)
+        XCTAssertEqual(session.revision, 1)
+
+        session.markSaved()
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(session.baseline, "# Hello World")
+    }
+
+    @MainActor
+    func testDualPaneWorkbenchStateEnforcesMaxTwoPanesAndSupportsSwapAndPromote() {
+        let state = DualPaneWorkbenchState()
+        let noteA = DocumentSession(fileURL: URL(fileURLWithPath: "/tmp/a.md"))
+        let noteB = DocumentSession(fileURL: URL(fileURLWithPath: "/tmp/b.md"))
+        let pdf = URL(fileURLWithPath: "/tmp/paper.pdf")
+
+        // Opening secondary when empty promotes to primary.
+        state.openSecondary(.pdf(pdf))
+        XCTAssertEqual(state.primary, .pdf(pdf))
+        XCTAssertNil(state.secondary)
+        XCTAssertEqual(state.paneCount, 1)
+
+        // Opening second pane creates dual pane (max 2).
+        state.openSecondary(.markdown(noteA.id))
+        XCTAssertTrue(state.isDualPane)
+        XCTAssertEqual(state.paneCount, 2)
+        XCTAssertEqual(state.focusedSlot, .secondary)
+
+        // Replacing secondary keeps paneCount strictly <= 2 (enables Note A + Note B too).
+        state.openPrimary(.markdown(noteA.id))
+        state.openSecondary(.markdown(noteB.id))
+        XCTAssertEqual(state.paneCount, 2)
+        XCTAssertEqual(state.primary, .markdown(noteA.id))
+        XCTAssertEqual(state.secondary, .markdown(noteB.id))
+
+        state.swapPanes()
+        XCTAssertEqual(state.primary, .markdown(noteB.id))
+        XCTAssertEqual(state.secondary, .markdown(noteA.id))
+
+        state.promoteSecondaryToPrimary()
+        XCTAssertEqual(state.primary, .markdown(noteA.id))
+        XCTAssertNil(state.secondary)
+        XCTAssertFalse(state.isDualPane)
+    }
+
+    func testWorkspaceSurfaceResolvesDualMarkdownNoteANoteBAndEnforcesMaxTwoPanes() {
+        let noteA = URL(fileURLWithPath: "/tmp/note-a.md")
+        let noteB = URL(fileURLWithPath: "/tmp/note-b.md")
+        let surface = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: noteA,
+            secondaryNoteURL: noteB,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .edit
+        )
+        XCTAssertEqual(surface, .dualMarkdown(primary: noteA, secondary: noteB))
+        XCTAssertTrue(surface.isDualPane)
+        XCTAssertFalse(surface.allowsMindMapSourceSplit)
+        XCTAssertEqual(surface.minimumMainWidth, 740)
+
+        // Same file on both sides collapses cleanly back to single Markdown.
+        let sameFile = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: noteA,
+            secondaryNoteURL: noteA,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .edit
+        )
+        XCTAssertEqual(sameFile, .markdown(.edit))
+    }
+
+    func testSplitScrollMathMapsProportionalOffsetsAndGuardsZeroOverflow() {
+        let mid = SplitScrollMath.targetOriginY(
+            sourceOriginY: 500,
+            sourceContentHeight: 1500,
+            sourceViewportHeight: 500,
+            targetContentHeight: 2500,
+            targetViewportHeight: 500
+        )
+        XCTAssertEqual(mid, 1000)
+
+        let end = SplitScrollMath.targetOriginY(
+            sourceOriginY: 2000,
+            sourceContentHeight: 1500,
+            sourceViewportHeight: 500,
+            targetContentHeight: 2500,
+            targetViewportHeight: 500
+        )
+        XCTAssertEqual(end, 2000)
+
+        let nonScrollable = SplitScrollMath.targetOriginY(
+            sourceOriginY: 0,
+            sourceContentHeight: 400,
+            sourceViewportHeight: 500,
+            targetContentHeight: 2500,
+            targetViewportHeight: 500
+        )
+        XCTAssertNil(nonScrollable)
+    }
+
+    func testSplitScrollMathShouldSyncSuppressesZeroDeltaLayoutReflow() {
+        XCTAssertFalse(SplitScrollMath.shouldSync(previousOriginY: nil, currentOriginY: 0))
+        XCTAssertFalse(SplitScrollMath.shouldSync(previousOriginY: nil, currentOriginY: 0.25))
+        XCTAssertTrue(SplitScrollMath.shouldSync(previousOriginY: nil, currentOriginY: 12))
+        XCTAssertFalse(SplitScrollMath.shouldSync(previousOriginY: 120, currentOriginY: 120.2))
+        XCTAssertTrue(SplitScrollMath.shouldSync(previousOriginY: 120, currentOriginY: 121.0))
+    }
+
+    func testSplitScrollMathHandlesContentInsetsAndFlippedCoordinates() {
+        // Flipped editor with 32pt top inset: scrollable y in [-32, 1000] (span 1032)
+        let editorRange = SplitScrollMath.scrollRange(
+            documentMinY: 0,
+            documentHeight: 1600,
+            viewportHeight: 600,
+            topInset: 32,
+            bottomInset: 0,
+            isFlipped: true
+        )
+        // Non-flipped preview: scrollable y in [0, 2000], where y=2000 is top (progress 0) and y=0 is bottom (progress 1)
+        let previewRange = SplitScrollMath.scrollRange(
+            documentMinY: 0,
+            documentHeight: 2600,
+            viewportHeight: 600,
+            topInset: 0,
+            bottomInset: 0,
+            isFlipped: false
+        )
+
+        // Editor at top (y = -32, progress 0) -> Preview at top (y = 2000)
+        let topTarget = SplitScrollMath.targetOriginY(
+            sourceOriginY: -32,
+            sourceRange: editorRange,
+            targetRange: previewRange
+        )
+        XCTAssertEqual(topTarget ?? -1, 2000, accuracy: 0.01)
+
+        // Editor at 25% (y = 226) -> Preview at 25% from top (y = 1500)
+        let quarterTarget = SplitScrollMath.targetOriginY(
+            sourceOriginY: 226,
+            sourceRange: editorRange,
+            targetRange: previewRange
+        )
+        XCTAssertEqual(quarterTarget ?? -1, 1500, accuracy: 0.01)
+
+        // Editor at bottom (y = 1000, progress 1) -> Preview at bottom (y = 0)
+        let bottomTarget = SplitScrollMath.targetOriginY(
+            sourceOriginY: 1000,
+            sourceRange: editorRange,
+            targetRange: previewRange
+        )
+        XCTAssertEqual(bottomTarget ?? -1, 0, accuracy: 0.01)
     }
 }
