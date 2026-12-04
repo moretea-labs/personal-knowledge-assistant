@@ -1267,10 +1267,12 @@ struct NativePDFPreview: View {
     let onQuoteToCurrentNote: ((Int, String?, PDFSourceAnchor?) -> Void)?
     var onAddHighlight: ((Int, String, String, PDFHighlightColor, PDFSourceAnchor?) -> Void)? = nil
     var onJumpToCitedNote: ((URL, Int) -> Void)? = nil
+    var theme: NotesTheme = .system
     var annotationCount: Int = 0
     var showingAnnotations: Bool = false
     var onToggleAnnotations: (() -> Void)? = nil
     let onReload: () -> Void
+    @AppStorage("leafspan.pdfDarkFilter") private var pdfDarkFilterEnabled = false
 
     @State private var pageText = "1"
     @State private var searchText = ""
@@ -1359,6 +1361,8 @@ struct NativePDFPreview: View {
                         },
                         onJumpToCitedNote: onJumpToCitedNote
                     )
+                    .colorInvert(enabled: colorScheme == .dark && pdfDarkFilterEnabled)
+                    .opacity(colorScheme == .dark && pdfDarkFilterEnabled ? 0.90 : 1.0)
                     .accessibilityIdentifier("pks-pdf-canvas")
                     .overlay(alignment: .bottom) {
                         if (controller.hasSelectedText || showingQuickNotePopover), let root {
@@ -1422,7 +1426,7 @@ struct NativePDFPreview: View {
         .symbolRenderingMode(.monochrome)
         .font(.system(size: NotesGeometry.symbolSize, weight: .regular))
         .frame(height: NotesGeometry.secondaryToolbarHeight)
-        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+        .background(theme.chromeToolbarSurface(for: colorScheme))
         .background {
             GeometryReader { proxy in
                 Color.clear
@@ -1517,6 +1521,17 @@ struct NativePDFPreview: View {
             if root != nil, controller.pageCount > 0 {
                 Button(language.text("Copy PDF page link"), systemImage: "link.badge.plus") {
                     copyCurrentPageReference()
+                }
+            }
+
+            if colorScheme == .dark {
+                Button(
+                    language.resolved == .simplifiedChinese
+                        ? (pdfDarkFilterEnabled ? "关闭 PDF 暗色护眼" : "开启 PDF 暗色护眼")
+                        : (pdfDarkFilterEnabled ? "Disable PDF Dark Filter" : "Enable PDF Dark Filter"),
+                    systemImage: pdfDarkFilterEnabled ? "sun.max" : "moon.stars"
+                ) {
+                    pdfDarkFilterEnabled.toggle()
                 }
             }
 
@@ -2428,5 +2443,17 @@ private struct PDFCanvas: NSViewRepresentable {
     static func dismantleNSView(_ view: PDFView, coordinator: Coordinator) {
         coordinator.controller.detach(view: view)
         view.document = nil
+    }
+}
+
+
+private extension View {
+    @ViewBuilder
+    func colorInvert(enabled: Bool) -> some View {
+        if enabled {
+            self.colorInvert()
+        } else {
+            self
+        }
     }
 }

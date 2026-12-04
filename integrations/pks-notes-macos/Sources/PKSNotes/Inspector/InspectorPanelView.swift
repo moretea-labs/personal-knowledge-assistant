@@ -104,7 +104,7 @@ struct InspectorPanelView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: NotesGeometry.secondaryToolbarHeight)
-            .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+            .background(theme.chromeToolbarSurface(for: colorScheme))
 
             Rectangle()
                 .fill(NotesGeometry.chromeHairline(for: colorScheme))
@@ -475,7 +475,7 @@ struct InspectorPanelView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: NotesGeometry.secondaryToolbarHeight)
-            .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+            .background(theme.chromeToolbarSurface(for: colorScheme))
 
             Rectangle()
                 .fill(NotesGeometry.chromeHairline(for: colorScheme))

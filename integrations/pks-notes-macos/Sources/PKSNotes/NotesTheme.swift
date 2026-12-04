@@ -1,16 +1,24 @@
 import SwiftUI
 import AppKit
 
-/// One persisted presentation preference; notes remain plain Markdown on disk.
+/// Whole-app presentation theme covering content canvas, workspace chrome harmony,
+/// and lexical code syntax highlighting. Notes remain plain Markdown on disk.
 enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     case system
     case paper
     case warm
     case midnight
     case graphite
+    case nord
+    case catppuccin
+    case tokyoNight
+    case obsidian
+    case solarized
     case community(CommunityReadingTheme)
 
-    static var allCases: [NotesTheme] { [.system, .paper, .warm, .midnight, .graphite] }
+    static var allCases: [NotesTheme] {
+        [.system, .paper, .warm, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized]
+    }
 
     init?(rawValue: String) {
         switch rawValue {
@@ -19,6 +27,11 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         case "warm": self = .warm
         case "midnight": self = .midnight
         case "graphite": self = .graphite
+        case "nord": self = .nord
+        case "catppuccin": self = .catppuccin
+        case "tokyo-night": self = .tokyoNight
+        case "obsidian": self = .obsidian
+        case "solarized": self = .solarized
         default:
             guard rawValue.hasPrefix("community:"),
                   let package = CommunityThemeStore.application.load(id: String(rawValue.dropFirst(10)))
@@ -34,6 +47,11 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         case .warm: "warm"
         case .midnight: "midnight"
         case .graphite: "graphite"
+        case .nord: "nord"
+        case .catppuccin: "catppuccin"
+        case .tokyoNight: "tokyo-night"
+        case .obsidian: "obsidian"
+        case .solarized: "solarized"
         case .community(let package): "community:" + package.id
         }
     }
@@ -47,6 +65,11 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         case .warm: "Warm"
         case .midnight: "Midnight"
         case .graphite: "Graphite"
+        case .nord: "Nord"
+        case .catppuccin: "Catppuccin"
+        case .tokyoNight: "Tokyo Night"
+        case .obsidian: "Obsidian"
+        case .solarized: "Solarized"
         case .community(let package): package.name
         }
     }
@@ -58,16 +81,28 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         case .warm: "sun.max"
         case .midnight: "moon.stars"
         case .graphite: "circle.lefthalf.filled"
+        case .nord: "snowflake"
+        case .catppuccin: "cup.and.saucer"
+        case .tokyoNight: "sparkles"
+        case .obsidian: "cube"
+        case .solarized: "sun.horizon"
         case .community: "paintpalette"
         }
     }
 
-    /// App appearance owns light/dark. Reading themes can tint the page, but must
-    /// never force a dark document inside Light mode or a light document inside Dark mode.
+    /// App appearance owns light/dark. Themes adapt cleanly across both modes.
     private static func adaptive(light: NSColor, dark: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
         })
+    }
+
+    private static func hex(_ value: String) -> NSColor {
+        CommunityReadingTheme.ColorPair.nsColor(value)
+    }
+
+    private static func pair(_ light: String, _ dark: String) -> Color {
+        adaptive(light: hex(light), dark: hex(dark))
     }
 
     private static func rgb(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> NSColor {
@@ -76,97 +111,215 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var canvas: Color {
         switch self {
-        case .system:
-            Color(nsColor: .textBackgroundColor)
-        case .paper:
-            Self.adaptive(
-                light: Self.rgb(0.998, 0.998, 0.997),
-                dark: Self.rgb(0.105, 0.114, 0.126)
-            )
-        case .warm:
-            Self.adaptive(
-                light: Self.rgb(0.974, 0.951, 0.903),
-                dark: Self.rgb(0.135, 0.116, 0.092)
-            )
-        case .midnight:
-            Self.adaptive(
-                light: Self.rgb(0.965, 0.973, 0.980),
-                dark: Self.rgb(0.111, 0.125, 0.143)
-            )
-        case .graphite:
-            Self.adaptive(
-                light: Self.rgb(0.962, 0.964, 0.958),
-                dark: Self.rgb(0.125, 0.129, 0.137)
-            )
+        case .system: Color(nsColor: .textBackgroundColor)
+        case .paper: Self.pair("#FFFEFD", "#1B1D20")
+        case .warm: Self.pair("#F8F2E6", "#221D17")
+        case .midnight: Self.pair("#F6F8FA", "#1C2024")
+        case .graphite: Self.pair("#F5F6F4", "#202123")
+        case .nord: Self.pair("#ECEFF4", "#2E3440")
+        case .catppuccin: Self.pair("#EFF1F5", "#1E1E2E")
+        case .tokyoNight: Self.pair("#F0F2F8", "#1A1B26")
+        case .obsidian: Self.pair("#FAFAFC", "#141418")
+        case .solarized: Self.pair("#FDF6E3", "#002B36")
         case .community(let package): package.colors.canvas.color()
         }
     }
 
     var ink: Color {
         switch self {
-        case .system:
-            .primary
-        case .paper:
-            Self.adaptive(
-                light: Self.rgb(0.16, 0.19, 0.23),
-                dark: Self.rgb(0.91, 0.92, 0.94)
-            )
-        case .warm:
-            Self.adaptive(
-                light: Self.rgb(0.28, 0.25, 0.21),
-                dark: Self.rgb(0.93, 0.88, 0.79)
-            )
-        case .midnight:
-            Self.adaptive(
-                light: Self.rgb(0.13, 0.18, 0.22),
-                dark: Self.rgb(0.88, 0.90, 0.91)
-            )
-        case .graphite:
-            Self.adaptive(
-                light: Self.rgb(0.15, 0.16, 0.15),
-                dark: Self.rgb(0.915, 0.916, 0.902)
-            )
+        case .system: .primary
+        case .paper: Self.pair("#29303B", "#E8EBF0")
+        case .warm: Self.pair("#474036", "#EDE0C9")
+        case .midnight: Self.pair("#212E38", "#E0E6E8")
+        case .graphite: Self.pair("#262926", "#E9EAE6")
+        case .nord: Self.pair("#2E3440", "#ECEFF4")
+        case .catppuccin: Self.pair("#4C4F69", "#CDD6F4")
+        case .tokyoNight: Self.pair("#24283B", "#C0CAF5")
+        case .obsidian: Self.pair("#1E1E24", "#E6E6EE")
+        case .solarized: Self.pair("#3B525A", "#C8D4D4")
         case .community(let package): package.colors.ink.color()
         }
     }
 
     var codeBackground: Color {
         switch self {
-        case .system:
-            Color(nsColor: .controlBackgroundColor)
-        case .paper:
-            Self.adaptive(
-                light: Self.rgb(0.954, 0.961, 0.969),
-                dark: Self.rgb(0.155, 0.168, 0.187)
+        case .system: Color(nsColor: .controlBackgroundColor)
+        case .paper: Self.pair("#F3F5F7", "#272B30")
+        case .warm: Self.pair("#EBE2D3", "#342B22")
+        case .midnight: Self.pair("#E6EBF0", "#2B3038")
+        case .graphite: Self.pair("#E6E8E3", "#2C2E31")
+        case .nord: Self.pair("#E5E9F0", "#3B4252")
+        case .catppuccin: Self.pair("#E6E9EF", "#262637")
+        case .tokyoNight: Self.pair("#E4E8F3", "#24283B")
+        case .obsidian: Self.pair("#F0F0F5", "#1E1E24")
+        case .solarized: Self.pair("#EEE8D5", "#073642")
+        case .community(let package): package.colors.codeBackground.color()
+        }
+    }
+
+    var linkColor: Color {
+        switch self {
+        case .system: .accentColor
+        case .paper: Self.pair("#2E5C94", "#78B3F5")
+        case .warm: Self.pair("#7A4A24", "#D99952")
+        case .midnight: Self.pair("#1A6B8F", "#78BAD1")
+        case .graphite: Self.pair("#7D5417", "#EBB863")
+        case .nord: Self.pair("#5E81AC", "#88C0D0")
+        case .catppuccin: Self.pair("#1E66F5", "#89B4FA")
+        case .tokyoNight: Self.pair("#2E7DE9", "#7AA2F7")
+        case .obsidian: Self.pair("#6C47FF", "#A78BFA")
+        case .solarized: Self.pair("#268BD2", "#2AA198")
+        case .community(let package): package.colors.link.color()
+        }
+    }
+
+    /// Unified opaque secondary toolbar surface harmonized with the active theme's color temperature.
+    func chromeToolbarSurface(for colorScheme: ColorScheme) -> Color {
+        if case .community(let package) = self, let chrome = package.chrome {
+            return chrome.toolbarSurface.color()
+        }
+        switch self {
+        case .system, .paper:
+            return colorScheme == .dark ? Color(red: 0.145, green: 0.148, blue: 0.155) : Color(red: 0.969, green: 0.970, blue: 0.974)
+        case .warm:
+            return colorScheme == .dark ? Color(red: 0.172, green: 0.148, blue: 0.118) : Color(red: 0.955, green: 0.935, blue: 0.896)
+        case .midnight:
+            return colorScheme == .dark ? Color(red: 0.135, green: 0.152, blue: 0.172) : Color(red: 0.945, green: 0.958, blue: 0.970)
+        case .graphite:
+            return colorScheme == .dark ? Color(red: 0.152, green: 0.156, blue: 0.164) : Color(red: 0.946, green: 0.949, blue: 0.944)
+        case .nord:
+            return colorScheme == .dark ? Color(red: 0.212, green: 0.239, blue: 0.294) : Color(red: 0.902, green: 0.918, blue: 0.945)
+        case .catppuccin:
+            return colorScheme == .dark ? Color(red: 0.149, green: 0.149, blue: 0.220) : Color(red: 0.918, green: 0.925, blue: 0.949)
+        case .tokyoNight:
+            return colorScheme == .dark ? Color(red: 0.125, green: 0.137, blue: 0.196) : Color(red: 0.918, green: 0.929, blue: 0.960)
+        case .obsidian:
+            return colorScheme == .dark ? Color(red: 0.106, green: 0.106, blue: 0.129) : Color(red: 0.960, green: 0.960, blue: 0.972)
+        case .solarized:
+            return colorScheme == .dark ? Color(red: 0.024, green: 0.204, blue: 0.251) : Color(red: 0.949, green: 0.922, blue: 0.847)
+        case .community:
+            return NotesGeometry.secondaryToolbarSurface(for: colorScheme)
+        }
+    }
+
+    /// Whisper-light translucent tint over `.ultraThinMaterial` for non-content chrome (sidebar/outer frame).
+    func chromeGlassTint(for colorScheme: ColorScheme) -> Color {
+        if case .community(let package) = self, let chrome = package.chrome {
+            return chrome.glassTint.color().opacity(colorScheme == .dark ? 0.12 : 0.10)
+        }
+        switch self {
+        case .system, .paper:
+            return colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
+        case .warm:
+            return colorScheme == .dark ? Color(red: 0.35, green: 0.26, blue: 0.15).opacity(0.14) : Color(red: 0.88, green: 0.80, blue: 0.65).opacity(0.14)
+        case .nord:
+            return colorScheme == .dark ? Color(red: 0.23, green: 0.30, blue: 0.42).opacity(0.16) : Color(red: 0.72, green: 0.80, blue: 0.90).opacity(0.14)
+        case .catppuccin:
+            return colorScheme == .dark ? Color(red: 0.24, green: 0.22, blue: 0.38).opacity(0.16) : Color(red: 0.78, green: 0.80, blue: 0.92).opacity(0.14)
+        case .tokyoNight:
+            return colorScheme == .dark ? Color(red: 0.16, green: 0.20, blue: 0.36).opacity(0.18) : Color(red: 0.74, green: 0.78, blue: 0.92).opacity(0.14)
+        case .obsidian:
+            return colorScheme == .dark ? Color(red: 0.16, green: 0.14, blue: 0.24).opacity(0.16) : Color(red: 0.82, green: 0.80, blue: 0.92).opacity(0.10)
+        case .solarized:
+            return colorScheme == .dark ? Color(red: 0.02, green: 0.25, blue: 0.31).opacity(0.18) : Color(red: 0.90, green: 0.84, blue: 0.68).opacity(0.16)
+        case .midnight, .graphite, .community:
+            return colorScheme == .dark ? Color.black.opacity(0.10) : Color.white.opacity(0.10)
+        }
+    }
+
+    var chromeAccent: Color {
+        if case .community(let package) = self, let chrome = package.chrome {
+            return chrome.accent.color()
+        }
+        return linkColor
+    }
+
+    var syntaxPalette: SyntaxColorPalette {
+        if case .community(let package) = self, let syntax = package.syntax {
+            return syntax.resolved(plain: ink)
+        }
+        switch self {
+        case .nord:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#5E81AC", "#81A1C1"),
+                string: Self.pair("#6E9454", "#A3BE8C"),
+                comment: Self.pair("#7B88A1", "#616E88"),
+                type: Self.pair("#4C7A8A", "#8FBCBB"),
+                number: Self.pair("#9B638E", "#B48EAD"),
+                function: Self.pair("#3B6B8C", "#88C0D0"),
+                plain: ink
+            )
+        case .catppuccin:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#8839EF", "#CBA6F7"),
+                string: Self.pair("#40A02B", "#A6E3A1"),
+                comment: Self.pair("#8C8FA1", "#6C7086"),
+                type: Self.pair("#DF8E1D", "#F9E2AF"),
+                number: Self.pair("#FE640B", "#FAB387"),
+                function: Self.pair("#1E66F5", "#89B4FA"),
+                plain: ink
+            )
+        case .tokyoNight:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#7847BD", "#BB9AF7"),
+                string: Self.pair("#587539", "#9ECE6A"),
+                comment: Self.pair("#848CB5", "#565F89"),
+                type: Self.pair("#188092", "#2AC3DE"),
+                number: Self.pair("#B15C00", "#FF9E64"),
+                function: Self.pair("#2E7DE9", "#7AA2F7"),
+                plain: ink
+            )
+        case .obsidian:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#7C3AED", "#C4B5FD"),
+                string: Self.pair("#059669", "#6EE7B7"),
+                comment: Self.pair("#71717A", "#71717A"),
+                type: Self.pair("#0284C7", "#7DD3FC"),
+                number: Self.pair("#D97706", "#FCD34D"),
+                function: Self.pair("#2563EB", "#93C5FD"),
+                plain: ink
+            )
+        case .solarized:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#859900", "#859900"),
+                string: Self.pair("#2AA198", "#2AA198"),
+                comment: Self.pair("#93A1A1", "#586E75"),
+                type: Self.pair("#B58900", "#B58900"),
+                number: Self.pair("#D33682", "#D33682"),
+                function: Self.pair("#268BD2", "#268BD2"),
+                plain: ink
             )
         case .warm:
-            Self.adaptive(
-                light: Self.rgb(0.922, 0.887, 0.829),
-                dark: Self.rgb(0.205, 0.171, 0.132)
+            return SyntaxColorPalette(
+                keyword: Self.pair("#8F3F71", "#D3869B"),
+                string: Self.pair("#5E7A32", "#B8BB26"),
+                comment: Self.pair("#928374", "#928374"),
+                type: Self.pair("#B57614", "#FABD2F"),
+                number: Self.pair("#AF3A03", "#FE8019"),
+                function: Self.pair("#076678", "#83A598"),
+                plain: ink
             )
-        case .midnight:
-            Self.adaptive(
-                light: Self.rgb(0.900, 0.922, 0.940),
-                dark: Self.rgb(0.17, 0.19, 0.22)
+        case .system, .paper, .midnight, .graphite, .community:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#9B2393", "#FC5FA3"),
+                string: Self.pair("#C41A16", "#FC6A5D"),
+                comment: Self.pair("#6C7986", "#7F8C98"),
+                type: Self.pair("#1C464A", "#5DD8FF"),
+                number: Self.pair("#1C00CF", "#D0BF69"),
+                function: Self.pair("#326D74", "#67B7A4"),
+                plain: ink
             )
-        case .graphite:
-            Self.adaptive(
-                light: Self.rgb(0.900, 0.910, 0.890),
-                dark: Self.rgb(0.173, 0.18, 0.192)
-            )
-        case .community(let package): package.colors.codeBackground.color()
         }
     }
 
     var readingFont: Font.Design {
         switch self {
-        case .warm: .serif
-        case .system, .paper, .midnight, .graphite: .default
+        case .warm, .solarized: .serif
+        case .system, .paper, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: .default
         case .community(let package): package.typography.design
         }
     }
 
-    /// Low-saturation warm apricot brand accent shared across Leafspan chrome.
     var brandAccent: Color {
         Self.adaptive(
             light: Self.rgb(0.722, 0.475, 0.310),
@@ -181,7 +334,6 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
         )
     }
 
-    /// Subtle tonal wash differentiating the Preview pane from the Editor in Split mode.
     var splitPreviewWash: Color {
         Self.adaptive(
             light: NSColor(srgbRed: 0.15, green: 0.13, blue: 0.11, alpha: 0.018),
@@ -191,6 +343,99 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     static func restored(_ value: String) -> NotesTheme {
         NotesTheme(rawValue: value) ?? .system
+    }
+
+    /// Exports any built-in or community theme as a valid v2 `.leafspan-theme` JSON package
+    /// so developers and users have an immediately editable starter template.
+    func exportStarterPackage() -> CommunityReadingTheme {
+        if case .community(let package) = self {
+            return package
+        }
+        let hexPair = Self.starterHexPalette(for: self)
+        let typo = typography
+        return CommunityReadingTheme(
+            formatVersion: CommunityReadingTheme.currentFormatVersion,
+            id: "custom-\(rawValue)",
+            name: "\(name) Custom",
+            colors: hexPair.colors,
+            chrome: hexPair.chrome,
+            syntax: hexPair.syntax,
+            typography: CommunityReadingTheme.Typography(
+                fontDesign: typo.design == .serif ? "serif" : (typo.design == .rounded ? "rounded" : (typo.design == .monospaced ? "monospaced" : "default")),
+                bodySize: typo.bodySize,
+                heading1: typo.heading1,
+                heading2: typo.heading2,
+                heading3: typo.heading3,
+                headingWeight: typo.headingWeight == .bold ? "bold" : (typo.headingWeight == .semibold ? "semibold" : (typo.headingWeight == .regular ? "regular" : "medium")),
+                lineSpacing: typo.lineSpacing,
+                paragraphSpacing: typo.paragraphSpacing,
+                headingSpacing: typo.headingSpacing,
+                pageWidth: Double(typo.pageWidth),
+                quoteInset: Double(typo.quoteInset),
+                codePadding: Double(typo.codePadding),
+                codeCorner: Double(typo.codeCorner),
+                listSpacing: typo.listSpacing
+            ),
+            blocks: CommunityReadingTheme.Blocks(
+                quoteRuleWidth: Double(quoteRuleWidth),
+                quoteOpacity: quoteTextOpacity,
+                quoteItalic: quoteItalic,
+                inlineCodeScale: inlineCodeScale,
+                codeBlockScale: codeBlockScale
+            )
+        )
+    }
+
+    private static func starterHexPalette(for theme: NotesTheme) -> (
+        colors: CommunityReadingTheme.Palette,
+        chrome: CommunityReadingTheme.ChromePalette,
+        syntax: CommunityReadingTheme.SyntaxPalette
+    ) {
+        typealias CP = CommunityReadingTheme.ColorPair
+        switch theme {
+        case .nord:
+            return (
+                .init(canvas: CP(light: "#ECEFF4", dark: "#2E3440"), ink: CP(light: "#2E3440", dark: "#ECEFF4"), codeBackground: CP(light: "#E5E9F0", dark: "#3B4252"), link: CP(light: "#5E81AC", dark: "#88C0D0")),
+                .init(toolbarSurface: CP(light: "#E6EAF1", dark: "#363D4B"), glassTint: CP(light: "#B8CCE6", dark: "#3B4D6B"), accent: CP(light: "#5E81AC", dark: "#88C0D0")),
+                .init(keyword: CP(light: "#5E81AC", dark: "#81A1C1"), string: CP(light: "#6E9454", dark: "#A3BE8C"), comment: CP(light: "#7B88A1", dark: "#616E88"), type: CP(light: "#4C7A8A", dark: "#8FBCBB"), number: CP(light: "#9B638E", dark: "#B48EAD"), function: CP(light: "#3B6B8C", dark: "#88C0D0"))
+            )
+        case .catppuccin:
+            return (
+                .init(canvas: CP(light: "#EFF1F5", dark: "#1E1E2E"), ink: CP(light: "#4C4F69", dark: "#CDD6F4"), codeBackground: CP(light: "#E6E9EF", dark: "#262637"), link: CP(light: "#1E66F5", dark: "#89B4FA")),
+                .init(toolbarSurface: CP(light: "#EAECEF", dark: "#262638"), glassTint: CP(light: "#C7CCEB", dark: "#3D3861"), accent: CP(light: "#1E66F5", dark: "#89B4FA")),
+                .init(keyword: CP(light: "#8839EF", dark: "#CBA6F7"), string: CP(light: "#40A02B", dark: "#A6E3A1"), comment: CP(light: "#8C8FA1", dark: "#6C7086"), type: CP(light: "#DF8E1D", dark: "#F9E2AF"), number: CP(light: "#FE640B", dark: "#FAB387"), function: CP(light: "#1E66F5", dark: "#89B4FA"))
+            )
+        case .tokyoNight:
+            return (
+                .init(canvas: CP(light: "#F0F2F8", dark: "#1A1B26"), ink: CP(light: "#24283B", dark: "#C0CAF5"), codeBackground: CP(light: "#E4E8F3", dark: "#24283B"), link: CP(light: "#2E7DE9", dark: "#7AA2F7")),
+                .init(toolbarSurface: CP(light: "#EAEDF5", dark: "#202332"), glassTint: CP(light: "#BDC7EB", dark: "#29335C"), accent: CP(light: "#2E7DE9", dark: "#7AA2F7")),
+                .init(keyword: CP(light: "#7847BD", dark: "#BB9AF7"), string: CP(light: "#587539", dark: "#9ECE6A"), comment: CP(light: "#848CB5", dark: "#565F89"), type: CP(light: "#188092", dark: "#2AC3DE"), number: CP(light: "#B15C00", dark: "#FF9E64"), function: CP(light: "#2E7DE9", dark: "#7AA2F7"))
+            )
+        case .obsidian:
+            return (
+                .init(canvas: CP(light: "#FAFAFC", dark: "#141418"), ink: CP(light: "#1E1E24", dark: "#E6E6EE"), codeBackground: CP(light: "#F0F0F5", dark: "#1E1E24"), link: CP(light: "#6C47FF", dark: "#A78BFA")),
+                .init(toolbarSurface: CP(light: "#F5F5F8", dark: "#1B1B21"), glassTint: CP(light: "#D1CCEB", dark: "#29243D"), accent: CP(light: "#6C47FF", dark: "#A78BFA")),
+                .init(keyword: CP(light: "#7C3AED", dark: "#C4B5FD"), string: CP(light: "#059669", dark: "#6EE7B7"), comment: CP(light: "#71717A", dark: "#71717A"), type: CP(light: "#0284C7", dark: "#7DD3FC"), number: CP(light: "#D97706", dark: "#FCD34D"), function: CP(light: "#2563EB", dark: "#93C5FD"))
+            )
+        case .solarized:
+            return (
+                .init(canvas: CP(light: "#FDF6E3", dark: "#002B36"), ink: CP(light: "#3B525A", dark: "#C8D4D4"), codeBackground: CP(light: "#EEE8D5", dark: "#073642"), link: CP(light: "#268BD2", dark: "#2AA198")),
+                .init(toolbarSurface: CP(light: "#F2EBD8", dark: "#063440"), glassTint: CP(light: "#E6D6AD", dark: "#05404F"), accent: CP(light: "#268BD2", dark: "#2AA198")),
+                .init(keyword: CP(light: "#859900", dark: "#859900"), string: CP(light: "#2AA198", dark: "#2AA198"), comment: CP(light: "#93A1A1", dark: "#586E75"), type: CP(light: "#B58900", dark: "#B58900"), number: CP(light: "#D33682", dark: "#D33682"), function: CP(light: "#268BD2", dark: "#268BD2"))
+            )
+        case .warm:
+            return (
+                .init(canvas: CP(light: "#F8F2E6", dark: "#221D17"), ink: CP(light: "#474036", dark: "#EDE0C9"), codeBackground: CP(light: "#EBE2D3", dark: "#342B22"), link: CP(light: "#7A4A24", dark: "#D99952")),
+                .init(toolbarSurface: CP(light: "#F4EFE4", dark: "#2C261E"), glassTint: CP(light: "#E0CCA6", dark: "#594226"), accent: CP(light: "#7A4A24", dark: "#D99952")),
+                .init(keyword: CP(light: "#8F3F71", dark: "#D3869B"), string: CP(light: "#5E7A32", dark: "#B8BB26"), comment: CP(light: "#928374", dark: "#928374"), type: CP(light: "#B57614", dark: "#FABD2F"), number: CP(light: "#AF3A03", dark: "#FE8019"), function: CP(light: "#076678", dark: "#83A598"))
+            )
+        default:
+            return (
+                .init(canvas: CP(light: "#FFFEFD", dark: "#1B1D20"), ink: CP(light: "#29303B", dark: "#E8EBF0"), codeBackground: CP(light: "#F3F5F7", dark: "#272B30"), link: CP(light: "#2E5C94", dark: "#78B3F5")),
+                .init(toolbarSurface: CP(light: "#F7F8F9", dark: "#252627"), glassTint: CP(light: "#FFFFFF", dark: "#000000"), accent: CP(light: "#2E5C94", dark: "#78B3F5")),
+                .init(keyword: CP(light: "#9B2393", dark: "#FC5FA3"), string: CP(light: "#C41A16", dark: "#FC6A5D"), comment: CP(light: "#6C7986", dark: "#7F8C98"), type: CP(light: "#1C464A", dark: "#5DD8FF"), number: CP(light: "#1C00CF", dark: "#D0BF69"), function: CP(light: "#326D74", dark: "#67B7A4"))
+            )
+        }
     }
 }
 
@@ -223,7 +468,7 @@ extension NotesTheme {
                 headingWeight: .medium, lineSpacing: 0.38,
                 paragraphSpacing: 1.24, headingSpacing: 1.72,
                 pageWidth: 735, quoteInset: 12, codePadding: 16,
-                codeCorner: 7, listSpacing: 0.34
+                codeCorner: 8, listSpacing: 0.34
             )
         case .paper:
             ReadingTypography(
@@ -231,80 +476,52 @@ extension NotesTheme {
                 heading1: 2.22, heading2: 1.58, heading3: 1.24,
                 headingWeight: .bold, lineSpacing: 0.40,
                 paragraphSpacing: 1.35, headingSpacing: 1.65,
-                pageWidth: 715, quoteInset: 14, codePadding: 20,
-                codeCorner: 3, listSpacing: 0.34
+                pageWidth: 715, quoteInset: 14, codePadding: 18,
+                codeCorner: 8, listSpacing: 0.34
             )
-        case .warm:
+        case .warm, .solarized:
             ReadingTypography(
-                design: .serif, bodySize: 18,
+                design: .serif, bodySize: 17.5,
                 heading1: 2.08, heading2: 1.47, heading3: 1.20,
                 headingWeight: .medium, lineSpacing: 0.43,
-                paragraphSpacing: 1.48, headingSpacing: 1.90,
-                pageWidth: 675, quoteInset: 18, codePadding: 20,
-                codeCorner: 2, listSpacing: 0.38
+                paragraphSpacing: 1.44, headingSpacing: 1.85,
+                pageWidth: 685, quoteInset: 16, codePadding: 18,
+                codeCorner: 8, listSpacing: 0.36
             )
         case .midnight:
             ReadingTypography(
                 design: .monospaced, bodySize: 15.5,
                 heading1: 1.80, heading2: 1.36, heading3: 1.12,
-                headingWeight: .semibold, lineSpacing: 0.23,
-                paragraphSpacing: 0.96, headingSpacing: 1.23,
-                pageWidth: 800, quoteInset: 10, codePadding: 14,
-                codeCorner: 5, listSpacing: 0.20
+                headingWeight: .semibold, lineSpacing: 0.26,
+                paragraphSpacing: 1.02, headingSpacing: 1.30,
+                pageWidth: 790, quoteInset: 12, codePadding: 14,
+                codeCorner: 8, listSpacing: 0.24
             )
-        case .graphite:
+        case .graphite, .nord, .catppuccin, .tokyoNight, .obsidian:
             ReadingTypography(
-                design: .default, bodySize: 16,
-                heading1: 1.94, heading2: 1.42, heading3: 1.15,
-                headingWeight: .semibold, lineSpacing: 0.31,
-                paragraphSpacing: 1.29, headingSpacing: 1.54,
-                pageWidth: 755, quoteInset: 15, codePadding: 17,
-                codeCorner: 6, listSpacing: 0.28
+                design: .default, bodySize: 16.5,
+                heading1: 2.04, heading2: 1.46, heading3: 1.18,
+                headingWeight: .semibold, lineSpacing: 0.36,
+                paragraphSpacing: 1.28, headingSpacing: 1.60,
+                pageWidth: 745, quoteInset: 14, codePadding: 16,
+                codeCorner: 9, listSpacing: 0.30
             )
         case .community(let package): package.typography.reading
-        }
-    }
-
-    var linkColor: Color {
-        switch self {
-        case .system:
-            .accentColor
-        case .paper:
-            Self.adaptive(
-                light: Self.rgb(0.18, 0.36, 0.58),
-                dark: Self.rgb(0.47, 0.70, 0.96)
-            )
-        case .warm:
-            Self.adaptive(
-                light: Self.rgb(0.48, 0.29, 0.14),
-                dark: Self.rgb(0.85, 0.60, 0.32)
-            )
-        case .midnight:
-            Self.adaptive(
-                light: Self.rgb(0.10, 0.42, 0.56),
-                dark: Self.rgb(0.47, 0.73, 0.82)
-            )
-        case .graphite:
-            Self.adaptive(
-                light: Self.rgb(0.49, 0.33, 0.09),
-                dark: Self.rgb(0.92, 0.72, 0.39)
-            )
-        case .community(let package): package.colors.link.color()
         }
     }
 
     var headingDesign: Font.Design { self == .system ? .serif : typography.design }
     var quoteRuleWidth: CGFloat {
         if case .community(let package) = self { return CGFloat(package.blocks.quoteRuleWidth) }
-        return self == .warm ? 2 : 3
+        return self == .warm ? 2 : 2.5
     }
     var quoteRuleOpacity: Double {
         if case .community = self { return 0.30 }
-        return self == .midnight || self == .graphite ? 0.42 : 0.22
+        return self == .midnight || self == .graphite ? 0.42 : 0.28
     }
     var quoteTextOpacity: Double {
         if case .community(let package) = self { return package.blocks.quoteOpacity }
-        return self == .warm ? 0.82 : 0.78
+        return self == .warm ? 0.84 : 0.80
     }
     var quoteItalic: Bool {
         if case .community(let package) = self { return package.blocks.quoteItalic }
@@ -312,10 +529,10 @@ extension NotesTheme {
     }
     var inlineCodeScale: Double {
         if case .community(let package) = self { return package.blocks.inlineCodeScale }
-        return self == .midnight || self == .graphite ? 0.98 : 0.88
+        return self == .midnight || self == .graphite ? 0.94 : 0.88
     }
     var codeBlockScale: Double {
         if case .community(let package) = self { return package.blocks.codeBlockScale }
-        return self == .midnight || self == .graphite ? 0.94 : 0.85
+        return self == .midnight || self == .graphite ? 0.92 : 0.86
     }
 }

@@ -4,12 +4,51 @@ import SwiftUI
 
 /// A community reading theme is data, not executable code or a second Markdown renderer.
 struct CommunityReadingTheme: Codable, Hashable, Identifiable {
+    static let currentFormatVersion = 2
+
     let formatVersion: Int
     let id: String
     let name: String
     let colors: Palette
+    let chrome: ChromePalette?
+    let syntax: SyntaxPalette?
     let typography: Typography
     let blocks: Blocks
+
+    struct ChromePalette: Codable, Hashable {
+        let toolbarSurface: ColorPair
+        let glassTint: ColorPair
+        let accent: ColorPair
+
+        var isValid: Bool {
+            [toolbarSurface, glassTint, accent].allSatisfy(\.isValid)
+        }
+    }
+
+    struct SyntaxPalette: Codable, Hashable {
+        let keyword: ColorPair
+        let string: ColorPair
+        let comment: ColorPair
+        let type: ColorPair
+        let number: ColorPair
+        let function: ColorPair
+
+        var isValid: Bool {
+            [keyword, string, comment, type, number, function].allSatisfy(\.isValid)
+        }
+
+        func resolved(plain: Color) -> SyntaxColorPalette {
+            SyntaxColorPalette(
+                keyword: keyword.color(),
+                string: string.color(),
+                comment: comment.color(),
+                type: type.color(),
+                number: number.color(),
+                function: function.color(),
+                plain: plain
+            )
+        }
+    }
 
     struct ColorPair: Codable, Hashable {
         let light: String
@@ -157,25 +196,51 @@ struct CommunityReadingTheme: Codable, Hashable, Identifiable {
     }
 
     var isValid: Bool {
-        formatVersion == 1
-            && id.range(of: "^[a-z][a-z0-9-]{0,39}$", options: .regularExpression) != nil
-            && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && name.count <= 50
-            && name.rangeOfCharacter(from: .controlCharacters) == nil
-            && colors.isValid && typography.isValid && blocks.isValid
+        validationError() == nil
+    }
+
+    func validationError() -> String? {
+        guard formatVersion == Self.currentFormatVersion else {
+            return "Unsupported formatVersion \(formatVersion). Expected formatVersion: \(Self.currentFormatVersion)."
+        }
+        guard id.range(of: "^[a-z][a-z0-9-]{0,39}$", options: .regularExpression) != nil else {
+            return "Invalid id '\(id)'. Use lowercase letters, digits, and hyphens (1-40 chars, starting with a-z)."
+        }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, name.count <= 50, name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            return "Invalid name. Must be 1-50 visible characters."
+        }
+        if !colors.isValid {
+            return "Invalid colors: ensure #RRGGBB hex, light canvas luminance > 0.6, dark canvas luminance < 0.25, ink contrast >= 4.5, and link contrast >= 3.0."
+        }
+        if let chrome, !chrome.isValid {
+            return "Invalid chrome colors: toolbarSurface, glassTint, and accent must be valid #RRGGBB pairs."
+        }
+        if let syntax, !syntax.isValid {
+            return "Invalid syntax colors: keyword, string, comment, type, number, and function must be valid #RRGGBB pairs."
+        }
+        if !typography.isValid {
+            return "Invalid typography: check fontDesign, headingWeight, heading1 > heading2 > heading3, and numeric bounds."
+        }
+        if !blocks.isValid {
+            return "Invalid blocks: check quoteRuleWidth (1..5), quoteOpacity (0.55..1), and code scales (0.75..1.1)."
+        }
+        return nil
     }
 }
 
-enum CommunityThemeError: LocalizedError {
+enum CommunityThemeError: LocalizedError, Equatable {
     case invalidFile
     case invalidTheme
+    case validationFailed(String)
     case duplicate
     case missing
 
     var errorDescription: String? {
         switch self {
-        case .invalidFile: "Choose a regular .leafspan-theme file smaller than 64 KB."
+        case .invalidFile: "Choose a regular .leafspan-theme or .json file smaller than 64 KB."
         case .invalidTheme: "This theme package is invalid, incompatible or has unreadable colors."
+        case .validationFailed(let detail): detail
         case .duplicate: "A theme with this identifier is already imported."
         case .missing: "This theme is no longer available."
         }
@@ -199,9 +264,13 @@ struct CommunityThemeStore {
     static func decode(_ data: Data) throws -> CommunityReadingTheme {
         guard !data.isEmpty, data.count <= 65_536,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(object.keys).isSubset(of: ["formatVersion", "id", "name", "colors", "typography", "blocks"]),
-              let theme = try? JSONDecoder().decode(CommunityReadingTheme.self, from: data),
-              theme.isValid else { throw CommunityThemeError.invalidTheme }
+              Set(object.keys).isSubset(of: ["formatVersion", "id", "name", "colors", "chrome", "syntax", "typography", "blocks"]),
+              let theme = try? JSONDecoder().decode(CommunityReadingTheme.self, from: data) else {
+            throw CommunityThemeError.invalidTheme
+        }
+        if let reason = theme.validationError() {
+            throw CommunityThemeError.validationFailed(reason)
+        }
         return theme
     }
 

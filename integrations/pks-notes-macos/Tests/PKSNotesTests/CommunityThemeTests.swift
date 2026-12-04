@@ -69,7 +69,7 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertThrowsError(try CommunityThemeStore.decode(Data(repeating: 65, count: 65_537)))
         XCTAssertNil(CommunityThemeStore(directory: FileManager.default.temporaryDirectory).load(id: "../escape"))
         XCTAssertEqual(NotesTheme.restored("community:missing-package"), .system)
-        XCTAssertEqual(NotesTheme.allCases.count, 5)
+        XCTAssertEqual(NotesTheme.allCases.count, 10)
     }
 
     func testRejectsSymbolicLinkAndDirectoryInputs() throws {
@@ -96,5 +96,35 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(
             CommunityReadingTheme.ColorPair.contrast(colors.canvas.dark, colors.ink.dark), 4.5
         )
+    }
+
+    func testAllBuiltInThemesExportValidV2StarterPackages() throws {
+        for preset in NotesTheme.allCases {
+            let exported = preset.exportStarterPackage()
+            XCTAssertEqual(exported.formatVersion, 2)
+            XCTAssertNil(exported.validationError(), "Preset \(preset.rawValue) starter template failed validation: \(exported.validationError() ?? "")")
+            let data = try JSONEncoder().encode(exported)
+            let decoded = try CommunityThemeStore.decode(data)
+            XCTAssertEqual(decoded.id, exported.id)
+            XCTAssertNotNil(decoded.chrome)
+            XCTAssertNotNil(decoded.syntax)
+        }
+    }
+
+    func testSyntaxHighlighterColorsKeywordsStringsCommentsAndNumbers() {
+        let palette = NotesTheme.tokyoNight.syntaxPalette
+        let sample = """
+        // Greeting helper
+        func greet(count: Int) -> String {
+            return "Hello \\(count)" + String(42)
+        }
+        """
+        let highlighted = LeafspanCodeSyntaxHighlighter.highlightAttributed(sample, language: "swift", palette: palette)
+        XCTAssertEqual(String(highlighted.characters), sample)
+        let runs = Array(highlighted.runs)
+        XCTAssertTrue(runs.contains(where: { $0.foregroundColor == palette.comment }))
+        XCTAssertTrue(runs.contains(where: { $0.foregroundColor == palette.keyword }))
+        XCTAssertTrue(runs.contains(where: { $0.foregroundColor == palette.string }))
+        XCTAssertTrue(runs.contains(where: { $0.foregroundColor == palette.number }))
     }
 }

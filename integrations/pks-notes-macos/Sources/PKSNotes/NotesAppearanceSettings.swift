@@ -70,18 +70,30 @@ struct NotesAppearanceSettings: View {
             Divider()
 
             settingsGroup(title: language.text("Reading Theme")) {
-                preferenceChoices(NotesTheme.allCases, selected: theme) { option in
-                    themeID = option.rawValue
-                } label: { option in
-                    language.text(option.name)
-                } symbol: { option in
-                    option.symbol
+                let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(NotesTheme.allCases) { option in
+                        ThemeSwatchCard(
+                            option: option,
+                            title: language.text(option.name),
+                            selected: theme == option
+                        ) {
+                            themeID = option.rawValue
+                        }
+                    }
                 }
             }
 
             settingsGroup(title: language.text("Community Themes")) {
-                Button(language.text("Import Theme…")) { importCommunityTheme() }
-                    .accessibilityIdentifier("pks-community-theme-import")
+                let isChinese = language.resolved == .simplifiedChinese
+                HStack(spacing: 8) {
+                    Button(language.text("Import Theme…")) { importCommunityTheme() }
+                        .accessibilityIdentifier("pks-community-theme-import")
+                    Button(isChinese ? "导出当前主题模板 (.json)…" : "Export Starter Template…") {
+                        exportCommunityTheme(theme.exportStarterPackage())
+                    }
+                    .accessibilityIdentifier("pks-community-theme-export-template")
+                }
                 ForEach(installedThemes) { package in
                     let candidate = NotesTheme.community(package)
                     HStack(spacing: 8) {
@@ -326,5 +338,89 @@ struct NotesAppearanceSettings: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+}
+
+
+private struct ThemeSwatchCard: View {
+    let option: NotesTheme
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let syntax = option.syntaxPalette
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                // Mini preview: toolbar + paper + ink lines + syntax dots
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4) {
+                        Circle().fill(option.chromeAccent).frame(width: 5, height: 5)
+                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.25)).frame(width: 24, height: 3)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 12)
+                    .background(option.chromeToolbarSurface(for: colorScheme))
+
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.75)).frame(width: 44, height: 3.5)
+                        RoundedRectangle(cornerRadius: 1.5).fill(option.ink.opacity(0.32)).frame(width: 68, height: 3)
+                        HStack(spacing: 4) {
+                            Circle().fill(syntax.keyword).frame(width: 5, height: 5)
+                            Circle().fill(syntax.string).frame(width: 5, height: 5)
+                            Circle().fill(syntax.type).frame(width: 5, height: 5)
+                            Circle().fill(syntax.function).frame(width: 5, height: 5)
+                            Spacer()
+                        }
+                        .padding(.top, 2)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(option.canvas)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                }
+
+                HStack(spacing: 5) {
+                    Image(systemName: option.symbol)
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    Text(title)
+                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+            }
+            .padding(7)
+            .background(
+                selected
+                    ? Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                    : Color.primary.opacity(colorScheme == .dark ? 0.04 : 0.025),
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        selected ? Color.accentColor.opacity(0.70) : Color.primary.opacity(0.07),
+                        lineWidth: selected ? 1.5 : 0.5
+                    )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

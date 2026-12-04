@@ -514,7 +514,7 @@ struct NotesWindow: View {
                 }
                 .padding(NotesGeometry.workspacePanelInset)
                 .background(.ultraThinMaterial)
-                .background(colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.10))
+                .background(theme.chromeGlassTint(for: colorScheme))
                 .sheet(isPresented: Binding(
                     get: {
                         model.externalBody == nil
@@ -4087,7 +4087,7 @@ struct NotesWindow: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(.ultraThinMaterial)
-        .background(colorScheme == .dark ? Color.black.opacity(0.06) : Color.white.opacity(0.08))
+        .background(theme.chromeGlassTint(for: colorScheme))
     }
 
     private func revealTreeRowIfAvailable(_ path: String, using proxy: ScrollViewProxy) {
@@ -4882,7 +4882,7 @@ struct NotesWindow: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(height: NotesGeometry.secondaryToolbarHeight)
-                        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+                        .background(theme.chromeToolbarSurface(for: colorScheme))
                         .overlay(alignment: .bottom) {
                             Rectangle()
                                 .fill(NotesGeometry.chromeHairline(for: colorScheme))
@@ -5011,7 +5011,7 @@ struct NotesWindow: View {
                         }
                         .padding(.horizontal, 14)
                         .frame(height: NotesGeometry.secondaryToolbarHeight)
-                        .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+                        .background(theme.chromeToolbarSurface(for: colorScheme))
                         .overlay(alignment: .bottom) {
                             Rectangle()
                                 .fill(NotesGeometry.chromeHairline(for: colorScheme))
@@ -5301,6 +5301,7 @@ struct NotesWindow: View {
                     }
                 }
             },
+            theme: theme,
             annotationCount: pdfAnnotationStore.annotations(for: url, in: model.root).count,
             showingAnnotations: showingPDFAnnotations,
             onToggleAnnotations: {
@@ -5551,7 +5552,7 @@ struct NotesWindow: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: NotesGeometry.secondaryToolbarHeight)
-                .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+                .background(theme.chromeToolbarSurface(for: colorScheme))
                 .overlay(alignment: .bottom) {
                     Rectangle()
                         .fill(NotesGeometry.chromeHairline(for: colorScheme))

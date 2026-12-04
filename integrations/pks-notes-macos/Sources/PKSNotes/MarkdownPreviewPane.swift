@@ -490,6 +490,7 @@ private struct MarkdownPreviewSectionRow: View, Equatable {
         MarkdownPreviewContentView(content: part.content)
             .equatable()
             .markdownTheme(partTheme)
+            .markdownCodeSyntaxHighlighter(LeafspanCodeSyntaxHighlighter(palette: theme.syntaxPalette))
             .font(bodyFont)
             .markdownImageProvider(imageProvider)
             .environment(\.openURL, openURLAction)
@@ -1235,7 +1236,7 @@ extension Theme {
             .blockquote { configuration in
                 HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
                     RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.accentColor.opacity(0.42))
+                        .fill(theme.chromeAccent.opacity(0.55))
                         .frame(width: max(2.5, theme.quoteRuleWidth))
                     if theme.quoteItalic {
                         configuration.label
@@ -1274,11 +1275,15 @@ extension Theme {
                     .markdownMargin(top: .em(type.listSpacing))
             }
             .table { configuration in
-                configuration.label
-                    .fixedSize(horizontal: false, vertical: true)
-                    .markdownTableBorderStyle(.init(color: theme.ink.opacity(0.14)))
-                    .markdownTableBackgroundStyle(.alternatingRows(theme.canvas, theme.codeBackground))
-                    .markdownMargin(top: .rem(0.4), bottom: .rem(type.paragraphSpacing))
+                ScrollView(.horizontal) {
+                    configuration.label
+                        .fixedSize(horizontal: false, vertical: true)
+                        .markdownTableBorderStyle(.init(color: theme.ink.opacity(0.14)))
+                        .markdownTableBackgroundStyle(.alternatingRows(theme.canvas, theme.codeBackground))
+                }
+                .scrollIndicators(.automatic)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .markdownMargin(top: .rem(0.4), bottom: .rem(type.paragraphSpacing))
             }
             .tableCell { configuration in
                 configuration.label

@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Leafspan Whole-App Theme (v2)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatVersion",
+    "id",
+    "name",
+    "colors",
+    "typography",
+    "blocks"
+  ],
+  "properties": {
+    "formatVersion": {
+      "type": "integer",
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+    },
+    "colors": {
+      "type": "object",
+      "required": [
+        "canvas",
+        "ink",
+        "codeBackground",
+        "link"
+      ],
+      "properties": {
+        "canvas": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "ink": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "codeBackground": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "link": {
+          "$ref": "#/$defs/colorPair"
+        }
+      }
+    },
+    "chrome": {
+      "type": "object",
+      "required": [
+        "toolbarSurface",
+        "glassTint",
+        "accent"
+      ],
+      "properties": {
+        "toolbarSurface": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "glassTint": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "accent": {
+          "$ref": "#/$defs/colorPair"
+        }
+      }
+    },
+    "syntax": {
+      "type": "object",
+      "required": [
+        "keyword",
+        "string",
+        "comment",
+        "type",
+        "number",
+        "function"
+      ],
+      "properties": {
+        "keyword": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "string": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "comment": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "type": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "number": {
+          "$ref": "#/$defs/colorPair"
+        },
+        "function": {
+          "$ref": "#/$defs/colorPair"
+        }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "required": [
+        "fontDesign",
+        "bodySize",
+        "heading1",
+        "heading2",
+        "heading3",
+        "headingWeight",
+        "lineSpacing",
+        "paragraphSpacing",
+        "headingSpacing",
+        "pageWidth",
+        "quoteInset",
+        "codePadding",
+        "codeCorner",
+        "listSpacing"
+      ],
+      "properties": {
+        "fontDesign": {
+          "type": "string",
+          "enum": [
+            "default",
+            "serif",
+            "rounded",
+            "monospaced"
+          ]
+        },
+        "bodySize": {
+          "type": "number",
+          "minimum": 14,
+          "maximum": 24
+        },
+        "heading1": {
+          "type": "number",
+          "minimum": 1.5,
+          "maximum": 3.0
+        },
+        "heading2": {
+          "type": "number",
+          "minimum": 1.2,
+          "maximum": 2.3
+        },
+        "heading3": {
+          "type": "number",
+          "minimum": 1.05,
+          "maximum": 1.8
+        },
+        "headingWeight": {
+          "type": "string",
+          "enum": [
+            "regular",
+            "medium",
+            "semibold",
+            "bold"
+          ]
+        },
+        "lineSpacing": {
+          "type": "number",
+          "minimum": 0.08,
+          "maximum": 0.8
+        },
+        "paragraphSpacing": {
+          "type": "number",
+          "minimum": 0.6,
+          "maximum": 2.5
+        },
+        "headingSpacing": {
+          "type": "number",
+          "minimum": 0.6,
+          "maximum": 3.0
+        },
+        "pageWidth": {
+          "type": "number",
+          "minimum": 560,
+          "maximum": 1100
+        },
+        "quoteInset": {
+          "type": "number",
+          "minimum": 4,
+          "maximum": 28
+        },
+        "codePadding": {
+          "type": "number",
+          "minimum": 6,
+          "maximum": 30
+        },
+        "codeCorner": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "listSpacing": {
+          "type": "number",
+          "minimum": 0.08,
+          "maximum": 0.8
+        }
+      }
+    },
+    "blocks": {
+      "type": "object",
+      "required": [
+        "quoteRuleWidth",
+        "quoteOpacity",
+        "quoteItalic",
+        "inlineCodeScale",
+        "codeBlockScale"
+      ],
+      "properties": {
+        "quoteRuleWidth": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "quoteOpacity": {
+          "type": "number",
+          "minimum": 0.55,
+          "maximum": 1.0
+        },
+        "quoteItalic": {
+          "type": "boolean"
+        },
+        "inlineCodeScale": {
+          "type": "number",
+          "minimum": 0.75,
+          "maximum": 1.1
+        },
+        "codeBlockScale": {
+          "type": "number",
+          "minimum": 0.75,
+          "maximum": 1.1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "colorPair": {
+      "type": "object",
+      "required": [
+        "light",
+        "dark"
+      ],
+      "properties": {
+        "light": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "dark": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      }
+    }
+  }
+}
