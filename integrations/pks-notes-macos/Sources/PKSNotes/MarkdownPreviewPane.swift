@@ -1029,7 +1029,7 @@ struct MarkdownPreviewPane: View {
                 catch { return }
             }
             guard !Task.isCancelled else { return }
-            let input = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: source)
+            let input = MarkdownMathPreprocessor.transformForPreview(PDFCitationReferenceComposer.compactPDFLinksForPreview(in: source))
             let documentID = identity
             let documentRevision = revision
             let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)
@@ -1307,19 +1307,45 @@ private struct LeafspanCodeBlockView: View {
 
     @Environment(\.notesLanguage) private var language
     @State private var copied = false
+    @State private var showingSource = false
+
+    private var richKind: LeafspanRichBlockKind? {
+        LeafspanRichBlockKind.detect(language: configuration.language)
+    }
 
     private var languageLabel: String {
+        if let richKind {
+            return richKind == .mermaid ? "MERMAID" : "LATEX"
+        }
         let raw = (configuration.language ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return raw.isEmpty ? "CODE" : raw.uppercased()
     }
 
     var body: some View {
+        let isChinese = language.resolved == .simplifiedChinese
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(languageLabel)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(theme.ink.opacity(0.52))
                 Spacer(minLength: 8)
+                if let richKind {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            showingSource.toggle()
+                        }
+                    } label: {
+                        Text(showingSource
+                             ? (richKind == .mermaid ? (isChinese ? "图表" : "Diagram") : (isChinese ? "公式" : "Math"))
+                             : (isChinese ? "源码" : "Source"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(theme.ink.opacity(0.65))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(theme.ink.opacity(0.05), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(configuration.content, forType: .string)
@@ -1334,11 +1360,11 @@ private struct LeafspanCodeBlockView: View {
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .regular))
                         Text(copied
-                             ? (language.resolved == .simplifiedChinese ? "已复制" : "Copied")
-                             : (language.resolved == .simplifiedChinese ? "复制" : "Copy"))
+                             ? (isChinese ? "已复制" : "Copied")
+                             : (isChinese ? "复制" : "Copy"))
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(copied ? Color.accentColor : theme.ink.opacity(0.62))
+                    .foregroundStyle(copied ? theme.chromeAccent : theme.ink.opacity(0.62))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(theme.ink.opacity(0.05), in: Capsule())
@@ -1353,15 +1379,23 @@ private struct LeafspanCodeBlockView: View {
                 .fill(theme.ink.opacity(0.07))
                 .frame(height: 0.5)
 
-            ScrollView(.horizontal) {
-                configuration.label
-                    .fixedSize(horizontal: false, vertical: true)
-                    .relativeLineSpacing(.em(0.24))
-                    .markdownTextStyle {
-                        FontFamilyVariant(.monospaced)
-                        FontSize(.em(theme.codeBlockScale))
-                    }
-                    .padding(codePadding)
+            if let richKind, !showingSource, LeafspanRichRenderAssets.directoryURL != nil {
+                LeafspanRichWebBlockView(
+                    kind: richKind,
+                    source: configuration.content,
+                    theme: theme
+                )
+            } else {
+                ScrollView(.horizontal) {
+                    configuration.label
+                        .fixedSize(horizontal: false, vertical: true)
+                        .relativeLineSpacing(.em(0.24))
+                        .markdownTextStyle {
+                            FontFamilyVariant(.monospaced)
+                            FontSize(.em(theme.codeBlockScale))
+                        }
+                        .padding(codePadding)
+                }
             }
         }
         .background(theme.codeBackground)

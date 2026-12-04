@@ -37,6 +37,9 @@ if [[ -d "$staging" ]]; then
 fi
 mkdir -p "$staging/Contents/MacOS" "$staging/Contents/Resources"
 cp "$icon" "$staging/Contents/Resources/AppIcon.icns"
+if [[ -d "$source_root/Sources/PKSNotes/Resources/RichRender" ]]; then
+  cp -R "$source_root/Sources/PKSNotes/Resources/RichRender" "$staging/Contents/Resources/RichRender"
+fi
 cp "$binary" "$staging/Contents/MacOS/PKSNotes"
 chmod 755 "$staging/Contents/MacOS/PKSNotes"
 cp "$source_root/Resources/Info.plist" "$staging/Contents/Info.plist"

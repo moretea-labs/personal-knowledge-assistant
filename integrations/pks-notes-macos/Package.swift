@@ -18,6 +18,7 @@ var targets: [Target] = [
     .executableTarget(
         name: "PKSNotes",
         dependencies: appDependencies,
+        resources: [.copy("Resources/RichRender")],
         swiftSettings: [.swiftLanguageMode(.v5)],
         linkerSettings: [.linkedLibrary("z")]
     ),
