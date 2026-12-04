@@ -12,3 +12,8 @@
 "Mind Map" = "思维导图";
 "The shared mind-map engine will be connected after the platform foundation is stable." = "平台基座稳定后将接入共享的思维导图引擎。";
 "Search will reuse Leafspan's shared retrieval layer in the next migration step." = "下一步迁移会复用 Leafspan 的共享检索层。";
+"Edit" = "编辑";
+"Read" = "阅读";
+"Save" = "保存";
+"Markdown Editor" = "Markdown 编辑器";
+"Unable to Save Document" = "无法保存文档";

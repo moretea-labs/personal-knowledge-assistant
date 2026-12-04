@@ -12,3 +12,8 @@
 "Mind Map" = "Mind Map";
 "The shared mind-map engine will be connected after the platform foundation is stable." = "The shared mind-map engine will be connected after the platform foundation is stable.";
 "Search will reuse Leafspan's shared retrieval layer in the next migration step." = "Search will reuse Leafspan's shared retrieval layer in the next migration step.";
+"Edit" = "Edit";
+"Read" = "Read";
+"Save" = "Save";
+"Markdown Editor" = "Markdown Editor";
+"Unable to Save Document" = "Unable to Save Document";

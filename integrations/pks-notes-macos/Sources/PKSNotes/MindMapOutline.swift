@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 /// Read-only outline projection; the Markdown file remains the source of truth.
 struct MindMapNode: Equatable, Identifiable, Sendable {
@@ -172,44 +173,10 @@ enum MindMapOutline {
     /// Reuse the same fence lengths and list-relative indentation rules as the
     /// Mind Map parser instead of maintaining a second Markdown code scanner.
     static func blockCodeLineFlags(in markdown: String, baseIndent: Int = 0) -> [Bool] {
-        guard !Task.isCancelled else { return [] }
-        let lines = markdown.components(separatedBy: "\n")
-        // Code-block classification only needs structural line/depth information.
-        // Avoid the full Mind Map node projection, which also fingerprints every
-        // attached Markdown body for transient node identity.
-        let parsedNodes = structuralNodes(in: lines, baseIndent: baseIndent)
-        guard !Task.isCancelled else { return [] }
-        var nodeCursor = 0
-        var listIndentStack: [(contentIndent: Int, depth: Int)] = []
-        var activeFence: MarkdownFence?
-        var flags = Array(repeating: false, count: lines.count)
-
-        for (lineIndex, line) in lines.enumerated() {
-            if lineIndex.isMultiple(of: 128), Task.isCancelled { return [] }
-            while nodeCursor < parsedNodes.count && parsedNodes[nodeCursor].id < lineIndex {
-                advanceListContext(
-                    for: parsedNodes[nodeCursor], in: lines, stack: &listIndentStack
-                )
-                nodeCursor += 1
-            }
-
-            let fenceBaseIndent = listContainerIndent(
-                for: line, in: listIndentStack, baseIndent: baseIndent
-            )
-            let opening = openingFence(in: line, baseIndent: fenceBaseIndent)
-            let closesActiveFence = activeFence.map { closesFence(line, matching: $0) } ?? false
-            flags[lineIndex] = activeFence != nil
-                || opening != nil
-                || isIndentedCodeLine(line, containerIndent: fenceBaseIndent)
-                || listItemStartsWithIndentedCode(line)
-
-            if activeFence != nil {
-                if closesActiveFence { activeFence = nil }
-            } else if let opening {
-                activeFence = opening
-            }
-        }
-        return flags
+        LeafspanMarkdownBlockClassifier.blockCodeLineFlags(
+            in: markdown,
+            baseIndent: baseIndent
+        )
     }
 
     private enum ListMarker: Equatable {

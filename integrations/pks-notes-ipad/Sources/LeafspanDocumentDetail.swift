@@ -48,20 +48,37 @@ struct LeafspanDocumentDetail: View {
 private struct MarkdownFilePreview: View {
     let url: URL
 
-    @State private var text = ""
-    @State private var failed = false
+    @State private var document = LeafspanMarkdownDocumentState()
+    @State private var isEditing = false
+    @State private var loadFailed = false
+    @State private var saveFailed = false
 
     var body: some View {
-        ScrollView {
-            Text(text)
-                .textSelection(.enabled)
+        Group {
+            if isEditing {
+                TextEditor(
+                    text: Binding(
+                        get: { document.draft },
+                        set: { document.updateDraft($0) }
+                    )
+                )
                 .font(.body)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .padding(LeafspanDesignMetrics.regularHorizontalPadding)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, LeafspanDesignMetrics.regularHorizontalPadding)
+                .accessibilityLabel(String(localized: "Markdown Editor"))
+            } else {
+                ScrollView {
+                    Text(renderedMarkdown)
+                        .textSelection(.enabled)
+                        .font(.body)
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .padding(LeafspanDesignMetrics.regularHorizontalPadding)
+                }
+            }
         }
         .overlay {
-            if failed {
+            if loadFailed {
                 ContentUnavailableView(
                     String(localized: "Unable to Open Document"),
                     systemImage: "exclamationmark.triangle"
@@ -70,12 +87,57 @@ private struct MarkdownFilePreview: View {
         }
         .task(id: url) {
             do {
-                text = try String(contentsOf: url, encoding: .utf8)
-                failed = false
+                document = try LeafspanMarkdownFileIO.load(from: url)
+                loadFailed = false
+                saveFailed = false
+                isEditing = false
             } catch {
-                text = ""
-                failed = true
+                document = LeafspanMarkdownDocumentState()
+                loadFailed = true
             }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    isEditing.toggle()
+                } label: {
+                    Label(
+                        isEditing ? String(localized: "Read") : String(localized: "Edit"),
+                        systemImage: isEditing ? "book" : "square.and.pencil"
+                    )
+                }
+                .disabled(loadFailed)
+
+                if document.isDirty {
+                    Button {
+                        save()
+                    } label: {
+                        Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
+                    }
+                }
+            }
+        }
+        .alert(
+            String(localized: "Unable to Save Document"),
+            isPresented: $saveFailed
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        }
+    }
+
+    private var renderedMarkdown: AttributedString {
+        (try? AttributedString(
+            markdown: document.draft,
+            options: .init(interpretedSyntax: .full)
+        )) ?? AttributedString(document.draft)
+    }
+
+    private func save() {
+        do {
+            document = try LeafspanMarkdownFileIO.save(document)
+            saveFailed = false
+        } catch {
+            saveFailed = true
         }
     }
 }

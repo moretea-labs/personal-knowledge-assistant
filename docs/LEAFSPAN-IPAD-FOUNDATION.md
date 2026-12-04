@@ -54,6 +54,18 @@ Feature code must not know whether permission came from AppKit or UIKit.
 
 English and Simplified Chinese ship together. Platform hosts use the same semantic copy concepts. New features must not introduce a platform-only localization model.
 
+## Shared Markdown foundation
+
+The first Markdown extraction is now part of the shared authority:
+- document draft, baseline, dirty state and revision live in `LeafspanMarkdownDocumentState`;
+- UTF-8 load/save lives in `LeafspanMarkdownFileIO`;
+- Markdown edit commands and minimal replacements live in shared code, while the macOS native editor remains only an AppKit surface;
+- fenced/indented code-line classification lives in `LeafspanMarkdownBlockClassifier` so editor, outline, preview and later mind-map extraction do not maintain competing Markdown semantics;
+- heading/presentation primitives live in `LeafspanMarkdownParser` and `LeafspanMarkdownPresentation`;
+- the iPad host consumes the shared document state and file I/O for real edit/dirty/save behavior.
+
+The existing macOS rich renderer remains the feature reference during migration. iPad must not grow a separate rich-rendering engine; rich rendering is extracted only when the existing renderer can move behind a shared presentation boundary without regressing macOS behavior.
+
 ## Migration order
 
 1. Workspace and document model.

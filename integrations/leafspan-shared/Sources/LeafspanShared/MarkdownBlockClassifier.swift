@@ -1,0 +1,359 @@
+import Foundation
+
+/// Canonical block-code classifier shared by Markdown editing, outline and rendering semantics.
+/// It follows the same fence/list-relative indentation rules on macOS and iPadOS.
+public enum LeafspanMarkdownBlockClassifier {
+    private struct StructuralNode {
+        let id: Int
+        let depth: Int
+    }
+
+    private struct MarkdownFence {
+        let marker: Character
+        let length: Int
+        let baseIndent: Int
+    }
+
+    private enum ListMarker {
+        case bullet(Character)
+        case ordered(number: Int, delimiter: Character)
+
+        var markdownPrefix: String {
+            switch self {
+            case .bullet(let marker):
+                return "\(marker) "
+            case .ordered(let number, let delimiter):
+                return "\(number)\(delimiter) "
+            }
+        }
+    }
+
+    public static func blockCodeLineFlags(
+        in markdown: String,
+        baseIndent: Int = 0
+    ) -> [Bool] {
+        guard !Task.isCancelled else { return [] }
+        let lines = markdown.components(separatedBy: "\n")
+        let parsedNodes = structuralNodes(in: lines, baseIndent: baseIndent)
+        guard !Task.isCancelled else { return [] }
+
+        var nodeCursor = 0
+        var listIndentStack: [(contentIndent: Int, depth: Int)] = []
+        var activeFence: MarkdownFence?
+        var flags = Array(repeating: false, count: lines.count)
+
+        for (lineIndex, line) in lines.enumerated() {
+            if lineIndex.isMultiple(of: 128), Task.isCancelled { return [] }
+            while nodeCursor < parsedNodes.count && parsedNodes[nodeCursor].id < lineIndex {
+                advanceListContext(
+                    for: parsedNodes[nodeCursor],
+                    in: lines,
+                    stack: &listIndentStack
+                )
+                nodeCursor += 1
+            }
+
+            let fenceBaseIndent = listContainerIndent(
+                for: line,
+                in: listIndentStack,
+                baseIndent: baseIndent
+            )
+            let opening = openingFence(in: line, baseIndent: fenceBaseIndent)
+            let closesActiveFence = activeFence.map {
+                closesFence(line, matching: $0)
+            } ?? false
+
+            flags[lineIndex] = activeFence != nil
+                || opening != nil
+                || isIndentedCodeLine(line, containerIndent: fenceBaseIndent)
+                || listItemStartsWithIndentedCode(line)
+
+            if activeFence != nil {
+                if closesActiveFence { activeFence = nil }
+            } else if let opening {
+                activeFence = opening
+            }
+        }
+
+        return flags
+    }
+
+    private static func structuralNodes(
+        in lines: [String],
+        baseIndent: Int
+    ) -> [StructuralNode] {
+        guard !Task.isCancelled else { return [] }
+        var result: [StructuralNode] = []
+        var headingDepth = 0
+        var listIndentStack: [(contentIndent: Int, depth: Int)] = []
+        var blankLineSinceListItem = false
+        var activeFence: MarkdownFence?
+
+        for (index, line) in lines.enumerated() {
+            if index.isMultiple(of: 128), Task.isCancelled { return [] }
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if let fence = activeFence {
+                if closesFence(line, matching: fence) { activeFence = nil }
+                continue
+            }
+            if trimmed.isEmpty {
+                if !listIndentStack.isEmpty { blankLineSinceListItem = true }
+                continue
+            }
+            if blankLineSinceListItem, listMarker(in: trimmed) == nil {
+                let blockIndent = leadingIndentColumns(in: line)
+                while let parent = listIndentStack.last,
+                      blockIndent < parent.contentIndent {
+                    listIndentStack.removeLast()
+                }
+            }
+            blankLineSinceListItem = false
+
+            let indent = leadingIndentColumns(in: line)
+            let fenceBaseIndent = listContainerIndent(
+                for: line,
+                in: listIndentStack,
+                baseIndent: baseIndent
+            )
+            if let opening = openingFence(in: line, baseIndent: fenceBaseIndent) {
+                while let parent = listIndentStack.last,
+                      indent < parent.contentIndent {
+                    listIndentStack.removeLast()
+                }
+                activeFence = opening
+                continue
+            }
+            if isIndentedCodeLine(line, containerIndent: fenceBaseIndent) {
+                continue
+            }
+            if let heading = atxHeading(in: line) {
+                headingDepth = heading.level
+                listIndentStack.removeAll(keepingCapacity: true)
+                if !heading.title.isEmpty {
+                    result.append(.init(id: index, depth: heading.level - 1))
+                }
+                continue
+            }
+            if let marker = listMarker(in: trimmed) {
+                guard !listItemStartsWithIndentedCode(line) else { continue }
+                let title = String(trimmed.dropFirst(marker.markdownPrefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty {
+                    while let parent = listIndentStack.last,
+                          indent < parent.contentIndent {
+                        listIndentStack.removeLast()
+                    }
+                    let depth = listIndentStack.last.map { $0.depth + 1 } ?? headingDepth
+                    result.append(.init(id: index, depth: depth))
+                    let contentIndent = listContinuationIndent(in: line) ?? (indent + 2)
+                    listIndentStack.append((contentIndent: contentIndent, depth: depth))
+                }
+            }
+        }
+
+        return result
+    }
+
+    private static func openingFence(
+        in line: String,
+        baseIndent: Int
+    ) -> MarkdownFence? {
+        let indent = leadingIndentColumns(in: line)
+        guard indent >= baseIndent, indent - baseIndent <= 3 else { return nil }
+        let content = droppingIndentationColumns(from: line, count: baseIndent)
+        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        guard let marker = trimmed.first, marker == "`" || marker == "~" else {
+            return nil
+        }
+        let length = trimmed.prefix(while: { $0 == marker }).count
+        guard length >= 3 else { return nil }
+        if marker == "`", trimmed.dropFirst(length).contains(marker) {
+            return nil
+        }
+        return MarkdownFence(marker: marker, length: length, baseIndent: baseIndent)
+    }
+
+    private static func closesFence(
+        _ line: String,
+        matching fence: MarkdownFence
+    ) -> Bool {
+        let indent = leadingIndentColumns(in: line)
+        guard indent >= fence.baseIndent,
+              indent - fence.baseIndent <= 3 else {
+            return false
+        }
+        let content = droppingIndentationColumns(from: line, count: fence.baseIndent)
+        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        guard trimmed.first == fence.marker else { return false }
+        let length = trimmed.prefix(while: { $0 == fence.marker }).count
+        guard length >= fence.length else { return false }
+        return trimmed.dropFirst(length).allSatisfy(\.isWhitespace)
+    }
+
+    private static func listMarker(in line: String) -> ListMarker? {
+        let content = line.drop(while: { $0 == " " || $0 == "\t" })
+        guard let first = content.first else { return nil }
+
+        let bulletSeparator = content.dropFirst().first
+        if ["-", "*", "+"].contains(first),
+           bulletSeparator == " " || bulletSeparator == "\t" {
+            return .bullet(first)
+        }
+
+        let digits = content.prefix { $0 >= "0" && $0 <= "9" }
+        let orderedSeparator = content.dropFirst(digits.count + 1).first
+        guard (1...9).contains(digits.count),
+              let number = Int(String(digits)),
+              let delimiter = content.dropFirst(digits.count).first,
+              delimiter == "." || delimiter == ")",
+              orderedSeparator == " " || orderedSeparator == "\t"
+        else {
+            return nil
+        }
+
+        return .ordered(number: number, delimiter: delimiter)
+    }
+
+    private static func listItemStartsWithIndentedCode(_ line: String) -> Bool {
+        let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
+        let content = line.dropFirst(leading.count)
+        guard listMarker(in: String(content)) != nil else { return false }
+
+        let markerWidth = content.prefix(while: { !$0.isWhitespace }).count
+        let markerEnd = indentationColumns(in: String(leading)) + markerWidth
+        let padding = content.dropFirst(markerWidth)
+            .prefix(while: { $0 == " " || $0 == "\t" })
+        let itemContent = content.dropFirst(markerWidth + padding.count)
+        guard itemContent.contains(where: { !$0.isNewline }) else { return false }
+
+        let paddingEnd = indentationColumns(
+            in: String(padding),
+            startingAt: markerEnd
+        )
+        return paddingEnd - markerEnd > 4
+    }
+
+    private static func advanceListContext(
+        for node: StructuralNode,
+        in lines: [String],
+        stack: inout [(contentIndent: Int, depth: Int)]
+    ) {
+        guard lines.indices.contains(node.id) else { return }
+        let line = lines[node.id]
+        if atxHeading(in: line) != nil {
+            stack.removeAll(keepingCapacity: true)
+            return
+        }
+        guard listMarker(in: line) != nil else { return }
+
+        let indent = leadingIndentColumns(in: line)
+        while let parent = stack.last, indent < parent.contentIndent {
+            stack.removeLast()
+        }
+        let contentIndent = listContinuationIndent(in: line) ?? (indent + 2)
+        stack.append((contentIndent: contentIndent, depth: node.depth))
+    }
+
+    private static func listContainerIndent(
+        for line: String,
+        in stack: [(contentIndent: Int, depth: Int)],
+        baseIndent: Int
+    ) -> Int {
+        let indent = leadingIndentColumns(in: line)
+        return stack.last(where: { indent >= $0.contentIndent })?.contentIndent
+            ?? baseIndent
+    }
+
+    private static func isIndentedCodeLine(
+        _ line: String,
+        containerIndent: Int
+    ) -> Bool {
+        leadingIndentColumns(in: line) >= containerIndent + 4
+    }
+
+    private static func indentationColumns(
+        in whitespace: String,
+        startingAt initial: Int = 0
+    ) -> Int {
+        var column = initial
+        for character in whitespace {
+            column += character == "\t" ? 4 - column % 4 : 1
+        }
+        return column
+    }
+
+    private static func droppingIndentationColumns(
+        from line: String,
+        count: Int
+    ) -> String {
+        guard count > 0 else { return line }
+        var remaining = count
+        var column = 0
+        var cursor = line.startIndex
+        var residualSpaces = 0
+
+        while cursor < line.endIndex, remaining > 0 {
+            let character = line[cursor]
+            guard character == " " || character == "\t" else { break }
+            let width = character == "\t" ? 4 - column % 4 : 1
+            column += width
+            cursor = line.index(after: cursor)
+            if width > remaining {
+                residualSpaces = width - remaining
+                remaining = 0
+            } else {
+                remaining -= width
+            }
+        }
+
+        return String(repeating: " ", count: residualSpaces) + line[cursor...]
+    }
+
+    private static func leadingIndentColumns(in line: String) -> Int {
+        indentationColumns(
+            in: String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+        )
+    }
+
+    private static func listContinuationIndent(in line: String) -> Int? {
+        let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
+        let baseIndent = indentationColumns(in: String(leading))
+        guard listMarker(in: line) != nil else { return nil }
+
+        let content = line.dropFirst(leading.count)
+        let markerWidth = content.prefix(while: { !$0.isWhitespace }).count
+        let markerEnd = baseIndent + markerWidth
+        let padding = content.dropFirst(markerWidth)
+            .prefix(while: { $0 == " " || $0 == "\t" })
+        return max(
+            markerEnd + 1,
+            indentationColumns(in: String(padding), startingAt: markerEnd)
+        )
+    }
+
+    private static func atxHeading(
+        in line: String
+    ) -> (level: Int, title: String)? {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let level = trimmed.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(level) else { return nil }
+        let content = trimmed.dropFirst(level)
+        guard content.first == " " || content.first == "\t" else { return nil }
+
+        let rawTitle = String(content.drop(while: { $0 == " " || $0 == "\t" }))
+        let closingCount = rawTitle.reversed().prefix { $0 == "#" }.count
+        if closingCount > 0 {
+            let beforeClosing = String(rawTitle.dropLast(closingCount))
+            if beforeClosing.isEmpty
+                || beforeClosing.last == " "
+                || beforeClosing.last == "\t" {
+                return (
+                    level,
+                    beforeClosing.trimmingCharacters(in: .whitespaces)
+                )
+            }
+        }
+        return (level, rawTitle)
+    }
+}
