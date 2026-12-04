@@ -899,9 +899,15 @@ final class GlobalSearchResults: ObservableObject {
         )
     }
 
+    @Published private(set) var keyboardNavigationSequence: UInt64 = 0
+
     func moveSelection(_ offset: Int) {
         guard !items.isEmpty else { return }
-        selectedIndex = max(0, min(items.count - 1, selectedIndex + offset))
+        let next = max(0, min(items.count - 1, selectedIndex + offset))
+        if selectedIndex != next {
+            selectedIndex = next
+        }
+        keyboardNavigationSequence &+= 1
         prefetchSelectedFile()
     }
 
@@ -910,7 +916,8 @@ final class GlobalSearchResults: ObservableObject {
     }
 
     func select(_ item: GlobalSearchItem) {
-        if let index = items.firstIndex(where: { $0.id == item.id }) {
+        if let index = items.firstIndex(where: { $0.id == item.id }),
+           selectedIndex != index {
             selectedIndex = index
             prefetchSelectedFile()
         }
@@ -1393,7 +1400,7 @@ private struct GlobalSearchPalette: View {
                                 GlobalSearchController.shared.open(item)
                             } label: {
                                 HStack(spacing: 12) {
-                                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                                    Image(nsImage: GlobalSearchIconCache.icon(for: item))
                                         .resizable()
                                         .interpolation(.high)
                                         .scaledToFit()
@@ -1469,10 +1476,12 @@ private struct GlobalSearchPalette: View {
                             .accessibilityIdentifier("leafspan-global-result-\(index)")
                         }
                     }
-                    .padding(.horizontal, 9)
+                    .padding(.leading, 9)
+                    .padding(.trailing, 17)
                     .padding(.vertical, 7)
                 }
-                .onChange(of: results.selectedIndex) { _, index in
+                .onChange(of: results.keyboardNavigationSequence) { _, _ in
+                    let index = results.selectedIndex
                     guard results.items.indices.contains(index) else { return }
                     withAnimation(.none) { proxy.scrollTo(results.items[index].id, anchor: .center) }
                 }
@@ -1684,5 +1693,33 @@ struct GlobalSearchSettingsView: View {
             self.recordingMonitor = nil
         }
         recording = false
+    }
+}
+
+
+@MainActor
+private enum GlobalSearchIconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let store = NSCache<NSString, NSImage>()
+        store.countLimit = 256
+        return store
+    }()
+
+    static func icon(for item: GlobalSearchItem) -> NSImage {
+        let key: String
+        switch item.kind {
+        case .application, .folder:
+            key = "path:" + item.url.path
+        case .file:
+            let ext = item.url.pathExtension.lowercased()
+            key = ext.isEmpty ? ("path:" + item.url.path) : ("ext:" + ext)
+        }
+        let nsKey = key as NSString
+        if let cached = cache.object(forKey: nsKey) {
+            return cached
+        }
+        let image = NSWorkspace.shared.icon(forFile: item.url.path)
+        cache.setObject(image, forKey: nsKey)
+        return image
     }
 }

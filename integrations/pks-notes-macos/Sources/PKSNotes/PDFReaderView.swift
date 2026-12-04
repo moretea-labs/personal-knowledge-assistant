@@ -857,6 +857,21 @@ final class PDFReaderController: ObservableObject {
         cancelSearch()
     }
 
+    /// Standard macOS Find behavior: pressing Return on an already-completed
+    /// search advances to the next match instead of re-running findString from match 1.
+    func submitSearch(_ query: String) {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            cancelSearch()
+            return
+        }
+        if !isSearching, completedSearchQuery == text, !searchMatches.isEmpty {
+            nextSearchMatch()
+            return
+        }
+        search(text)
+    }
+
     func search(_ query: String) {
         guard let document else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1030,8 +1045,13 @@ final class PDFReaderController: ObservableObject {
         guard searchMatches.indices.contains(searchMatchIndex),
               let view = pdfView else { return }
         clearInvalidRequestedSourceWarning()
+        let highlighted = Array(searchMatches.prefix(500))
+        for match in highlighted {
+            match.color = NSColor.systemYellow.withAlphaComponent(0.24)
+        }
         let selection = searchMatches[searchMatchIndex]
-        selection.color = NSColor.systemYellow.withAlphaComponent(0.45)
+        selection.color = NSColor.systemOrange.withAlphaComponent(0.45)
+        view.highlightedSelections = highlighted
         view.currentSelection = selection
         view.go(to: selection)
         activeSearchSelection = view.currentSelection
@@ -1050,6 +1070,7 @@ final class PDFReaderController: ObservableObject {
         searchMatches.removeAll()
         // Clear only the exact selection owned by search. The user may have
         // replaced it with a source passage that must survive query edits.
+        pdfView?.highlightedSelections = nil
         if let activeSearchSelection,
            pdfView?.currentSelection === activeSearchSelection {
             pdfView?.currentSelection = nil
@@ -1519,7 +1540,7 @@ struct NativePDFPreview: View {
                     .focused($pdfSearchFocused)
                     .textFieldStyle(.plain)
                     .frame(minWidth: 120, idealWidth: 180, maxWidth: 220)
-                    .onSubmit { controller.search(searchText) }
+                    .onSubmit { controller.submitSearch(searchText) }
                     .onExitCommand {
                         if searchText.isEmpty && showingCompactSearch {
                             showingCompactSearch = false
@@ -1529,6 +1550,19 @@ struct NativePDFPreview: View {
                     }
                     .onChange(of: searchText) { _, value in
                         controller.invalidateSearchIfQueryChanged(value)
+                    }
+                    .task(id: searchText) {
+                        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let hasCJK = trimmed.unicodeScalars.contains {
+                            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
+                        }
+                        guard trimmed.count >= 2 || (hasCJK && !trimmed.isEmpty) else { return }
+                        guard controller.completedSearchQuery != trimmed else { return }
+                        do { try await Task.sleep(for: .milliseconds(240)) }
+                        catch { return }
+                        guard !Task.isCancelled,
+                              searchText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
+                        controller.search(trimmed)
                     }
                     .accessibilityLabel(language.text("Find in PDF"))
                     .accessibilityIdentifier("pks-pdf-search-field")
@@ -1546,7 +1580,7 @@ struct NativePDFPreview: View {
                     .accessibilityIdentifier("pks-pdf-search-clear")
                 }
                 Button {
-                    controller.search(searchText)
+                    controller.submitSearch(searchText)
                 } label: {
                     Image(systemName: "arrow.right")
                 }
