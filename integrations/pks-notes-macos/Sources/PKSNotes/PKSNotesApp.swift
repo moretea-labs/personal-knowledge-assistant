@@ -4840,17 +4840,20 @@ struct NotesWindow: View {
                 let splitThreshold = NotesGeometry.studySplitThreshold(showingMindMap: studyMindMap)
                 let secondaryMinimumWidth: CGFloat = studyMindMap ? 460 : 340
                 if geometry.size.width >= splitThreshold {
-                    let dividerHitWidth: CGFloat = 10
                     let totalWidth = geometry.size.width
                     let minPDFWidth: CGFloat = 400
-                    let maxPDFWidth = max(minPDFWidth, totalWidth - secondaryMinimumWidth - dividerHitWidth)
+                    let maxPDFWidth = max(minPDFWidth, totalWidth - secondaryMinimumWidth)
                     let clampedPDFWidth = min(max(totalWidth * CGFloat(pdfStudySplitRatio), minPDFWidth), maxPDFWidth)
-                    let noteWidth = max(secondaryMinimumWidth, totalWidth - clampedPDFWidth - dividerHitWidth)
+                    let noteWidth = max(secondaryMinimumWidth, totalWidth - clampedPDFWidth)
 
                     HStack(spacing: 0) {
                         pdfReader(url)
                             .accessibilityIdentifier("pks-pdf-pane")
                             .frame(width: clampedPDFWidth)
+                        studyNotePane(note)
+                            .frame(width: noteWidth)
+                    }
+                    .overlay(alignment: .leading) {
                         LeafspanStudySplitDivider(
                             totalWidth: totalWidth,
                             minLeadingWidth: minPDFWidth,
@@ -4858,8 +4861,7 @@ struct NotesWindow: View {
                             defaultRatio: studyMindMap ? 0.50 : 0.55,
                             ratio: $pdfStudySplitRatio
                         )
-                        studyNotePane(note)
-                            .frame(width: noteWidth)
+                        .offset(x: clampedPDFWidth - 5)
                     }
                     .coordinateSpace(name: "leafspan-study-split")
                 } else {
@@ -5135,17 +5137,18 @@ struct NotesWindow: View {
                             // to the Markdown editor and losing spatial context.
                             return
                         }
-                        pendingMarkdownReveal = MarkdownEditorRevealRequest(
-                            note: note.standardizedFileURL,
-                            target: .end,
-                            keepsMindMapVisible: false
-                        )
                         showingMindMap = false
                         compactStudyShowsStudyPane = true
-                        setReadingMode(.edit, identity: note.path)
-                        Task { @MainActor in
-                            await Task.yield()
-                            applyPendingMarkdownReveal()
+                        if mode != .read {
+                            pendingMarkdownReveal = MarkdownEditorRevealRequest(
+                                note: note.standardizedFileURL,
+                                target: .end,
+                                keepsMindMapVisible: false
+                            )
+                            Task { @MainActor in
+                                await Task.yield()
+                                applyPendingMarkdownReveal()
+                            }
                         }
                     }
                 }
@@ -5179,6 +5182,19 @@ struct NotesWindow: View {
                     Task { @MainActor in
                         await Task.yield()
                         applyPendingMarkdownReveal()
+                    }
+                }
+            },
+            annotationCount: pdfAnnotationStore.annotations(for: url, in: model.root).count,
+            showingAnnotations: showingPDFAnnotations,
+            onToggleAnnotations: {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    if showingPDFAnnotations {
+                        showingPDFAnnotations = false
+                    } else {
+                        showingOutline = false
+                        showingBacklinks = false
+                        showingPDFAnnotations = true
                     }
                 }
             },
@@ -5445,7 +5461,9 @@ struct NotesWindow: View {
         }
         .onDrop(
             of: [
-                UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText)
+                UTType.utf8PlainText,
+                UTType.plainText,
+                UTType(PDFCitationPasteboard.type.rawValue) ?? .plainText
             ],
             isTargeted: $studyNoteDropTargeted
         ) { providers, _ in
@@ -5469,14 +5487,30 @@ struct NotesWindow: View {
 
     @MainActor
     private func handleStudyNotePaneDrop(_ providers: [NSItemProvider], note: URL) -> Bool {
-        let typeIdentifier = PDFCitationPasteboard.type.rawValue
-        guard let provider = providers.first(where: {
-            $0.hasItemConformingToTypeIdentifier(typeIdentifier)
-        }) else { return false }
+        let customID = PDFCitationPasteboard.type.rawValue
+        let plainID = UTType.utf8PlainText.identifier
+        let fallbackPlainID = UTType.plainText.identifier
+
+        let matchedProvider: NSItemProvider?
+        let chosenTypeID: String
+        if let custom = providers.first(where: { $0.hasItemConformingToTypeIdentifier(customID) }) {
+            matchedProvider = custom
+            chosenTypeID = customID
+        } else if let utf8 = providers.first(where: { $0.hasItemConformingToTypeIdentifier(plainID) }) {
+            matchedProvider = utf8
+            chosenTypeID = plainID
+        } else if let plain = providers.first(where: { $0.hasItemConformingToTypeIdentifier(fallbackPlainID) }) {
+            matchedProvider = plain
+            chosenTypeID = fallbackPlainID
+        } else {
+            return false
+        }
+        guard let provider = matchedProvider else { return false }
+
         if !showingMindMap && mode != .read && handleMarkdownDrop(providers) {
             return true
         }
-        provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
+        provider.loadItem(forTypeIdentifier: chosenTypeID, options: nil) { item, _ in
             guard let citation = PDFCitationPasteboard.markdown(from: item) else { return }
             Task { @MainActor in
                 guard model.selected?.standardizedFileURL == note.standardizedFileURL,
@@ -5488,14 +5522,15 @@ struct NotesWindow: View {
                 if showingMindMap {
                     setMindMapVisible(false)
                 }
-                if mode == .read {
-                    setReadingMode(.edit, identity: note.path)
+                // Stay in Read/Preview mode if user is reading — MarkdownPreviewPane renders
+                // the newly dropped quote card immediately without yanking into Edit mode.
+                if mode != .read {
+                    pendingMarkdownReveal = MarkdownEditorRevealRequest(
+                        note: note.standardizedFileURL,
+                        target: .end,
+                        keepsMindMapVisible: false
+                    )
                 }
-                pendingMarkdownReveal = MarkdownEditorRevealRequest(
-                    note: note.standardizedFileURL,
-                    target: .end,
-                    keepsMindMapVisible: false
-                )
             }
         }
         return true

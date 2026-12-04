@@ -1266,6 +1266,9 @@ struct NativePDFPreview: View {
     let onQuoteToCurrentNote: ((Int, String?, PDFSourceAnchor?) -> Void)?
     var onAddHighlight: ((Int, String, String, PDFHighlightColor, PDFSourceAnchor?) -> Void)? = nil
     var onJumpToCitedNote: ((URL, Int) -> Void)? = nil
+    var annotationCount: Int = 0
+    var showingAnnotations: Bool = false
+    var onToggleAnnotations: (() -> Void)? = nil
     let onReload: () -> Void
 
     @State private var pageText = "1"
@@ -1629,6 +1632,44 @@ struct NativePDFPreview: View {
                                 ? "PDF page link copied"
                                 : "Copy PDF page link"))
             .accessibilityIdentifier("pks-pdf-copy-page-link")
+
+            if let onToggleAnnotations {
+                let isChinese = language.resolved == .simplifiedChinese
+                Button {
+                    onToggleAnnotations()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "highlighter")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 11.5, weight: .regular))
+                        if !compact {
+                            Text(isChinese ? "批注" : "Notes")
+                                .font(.caption.weight(.medium))
+                        }
+                        if annotationCount > 0 {
+                            Text("\(annotationCount)")
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    (showingAnnotations ? Color.accentColor : Color.primary).opacity(showingAnnotations ? 0.18 : 0.08),
+                                    in: Capsule()
+                                )
+                        }
+                    }
+                    .foregroundStyle(showingAnnotations ? Color.accentColor : Color.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        showingAnnotations ? Color.accentColor.opacity(0.10) : Color.clear,
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(isChinese ? "查看并管理此 PDF 的所有高亮与批注" : "View and manage all highlights & notes for this PDF")
+                .accessibilityIdentifier("pks-pdf-toggle-annotations")
+            }
         }
     }
 
