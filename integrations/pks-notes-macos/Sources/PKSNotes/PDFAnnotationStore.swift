@@ -22,10 +22,10 @@ enum PDFHighlightColor: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var pdfNSColor: NSColor {
         switch self {
-        case .yellow: return NSColor(srgbRed: 0.99, green: 0.85, blue: 0.28, alpha: 0.38)
-        case .green: return NSColor(srgbRed: 0.36, green: 0.82, blue: 0.52, alpha: 0.32)
-        case .blue: return NSColor(srgbRed: 0.34, green: 0.66, blue: 0.98, alpha: 0.30)
-        case .pink: return NSColor(srgbRed: 0.96, green: 0.46, blue: 0.62, alpha: 0.32)
+        case .yellow: return NSColor(srgbRed: 0.99, green: 0.86, blue: 0.32, alpha: 0.30)
+        case .green: return NSColor(srgbRed: 0.36, green: 0.80, blue: 0.50, alpha: 0.26)
+        case .blue: return NSColor(srgbRed: 0.34, green: 0.66, blue: 0.96, alpha: 0.24)
+        case .pink: return NSColor(srgbRed: 0.95, green: 0.48, blue: 0.64, alpha: 0.26)
         }
     }
 
@@ -367,8 +367,9 @@ enum PDFCitationReferenceComposer {
     }
 
     /// Compact verbose inline PDF links (`[Book.pdf · p. 12](/path.pdf#page=12...)`)
-    /// and reference-style PDF links (`[p.12][pdf-1]`) into sleek micro-badge labels
-    /// (`[📄 p.12](...)`) for Read-mode preview rendering without altering the underlying file.
+    /// and reference-style PDF links (`[p.12][pdf-1]`) into sleek typographic micro-badges
+    /// (`[↗ p.12](...)`), and fold detached citation-above-quote lines onto the end of their
+    /// blockquote so every citation visually anchors to its quoted passage in Read mode.
     static func compactPDFLinksForPreview(in markdown: String) -> String {
         var output = markdown
         // 1. Compact verbose inline PDF links: [Something.pdf · p. 12](/...pdf#page=12...)
@@ -378,20 +379,73 @@ enum PDFCitationReferenceComposer {
             output = regex.stringByReplacingMatches(
                 in: output,
                 range: range,
-                withTemplate: "[📄 p.$1]($2)"
+                withTemplate: "[↗ p.$1]($2)"
             )
         }
-        // 2. Compact reference-style PDF tags: [p.12][pdf-1] -> [📄 p.12][pdf-1]
+        // 2. Compact reference-style PDF tags: [p.12][pdf-1] -> [↗ p.12][pdf-1]
         let refPattern = #"\[p\.(\d+)\]\[(pdf-\d+)\]"#
         if let regex = try? NSRegularExpression(pattern: refPattern, options: [.caseInsensitive]) {
             let range = NSRange(location: 0, length: (output as NSString).length)
             output = regex.stringByReplacingMatches(
                 in: output,
                 range: range,
-                withTemplate: "[📄 p.$1][$2]"
+                withTemplate: "[↗ p.$1][$2]"
             )
         }
-        return output
+
+        // 3. Fold detached standalone `[↗ p.N](...)` or `[↗ p.N][pdf-i]` lines that sit
+        //    directly above a blockquote (`> ...`) or immediately above a single note line
+        //    so the citation badge sits inline at the end of its paragraph instead of floating.
+        let standaloneBadgeRegex = try? NSRegularExpression(
+            pattern: #"^\s*(\[↗ p\.\d+\](?:\([^)\n]+\)|\[[^\]\n]+\]))\s*$"#
+        )
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var merged: [String] = []
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            let nsLine = line as NSString
+            if let regex = standaloneBadgeRegex,
+               let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)),
+               match.numberOfRanges > 1 {
+                let badge = nsLine.substring(with: match.range(at: 1))
+                // Look ahead past at most one blank line for a blockquote
+                var nextIdx = i + 1
+                var skippedBlank = false
+                if nextIdx < lines.count && lines[nextIdx].trimmingCharacters(in: .whitespaces).isEmpty {
+                    nextIdx += 1
+                    skippedBlank = true
+                }
+                if nextIdx < lines.count && lines[nextIdx].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                    // Collect full contiguous blockquote
+                    var quoteEnd = nextIdx
+                    while quoteEnd + 1 < lines.count && lines[quoteEnd + 1].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                        quoteEnd += 1
+                    }
+                    for q in nextIdx..<quoteEnd {
+                        merged.append(lines[q])
+                    }
+                    merged.append("\(lines[quoteEnd])  \(badge)")
+                    i = quoteEnd + 1
+                    continue
+                }
+                // Otherwise, if immediately followed (no blank line) by a plain commentary line, attach inline
+                if !skippedBlank, i + 1 < lines.count {
+                    let nextTrimmed = lines[i + 1].trimmingCharacters(in: .whitespaces)
+                    if !nextTrimmed.isEmpty
+                        && !nextTrimmed.hasPrefix("#")
+                        && !nextTrimmed.hasPrefix("```")
+                        && !nextTrimmed.hasPrefix("[") {
+                        merged.append("\(lines[i + 1])  \(badge)")
+                        i += 2
+                        continue
+                    }
+                }
+            }
+            merged.append(line)
+            i += 1
+        }
+        return merged.joined(separator: "\n")
     }
 
     /// Parse all `[ref]: /path.pdf#...` reference definitions in a Markdown string.

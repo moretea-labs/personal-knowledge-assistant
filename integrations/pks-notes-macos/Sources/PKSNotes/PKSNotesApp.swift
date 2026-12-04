@@ -343,6 +343,7 @@ struct NotesWindow: View {
     @StateObject private var pdfReaderController = PDFReaderController()
     @StateObject private var pdfAnnotationStore = PDFAnnotationStore()
     @State private var showingPDFAnnotations = false
+    @AppStorage("leafspan.pdfStudySplitRatio") private var pdfStudySplitRatio: Double = 0.55
     @State private var mindMapLinkNodeID: Int?
     @State private var linkRepairRequest: (source: URL, target: String, revision: UInt64)?
     @State private var mindMapLinkSectionMode = false
@@ -1090,6 +1091,9 @@ struct NotesWindow: View {
             syncPDFOverlays()
         }
         .onChange(of: loadedPDFURL) { _, _ in
+            syncPDFOverlays()
+        }
+        .onChange(of: pdfReaderController.pageCount) { _, _ in
             syncPDFOverlays()
         }
         .onChange(of: model.previewPDF) { _, pdf in
@@ -4836,19 +4840,28 @@ struct NotesWindow: View {
                 let splitThreshold = NotesGeometry.studySplitThreshold(showingMindMap: studyMindMap)
                 let secondaryMinimumWidth: CGFloat = studyMindMap ? 460 : 340
                 if geometry.size.width >= splitThreshold {
-                    HSplitView {
+                    let dividerHitWidth: CGFloat = 10
+                    let totalWidth = geometry.size.width
+                    let minPDFWidth: CGFloat = 400
+                    let maxPDFWidth = max(minPDFWidth, totalWidth - secondaryMinimumWidth - dividerHitWidth)
+                    let clampedPDFWidth = min(max(totalWidth * CGFloat(pdfStudySplitRatio), minPDFWidth), maxPDFWidth)
+                    let noteWidth = max(secondaryMinimumWidth, totalWidth - clampedPDFWidth - dividerHitWidth)
+
+                    HStack(spacing: 0) {
                         pdfReader(url)
                             .accessibilityIdentifier("pks-pdf-pane")
-                            .frame(
-                                minWidth: 420,
-                                idealWidth: geometry.size.width * (studyMindMap ? 0.50 : 0.55)
-                            )
+                            .frame(width: clampedPDFWidth)
+                        LeafspanStudySplitDivider(
+                            totalWidth: totalWidth,
+                            minLeadingWidth: minPDFWidth,
+                            maxLeadingWidth: maxPDFWidth,
+                            defaultRatio: studyMindMap ? 0.50 : 0.55,
+                            ratio: $pdfStudySplitRatio
+                        )
                         studyNotePane(note)
-                            .frame(
-                                minWidth: secondaryMinimumWidth,
-                                idealWidth: geometry.size.width * (studyMindMap ? 0.50 : 0.45)
-                            )
+                            .frame(width: noteWidth)
                     }
+                    .coordinateSpace(name: "leafspan-study-split")
                 } else {
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
@@ -5925,4 +5938,76 @@ struct NotesWindow: View {
             .id(model.documentIdentity)
     }
 
+}
+
+
+private struct LeafspanStudySplitDivider: View {
+    let totalWidth: CGFloat
+    let minLeadingWidth: CGFloat
+    let maxLeadingWidth: CGFloat
+    let defaultRatio: Double
+    @Binding var ratio: Double
+
+    @State private var isHovering = false
+    @State private var isDragging = false
+    @State private var cursorPushed = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(Color.primary.opacity(isDragging ? 0.22 : (isHovering ? 0.14 : (colorScheme == .dark ? 0.09 : 0.06))))
+                .frame(width: isDragging || isHovering ? 1.5 : 0.5)
+            Capsule()
+                .fill(Color.primary.opacity(isDragging ? 0.48 : (isHovering ? 0.28 : 0)))
+                .frame(width: 3.5, height: 34)
+                .animation(.easeOut(duration: 0.14), value: isHovering)
+                .animation(.easeOut(duration: 0.10), value: isDragging)
+        }
+        .frame(width: 10)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovering = hovering
+            updateCursor()
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("leafspan-study-split"))
+                .onChanged { value in
+                    if !isDragging {
+                        isDragging = true
+                        updateCursor()
+                    }
+                    guard totalWidth > 0 else { return }
+                    let clamped = min(max(value.location.x, minLeadingWidth), maxLeadingWidth)
+                    ratio = Double(clamped / totalWidth)
+                }
+                .onEnded { _ in
+                    isDragging = false
+                    updateCursor()
+                }
+        )
+        .onTapGesture(count: 2) {
+            withAnimation(.easeOut(duration: 0.18)) {
+                ratio = defaultRatio
+            }
+        }
+        .onDisappear {
+            if cursorPushed {
+                NSCursor.pop()
+                cursorPushed = false
+            }
+        }
+    }
+
+    private func updateCursor() {
+        let shouldShow = isHovering || isDragging
+        if shouldShow && !cursorPushed {
+            NSCursor.resizeLeftRight.push()
+            cursorPushed = true
+        } else if !shouldShow && cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+    }
 }

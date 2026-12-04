@@ -52,8 +52,8 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         [pdf-1]: /papers/Attention.pdf#page=15&sel=0.2,0.3,0.4,0.04&fp=fedcba9876543210
         """
         let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: md)
-        XCTAssertTrue(compacted.contains("[📄 p.12](/papers/Attention.pdf#page=12&sel=0.1,0.2,0.3,0.04&fp=0123456789abcdef)"))
-        XCTAssertTrue(compacted.contains("[📄 p.15][pdf-1]"))
+        XCTAssertTrue(compacted.contains("[↗ p.12](/papers/Attention.pdf#page=12&sel=0.1,0.2,0.3,0.04&fp=0123456789abcdef)"))
+        XCTAssertTrue(compacted.contains("[↗ p.15][pdf-1]"))
     }
 
     func testMindMapOutlineLinkOccurrencesResolvesReferenceStylePDFLinks() {
@@ -148,5 +148,21 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(regions[0].anchor, anchor1)
         XCTAssertEqual(regions[1].lineIndex, 4)
         XCTAssertEqual(regions[1].anchor, anchor2)
+    }
+
+    func testCompactPDFLinksForPreviewFoldsDetachedLinkAboveBlockquoteInline() {
+        let md = """
+        [Spring Boot in Action.pdf · p. 3](/Java/Spring%20Boot%20in%20Action.pdf#page=3&sel=0.1,0.2,0.5,0.03&fp=0123456789abcdef)
+
+        > Many of the designations used by manufacturers
+        > are claimed as trademarks.
+
+        [Spring Boot in Action.pdf · p. 3](/Java/Spring%20Boot%20in%20Action.pdf#page=3)
+        test 这个引用
+        """
+        let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: md)
+        XCTAssertTrue(compacted.contains("> are claimed as trademarks.  [↗ p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3&sel=0.1,0.2,0.5,0.03&fp=0123456789abcdef)"))
+        XCTAssertTrue(compacted.contains("test 这个引用  [↗ p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3)"))
+        XCTAssertFalse(compacted.contains("📄"))
     }
 }

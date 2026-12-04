@@ -851,9 +851,10 @@ final class PDFReaderController: ObservableObject {
                 let annot = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
                 annot.color = item.color.pdfNSColor
                 annot.userName = "leafspan-highlight:\(item.id.uuidString)"
-                if !item.note.isEmpty {
-                    annot.contents = item.note
-                }
+                // Never set `annot.contents` on PDFKit markup annotations: macOS PDFKit
+                // renders a legacy sticky-note icon and gray "Done" popup when contents != nil.
+                annot.contents = nil
+                annot.popup = nil
                 page.addAnnotation(annot)
             }
         }
@@ -864,11 +865,16 @@ final class PDFReaderController: ObservableObject {
             let pageBounds = page.bounds(for: .cropBox)
             for rect in region.anchor.rects(in: pageBounds) {
                 let annot = PDFAnnotation(bounds: rect, forType: .underline, withProperties: nil)
-                annot.color = NSColor.controlAccentColor.withAlphaComponent(0.55)
+                annot.color = NSColor.controlAccentColor.withAlphaComponent(0.32)
                 annot.userName = "leafspan-cited:\(region.id)"
-                annot.contents = region.sourceTitle
+                annot.contents = nil
+                annot.popup = nil
                 page.addAnnotation(annot)
             }
+        }
+        if let pdfView {
+            pdfView.documentView?.setNeedsDisplay(pdfView.documentView?.bounds ?? .zero)
+            pdfView.setNeedsDisplay(pdfView.bounds)
         }
     }
 
@@ -1267,9 +1273,16 @@ struct NativePDFPreview: View {
     @FocusState private var pdfSearchFocused: Bool
     @State private var copiedPage: Int?
     @State private var copiedSelectionQuote = false
+    private struct QuickNoteDraft {
+        let page: Int
+        let quote: String
+        let anchor: PDFSourceAnchor?
+    }
+
     @State private var showingQuickNotePopover = false
     @State private var quickNoteText = ""
     @State private var quickNoteColor: PDFHighlightColor = .yellow
+    @State private var quickNoteDraft: QuickNoteDraft? = nil
     @State private var showingCompactSearch = false
     @State private var readerToolbarWidth: CGFloat = 860
 
@@ -1345,13 +1358,13 @@ struct NativePDFPreview: View {
                     )
                     .accessibilityIdentifier("pks-pdf-canvas")
                     .overlay(alignment: .bottom) {
-                        if controller.hasSelectedText, let root {
+                        if (controller.hasSelectedText || showingQuickNotePopover), let root {
                             pdfSelectionFloatingBar(root: root)
                                 .padding(.bottom, 18)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
                     }
-                    .animation(.easeOut(duration: 0.16), value: controller.hasSelectedText)
+                    .animation(.easeOut(duration: 0.16), value: controller.hasSelectedText || showingQuickNotePopover)
                 }
             } else if attemptedURL == url {
                 unavailableView
@@ -1843,6 +1856,11 @@ struct NativePDFPreview: View {
                     }
 
                     Button {
+                        let anchor = controller.selectedSourceAnchor()
+                        let page = anchor?.page ?? controller.referencePageForCurrentSelection()
+                        let quote = controller.selectedText() ?? ""
+                        guard !quote.isEmpty else { return }
+                        quickNoteDraft = QuickNoteDraft(page: page, quote: quote, anchor: anchor)
                         quickNoteText = ""
                         showingQuickNotePopover = true
                     } label: {
@@ -1858,8 +1876,16 @@ struct NativePDFPreview: View {
                     .popover(isPresented: $showingQuickNotePopover, arrowEdge: .top) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
-                                Text(isChinese ? "添加 PDF 批注" : "Add PDF Note")
+                                Text(isChinese ? "添加批注" : "Add Note")
                                     .font(.system(size: 12.5, weight: .semibold))
+                                if let page = quickNoteDraft?.page {
+                                    Text("p.\(page)")
+                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                                }
                                 Spacer()
                                 ForEach(PDFHighlightColor.allCases) { color in
                                     Button {
@@ -1867,7 +1893,7 @@ struct NativePDFPreview: View {
                                     } label: {
                                         Circle()
                                             .fill(color.swiftUIColor)
-                                            .frame(width: 14, height: 14)
+                                            .frame(width: 13, height: 13)
                                             .overlay {
                                                 if quickNoteColor == color {
                                                     Circle()
@@ -1875,44 +1901,58 @@ struct NativePDFPreview: View {
                                                         .padding(-2)
                                                 }
                                             }
+                                            .frame(width: 20, height: 20)
+                                            .contentShape(Circle())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
+                            if let quote = quickNoteDraft?.quote, !quote.isEmpty {
+                                HStack(alignment: .top, spacing: 7) {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(quickNoteColor.swiftUIColor)
+                                        .frame(width: 2.5)
+                                    Text(quote)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
                             TextField(
-                                isChinese ? "输入批注内容…" : "Write your note…",
+                                isChinese ? "写下你的批注…" : "Write your note…",
                                 text: $quickNoteText,
                                 axis: .vertical
                             )
                             .textFieldStyle(.plain)
-                            .font(.system(size: 13))
+                            .font(.system(size: 12.5))
                             .lineLimit(2...5)
                             .padding(8)
                             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                             HStack {
                                 Spacer()
                                 Button(isChinese ? "取消" : "Cancel") {
+                                    quickNoteDraft = nil
                                     showingQuickNotePopover = false
                                 }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
-                                Button(isChinese ? "保存批注" : "Save") {
-                                    let anchor = controller.selectedSourceAnchor()
-                                    let page = anchor?.page ?? controller.referencePageForCurrentSelection()
-                                    let quote = controller.selectedText() ?? ""
-                                    if !quote.isEmpty {
-                                        onAddHighlight(page, quote, quickNoteText, quickNoteColor, anchor)
+                                Button(isChinese ? "保存" : "Save") {
+                                    if let draft = quickNoteDraft {
+                                        onAddHighlight(draft.page, draft.quote, quickNoteText, quickNoteColor, draft.anchor)
                                         controller.clearCurrentSelection()
                                     }
+                                    quickNoteDraft = nil
                                     showingQuickNotePopover = false
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
+                                .keyboardShortcut(.return, modifiers: .command)
                             }
                         }
                         .padding(14)
-                        .frame(width: 280)
+                        .frame(width: 296)
                     }
                 }
                 .padding(.leading, 4)

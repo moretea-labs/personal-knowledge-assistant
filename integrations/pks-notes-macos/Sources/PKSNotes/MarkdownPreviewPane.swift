@@ -1233,10 +1233,10 @@ extension Theme {
                     .markdownMargin(top: .zero, bottom: .em(type.paragraphSpacing))
             }
             .blockquote { configuration in
-                HStack(alignment: .top, spacing: type.quoteInset) {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(theme.ink.opacity(theme.quoteRuleOpacity))
-                        .frame(width: theme.quoteRuleWidth)
+                HStack(alignment: .top, spacing: max(10, type.quoteInset)) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.accentColor.opacity(0.42))
+                        .frame(width: max(2.5, theme.quoteRuleWidth))
                     if theme.quoteItalic {
                         configuration.label
                             .italic()
@@ -1246,6 +1246,13 @@ extension Theme {
                             .foregroundStyle(theme.ink.opacity(theme.quoteTextOpacity))
                     }
                 }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(theme.ink.opacity(0.032))
+                )
                 .markdownMargin(top: .rem(0.5), bottom: .rem(type.paragraphSpacing))
             }
             .code {
