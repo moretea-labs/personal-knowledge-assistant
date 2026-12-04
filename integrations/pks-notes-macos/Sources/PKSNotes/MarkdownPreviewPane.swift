@@ -1022,7 +1022,9 @@ struct MarkdownPreviewPane: View {
 
             // Only debounce edits to the *same* open document. First preview has no artificial delay.
             if live, let old = cache, old.identity == identity, old.revision != revision {
-                do { try await Task.sleep(for: .milliseconds(260)) }
+                let bytes = source.utf8.count
+                let delayMs = bytes < 16_384 ? 140 : (bytes < 65_536 ? 220 : 300)
+                do { try await Task.sleep(for: .milliseconds(delayMs)) }
                 catch { return }
             }
             guard !Task.isCancelled else { return }

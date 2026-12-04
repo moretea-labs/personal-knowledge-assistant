@@ -418,6 +418,9 @@ struct MindMapCanvas: View {
     @State private var dragSessionID = UUID()
     @State private var dropTargetID: Int?
     @State private var gestureBaseZoom: CGFloat?
+    @State private var livePinchScale: CGFloat = 1.0
+    @State private var livePinchAnchor: UnitPoint = .center
+    @State private var cachedViewportVisibleNodeIDs: Set<Int> = []
     @State private var nodes: [MindMapNode] = []
     @State private var lineStartOffsets: [Int] = [0]
     @State private var nodePresentations: [Int: MindMapNodePresentation] = [:]
@@ -674,11 +677,23 @@ struct MindMapCanvas: View {
         )
     }
 
-    /// Anchor node culling to the committed viewport offset with a generous overscan
-    /// margin (560pt vs 420pt rebase threshold -> >=140pt offscreen buffer at all times).
-    /// This keeps MapNodeCardsSnapshot invariant across every live drag/wheel frame so
-    /// panning only translates GPU layers without mid-drag SwiftUI card diffing.
-    private var viewportVisibleNodeIDs: Set<Int> {
+    private struct ViewportCullKey: Equatable {
+        let layoutVersion: Int
+        let viewportSize: CGSize
+        let viewportOffset: CGSize
+        let zoom: CGFloat
+    }
+
+    private var viewportCullKey: ViewportCullKey {
+        .init(
+            layoutVersion: mapContentVersion,
+            viewportSize: viewportSize,
+            viewportOffset: viewportOffset,
+            zoom: zoom
+        )
+    }
+
+    private func computeViewportVisibleNodeIDs() -> Set<Int> {
         MindMapViewportGeometry.visibleNodeIDs(
             in: mapLayout,
             viewport: viewportSize,
@@ -686,6 +701,17 @@ struct MindMapCanvas: View {
             zoom: zoom,
             overscan: Self.livePanRenderMargin
         )
+    }
+
+    /// Anchor node culling to the committed viewport offset with a generous overscan
+    /// margin (560pt vs 420pt rebase threshold -> >=140pt offscreen buffer at all times)
+    /// and cache the resulting Set<Int> in @State so 120Hz live drag/wheel frames do
+    /// O(1) zero-allocation reads instead of rescanning the spatial grid twice per frame.
+    private var viewportVisibleNodeIDs: Set<Int> {
+        if !cachedViewportVisibleNodeIDs.isEmpty || mapLayout.placements.isEmpty {
+            return cachedViewportVisibleNodeIDs
+        }
+        return computeViewportVisibleNodeIDs()
     }
 
     private var pinnedNodeIDs: Set<Int> {
@@ -737,7 +763,7 @@ struct MindMapCanvas: View {
                     Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
                         .contentShape(Rectangle())
                         .gesture(
-                            DragGesture(minimumDistance: 3)
+                            DragGesture(minimumDistance: 2)
                                 .updating($canvasDrag) { value, state, _ in
                                     state = value.translation
                                 }
@@ -804,6 +830,7 @@ struct MindMapCanvas: View {
                                     )
                             }
                         }
+                        .scaleEffect(livePinchScale, anchor: livePinchAnchor)
                         .frame(width: viewport.size.width, height: viewport.size.height)
                     }
                 }
@@ -819,24 +846,33 @@ struct MindMapCanvas: View {
                     MagnifyGesture()
                         .onChanged { value in
                             if gestureBaseZoom == nil {
-                                commitWheelPan()
+                                if wheelPan != .zero {
+                                    commitWheelPan()
+                                }
                                 gestureBaseZoom = zoom
                                 gestureBaseOffset = viewportOffset
                             }
-                            let next = clampedZoom((gestureBaseZoom ?? zoom) * value.magnification)
+                            let baseZoom = max(0.0001, gestureBaseZoom ?? zoom)
+                            let targetZoom = clampedZoom(baseZoom * value.magnification)
+                            livePinchAnchor = value.startAnchor
+                            livePinchScale = targetZoom / baseZoom
+                        }
+                        .onEnded { value in
+                            let baseZoom = max(0.0001, gestureBaseZoom ?? zoom)
+                            let baseOffset = gestureBaseOffset ?? viewportOffset
+                            let finalZoom = clampedZoom(baseZoom * value.magnification)
                             viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
-                                gestureBaseOffset ?? viewportOffset,
-                                from: gestureBaseZoom ?? zoom,
-                                to: next,
+                                baseOffset,
+                                from: baseZoom,
+                                to: finalZoom,
                                 anchor: CGPoint(
                                     x: value.startAnchor.x * viewport.size.width,
                                     y: value.startAnchor.y * viewport.size.height
                                 ),
                                 viewport: viewport.size
                             )
-                            zoom = next
-                        }
-                        .onEnded { _ in
+                            zoom = finalZoom
+                            livePinchScale = 1.0
                             gestureBaseZoom = nil
                             gestureBaseOffset = nil
                         }
@@ -846,6 +882,10 @@ struct MindMapCanvas: View {
                     if projectionReady && !didInitializeViewport {
                         didInitializeViewport = focusOnRoot(viewport: viewport.size)
                     }
+                    cachedViewportVisibleNodeIDs = computeViewportVisibleNodeIDs()
+                }
+                .onChange(of: viewportCullKey) { _, _ in
+                    cachedViewportVisibleNodeIDs = computeViewportVisibleNodeIDs()
                 }
                 .onChange(of: viewport.size) { oldSize, size in
                     // Refit only while the map is still at its untouched opening overview.
@@ -1058,6 +1098,7 @@ struct MindMapCanvas: View {
                 didInitializeViewport = false
                 gestureBaseOffset = nil
                 gestureBaseZoom = nil
+                livePinchScale = 1.0
                 dragRebaseTranslation = .zero
                 wheelPan = .zero
                 wheelPanCommitGeneration &+= 1
@@ -2368,9 +2409,16 @@ struct MindMapCanvas: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(
-            highlighted ? accent.opacity(scheme == .dark ? 0.32 : 0.22)
-                        : mapStyle.fill(depth: node.depth, branch: branch, scheme: scheme),
-            in: RoundedRectangle(cornerRadius: cardRadius)
+            RoundedRectangle(cornerRadius: cardRadius)
+                .fill(
+                    highlighted ? accent.opacity(scheme == .dark ? 0.32 : 0.22)
+                                : mapStyle.fill(depth: node.depth, branch: branch, scheme: scheme)
+                )
+                .shadow(
+                    color: .black.opacity(mapStyle.nodeShadowOpacity(depth: node.depth)),
+                    radius: mapStyle.nodeShadowRadius,
+                    y: mapStyle.nodeShadowYOffset
+                )
         )
         .overlay {
             RoundedRectangle(cornerRadius: cardRadius)
@@ -2384,8 +2432,6 @@ struct MindMapCanvas: View {
                 )
                 .allowsHitTesting(false)
         }
-        .shadow(color: .black.opacity(mapStyle.nodeShadowOpacity(depth: node.depth)),
-                radius: mapStyle.nodeShadowRadius, y: mapStyle.nodeShadowYOffset)
         .contentShape(RoundedRectangle(cornerRadius: cardRadius))
         .draggable(MindMapNodeDragPayload(
             canvasSessionID: dragSessionID,
