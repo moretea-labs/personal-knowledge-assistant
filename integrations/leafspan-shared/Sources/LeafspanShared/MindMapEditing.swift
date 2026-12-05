@@ -12,6 +12,7 @@ public enum LeafspanMindMapSiblingMoveDirection: Equatable, Sendable {
 }
 
 public enum LeafspanMindMapEditAction: String, Equatable, Sendable {
+    case createMap
     case addChild
     case addSibling
     case rename

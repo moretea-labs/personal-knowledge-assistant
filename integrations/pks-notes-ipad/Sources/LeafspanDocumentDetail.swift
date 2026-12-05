@@ -329,6 +329,8 @@ private struct MarkdownFilePreview: View {
         _ action: LeafspanMindMapEditAction
     ) -> String {
         switch action {
+        case .createMap:
+            return String(localized: "Create Mind Map")
         case .addChild, .addSibling:
             return String(localized: "Add Mind Map Node")
         case .rename:
@@ -1064,6 +1066,8 @@ private struct IPadMindMapPreview: View {
     @State private var didFitCurrentLayout = false
     @State private var renameText = ""
     @State private var showsRenamePrompt = false
+    @State private var newMapTitle = ""
+    @State private var showsCreateMapPrompt = false
     @State private var pendingBranchDeletion: String?
     @State private var selectedAvailability = LeafspanMindMapActionAvailability(
         canMoveUp: false,
@@ -1082,13 +1086,37 @@ private struct IPadMindMapPreview: View {
     var body: some View {
         GeometryReader { geometry in
             if nodes.isEmpty {
-                ContentUnavailableView(
-                    String(localized: "Mind Map"),
-                    systemImage: "point.3.connected.trianglepath.dotted",
-                    description: Text(
-                        String(localized: "Add headings or list items to build a mind map.")
-                    )
-                )
+                VStack(spacing: 16) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 34, weight: .regular))
+                        .foregroundStyle(.secondary)
+
+                    VStack(spacing: 6) {
+                        Text(String(localized: "Mind Map"))
+                            .font(.title3.weight(.semibold))
+                        Text(
+                            String(localized: "Add headings or list items to build a mind map.")
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    }
+
+                    Button {
+                        newMapTitle = String(localized: "New Mind Map")
+                        showsCreateMapPrompt = true
+                    } label: {
+                        Label(
+                            String(localized: "Create Mind Map"),
+                            systemImage: "plus"
+                        )
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(32)
             } else {
                 canvas(viewport: geometry.size)
                     .onAppear {
@@ -1149,6 +1177,16 @@ private struct IPadMindMapPreview: View {
             refreshSelectedActions()
         }
         .alert(
+            String(localized: "Create Mind Map"),
+            isPresented: $showsCreateMapPrompt
+        ) {
+            TextField(String(localized: "Mind Map Title"), text: $newMapTitle)
+            Button(String(localized: "Cancel"), role: .cancel) {}
+            Button(String(localized: "Create")) {
+                createMindMap()
+            }
+        }
+        .alert(
             String(localized: "Rename Node"),
             isPresented: $showsRenamePrompt
         ) {
@@ -1189,6 +1227,12 @@ private struct IPadMindMapPreview: View {
         let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
 
         return ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    selectedID = nil
+                }
+
             Canvas { context, _ in
                 for placement in layout.placements {
                     guard let parentID = placement.parentID,
@@ -1270,58 +1314,89 @@ private struct IPadMindMapPreview: View {
             VStack {
                 HStack {
                     Spacer()
-                    Button {
-                        fit(viewport: viewport)
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .frame(
-                                width: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                height: LeafspanDesignMetrics.minimumInteractiveTarget
-                            )
+
+                    HStack(spacing: 0) {
+                        Button {
+                            adjustZoom(by: 0.84, viewport: viewport)
+                        } label: {
+                            Image(systemName: "minus.magnifyingglass")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Zoom Out"))
+
+                        Button {
+                            fit(viewport: viewport)
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Fit Mind Map"))
+
+                        Button {
+                            adjustZoom(by: 1.18, viewport: viewport)
+                        } label: {
+                            Image(systemName: "plus.magnifyingglass")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Zoom In"))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Fit Mind Map"))
+                    .background(
+                        .regularMaterial,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
                 }
 
                 Spacer()
 
                 if selectedID != nil {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 0) {
                         Button {
                             addChildToSelected()
                         } label: {
-                            Label(
-                                String(localized: "Child"),
-                                systemImage: "arrow.turn.down.right"
-                            )
-                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            Image(systemName: "arrow.turn.down.right")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
+                        .accessibilityLabel(String(localized: "Child"))
 
                         Button {
                             addSiblingToSelected()
                         } label: {
-                            Label(
-                                String(localized: "Sibling"),
-                                systemImage: "plus"
-                            )
-                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            Image(systemName: "plus")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
+                        .accessibilityLabel(String(localized: "Sibling"))
 
                         Button {
                             beginRenameSelectedNode()
                         } label: {
-                            Label(
-                                String(localized: "Rename"),
-                                systemImage: "pencil"
-                            )
-                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            Image(systemName: "pencil")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
                         }
                         .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
+                        .accessibilityLabel(String(localized: "Rename"))
 
                         Menu {
                             Button {
@@ -1379,8 +1454,10 @@ private struct IPadMindMapPreview: View {
                         .buttonStyle(.plain)
                     }
                     .font(.subheadline)
-                    .padding(.horizontal, 6)
-                    .background(.regularMaterial, in: Capsule())
+                    .background(
+                        .regularMaterial,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
                 }
             }
             .padding(12)
@@ -1559,6 +1636,21 @@ private struct IPadMindMapPreview: View {
             in: markdown,
             nodeID: selectedID
         ) != nil
+    }
+
+    private func createMindMap() {
+        let title = newMapTitle.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !title.isEmpty else { return }
+
+        let source = LeafspanMindMapEditing.createMap(title: title)
+        let rootID = LeafspanMindMapProjection.nodes(in: source).first?.id
+        commitEditedMarkdown(
+            source,
+            preferredNodeID: rootID,
+            action: .createMap
+        )
     }
 
     private func addChildToSelected() {
@@ -1782,6 +1874,24 @@ private struct IPadMindMapPreview: View {
     private func fitIfNeeded(viewport: CGSize) {
         guard !didFitCurrentLayout else { return }
         fit(viewport: viewport)
+        didFitCurrentLayout = true
+    }
+
+    private func adjustZoom(by factor: CGFloat, viewport: CGSize) {
+        let nextZoom = clampedZoom(zoom * factor)
+        guard nextZoom != zoom else { return }
+
+        viewportOffset = LeafspanMindMapViewportGeometry.offsetPreservingAnchor(
+            viewportOffset,
+            from: zoom,
+            to: nextZoom,
+            anchor: CGPoint(
+                x: viewport.width / 2,
+                y: viewport.height / 2
+            ),
+            viewport: viewport
+        )
+        zoom = nextZoom
         didFitCurrentLayout = true
     }
 
