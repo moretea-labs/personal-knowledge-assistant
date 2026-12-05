@@ -10,12 +10,48 @@ struct IPadEditorialMarkdownReader: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var platform: IPadPlatformServices
 
-    private var segments: [LeafspanMarkdownRenderSegment] {
-        LeafspanMarkdownRichBlockParser.segments(in: markdown)
+    private struct PreparedContent {
+        enum Item: Identifiable {
+            case blocks(id: String, [IPadMarkdownBlock])
+            case rich(LeafspanMarkdownRichBlock)
+
+            var id: String {
+                switch self {
+                case .blocks(let id, _): return id
+                case .rich(let block): return "rich-\(block.id)"
+                }
+            }
+        }
+
+        let items: [Item]
+        let stats: IPadReadingStats
+
+        static func build(from markdown: String) -> PreparedContent {
+            let segments = LeafspanMarkdownRichBlockParser.segments(in: markdown)
+            var items: [Item] = []
+            items.reserveCapacity(segments.count)
+            for segment in segments {
+                switch segment {
+                case .markdown(let segmentID, let source):
+                    let parsed = IPadMarkdownBlockParser.parse(source, baseID: String(segmentID))
+                    items.append(.blocks(id: "md-\(segmentID)", parsed))
+                case .rich(let block):
+                    items.append(.rich(block))
+                }
+            }
+            return PreparedContent(items: items, stats: IPadReadingStats.compute(from: markdown))
+        }
+    }
+
+    @State private var prepared: PreparedContent?
+
+    private var activePrepared: PreparedContent {
+        if let prepared { return prepared }
+        return PreparedContent.build(from: markdown)
     }
 
     private var readingStats: IPadReadingStats {
-        IPadReadingStats.compute(from: markdown)
+        activePrepared.stats
     }
 
     var body: some View {
@@ -27,10 +63,9 @@ struct IPadEditorialMarkdownReader: View {
                             .padding(.bottom, 4)
                     }
 
-                    ForEach(segments) { segment in
-                        switch segment {
-                        case .markdown(let segmentID, let source):
-                            let blocks = IPadMarkdownBlockParser.parse(source, baseID: String(segmentID))
+                    ForEach(activePrepared.items) { item in
+                        switch item {
+                        case .blocks(_, let blocks):
                             ForEach(blocks) { block in
                                 blockView(block)
                             }
@@ -58,6 +93,20 @@ struct IPadEditorialMarkdownReader: View {
                 .padding(.bottom, 36)
             }
             .background(appearance.theme.canvas)
+            .task(id: markdown) {
+                let snapshot = markdown
+                if snapshot.count <= 4_000 {
+                    prepared = PreparedContent.build(from: snapshot)
+                } else {
+                    try? await Task.sleep(for: .milliseconds(70))
+                    guard !Task.isCancelled else { return }
+                    let built = await Task.detached(priority: .userInitiated) {
+                        PreparedContent.build(from: snapshot)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    prepared = built
+                }
+            }
             .onChange(of: scrollToHeadingID?.wrappedValue) { _, targetID in
                 guard let targetID else { return }
                 withAnimation(.easeInOut(duration: 0.28)) {
@@ -204,11 +253,16 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private func inlineAttributed(_ source: String) -> AttributedString {
+        if let cached = IPadRenderMemoCache.inline(for: source) {
+            return cached
+        }
         let normalized = Self.expandWikiLinks(in: source)
-        return (try? AttributedString(
+        let built = (try? AttributedString(
             markdown: normalized,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )) ?? AttributedString(source)
+        IPadRenderMemoCache.storeInline(built, for: source)
+        return built
     }
 
     private static func expandWikiLinks(in source: String) -> String {
@@ -720,7 +774,12 @@ private enum IPadCodeSyntaxHighlighter {
         "False", "const", "function", "export", "interface", "type", "new", "null",
     ]
 
+    @MainActor
     static func highlight(_ code: String, language: String, theme: IPadThemePreset) -> AttributedString {
+        let cacheKey = "\(theme.rawValue)|\(language.lowercased())|\(code.hashValue)|\(code.count)"
+        if let cached = IPadRenderMemoCache.code(for: cacheKey) {
+            return cached
+        }
         var result = AttributedString(code)
         result.foregroundColor = theme.ink
         guard code.count <= 12_000 else { return result }
@@ -742,6 +801,7 @@ private enum IPadCodeSyntaxHighlighter {
         apply("\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'", in: code, full: full, to: &result, color: stringColor)
         let hashLangs: Set<String> = ["py", "python", "sh", "bash", "zsh", "yaml", "yml", "toml", "ruby"]
         apply(hashLangs.contains(language.lowercased()) ? "#[^\\n]*" : "//[^\\n]*", in: code, full: full, to: &result, color: theme.mutedInk)
+        IPadRenderMemoCache.storeCode(result, for: cacheKey)
         return result
     }
 
@@ -754,5 +814,34 @@ private enum IPadCodeSyntaxHighlighter {
                 attributed[l..<u].foregroundColor = color
             }
         }
+    }
+}
+
+
+@MainActor
+private enum IPadRenderMemoCache {
+    private static var inlineStore: [String: AttributedString] = [:]
+    private static var codeStore: [String: AttributedString] = [:]
+
+    static func inline(for key: String) -> AttributedString? {
+        inlineStore[key]
+    }
+
+    static func storeInline(_ value: AttributedString, for key: String) {
+        if inlineStore.count >= 256 {
+            inlineStore.removeAll(keepingCapacity: true)
+        }
+        inlineStore[key] = value
+    }
+
+    static func code(for key: String) -> AttributedString? {
+        codeStore[key]
+    }
+
+    static func storeCode(_ value: AttributedString, for key: String) {
+        if codeStore.count >= 128 {
+            codeStore.removeAll(keepingCapacity: true)
+        }
+        codeStore[key] = value
     }
 }

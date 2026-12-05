@@ -10,6 +10,7 @@ struct IPadDocumentHost: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
+    @FocusedValue(\.leafspanDocumentCommands) private var documentCommands
 
     @State private var showsAppearancePopover = false
     @State private var showsInfoSheet = false
@@ -118,29 +119,15 @@ struct IPadDocumentHost: View {
             }
         }
         .toolbar {
-            if document != nil, !foundation.isSplit {
+            if foundation.isSplit {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            if foundation.isContentFocused {
-                                foundation.showNavigation()
-                            } else {
-                                foundation.focusPrimary()
-                            }
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                            foundation.activateCompanion(nil)
                         }
                     } label: {
-                        Image(
-                            systemName: foundation.isContentFocused
-                                ? "sidebar.left"
-                                : "arrow.up.left.and.arrow.down.right"
-                        )
-                        .frame(width: 40, height: 40)
+                        Label(String(localized: "Close Companion"), systemImage: "sidebar.left")
                     }
-                    .accessibilityLabel(
-                        foundation.isContentFocused
-                            ? String(localized: "Show Navigation")
-                            : String(localized: "Focus Document")
-                    )
                 }
             }
 
@@ -158,6 +145,15 @@ struct IPadDocumentHost: View {
 
                 if let document {
                     Menu {
+                        if document.kind == .markdown, let commands = documentCommands {
+                            Button {
+                                commands.toggleSplit()
+                            } label: {
+                                Label(String(localized: "Split / Read"), systemImage: "rectangle.split.2x1")
+                            }
+                            Divider()
+                        }
+
                         if document.kind != .pdf, !eligibleCompanionDocuments.isEmpty {
                             Button {
                                 isChoosingCompanion = true

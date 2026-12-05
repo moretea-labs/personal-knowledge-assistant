@@ -53,6 +53,10 @@ struct IPadHandwrittenNoteView: View {
         LeafspanInkPackageStore(rootURL: url)
     }
 
+    private var paperPreferenceKey: String {
+        "leafspan.ipad.paperTemplate." + url.standardizedFileURL.path
+    }
+
     private var inkSwatches: [(name: String, color: LeafspanInkColor, display: Color)] {
         let primaryInk: LeafspanInkColor = colorScheme == .dark
             ? LeafspanInkColor(red: 0.92, green: 0.93, blue: 0.95)
@@ -106,28 +110,8 @@ struct IPadHandwrittenNoteView: View {
             saveTask?.cancel()
             flushCurrentPageSync()
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Picker(String(localized: "Paper"), selection: $paperTemplate) {
-                        ForEach(IPadPaperTemplate.allCases) { template in
-                            Label(template.title, systemImage: template.symbolName)
-                                .tag(template)
-                        }
-                    }
-
-                    Divider()
-
-                    Button {
-                        Task { await exportCurrentPagePNG() }
-                    } label: {
-                        Label(String(localized: "Export PNG"), systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(isExporting)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
+        .onChange(of: paperTemplate) { _, newValue in
+            UserDefaults.standard.set(newValue.rawValue, forKey: paperPreferenceKey)
         }
     }
 
@@ -146,7 +130,11 @@ struct IPadHandwrittenNoteView: View {
                         ForEach(Array(inkSwatches.enumerated()), id: \.offset) { idx, swatch in
                             Button {
                                 selectedSwatchIndex = idx
-                                applyToolSettings()
+                                if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
+           let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
+            paperTemplate = savedTemplate
+        }
+        applyToolSettings()
                             } label: {
                                 Circle()
                                     .fill(swatch.display)
@@ -280,6 +268,35 @@ struct IPadHandwrittenNoteView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                dividerBar
+
+                Menu {
+                    Picker(String(localized: "Paper"), selection: $paperTemplate) {
+                        ForEach(IPadPaperTemplate.allCases) { template in
+                            Label(template.title, systemImage: template.symbolName)
+                                .tag(template)
+                        }
+                    }
+                } label: {
+                    Image(systemName: paperTemplate.symbolName)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: 36, height: 36)
+                }
+                .accessibilityLabel(String(localized: "Paper"))
+
+                Button {
+                    Task { await exportCurrentPagePNG() }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .disabled(isExporting)
+                .accessibilityLabel(String(localized: "Export PNG"))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)

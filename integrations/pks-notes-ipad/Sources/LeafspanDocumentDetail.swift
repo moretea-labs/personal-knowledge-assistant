@@ -973,49 +973,7 @@ private struct PDFFilePreview: View {
         } message: {
             Text(studyNoteError ?? "")
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if document != nil {
-                    Menu {
-                        if studyNoteURL != nil {
-                            Button {
-                                setStudyNoteVisible(!showsStudyNote)
-                            } label: {
-                                Label(
-                                    showsStudyNote
-                                        ? String(localized: "Hide Study Note")
-                                        : String(localized: "Show Study Note"),
-                                    systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
-                                )
-                            }
-                        }
-                        Button {
-                            isChoosingStudyNote = true
-                        } label: {
-                            Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
-                        }
-                        Button {
-                            createStudyNote()
-                        } label: {
-                            Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
-                        }
-                        if studyNoteURL != nil, pageReference != nil {
-                            Divider()
-                            Button {
-                                insertCurrentPageReference()
-                            } label: {
-                                Label(
-                                    String(localized: "Insert Page Reference"),
-                                    systemImage: "text.badge.plus"
-                                )
-                            }
-                        }
-                    } label: {
-                        Label(String(localized: "Study Notes"), systemImage: "rectangle.split.2x1")
-                    }
-                }
-            }
-        }
+
     }
 
     @ViewBuilder
@@ -1103,29 +1061,62 @@ private struct PDFFilePreview: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "PDF Dark Comfort"))
 
-                        if studyNoteURL != nil {
-                            Rectangle()
-                                .fill(appearance.theme.hairline)
-                                .frame(width: 1, height: 18)
-                                .padding(.horizontal, 4)
+                        Rectangle()
+                            .fill(appearance.theme.hairline)
+                            .frame(width: 1, height: 18)
+                            .padding(.horizontal, 4)
 
+                        Menu {
+                            if studyNoteURL != nil {
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                        setStudyNoteVisible(!showsStudyNote)
+                                    }
+                                } label: {
+                                    Label(
+                                        showsStudyNote
+                                            ? String(localized: "Hide Study Note")
+                                            : String(localized: "Show Study Note"),
+                                        systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
+                                    )
+                                }
+                            }
                             Button {
+                                isChoosingStudyNote = true
+                            } label: {
+                                Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
+                            }
+                            Button {
+                                createStudyNote()
+                            } label: {
+                                Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
+                            }
+                            if studyNoteURL != nil, pageReference != nil {
+                                Divider()
+                                Button {
+                                    insertCurrentPageReference()
+                                } label: {
+                                    Label(
+                                        String(localized: "Insert Page Reference"),
+                                        systemImage: "text.badge.plus"
+                                    )
+                                }
+                            }
+                        } label: {
+                            Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(showsStudyNote ? appearance.theme.accent : appearance.theme.ink)
+                                .frame(width: 40, height: 40)
+                        } primaryAction: {
+                            if studyNoteURL != nil {
                                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
                                     setStudyNoteVisible(!showsStudyNote)
                                 }
-                            } label: {
-                                Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(showsStudyNote ? appearance.theme.accent : appearance.theme.ink)
-                                    .frame(width: 40, height: 40)
+                            } else {
+                                isChoosingStudyNote = true
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(
-                                showsStudyNote
-                                    ? String(localized: "Hide Study Note")
-                                    : String(localized: "Show Study Note")
-                            )
                         }
+                        .accessibilityLabel(String(localized: "Study Notes"))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)

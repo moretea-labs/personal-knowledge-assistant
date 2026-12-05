@@ -69,7 +69,7 @@ struct LeafspanIPadRootView: View {
                           workspace.selectedDocument == nil {
                     workspace.selectedDocument = restored
                 }
-                applyColumnLayout(layout)
+                applyColumnLayout(layout, forceShowSidebar: newRoot != nil)
             }
             .onChange(of: workspace.documents) { _, newDocs in
                 if let root = workspace.root,
@@ -84,8 +84,8 @@ struct LeafspanIPadRootView: View {
                     preferredCompactColumn = selectedID == nil ? .sidebar : .detail
                 }
             }
-            .onChange(of: foundation.interaction.layout) { _, _ in
-                applyColumnLayout(layout)
+            .onChange(of: foundation.interaction.layout) { oldLayout, newLayout in
+                applyColumnLayout(layout, forceShowSidebar: oldLayout == .split && newLayout != .split)
             }
             .onChange(of: foundation.interaction.navigation) { _, _ in
                 applyColumnLayout(layout)
@@ -244,24 +244,26 @@ struct LeafspanIPadRootView: View {
         }
     }
 
-    private func applyColumnLayout(_ layout: LeafspanAdaptiveLayout) {
+    private func applyColumnLayout(_ layout: LeafspanAdaptiveLayout, forceShowSidebar: Bool = false) {
         guard workspace.root != nil else {
             columnVisibility = .detailOnly
             preferredCompactColumn = .detail
             return
         }
 
-        if foundation.isContentFocused || foundation.isSplit {
+        if foundation.isSplit {
             columnVisibility = .detailOnly
             preferredCompactColumn = .detail
             return
         }
 
-        switch layout.paneClass {
-        case .expanded, .balanced:
-            columnVisibility = .all
-        case .compact:
-            columnVisibility = .automatic
+        if forceShowSidebar || columnVisibility == .automatic {
+            switch layout.paneClass {
+            case .expanded, .balanced:
+                columnVisibility = .all
+            case .compact:
+                columnVisibility = .automatic
+            }
         }
 
         preferredCompactColumn = workspace.selectedDocument == nil
