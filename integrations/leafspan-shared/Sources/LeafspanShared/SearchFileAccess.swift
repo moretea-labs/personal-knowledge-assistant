@@ -1,0 +1,56 @@
+import Darwin
+import Foundation
+
+struct LeafspanSearchFileStamp: Equatable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+    let size: Int64
+    let modificationSeconds: Int64
+    let modificationNanoseconds: Int64
+    let changeSeconds: Int64
+    let changeNanoseconds: Int64
+}
+
+enum LeafspanSearchFileAccess {
+    static func fileStampIfContained(
+        _ candidate: URL,
+        inRootPath rootPath: String,
+        canonicalRootPath: String
+    ) -> LeafspanSearchFileStamp? {
+        let path = candidate.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let components = Array(path.dropFirst(prefix.count).split(separator: "/"))
+        guard !components.isEmpty else { return nil }
+
+        var cursor = URL(fileURLWithPath: canonicalRootPath, isDirectory: true)
+        var finalStamp: LeafspanSearchFileStamp?
+        for (index, component) in components.enumerated() {
+            cursor.appendPathComponent(String(component))
+            var info = Darwin.stat()
+            guard cursor.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+                  (info.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else {
+                return nil
+            }
+            guard index == components.count - 1 else { continue }
+            finalStamp = LeafspanSearchFileStamp(
+                device: UInt64(info.st_dev),
+                inode: UInt64(info.st_ino),
+                size: Int64(info.st_size),
+                modificationSeconds: Int64(info.st_mtimespec.tv_sec),
+                modificationNanoseconds: Int64(info.st_mtimespec.tv_nsec),
+                changeSeconds: Int64(info.st_ctimespec.tv_sec),
+                changeNanoseconds: Int64(info.st_ctimespec.tv_nsec)
+            )
+        }
+        return finalStamp
+    }
+
+    static func isDataless(_ url: URL) -> Bool {
+        var info = Darwin.stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else {
+            return false
+        }
+        return (info.st_flags & UInt32(SF_DATALESS)) != 0
+    }
+}

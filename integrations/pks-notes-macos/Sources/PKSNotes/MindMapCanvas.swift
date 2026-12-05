@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import LeafspanShared
 
 // Commands are resolved once from a focused canvas. Inline TextField editing
 // bypasses this dispatcher so native text editing retains its own shortcuts.
@@ -114,14 +115,7 @@ enum MindMapVisualStyle: String, CaseIterable, Identifiable, Equatable, Sendable
     /// Stable branch accents follow the original Markdown order, even when
     /// a subtree is collapsed; there is no second stored hierarchy.
     static func branchIndices(_ nodes: [MindMapNode]) -> [Int: Int] {
-        var result: [Int: Int] = [:]
-        var currentBranch = 0
-        for node in nodes {
-            if node.depth == 0 { currentBranch = 0 }
-            else if node.depth == 1 { currentBranch += 1 }
-            result[node.id] = currentBranch
-        }
-        return result
+        LeafspanMindMapProjection.branchIndices(nodes)
     }
 
     var usesBranchColors: Bool { self == .colorful }
@@ -2518,21 +2512,20 @@ struct MindMapCanvas: View {
                 return true
             }
 
-            let placement: MindMapDropPlacement
-            let sourceIsList = MindMapOutline.isListNode(in: source, nodeID: draggedID)
-            let targetIsList = MindMapOutline.isListNode(in: source, nodeID: node.id)
-            if sourceIsList == targetIsList {
-                let edgeZone = min(16, dropHeight * 0.25)
-                if location.y < edgeZone {
-                    placement = .before
-                } else if location.y > dropHeight - edgeZone {
-                    placement = .after
-                } else {
-                    placement = .child
-                }
-            } else {
-                placement = .child
-            }
+            let sourceIsList = MindMapOutline.isListNode(
+                in: source,
+                nodeID: draggedID
+            )
+            let targetIsList = MindMapOutline.isListNode(
+                in: source,
+                nodeID: node.id
+            )
+            let placement = LeafspanMindMapDropPlacementResolver.placement(
+                sourceIsList: sourceIsList,
+                targetIsList: targetIsList,
+                locationY: Double(location.y),
+                targetHeight: Double(dropHeight)
+            )
 
             guard let outcome = MindMapOutline.moveNodeSubtreeWithOutcome(
                 in: source, nodeID: draggedID, relativeTo: node.id, placement: placement
@@ -2925,15 +2918,10 @@ struct MindMapCanvas: View {
         isLayoutRebuilding = true
 
         let worker = Task.detached(priority: .userInitiated) {
-            var hiddenBelow: Int?
-            let filtered = inputNodes.filter { node in
-                if let depth = hiddenBelow {
-                    if node.depth > depth { return false }
-                    hiddenBelow = nil
-                }
-                if collapsedIDs.contains(node.id) { hiddenBelow = node.depth }
-                return true
-            }
+            let filtered = LeafspanMindMapProjection.visibleNodes(
+                in: inputNodes,
+                collapsed: collapsedIDs
+            )
             let layout = MindMapSpatialLayout.layout(filtered, density: density, style: style)
             return (filtered, layout)
         }

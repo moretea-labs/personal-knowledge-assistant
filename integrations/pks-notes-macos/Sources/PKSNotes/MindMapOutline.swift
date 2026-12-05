@@ -1,55 +1,20 @@
 import Foundation
+import LeafspanShared
 
 /// Read-only outline projection; the Markdown file remains the source of truth.
-struct MindMapNode: Equatable, Identifiable, Sendable {
-    let id: Int
-    let depth: Int
-    let title: String
-    let attachedBodyFingerprint: Int
+typealias MindMapNode = LeafspanMindMapNode
 
-    init(id: Int, depth: Int, title: String, attachedBodyFingerprint: Int = 0) {
-        self.id = id
-        self.depth = depth
-        self.title = title
-        self.attachedBodyFingerprint = attachedBodyFingerprint
-    }
-}
-
-enum MindMapDropPlacement: Equatable {
-    case before
-    case child
-    case after
-}
-
-enum MindMapSiblingMoveDirection: Equatable {
-    case up
-    case down
-}
-
-struct MindMapMoveOutcome: Equatable {
-    let source: String
-    let movedNodeID: Int
-}
-
-struct MindMapActionAvailability: Equatable {
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    let canPromote: Bool
-    let canDemote: Bool
-    let canDeleteLeaf: Bool
-}
+typealias MindMapDropPlacement = LeafspanMindMapDropPlacement
+typealias MindMapSiblingMoveDirection = LeafspanMindMapSiblingMoveDirection
+typealias MindMapMoveOutcome = LeafspanMindMapMoveOutcome
+typealias MindMapActionAvailability = LeafspanMindMapActionAvailability
 
 enum MindMapOutline {
     /// Return every node that owns at least one descendant in the complete Markdown projection.
     /// A visible/collapsed layout may omit those descendants, so disclosure affordances must
     /// never derive this fact from the filtered canvas projection.
     static func parentIDs(in nodes: [MindMapNode]) -> Set<Int> {
-        guard nodes.count > 1 else { return [] }
-        var result = Set<Int>()
-        for index in 0..<(nodes.count - 1) where nodes[index + 1].depth > nodes[index].depth {
-            result.insert(nodes[index].id)
-        }
-        return result
+        LeafspanMindMapProjection.parentIDs(in: nodes)
     }
 
     /// Escape plain text before embedding it in Markdown structure.
@@ -176,44 +141,11 @@ enum MindMapOutline {
         baseIndent: Int = 0,
         nodes suppliedNodes: [MindMapNode]? = nil
     ) -> [Bool] {
-        guard !Task.isCancelled else { return [] }
-        let lines = markdown.components(separatedBy: "\n")
-        // Standalone callers use the lightweight structural pass. A shared
-        // semantic snapshot supplies its already-parsed nodes and skips it.
-        let parsedNodes = suppliedNodes
-            ?? structuralNodes(in: lines, baseIndent: baseIndent)
-        guard !Task.isCancelled else { return [] }
-        var nodeCursor = 0
-        var listIndentStack: [(contentIndent: Int, depth: Int)] = []
-        var activeFence: MarkdownFence?
-        var flags = Array(repeating: false, count: lines.count)
-
-        for (lineIndex, line) in lines.enumerated() {
-            if lineIndex.isMultiple(of: 128), Task.isCancelled { return [] }
-            while nodeCursor < parsedNodes.count && parsedNodes[nodeCursor].id < lineIndex {
-                advanceListContext(
-                    for: parsedNodes[nodeCursor], in: lines, stack: &listIndentStack
-                )
-                nodeCursor += 1
-            }
-
-            let fenceBaseIndent = listContainerIndent(
-                for: line, in: listIndentStack, baseIndent: baseIndent
-            )
-            let opening = openingFence(in: line, baseIndent: fenceBaseIndent)
-            let closesActiveFence = activeFence.map { closesFence(line, matching: $0) } ?? false
-            flags[lineIndex] = activeFence != nil
-                || opening != nil
-                || isIndentedCodeLine(line, containerIndent: fenceBaseIndent)
-                || listItemStartsWithIndentedCode(line)
-
-            if activeFence != nil {
-                if closesActiveFence { activeFence = nil }
-            } else if let opening {
-                activeFence = opening
-            }
-        }
-        return flags
+        LeafspanMarkdownBlockClassifier.blockCodeLineFlags(
+            in: markdown,
+            baseIndent: baseIndent,
+            nodes: suppliedNodes
+        )
     }
 
     private enum ListMarker: Equatable {
@@ -428,19 +360,13 @@ enum MindMapOutline {
             .contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
     }
 
-    static func actionAvailability(in source: String, nodeID: Int) -> MindMapActionAvailability {
-        guard let context = editContext(in: source, nodeID: nodeID) else {
-            return .init(
-                canMoveUp: false, canMoveDown: false,
-                canPromote: false, canDemote: false, canDeleteLeaf: false
-            )
-        }
-        return .init(
-            canMoveUp: moveNodeToAdjacentSibling(in: source, context: context, direction: .up) != nil,
-            canMoveDown: moveNodeToAdjacentSibling(in: source, context: context, direction: .down) != nil,
-            canPromote: canShiftNodeSubtree(context, deeper: false),
-            canDemote: canShiftNodeSubtree(context, deeper: true),
-            canDeleteLeaf: canDeleteLeaf(context)
+    static func actionAvailability(
+        in source: String,
+        nodeID: Int
+    ) -> MindMapActionAvailability {
+        LeafspanMindMapEditing.actionAvailability(
+            in: source,
+            nodeID: nodeID
         )
     }
 
@@ -469,141 +395,8 @@ enum MindMapOutline {
         guard siblings.indices.contains(adjacentIndex) else { return nil }
         return siblings[adjacentIndex].id
     }
-    /// Fingerprint the Markdown body owned by one structural line. Strip only
-    /// common continuation indentation so a safe subtree reparent keeps the
-    /// same derived identity; preserve internal spacing, blank lines and syntax.
-    private static func attachedBodyFingerprint(
-        in lines: [String], from start: Int, to end: Int
-    ) -> Int? {
-        var lower = min(max(0, start), lines.count)
-        var upper = min(max(lower, end), lines.count)
-        func isBlank(_ line: String) -> Bool {
-            line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        while lower < upper && isBlank(lines[lower]) { lower += 1 }
-        while upper > lower && isBlank(lines[upper - 1]) { upper -= 1 }
-
-        var commonIndent: Int?
-        for index in lower..<upper {
-            if index.isMultiple(of: 128), Task.isCancelled { return nil }
-            let line = lines[index]
-            guard !isBlank(line) else { continue }
-            let indent = leadingIndentColumns(in: line)
-            commonIndent = min(commonIndent ?? indent, indent)
-        }
-
-        var hasher = Hasher()
-        hasher.combine(upper - lower)
-        for index in lower..<upper {
-            if (index - lower).isMultiple(of: 128), Task.isCancelled { return nil }
-            let line = lines[index]
-            let normalized = isBlank(line)
-                ? ""
-                : droppingIndentationColumns(from: line, count: commonIndent ?? 0)
-            hasher.combine(normalized)
-        }
-        return hasher.finalize()
-    }
-
-    private static func structuralNodes(
-        in lines: [String],
-        baseIndent: Int = 0
-    ) -> [MindMapNode] {
-        guard !Task.isCancelled else { return [] }
-        var result: [MindMapNode] = []
-        var headingDepth = 0
-        var listIndentStack: [(contentIndent: Int, depth: Int)] = []
-        var blankLineSinceListItem = false
-        var activeFence: MarkdownFence?
-
-        for (index, line) in lines.enumerated() {
-            if index.isMultiple(of: 128), Task.isCancelled { return [] }
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let fence = activeFence {
-                if closesFence(line, matching: fence) { activeFence = nil }
-                continue
-            }
-            if trimmed.isEmpty {
-                if !listIndentStack.isEmpty { blankLineSinceListItem = true }
-                continue
-            }
-            if blankLineSinceListItem, listMarker(in: trimmed) == nil {
-                // After a blank line, a block indented before the current
-                // item's content column is outside that item. Pop only the
-                // list levels it cannot continue, preserving parent content.
-                let blockIndent = leadingIndentColumns(in: line)
-                while let parent = listIndentStack.last, blockIndent < parent.contentIndent {
-                    listIndentStack.removeLast()
-                }
-            }
-            blankLineSinceListItem = false
-
-            let indent = leadingIndentColumns(in: line)
-            let fenceBaseIndent = listContainerIndent(
-                for: line, in: listIndentStack, baseIndent: baseIndent
-            )
-            if let opening = openingFence(in: line, baseIndent: fenceBaseIndent) {
-                while let parent = listIndentStack.last, indent < parent.contentIndent {
-                    listIndentStack.removeLast()
-                }
-                activeFence = opening
-                continue
-            }
-            if isIndentedCodeLine(line, containerIndent: fenceBaseIndent) {
-                continue
-            }
-            if let heading = atxHeading(in: line) {
-                headingDepth = heading.level
-                listIndentStack.removeAll(keepingCapacity: true)
-                if !heading.title.isEmpty {
-                    result.append(.init(id: index, depth: heading.level - 1, title: heading.title))
-                }
-                continue
-            }
-            if let marker = listMarker(in: trimmed) {
-                // A marker followed by five or more visual columns starts an
-                // indented code block, not a user-visible list-item title.
-                guard !listItemStartsWithIndentedCode(line) else { continue }
-                let title = String(trimmed.dropFirst(marker.markdownPrefix.count))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !title.isEmpty {
-                    // A nested list must begin at the preceding item's content
-                    // column, not merely one column after its marker. This also
-                    // handles wide ordered markers and extra marker padding.
-                    while let parent = listIndentStack.last, indent < parent.contentIndent {
-                        listIndentStack.removeLast()
-                    }
-                    let depth = listIndentStack.last.map { $0.depth + 1 } ?? headingDepth
-                    result.append(.init(id: index, depth: depth, title: title))
-                    let contentIndent = listContinuationIndent(in: line) ?? (indent + 2)
-                    listIndentStack.append((contentIndent: contentIndent, depth: depth))
-                }
-            }
-        }
-        return result
-    }
-
     static func nodes(in markdown: String, baseIndent: Int = 0) -> [MindMapNode] {
-        guard !Task.isCancelled else { return [] }
-        let lines = markdown.components(separatedBy: "\n")
-        let result = structuralNodes(in: lines, baseIndent: baseIndent)
-
-        // The node's own attached Markdown body is part of its transient
-        // identity. Descendant bodies are included recursively by lineIndexMap.
-        var projected: [MindMapNode] = []
-        projected.reserveCapacity(result.count)
-        for (position, node) in result.enumerated() {
-            if position.isMultiple(of: 64), Task.isCancelled { return [] }
-            let bodyEnd = position + 1 < result.count ? result[position + 1].id : lines.count
-            guard let bodyFingerprint = attachedBodyFingerprint(
-                in: lines, from: node.id + 1, to: bodyEnd
-            ) else { return [] }
-            projected.append(.init(
-                id: node.id, depth: node.depth, title: node.title,
-                attachedBodyFingerprint: bodyFingerprint
-            ))
-        }
-        return projected
+        LeafspanMindMapProjection.nodes(in: markdown, baseIndent: baseIndent)
     }
 
     /// Node IDs are canonical Markdown line indexes. Convert them to native UTF-16
@@ -616,60 +409,32 @@ enum MindMapOutline {
     /// UTF-16 offsets for each Markdown line start, shared by caret-to-node mapping.
     /// Build once with the background outline projection; selection changes then use binary search.
     static func lineStartOffsets(in markdown: String) -> [Int] {
-        var offsets = [0]
-        for (index, unit) in markdown.utf16.enumerated() where unit == 10 {
-            offsets.append(index + 1)
-        }
-        return offsets
+        LeafspanMindMapProjection.lineStartOffsets(in: markdown)
     }
 
-    /// Resolve a projected node's canonical Markdown line to a zero-length editor caret.
-    /// Node IDs are line indexes, so this reuses the same cached UTF-16 offsets as caret lookup.
     static func caretRange(atNodeID nodeID: Int, lineStartOffsets: [Int]) -> NSRange? {
-        guard lineStartOffsets.indices.contains(nodeID) else { return nil }
-        return NSRange(location: lineStartOffsets[nodeID], length: 0)
+        LeafspanMindMapProjection.caretRange(
+            atNodeID: nodeID,
+            lineStartOffsets: lineStartOffsets
+        )
     }
 
-    /// Resolve an editor caret/selection position to the nearest preceding outline node.
-    /// Prose below a heading/list item therefore stays associated with its structural parent.
     static func nodeID(
         atUTF16Offset offset: Int,
         lineStartOffsets: [Int],
         nodes: [MindMapNode]
     ) -> Int? {
-        guard !lineStartOffsets.isEmpty, !nodes.isEmpty else { return nil }
-        let safeOffset = max(0, offset)
-
-        var lineLower = 0
-        var lineUpper = lineStartOffsets.count
-        while lineLower < lineUpper {
-            let middle = lineLower + (lineUpper - lineLower) / 2
-            if lineStartOffsets[middle] <= safeOffset {
-                lineLower = middle + 1
-            } else {
-                lineUpper = middle
-            }
-        }
-        let lineIndex = max(0, lineLower - 1)
-
-        var nodeLower = 0
-        var nodeUpper = nodes.count
-        while nodeLower < nodeUpper {
-            let middle = nodeLower + (nodeUpper - nodeLower) / 2
-            if nodes[middle].id <= lineIndex {
-                nodeLower = middle + 1
-            } else {
-                nodeUpper = middle
-            }
-        }
-        return nodeLower > 0 ? nodes[nodeLower - 1].id : nil
+        LeafspanMindMapProjection.nodeID(
+            atUTF16Offset: offset,
+            lineStartOffsets: lineStartOffsets,
+            nodes: nodes
+        )
     }
 
     static func nodeID(atUTF16Offset offset: Int, in markdown: String) -> Int? {
-        nodeID(
+        LeafspanMindMapProjection.nodeID(
             atUTF16Offset: offset,
-            lineStartOffsets: lineStartOffsets(in: markdown),
-            nodes: nodes(in: markdown)
+            in: markdown
         )
     }
 
@@ -726,7 +491,7 @@ enum MindMapOutline {
 extension MindMapOutline {
     /// Create a usable map from an empty Markdown file without a secondary map store.
     static func createMap(title: String = "New Mind Map") -> String {
-        "# \(title)\n"
+        LeafspanMindMapEditing.createMap(title: title)
     }
 
     private static func subtreeEndLine(
@@ -810,79 +575,63 @@ extension MindMapOutline {
     }
 
     static func listContinuationIndent(in source: String, nodeID: Int) -> Int? {
-        let lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(nodeID) else { return nil }
-        return listContinuationIndent(in: lines[nodeID])
+        LeafspanMindMapEditing.listContinuationIndent(
+            in: source,
+            nodeID: nodeID
+        )
     }
 
     static func isListNode(in source: String, nodeID: Int) -> Bool {
-        let lines = source.components(separatedBy: "\n")
-        return lines.indices.contains(nodeID) && isListLine(lines[nodeID])
+        LeafspanMindMapEditing.isListNode(
+            in: source,
+            nodeID: nodeID
+        )
     }
 
     /// Return/Enter creates a sibling after the whole selected subtree.
     /// Headings keep their level; list items keep their indentation.
-    static func addSibling(in source: String, nodeID: Int, title: String = "New idea") -> String? {
-        addSiblingWithOutcome(in: source, nodeID: nodeID, title: title)?.source
+    static func addSibling(
+        in source: String,
+        nodeID: Int,
+        title: String = "New idea"
+    ) -> String? {
+        LeafspanMindMapEditing.addSibling(
+            in: source,
+            nodeID: nodeID,
+            title: title
+        )
     }
 
     static func addSiblingWithOutcome(
-        in source: String, nodeID: Int, title: String = "New idea"
+        in source: String,
+        nodeID: Int,
+        title: String = "New idea"
     ) -> (source: String, nodeID: Int)? {
-        let parsed = nodes(in: source)
-        guard let position = parsed.firstIndex(where: { $0.id == nodeID }) else { return nil }
-        var lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(nodeID) else { return nil }
-        let line = lines[nodeID]
-        let contentLineCount = lines.count - (source.hasSuffix("\n") ? 1 : 0)
-        let insertion = subtreeEndLine(at: position, nodes: parsed, lineCount: contentLineCount)
-
-        if let marker = listMarker(in: line) {
-            let indent = leadingIndentColumns(in: line)
-            lines.insert(
-                String(repeating: " ", count: indent) + marker.newItemPrefix + title,
-                at: insertion
-            )
-        } else {
-            guard let level = headingLevel(in: line) else { return nil }
-            let leading = String(line.prefix(while: \.isWhitespace))
-            lines.insert(
-                leading + String(repeating: "#", count: level) + " " + title,
-                at: insertion
-            )
-        }
-        return (lines.joined(separator: "\n"), insertion)
+        LeafspanMindMapEditing.addSiblingWithOutcome(
+            in: source,
+            nodeID: nodeID,
+            title: title
+        )
     }
 
-    static func rename(in source: String, nodeID: Int, to name: String) -> String? {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !title.contains("\n"), !title.contains("\r") else { return nil }
-        var lines = source.components(separatedBy: "\n")
-        guard nodes(in: source).contains(where: { $0.id == nodeID }), lines.indices.contains(nodeID) else { return nil }
-        let line = lines[nodeID]
-        let leadingWhitespace = line.prefix(while: { $0 == " " || $0 == "\t" })
-        let leadingIndent = indentationColumns(in: String(leadingWhitespace))
-        let trimmed = String(line.dropFirst(leadingWhitespace.count))
-        let hashes = trimmed.prefix(while: { $0 == "#" }).count
-        let prefix: String
-        if hashes > 0 {
-            prefix = String(repeating: "#", count: hashes) + " "
-        } else if let marker = listMarker(in: trimmed) {
-            prefix = marker.markdownPrefix
-        } else {
-            return nil
-        }
-        lines[nodeID] = String(repeating: " ", count: leadingIndent) + prefix + title
-        return lines.joined(separator: "\n")
+    static func rename(
+        in source: String,
+        nodeID: Int,
+        to name: String
+    ) -> String? {
+        LeafspanMindMapEditing.rename(
+            in: source,
+            nodeID: nodeID,
+            to: name
+        )
     }
 
     /// Delete a leaf only: never silently discard child nodes or prose attached to a heading.
     static func deleteLeaf(in source: String, nodeID: Int) -> String? {
-        guard let context = editContext(in: source, nodeID: nodeID),
-              canDeleteLeaf(context) else { return nil }
-        var lines = context.lines
-        lines.remove(at: nodeID)
-        return lines.joined(separator: "\n")
+        LeafspanMindMapEditing.deleteLeaf(
+            in: source,
+            nodeID: nodeID
+        )
     }
 
     /// Map transient collapsed-node IDs from one parsed Markdown projection
@@ -893,243 +642,20 @@ extension MindMapOutline {
         from oldNodes: [MindMapNode],
         to newNodes: [MindMapNode]
     ) -> [Int: Int] {
-        guard !oldNodes.isEmpty, !newNodes.isEmpty else { return [:] }
-
-        if oldNodes.count == newNodes.count,
-           oldNodes.enumerated().allSatisfy({ index, node in
-               node.title == newNodes[index].title
-                   && node.depth == newNodes[index].depth
-                   && node.attachedBodyFingerprint == newNodes[index].attachedBodyFingerprint
-           }) {
-            return Dictionary(uniqueKeysWithValues: zip(oldNodes, newNodes).map {
-                ($0.id, $1.id)
-            })
-        }
-
-        let changes = newNodes.map(\.title)
-            .difference(from: oldNodes.map(\.title))
-            .inferringMoves()
-        var removedOffsets: Set<Int> = []
-        var insertedOffsets: Set<Int> = []
-        var movedOffsets: [Int: Int] = [:]
-
-        for change in changes {
-            switch change {
-            case let .remove(offset, _, associatedWith):
-                removedOffsets.insert(offset)
-                if let associatedWith { movedOffsets[offset] = associatedWith }
-            case let .insert(offset, _, associatedWith):
-                insertedOffsets.insert(offset)
-                if let associatedWith { movedOffsets[associatedWith] = offset }
-            }
-        }
-
-        let removed = removedOffsets.sorted()
-        let inserted = insertedOffsets.sorted()
-        var removedCursor = 0
-        var insertedCursor = 0
-        var result: [Int: Int] = [:]
-        result.reserveCapacity(oldNodes.count)
-
-        for (oldPosition, node) in oldNodes.enumerated() {
-            // The sorted cursors only advance. Compute the same remove-before /
-            // insert-at-or-before shift in one pass instead of rescanning every
-            // change for every node when a large subtree is reordered.
-            while removedCursor < removed.count, removed[removedCursor] < oldPosition {
-                removedCursor += 1
-            }
-            let afterRemovals = oldPosition - removedCursor
-            while insertedCursor < inserted.count,
-                  inserted[insertedCursor] <= afterRemovals + insertedCursor {
-                insertedCursor += 1
-            }
-            let shiftedPosition = afterRemovals + insertedCursor
-
-            let newPosition: Int
-            if let moved = movedOffsets[oldPosition] {
-                newPosition = moved
-            } else if removedOffsets.contains(oldPosition) {
-                // A same-position replacement is a rename/edit, not a deletion.
-                guard insertedOffsets.contains(oldPosition) else { continue }
-                newPosition = oldPosition
-            } else {
-                newPosition = shiftedPosition
-            }
-
-            guard newNodes.indices.contains(newPosition) else { continue }
-            result[node.id] = newNodes[newPosition].id
-        }
-
-        let oldTitleCounts = Dictionary(grouping: oldNodes, by: \.title).mapValues(\.count)
-        let newTitleCounts = Dictionary(grouping: newNodes, by: \.title).mapValues(\.count)
-        let ambiguousTitles = Set(oldTitleCounts.compactMap { $0.value > 1 ? $0.key : nil })
-            .union(newTitleCounts.compactMap { $0.value > 1 ? $0.key : nil })
-        guard !ambiguousTitles.isEmpty else { return result }
-
-        struct ParentTitleKey: Hashable {
-            let parentID: Int?
-            let title: String
-        }
-        struct TitleFingerprintKey: Hashable {
-            let title: String
-            let fingerprint: Int
-        }
-        func parentIDs(for nodes: [MindMapNode]) -> [Int: Int] {
-            var parents: [Int: Int] = [:]
-            var ancestors: [MindMapNode] = []
-            for node in nodes {
-                while let last = ancestors.last, last.depth >= node.depth { ancestors.removeLast() }
-                if let parent = ancestors.last { parents[node.id] = parent.id }
-                ancestors.append(node)
-            }
-            return parents
-        }
-        func siblingGroups(_ nodes: [MindMapNode], parents: [Int: Int]) -> [ParentTitleKey: [MindMapNode]] {
-            Dictionary(grouping: nodes) { ParentTitleKey(parentID: parents[$0.id], title: $0.title) }
-        }
-
-        let oldParents = parentIDs(for: oldNodes)
-        let newParents = parentIDs(for: newNodes)
-        let ambiguousOldIDs = Set(oldNodes.filter { ambiguousTitles.contains($0.title) }.map(\.id))
-        let ambiguousNewIDs = Set(newNodes.filter { ambiguousTitles.contains($0.title) }.map(\.id))
-        let invalidatedMappings = result.compactMap { oldID, newID in
-            ambiguousOldIDs.contains(oldID) || ambiguousNewIDs.contains(newID) ? oldID : nil
-        }
-        for oldID in invalidatedMappings { result.removeValue(forKey: oldID) }
-
-        func subtreeFingerprints(for nodes: [MindMapNode]) -> [Int: Int] {
-            var childrenByID: [Int: [Int]] = [:]
-            var ancestors: [MindMapNode] = []
-            for node in nodes {
-                while let last = ancestors.last, last.depth >= node.depth { ancestors.removeLast() }
-                if let parent = ancestors.last {
-                    childrenByID[parent.id, default: []].append(node.id)
-                }
-                ancestors.append(node)
-            }
-
-            var fingerprints: [Int: Int] = [:]
-            fingerprints.reserveCapacity(nodes.count)
-            for node in nodes.reversed() {
-                // A transient, order-independent subtree fingerprint distinguishes
-                // same-title siblings without persisting a second node identity.
-                let children = (childrenByID[node.id] ?? [])
-                    .compactMap { fingerprints[$0] }
-                    .sorted()
-                var hasher = Hasher()
-                hasher.combine(node.title)
-                hasher.combine(node.attachedBodyFingerprint)
-                hasher.combine(children.count)
-                for child in children { hasher.combine(child) }
-                fingerprints[node.id] = hasher.finalize()
-            }
-            return fingerprints
-        }
-
-        // Duplicate titles are identities only within a parent already mapped from Markdown.
-        let oldGroups = siblingGroups(oldNodes, parents: oldParents)
-        let newGroups = siblingGroups(newNodes, parents: newParents)
-        let oldFingerprints = subtreeFingerprints(for: oldNodes)
-        let newFingerprints = subtreeFingerprints(for: newNodes)
-        var mappedNewIDs = Set(result.values)
-        for oldNode in oldNodes where ambiguousTitles.contains(oldNode.title) && result[oldNode.id] == nil {
-            let oldParentID = oldParents[oldNode.id]
-            let newParentID = oldParentID.flatMap { result[$0] }
-            if oldParentID != nil && newParentID == nil { continue }
-            let key = ParentTitleKey(parentID: oldParentID, title: oldNode.title)
-            let oldSiblings = oldGroups[key] ?? []
-            let newSiblings = newGroups[ParentTitleKey(parentID: newParentID, title: oldNode.title)] ?? []
-            guard oldSiblings.count == newSiblings.count,
-                  let occurrence = oldSiblings.firstIndex(where: { $0.id == oldNode.id }),
-                  newSiblings.indices.contains(occurrence) else { continue }
-
-            let fingerprint = oldFingerprints[oldNode.id]
-            let oldMatches = oldSiblings.filter { oldFingerprints[$0.id] == fingerprint }
-            let newMatches = newSiblings.filter { newFingerprints[$0.id] == fingerprint }
-            let newID = oldMatches.count == 1 && newMatches.count == 1
-                ? newMatches[0].id
-                : newSiblings[occurrence].id
-            guard !mappedNewIDs.contains(newID) else { continue }
-            result[oldNode.id] = newID
-            mappedNewIDs.insert(newID)
-        }
-
-        // A node can be moved independently of its former parent. If its
-        // complete Markdown-derived subtree is unique for that title across
-        // both projections, retain its transient identity across the reparent.
-        // Identical duplicate subtrees remain deliberately unresolved.
-        let oldFingerprintGroups = Dictionary(grouping: oldNodes) {
-            TitleFingerprintKey(title: $0.title, fingerprint: oldFingerprints[$0.id] ?? 0)
-        }
-        let newFingerprintGroups = Dictionary(grouping: newNodes) {
-            TitleFingerprintKey(title: $0.title, fingerprint: newFingerprints[$0.id] ?? 0)
-        }
-        for oldNode in oldNodes where ambiguousTitles.contains(oldNode.title) && result[oldNode.id] == nil {
-            guard let fingerprint = oldFingerprints[oldNode.id] else { continue }
-            let key = TitleFingerprintKey(title: oldNode.title, fingerprint: fingerprint)
-            let oldMatches = oldFingerprintGroups[key] ?? []
-            let newMatches = newFingerprintGroups[key] ?? []
-            guard oldMatches.count == 1, newMatches.count == 1,
-                  let newNode = newMatches.first,
-                  !mappedNewIDs.contains(newNode.id) else { continue }
-            result[oldNode.id] = newNode.id
-            mappedNewIDs.insert(newNode.id)
-        }
-
-        // A unique moved parent may have become resolvable only in the pass
-        // above. Revisit its descendants within their now-mapped parent group.
-        for oldNode in oldNodes where ambiguousTitles.contains(oldNode.title) && result[oldNode.id] == nil {
-            let oldParentID = oldParents[oldNode.id]
-            let newParentID = oldParentID.flatMap { result[$0] }
-            if oldParentID != nil && newParentID == nil { continue }
-            let key = ParentTitleKey(parentID: oldParentID, title: oldNode.title)
-            let oldSiblings = oldGroups[key] ?? []
-            let newSiblings = newGroups[ParentTitleKey(parentID: newParentID, title: oldNode.title)] ?? []
-            guard oldSiblings.count == newSiblings.count,
-                  let occurrence = oldSiblings.firstIndex(where: { $0.id == oldNode.id }),
-                  newSiblings.indices.contains(occurrence) else { continue }
-            let fingerprint = oldFingerprints[oldNode.id]
-            let oldMatches = oldSiblings.filter { oldFingerprints[$0.id] == fingerprint }
-            let newMatches = newSiblings.filter { newFingerprints[$0.id] == fingerprint }
-            let newID = oldMatches.count == 1 && newMatches.count == 1
-                ? newMatches[0].id : newSiblings[occurrence].id
-            guard !mappedNewIDs.contains(newID) else { continue }
-            result[oldNode.id] = newID
-            mappedNewIDs.insert(newID)
-        }
-        return result
+        LeafspanMindMapProjection.lineIndexMap(
+            from: oldNodes,
+            to: newNodes
+        )
     }
 
     /// One branch-deletion entry point for the Markdown-backed map.
     /// Heading deletion is an explicit destructive section operation; list deletion
     /// retains its stricter list-only safety rule.
     static func deleteNodeSubtree(in source: String, nodeID: Int) -> String? {
-        guard let context = editContext(in: source, nodeID: nodeID),
-              context.lines.indices.contains(nodeID) else { return nil }
-        if isListLine(context.lines[nodeID]) {
-            return deleteListSubtree(in: source, nodeID: nodeID)
-        }
-        guard headingLevel(in: context.lines[nodeID]) != nil else { return nil }
-
-        let contentLineCount = context.lines.count - (source.hasSuffix("\n") ? 1 : 0)
-        let endLine = subtreeEndLine(
-            at: context.position, nodes: context.parsed, lineCount: contentLineCount
+        LeafspanMindMapEditing.deleteNodeSubtree(
+            in: source,
+            nodeID: nodeID
         )
-        let nextNode = context.position + 1 < context.parsed.count
-            ? context.parsed[context.position + 1] : nil
-        let hasDescendants = nextNode.map { $0.depth > context.node.depth } ?? false
-        let attachedContentEnd = nextNode?.id ?? contentLineCount
-        let hasAttachedContent = context.lines[(nodeID + 1)..<attachedContentEnd]
-            .contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-        guard hasDescendants || hasAttachedContent else { return nil }
-
-        // A destructive section removal must never leave the map without a node.
-        let remainingNodes = context.parsed.filter { !($0.id >= nodeID && $0.id < endLine) }
-        guard !remainingNodes.isEmpty else { return nil }
-
-        var lines = context.lines
-        lines.removeSubrange(nodeID..<endLine)
-        return lines.joined(separator: "\n")
     }
 
     /// List branches remain removable only when every nonempty line is a list node.
@@ -1154,42 +680,30 @@ extension MindMapOutline {
         return lines.joined(separator: "\n")
     }
 
-    static func addChild(in source: String, parentID: Int, title: String = "New idea") -> String? {
-        addChildWithOutcome(in: source, parentID: parentID, title: title)?.source
+    static func addChild(
+        in source: String,
+        parentID: Int,
+        title: String = "New idea"
+    ) -> String? {
+        LeafspanMindMapEditing.addChild(
+            in: source,
+            parentID: parentID,
+            title: title
+        )
     }
 
     static func addChildWithOutcome(
-        in source: String, parentID: Int, title: String = "New idea"
+        in source: String,
+        parentID: Int,
+        title: String = "New idea"
     ) -> (source: String, nodeID: Int)? {
-        let parsed = nodes(in: source)
-        guard let position = parsed.firstIndex(where: { $0.id == parentID }) else { return nil }
-        var lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(parentID) else { return nil }
-
-        let parentLine = lines[parentID]
-        let parentMarker = listMarker(in: parentLine)
-        let isList = parentMarker != nil
-        let indent = leadingIndentColumns(in: parentLine)
-        let contentLineCount = lines.count - (source.hasSuffix("\n") ? 1 : 0)
-        let endLine = subtreeEndLine(at: position, nodes: parsed, lineCount: contentLineCount)
-        let insertion = firstDescendantLine(at: position, nodes: parsed, fallback: endLine)
-
-        if isList && !hasSafelyIndentedListContent(
-            lines, from: parentID + 1, to: insertion, baseIndent: indent
-        ) {
-            return nil
-        }
-
-        let childIndent = isList
-            ? (listContinuationIndent(in: parentLine) ?? (indent + 2))
-            : 0
-        let childPrefix = parentMarker?.newItemPrefix ?? "- "
-        lines.insert(
-            String(repeating: " ", count: childIndent) + childPrefix + title,
-            at: insertion
+        LeafspanMindMapEditing.addChildWithOutcome(
+            in: source,
+            parentID: parentID,
+            title: title
         )
-        return (lines.joined(separator: "\n"), insertion)
     }
+
 }
 
 
@@ -1786,57 +1300,33 @@ extension MindMapOutline {
 extension MindMapOutline {
     /// Change one structural node's hierarchy using the canonical Markdown outline.
     /// List subtrees move by indentation; heading sections move by changing their heading levels.
-    static func shiftNodeSubtree(in source: String, nodeID: Int, deeper: Bool) -> String? {
-        guard let context = editContext(in: source, nodeID: nodeID),
-              canShiftNodeSubtree(context, deeper: deeper) else { return nil }
-        var lines = context.lines
-        let endLine = shiftSubtreeEndLine(context)
-
-        if isListLine(lines[nodeID]) {
-            let currentIndent = leadingIndentColumns(in: lines[nodeID])
-            let delta: Int
-            if deeper {
-                guard context.position > 0,
-                      let parent = context.parsed[..<context.position].reversed()
-                        .first(where: { $0.depth <= context.node.depth }),
-                      parent.depth == context.node.depth,
-                      isListLine(lines[parent.id]) else { return nil }
-                let parentIndent = leadingIndentColumns(in: lines[parent.id])
-                let childIndent = listContinuationIndent(in: lines[parent.id]) ?? (parentIndent + 2)
-                delta = childIndent - currentIndent
-            } else {
-                guard let parent = context.parsed[..<context.position].reversed()
-                    .first(where: { $0.depth < context.node.depth }),
-                    isListLine(lines[parent.id]) else { return nil }
-                delta = leadingIndentColumns(in: lines[parent.id]) - currentIndent
-            }
-            for index in nodeID..<endLine where !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
-                guard let shifted = shiftingIndentation(in: lines[index], by: delta) else { return nil }
-                lines[index] = shifted
-            }
-            return lines.joined(separator: "\n")
-        }
-
-        let delta = deeper ? 1 : -1
-        for candidate in context.parsed where candidate.id >= nodeID && candidate.id < endLine {
-            guard let level = headingLevel(in: lines[candidate.id]),
-                  let updated = replacingHeadingLevel(in: lines[candidate.id], with: level + delta) else {
-                continue
-            }
-            lines[candidate.id] = updated
-        }
-        return lines.joined(separator: "\n")
+    static func shiftNodeSubtree(
+        in source: String,
+        nodeID: Int,
+        deeper: Bool
+    ) -> String? {
+        LeafspanMindMapEditing.shiftNodeSubtree(
+            in: source,
+            nodeID: nodeID,
+            deeper: deeper
+        )
     }
+
 }
 
 extension MindMapOutline {
     /// Reorder a node among siblings using the same Markdown subtree writer as drag-and-drop.
     /// The returned line index is transient; selection is rebased from the original node ID.
     static func moveNodeToAdjacentSibling(
-        in source: String, nodeID: Int, direction: MindMapSiblingMoveDirection
+        in source: String,
+        nodeID: Int,
+        direction: MindMapSiblingMoveDirection
     ) -> MindMapMoveOutcome? {
-        guard let context = editContext(in: source, nodeID: nodeID) else { return nil }
-        return moveNodeToAdjacentSibling(in: source, context: context, direction: direction)
+        LeafspanMindMapEditing.moveNodeToAdjacentSibling(
+            in: source,
+            nodeID: nodeID,
+            direction: direction
+        )
     }
 
     private static func moveNodeToAdjacentSibling(
@@ -1852,15 +1342,27 @@ extension MindMapOutline {
     }
 
     /// Move any structural Markdown node without introducing a second graph authority.
-    static func moveNodeSubtree(in source: String, nodeID: Int, asChildOf targetID: Int) -> String? {
-        moveNodeSubtreeWithOutcome(in: source, nodeID: nodeID, asChildOf: targetID)?.source
+    static func moveNodeSubtree(
+        in source: String,
+        nodeID: Int,
+        asChildOf targetID: Int
+    ) -> String? {
+        LeafspanMindMapEditing.moveNodeSubtree(
+            in: source,
+            nodeID: nodeID,
+            asChildOf: targetID
+        )
     }
 
     static func moveNodeSubtreeWithOutcome(
-        in source: String, nodeID: Int, asChildOf targetID: Int
+        in source: String,
+        nodeID: Int,
+        asChildOf targetID: Int
     ) -> MindMapMoveOutcome? {
-        moveNodeSubtreeWithOutcome(
-            in: source, nodeID: nodeID, relativeTo: targetID, placement: .child
+        LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+            in: source,
+            nodeID: nodeID,
+            asChildOf: targetID
         )
     }
 
@@ -1871,16 +1373,11 @@ extension MindMapOutline {
         relativeTo targetID: Int,
         placement: MindMapDropPlacement
     ) -> MindMapMoveOutcome? {
-        guard nodeID != targetID else { return nil }
-        let lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(nodeID), lines.indices.contains(targetID) else { return nil }
-        if isListLine(lines[nodeID]) {
-            return moveListSubtreeWithOutcome(
-                in: source, nodeID: nodeID, relativeTo: targetID, placement: placement
-            )
-        }
-        return moveHeadingSubtreeWithOutcome(
-            in: source, nodeID: nodeID, relativeTo: targetID, placement: placement
+        LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+            in: source,
+            nodeID: nodeID,
+            relativeTo: targetID,
+            placement: placement
         )
     }
 

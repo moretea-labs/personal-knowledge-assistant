@@ -62,6 +62,7 @@ final class NotesModel: ObservableObject {
     @Published private(set) var matchJumpSequence = 0
     @Published private(set) var matchedQuery = ""
     @Published private(set) var markdownAnchorRequest: MarkdownAnchorRequest?
+    let searchState = WorkspaceSearchPresentationState()
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -73,11 +74,23 @@ final class NotesModel: ObservableObject {
             searchStatus = ""
         }
     }
-    @Published private(set) var hits: [SearchHit] = []
-    @Published private(set) var searching = false
+    private(set) var hits: [SearchHit] {
+        get { searchState.hits }
+        set { searchState.hits = newValue }
+    }
+    private(set) var searching: Bool {
+        get { searchState.searching }
+        set { searchState.searching = newValue }
+    }
     @Published var message: String?
-    @Published private(set) var searchStatus = ""
-    @Published private(set) var searchFailed = false
+    private(set) var searchStatus: String {
+        get { searchState.searchStatus }
+        set { searchState.searchStatus = newValue }
+    }
+    private(set) var searchFailed: Bool {
+        get { searchState.searchFailed }
+        set { searchState.searchFailed = newValue }
+    }
     @Published private(set) var backlinks: [NoteBacklink] = []
     @Published private(set) var loadingBacklinks = false
     @Published private(set) var backlinkSkippedCloudFiles = 0

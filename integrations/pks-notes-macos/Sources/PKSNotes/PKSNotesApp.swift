@@ -305,6 +305,23 @@ struct PKSNotesApp: App {
     }
 }
 
+private struct SearchStateInvalidationHost<Content: View>: View {
+    @ObservedObject var state: WorkspaceSearchPresentationState
+    private let content: () -> Content
+
+    init(
+        state: WorkspaceSearchPresentationState,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.state = state
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+    }
+}
+
 struct NotesWindow: View {
     @EnvironmentObject private var model: NotesModel
     @EnvironmentObject private var purchases: ProPurchases
@@ -4017,28 +4034,32 @@ struct NotesWindow: View {
                     .onExitCommand {
                         exitKnowledgeSearchField()
                     }
-                if !model.query.isEmpty {
-                    Button {
-                        clearKnowledgeSearch()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
+                SearchStateInvalidationHost(state: model.searchState) {
+                    Group {
+                        if !model.query.isEmpty {
+                            Button {
+                                clearKnowledgeSearch()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(language.text("Clear search"))
+                            .accessibilityIdentifier("pks-search-clear")
+                        } else if model.searching {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Text("⌘⇧F")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                )
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(language.text("Clear search"))
-                    .accessibilityIdentifier("pks-search-clear")
-                } else if model.searching {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Text("⌘⇧F")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        )
                 }
             }
             .padding(.horizontal, 11)
@@ -4059,13 +4080,17 @@ struct NotesWindow: View {
             .padding(.top, 5)
             .padding(.bottom, 9)
 
-            if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(model.searchStatus)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 22)
-                    .frame(height: 31)
+            SearchStateInvalidationHost(state: model.searchState) {
+                Group {
+                    if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(model.searchStatus)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 22)
+                            .frame(height: 31)
+                    }
+                }
             }
 
             ScrollViewReader { proxy in
@@ -4145,7 +4170,9 @@ struct NotesWindow: View {
                     }
                     switch sidebarTab {
                     case .search:
-                        searchResultRows
+                        SearchStateInvalidationHost(state: model.searchState) {
+                            searchResultRows
+                        }
                     case .recent:
                         savedNoteRows(model.recentNotes, emptyMessage: language.text("No recent notes yet."))
                     case .favorites:

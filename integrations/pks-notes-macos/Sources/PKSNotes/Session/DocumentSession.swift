@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import LeafspanShared
 
 /// Identifies one pane slot in Leafspan's max-2-pane workbench.
 enum WorkbenchSlot: String, Hashable, Sendable {
@@ -15,13 +16,15 @@ enum WorkbenchSlot: String, Hashable, Sendable {
 @Observable
 final class DocumentSession: Identifiable {
     let id: UUID
-    private(set) var fileURL: URL?
-    private(set) var anonymousDraftID: UUID?
-    private(set) var draft: String
-    private(set) var baseline: String
-    private(set) var revision: UInt64
+    private var documentState: LeafspanMarkdownDocumentState
     var readingMode: ReadingMode
     var showingMindMap: Bool
+
+    var fileURL: URL? { documentState.fileURL }
+    var anonymousDraftID: UUID? { documentState.anonymousDraftID }
+    var draft: String { documentState.draft }
+    var baseline: String { documentState.baseline }
+    var revision: UInt64 { documentState.revision }
 
     init(
         id: UUID = UUID(),
@@ -34,54 +37,39 @@ final class DocumentSession: Identifiable {
         showingMindMap: Bool = false
     ) {
         self.id = id
-        self.fileURL = fileURL
-        self.anonymousDraftID = anonymousDraftID
-        self.draft = draft
-        self.baseline = baseline ?? draft
-        self.revision = revision
+        self.documentState = LeafspanMarkdownDocumentState(
+            fileURL: fileURL,
+            anonymousDraftID: anonymousDraftID,
+            draft: draft,
+            baseline: baseline,
+            revision: revision
+        )
         self.readingMode = readingMode
         self.showingMindMap = showingMindMap
     }
 
-    var isDirty: Bool {
-        (fileURL != nil || anonymousDraftID != nil) && draft != baseline
-    }
+    var isDirty: Bool { documentState.isDirty }
 
-    var displayTitle: String {
-        if let fileURL {
-            return fileURL.deletingPathExtension().lastPathComponent
-        }
-        return "Untitled"
-    }
+    var displayTitle: String { documentState.displayTitle }
 
     func updateDraft(_ newValue: String) {
-        guard newValue != draft else { return }
-        draft = newValue
-        revision &+= 1
+        documentState.updateDraft(newValue)
     }
 
     func replacePath(_ old: URL, with new: URL) {
         guard let current = fileURL else { return }
         let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
         if let rebased = mutation.rebased(current) {
-            fileURL = rebased
+            documentState.rebindFileURL(rebased)
         }
     }
 
     func markSaved(to url: URL? = nil) {
-        if let url {
-            fileURL = url
-            anonymousDraftID = nil
-        }
-        baseline = draft
+        documentState.markSaved(to: url)
     }
 
     func reset(to url: URL?, content: String, anonymousDraftID: UUID? = nil) {
-        self.fileURL = url
-        self.anonymousDraftID = anonymousDraftID
-        self.draft = content
-        self.baseline = content
-        self.revision &+= 1
+        documentState.reset(to: url, content: content, anonymousDraftID: anonymousDraftID)
     }
 }
 

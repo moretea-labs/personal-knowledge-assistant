@@ -2,11 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
-
-enum LeafspanRichBlockInteractionMode: Equatable {
-    case embedded
-    case interactive
-}
+import LeafspanShared
 
 /// Shared interaction surface for document-native diagrams.
 ///

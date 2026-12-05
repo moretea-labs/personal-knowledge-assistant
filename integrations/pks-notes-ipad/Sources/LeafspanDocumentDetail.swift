@@ -1,0 +1,1246 @@
+import LeafspanShared
+import PDFKit
+import SwiftUI
+import UIKit
+
+struct LeafspanDocumentDetail: View {
+    let document: LeafspanDocument?
+    let workspaceRoot: URL?
+
+    var body: some View {
+        Group {
+            if let document {
+                switch document.kind {
+                case .markdown:
+                    MarkdownFilePreview(url: document.url)
+                case .pdf:
+                    PDFFilePreview(url: document.url, workspaceRoot: workspaceRoot)
+                case .image:
+                    LocalImagePreview(url: document.url)
+                case .mindMap:
+                    ContentUnavailableView(
+                        String(localized: "Mind Map"),
+                        systemImage: "point.3.connected.trianglepath.dotted",
+                        description: Text(
+                            String(localized: "The shared mind-map engine will be connected after the platform foundation is stable.")
+                        )
+                    )
+                case .folder, .other:
+                    ContentUnavailableView(
+                        String(localized: "Select a Document"),
+                        systemImage: "doc.text"
+                    )
+                }
+            } else {
+                ContentUnavailableView(
+                    String(localized: "Select a Document"),
+                    systemImage: "doc.text",
+                    description: Text(
+                        String(localized: "Choose a note, PDF, image, or mind map from the file list.")
+                    )
+                )
+            }
+        }
+        .navigationTitle(document?.name ?? "Leafspan")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private final class IPadMindMapUndoTarget: NSObject, ObservableObject {
+    var apply: ((LeafspanMindMapEditTransaction) -> Void)?
+
+    func registerUndo(
+        for transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager?,
+        actionName: String
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { target in
+            target.perform(
+                transaction.reversed,
+                undoManager: undoManager,
+                actionName: actionName
+            )
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    private func perform(
+        _ transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager,
+        actionName: String
+    ) {
+        apply?(transaction)
+        registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: actionName
+        )
+    }
+}
+
+private struct MarkdownFilePreview: View {
+    let url: URL
+
+    @Environment(\.undoManager) private var undoManager
+    @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
+    @State private var mindMapSelectionRequest: Int?
+    @State private var document = LeafspanMarkdownDocumentState()
+    @State private var isEditing = false
+    @State private var showsMindMap = false
+    @State private var expandedRichBlock: IPadExpandedRichBlock?
+    @State private var loadFailed = false
+    @State private var saveFailed = false
+
+    var body: some View {
+        Group {
+            if showsMindMap {
+                IPadMindMapPreview(
+                    markdown: Binding(
+                        get: { document.draft },
+                        set: { document.updateDraft($0) }
+                    ),
+                    selectionRequest: $mindMapSelectionRequest,
+                    onCommit: commitMindMapTransaction
+                )
+            } else if isEditing {
+                TextEditor(
+                    text: Binding(
+                        get: { document.draft },
+                        set: { document.updateDraft($0) }
+                    )
+                )
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, LeafspanDesignMetrics.regularHorizontalPadding)
+                .accessibilityLabel(String(localized: "Markdown Editor"))
+            } else if let expandedRichBlock {
+                IPadRichBlockExpandedView(
+                    block: expandedRichBlock,
+                    onClose: {
+                        self.expandedRichBlock = nil
+                    }
+                )
+            } else {
+                IPadMarkdownReader(
+                    markdown: document.draft,
+                    onExpand: {
+                        expandedRichBlock = $0
+                    }
+                )
+            }
+        }
+        .overlay {
+            if loadFailed {
+                ContentUnavailableView(
+                    String(localized: "Unable to Open Document"),
+                    systemImage: "exclamationmark.triangle"
+                )
+            }
+        }
+        .task(id: url) {
+            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapSelectionRequest = nil
+            configureMindMapUndoTarget()
+            do {
+                document = try LeafspanMarkdownFileIO.load(from: url)
+                loadFailed = false
+                saveFailed = false
+                isEditing = false
+                showsMindMap = false
+                expandedRichBlock = nil
+            } catch {
+                document = LeafspanMarkdownDocumentState()
+                loadFailed = true
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    toggleEditingMode()
+                } label: {
+                    Label(
+                        showsMindMap
+                            ? String(localized: "Edit")
+                            : (isEditing
+                                ? String(localized: "Read")
+                                : String(localized: "Edit")),
+                        systemImage: showsMindMap
+                            ? "square.and.pencil"
+                            : (isEditing ? "book" : "square.and.pencil")
+                    )
+                }
+                .disabled(loadFailed)
+
+                Button {
+                    toggleMindMapMode()
+                } label: {
+                    Label(
+                        showsMindMap
+                            ? String(localized: "Read")
+                            : String(localized: "Mind Map"),
+                        systemImage: showsMindMap
+                            ? "book"
+                            : "point.3.connected.trianglepath.dotted"
+                    )
+                }
+                .disabled(loadFailed)
+
+                if document.isDirty {
+                    Button {
+                        save()
+                    } label: {
+                        Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
+                    }
+                }
+            }
+        }
+        .alert(
+            String(localized: "Unable to Save Document"),
+            isPresented: $saveFailed
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        }
+        .focusedSceneValue(
+            \.leafspanDocumentCommands,
+            documentCommandActions
+        )
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoTarget.apply = nil
+        }
+    }
+
+    private var documentCommandActions: IPadDocumentCommandActions {
+        .init(
+            canSave: document.isDirty && !loadFailed,
+            save: save,
+            toggleEditing: toggleEditingMode,
+            toggleMindMap: toggleMindMapMode
+        )
+    }
+
+    private func toggleEditingMode() {
+        guard !loadFailed else { return }
+        expandedRichBlock = nil
+        if showsMindMap {
+            showsMindMap = false
+            isEditing = true
+        } else {
+            isEditing.toggle()
+        }
+    }
+
+    private func toggleMindMapMode() {
+        guard !loadFailed else { return }
+        expandedRichBlock = nil
+        showsMindMap.toggle()
+        if showsMindMap {
+            isEditing = false
+        }
+    }
+
+    private func configureMindMapUndoTarget() {
+        mindMapUndoTarget.apply = { transaction in
+            document.updateDraft(transaction.afterSource)
+            mindMapSelectionRequest = transaction.afterSelectionID
+        }
+    }
+
+    private func commitMindMapTransaction(
+        _ transaction: LeafspanMindMapEditTransaction
+    ) {
+        mindMapUndoTarget.registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: mindMapUndoActionName(transaction.action)
+        )
+        document.updateDraft(transaction.afterSource)
+        mindMapSelectionRequest = transaction.afterSelectionID
+    }
+
+    private func mindMapUndoActionName(
+        _ action: LeafspanMindMapEditAction
+    ) -> String {
+        switch action {
+        case .addChild, .addSibling:
+            return String(localized: "Add Mind Map Node")
+        case .rename:
+            return String(localized: "Rename Mind Map Node")
+        case .move:
+            return String(localized: "Move Mind Map Node")
+        case .promote, .demote:
+            return String(localized: "Change Mind Map Level")
+        case .deleteNode:
+            return String(localized: "Delete Mind Map Node")
+        case .deleteBranch:
+            return String(localized: "Delete Mind Map Branch")
+        }
+    }
+
+    private func save() {
+        do {
+            document = try LeafspanMarkdownFileIO.save(document)
+            saveFailed = false
+        } catch {
+            saveFailed = true
+        }
+    }
+}
+
+private struct LocalImagePreview: View {
+    let url: URL
+
+    var body: some View {
+        Group {
+            if let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .padding()
+            } else {
+                ContentUnavailableView(
+                    String(localized: "Unable to Open Document"),
+                    systemImage: "exclamationmark.triangle"
+                )
+            }
+        }
+    }
+}
+
+private struct PDFFilePreview: View {
+    let url: URL
+    let workspaceRoot: URL?
+
+    @EnvironmentObject private var platform: IPadPlatformServices
+    @State private var document: PDFDocument?
+    @State private var currentPage = 1
+    @State private var loadFailed = false
+    @State private var copiedReference = false
+
+    var body: some View {
+        Group {
+            if let document {
+                PDFKitReader(
+                    document: document,
+                    currentPage: $currentPage
+                )
+            } else if loadFailed {
+                ContentUnavailableView(
+                    String(localized: "Unable to Open Document"),
+                    systemImage: "exclamationmark.triangle"
+                )
+            } else {
+                ProgressView()
+                    .controlSize(.large)
+            }
+        }
+        .task(id: url) {
+            document = nil
+            loadFailed = false
+            currentPage = 1
+            if let loaded = PDFDocument(url: url), loaded.pageCount > 0 {
+                document = loaded
+            } else {
+                loadFailed = true
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let document {
+                    Text(
+                        String(
+                            format: String(localized: "Page %d of %d"),
+                            currentPage,
+                            document.pageCount
+                        )
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    if pageReference != nil {
+                        Button {
+                            copyPageReference()
+                        } label: {
+                            Label(
+                                copiedReference
+                                    ? String(localized: "Copied")
+                                    : String(localized: "Copy Page Reference"),
+                                systemImage: copiedReference
+                                    ? "checkmark"
+                                    : "link"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var pageReference: String? {
+        guard let workspaceRoot else { return nil }
+        return LeafspanPDFPageReference.markdown(
+            for: url,
+            page: currentPage,
+            root: workspaceRoot
+        )
+    }
+
+    private func copyPageReference() {
+        guard let pageReference else { return }
+        platform.copyText(pageReference)
+        copiedReference = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            copiedReference = false
+        }
+    }
+}
+
+private struct PDFKitReader: UIViewRepresentable {
+    let document: PDFDocument
+    @Binding var currentPage: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(currentPage: $currentPage)
+    }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        context.coordinator.currentPage = $currentPage
+        if view.document !== document {
+            view.document = document
+            if let firstPage = document.page(at: max(0, currentPage - 1)) {
+                view.go(to: firstPage)
+            }
+            context.coordinator.publishPage(from: view)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Coordinator: NSObject {
+        var currentPage: Binding<Int>
+        private weak var view: PDFView?
+        private var token: NSObjectProtocol?
+
+        init(currentPage: Binding<Int>) {
+            self.currentPage = currentPage
+        }
+
+        func attach(to view: PDFView) {
+            self.view = view
+            token = NotificationCenter.default.addObserver(
+                forName: .PDFViewPageChanged,
+                object: view,
+                queue: .main
+            ) { [weak self, weak view] _ in
+                guard let self, let view else { return }
+                self.publishPage(from: view)
+            }
+        }
+
+        func detach() {
+            if let token {
+                NotificationCenter.default.removeObserver(token)
+            }
+            token = nil
+            view = nil
+        }
+
+        func publishPage(from view: PDFView) {
+            guard let document = view.document,
+                  let page = view.currentPage else {
+                return
+            }
+            let value = document.index(for: page) + 1
+            if currentPage.wrappedValue != value {
+                currentPage.wrappedValue = value
+            }
+        }
+    }
+}
+
+
+private struct IPadMindMapPreview: View {
+    @Binding var markdown: String
+    @Binding var selectionRequest: Int?
+    let onCommit: (LeafspanMindMapEditTransaction) -> Void
+
+    @State private var nodes: [LeafspanMindMapNode] = []
+    @State private var layout = LeafspanMindMapLayoutGeometry(
+        placements: [],
+        size: CGSize(width: 560, height: 320)
+    )
+    @State private var collapsed: Set<Int> = []
+    @State private var selectedID: Int?
+    @State private var zoom: CGFloat = 1
+    @State private var viewportOffset: CGSize = .zero
+    @State private var didFitCurrentLayout = false
+    @State private var renameText = ""
+    @State private var showsRenamePrompt = false
+    @State private var pendingBranchDeletion: String?
+    @State private var selectedAvailability = LeafspanMindMapActionAvailability(
+        canMoveUp: false,
+        canMoveDown: false,
+        canPromote: false,
+        canDemote: false,
+        canDeleteLeaf: false
+    )
+    @State private var canDeleteSelectedBranch = false
+    @State private var dropTargetID: Int?
+    @State private var dragSessionID = UUID().uuidString
+
+    @GestureState private var dragTranslation: CGSize = .zero
+    @GestureState private var liveMagnification: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { geometry in
+            if nodes.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "Mind Map"),
+                    systemImage: "point.3.connected.trianglepath.dotted",
+                    description: Text(
+                        String(localized: "Add headings or list items to build a mind map.")
+                    )
+                )
+            } else {
+                canvas(viewport: geometry.size)
+                    .onAppear {
+                        fitIfNeeded(viewport: geometry.size)
+                    }
+                    .onChange(of: layout) { _, _ in
+                        fitIfNeeded(viewport: geometry.size)
+                    }
+                    .onChange(of: geometry.size) { _, size in
+                        if !didFitCurrentLayout {
+                            fitIfNeeded(viewport: size)
+                        }
+                    }
+            }
+        }
+        .task(id: markdown) {
+            let oldNodes = nodes
+            let oldSelectedID = selectedID
+            let oldCollapsed = collapsed
+            let sourceSnapshot = markdown
+            let projected = await Task.detached(priority: .userInitiated) {
+                LeafspanMindMapProjection.nodes(in: sourceSnapshot)
+            }.value
+            guard !Task.isCancelled else { return }
+
+            let projectedIDs = Set(projected.map(\.id))
+            if oldNodes.isEmpty {
+                collapsed = oldCollapsed.intersection(projectedIDs)
+                selectedID = oldSelectedID.flatMap {
+                    projectedIDs.contains($0) ? $0 : nil
+                }
+            } else {
+                let mapping = LeafspanMindMapProjection.lineIndexMap(
+                    from: oldNodes,
+                    to: projected
+                )
+                collapsed = Set(oldCollapsed.compactMap {
+                    mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
+                })
+                selectedID = oldSelectedID.flatMap {
+                    mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
+                }
+            }
+            if let requestedID = selectionRequest {
+                selectedID = projectedIDs.contains(requestedID)
+                    ? requestedID
+                    : projected.first?.id
+                selectionRequest = nil
+            }
+            nodes = projected
+            refreshSelectedActions()
+            rebuildLayout()
+        }
+        .onChange(of: collapsed) { _, _ in
+            rebuildLayout()
+        }
+        .onChange(of: selectedID) { _, _ in
+            refreshSelectedActions()
+        }
+        .alert(
+            String(localized: "Rename Node"),
+            isPresented: $showsRenamePrompt
+        ) {
+            TextField(String(localized: "Node Title"), text: $renameText)
+            Button(String(localized: "Cancel"), role: .cancel) {}
+            Button(String(localized: "Rename")) {
+                renameSelectedNode()
+            }
+        }
+        .confirmationDialog(
+            String(localized: "Delete Branch?"),
+            isPresented: Binding(
+                get: { pendingBranchDeletion != nil },
+                set: { if !$0 { pendingBranchDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Delete Branch"), role: .destructive) {
+                confirmBranchDeletion()
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                pendingBranchDeletion = nil
+            }
+        } message: {
+            Text(String(localized: "This removes the selected node and its Markdown subtree."))
+        }
+    }
+
+    private func canvas(viewport: CGSize) -> some View {
+        let effectiveZoom = clampedZoom(zoom * liveMagnification)
+        let effectiveOffset = CGSize(
+            width: viewportOffset.width + dragTranslation.width,
+            height: viewportOffset.height + dragTranslation.height
+        )
+        let placementsByID = Dictionary(
+            uniqueKeysWithValues: layout.placements.map { ($0.id, $0) }
+        )
+        let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
+
+        return ZStack {
+            Canvas { context, _ in
+                for placement in layout.placements {
+                    guard let parentID = placement.parentID,
+                          let parent = placementsByID[parentID] else {
+                        continue
+                    }
+                    let start = screenPoint(
+                        CGPoint(
+                            x: parent.center.x + parent.size.width / 2,
+                            y: parent.center.y
+                        ),
+                        viewport: viewport,
+                        zoom: effectiveZoom,
+                        offset: effectiveOffset
+                    )
+                    let end = screenPoint(
+                        CGPoint(
+                            x: placement.center.x - placement.size.width / 2,
+                            y: placement.center.y
+                        ),
+                        viewport: viewport,
+                        zoom: effectiveZoom,
+                        offset: effectiveOffset
+                    )
+                    let bend = max(28, (end.x - start.x) * 0.45)
+                    var path = Path()
+                    path.move(to: start)
+                    path.addCurve(
+                        to: end,
+                        control1: CGPoint(x: start.x + bend, y: start.y),
+                        control2: CGPoint(x: end.x - bend, y: end.y)
+                    )
+                    context.stroke(
+                        path,
+                        with: .color(.secondary.opacity(0.32)),
+                        lineWidth: max(0.75, effectiveZoom)
+                    )
+                }
+            }
+            .allowsHitTesting(false)
+
+            ForEach(layout.placements, id: \.id) { placement in
+                if let node = nodes.first(where: { $0.id == placement.id }) {
+                    nodeCard(
+                        node,
+                        isParent: parentIDs.contains(node.id)
+                    )
+                    .frame(
+                        width: placement.size.width,
+                        height: placement.size.height
+                    )
+                    .draggable(dragPayload(for: node.id))
+                    .dropDestination(for: String.self) { items, location in
+                        handleNodeDrop(
+                            items,
+                            onto: node.id,
+                            locationY: location.y,
+                            targetHeight: placement.size.height
+                        )
+                    } isTargeted: { targeted in
+                        if targeted {
+                            dropTargetID = node.id
+                        } else if dropTargetID == node.id {
+                            dropTargetID = nil
+                        }
+                    }
+                    .scaleEffect(effectiveZoom)
+                    .position(
+                        screenPoint(
+                            placement.center,
+                            viewport: viewport,
+                            zoom: effectiveZoom,
+                            offset: effectiveOffset
+                        )
+                    )
+                }
+            }
+
+            VStack {
+                HStack {
+                    Spacer()
+                    Button {
+                        fit(viewport: viewport)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .frame(
+                                width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                height: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Fit Mind Map"))
+                }
+
+                Spacer()
+
+                if selectedID != nil {
+                    HStack(spacing: 2) {
+                        Button {
+                            addChildToSelected()
+                        } label: {
+                            Label(
+                                String(localized: "Child"),
+                                systemImage: "arrow.turn.down.right"
+                            )
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+
+                        Button {
+                            addSiblingToSelected()
+                        } label: {
+                            Label(
+                                String(localized: "Sibling"),
+                                systemImage: "plus"
+                            )
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+
+                        Button {
+                            beginRenameSelectedNode()
+                        } label: {
+                            Label(
+                                String(localized: "Rename"),
+                                systemImage: "pencil"
+                            )
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+
+                        Menu {
+                            Button {
+                                moveSelected(.up)
+                            } label: {
+                                Label(String(localized: "Move Up"), systemImage: "arrow.up")
+                            }
+                            .disabled(!selectedAvailability.canMoveUp)
+
+                            Button {
+                                moveSelected(.down)
+                            } label: {
+                                Label(String(localized: "Move Down"), systemImage: "arrow.down")
+                            }
+                            .disabled(!selectedAvailability.canMoveDown)
+
+                            Divider()
+
+                            Button {
+                                shiftSelected(deeper: false)
+                            } label: {
+                                Label(String(localized: "Promote"), systemImage: "arrow.left")
+                            }
+                            .disabled(!selectedAvailability.canPromote)
+
+                            Button {
+                                shiftSelected(deeper: true)
+                            } label: {
+                                Label(String(localized: "Demote"), systemImage: "arrow.right")
+                            }
+                            .disabled(!selectedAvailability.canDemote)
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                deleteSelectedLeaf()
+                            } label: {
+                                Label(String(localized: "Delete Node"), systemImage: "trash")
+                            }
+                            .disabled(!selectedAvailability.canDeleteLeaf)
+
+                            Button(role: .destructive) {
+                                requestBranchDeletion()
+                            } label: {
+                                Label(String(localized: "Delete Branch"), systemImage: "trash.slash")
+                            }
+                            .disabled(!canDeleteSelectedBranch)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 6)
+                    .background(.regularMaterial, in: Capsule())
+                }
+            }
+            .padding(12)
+        }
+        .contentShape(Rectangle())
+        .clipped()
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .updating($dragTranslation) { value, state, _ in
+                    state = value.translation
+                }
+                .onEnded { value in
+                    viewportOffset.width += value.translation.width
+                    viewportOffset.height += value.translation.height
+                }
+        )
+        .simultaneousGesture(
+            MagnificationGesture()
+                .updating($liveMagnification) { value, state, _ in
+                    state = value
+                }
+                .onEnded { value in
+                    let nextZoom = clampedZoom(zoom * value)
+                    viewportOffset =
+                        LeafspanMindMapViewportGeometry.offsetPreservingAnchor(
+                            viewportOffset,
+                            from: zoom,
+                            to: nextZoom,
+                            anchor: CGPoint(
+                                x: viewport.width / 2,
+                                y: viewport.height / 2
+                            ),
+                            viewport: viewport
+                        )
+                    zoom = nextZoom
+                }
+        )
+    }
+
+    private func nodeCard(
+        _ node: LeafspanMindMapNode,
+        isParent: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                selectedID = node.id
+            } label: {
+                Text(node.title)
+                    .font(node.depth == 0 ? .headline : .body)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isParent {
+                Button {
+                    if !collapsed.insert(node.id).inserted {
+                        collapsed.remove(node.id)
+                    }
+                } label: {
+                    Image(
+                        systemName: collapsed.contains(node.id)
+                            ? "chevron.right"
+                            : "chevron.down"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 28, height: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    collapsed.contains(node.id)
+                        ? String(localized: "Expand Branch")
+                        : String(localized: "Collapse Branch")
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .background(
+            dropTargetID == node.id
+                ? Color.accentColor.opacity(0.18)
+                : (selectedID == node.id
+                    ? Color.accentColor.opacity(0.12)
+                    : Color(uiColor: .secondarySystemBackground))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func dragPayload(for nodeID: Int) -> String {
+        "leafspan-mindmap-node:\(dragSessionID):\(nodeID)"
+    }
+
+    private func draggedNodeID(
+        from items: [String],
+        targetID: Int
+    ) -> Int? {
+        let prefix = "leafspan-mindmap-node:\(dragSessionID):"
+        guard let payload = items.first(where: { $0.hasPrefix(prefix) }),
+              let nodeID = Int(payload.dropFirst(prefix.count)),
+              nodeID != targetID,
+              nodes.contains(where: { $0.id == nodeID }) else {
+            return nil
+        }
+        return nodeID
+    }
+
+    private func handleNodeDrop(
+        _ items: [String],
+        onto targetID: Int,
+        locationY: CGFloat,
+        targetHeight: CGFloat
+    ) -> Bool {
+        defer { dropTargetID = nil }
+        guard let draggedID = draggedNodeID(
+            from: items,
+            targetID: targetID
+        ) else {
+            return false
+        }
+
+        let sourceIsList = LeafspanMindMapEditing.isListNode(
+            in: markdown,
+            nodeID: draggedID
+        )
+        let targetIsList = LeafspanMindMapEditing.isListNode(
+            in: markdown,
+            nodeID: targetID
+        )
+        let placement = LeafspanMindMapDropPlacementResolver.placement(
+            sourceIsList: sourceIsList,
+            targetIsList: targetIsList,
+            locationY: Double(locationY),
+            targetHeight: Double(targetHeight)
+        )
+
+        guard let outcome = LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+            in: markdown,
+            nodeID: draggedID,
+            relativeTo: targetID,
+            placement: placement
+        ) else {
+            return false
+        }
+
+        if placement == .child {
+            collapsed.remove(targetID)
+        }
+        commitEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.movedNodeID,
+            action: .move
+        )
+        return true
+    }
+
+    private func refreshSelectedActions() {
+        guard let selectedID else {
+            selectedAvailability = .init(
+                canMoveUp: false,
+                canMoveDown: false,
+                canPromote: false,
+                canDemote: false,
+                canDeleteLeaf: false
+            )
+            canDeleteSelectedBranch = false
+            return
+        }
+        selectedAvailability = LeafspanMindMapEditing.actionAvailability(
+            in: markdown,
+            nodeID: selectedID
+        )
+        canDeleteSelectedBranch = LeafspanMindMapEditing.deleteNodeSubtree(
+            in: markdown,
+            nodeID: selectedID
+        ) != nil
+    }
+
+    private func addChildToSelected() {
+        guard let selectedID,
+              let outcome = LeafspanMindMapEditing.addChildWithOutcome(
+                in: markdown,
+                parentID: selectedID
+              ) else {
+            return
+        }
+        commitEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.nodeID,
+            action: .addChild
+        )
+    }
+
+    private func addSiblingToSelected() {
+        guard let selectedID,
+              let outcome = LeafspanMindMapEditing.addSiblingWithOutcome(
+                in: markdown,
+                nodeID: selectedID
+              ) else {
+            return
+        }
+        commitEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.nodeID,
+            action: .addSibling
+        )
+    }
+
+    private func beginRenameSelectedNode() {
+        guard let selectedID,
+              let node = nodes.first(where: { $0.id == selectedID }) else {
+            return
+        }
+        renameText = node.title
+        showsRenamePrompt = true
+    }
+
+    private func renameSelectedNode() {
+        guard let selectedID,
+              let source = LeafspanMindMapEditing.rename(
+                in: markdown,
+                nodeID: selectedID,
+                to: renameText
+              ) else {
+            return
+        }
+        commitEditedMarkdown(
+            source,
+            selectionOriginID: selectedID,
+            action: .rename
+        )
+    }
+
+    private func moveSelected(
+        _ direction: LeafspanMindMapSiblingMoveDirection
+    ) {
+        guard let selectedID,
+              let outcome = LeafspanMindMapEditing.moveNodeToAdjacentSibling(
+                in: markdown,
+                nodeID: selectedID,
+                direction: direction
+              ) else {
+            return
+        }
+        commitEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.movedNodeID,
+            action: .move
+        )
+    }
+
+    private func shiftSelected(deeper: Bool) {
+        guard let selectedID,
+              let source = LeafspanMindMapEditing.shiftNodeSubtree(
+                in: markdown,
+                nodeID: selectedID,
+                deeper: deeper
+              ) else {
+            return
+        }
+        commitEditedMarkdown(
+            source,
+            selectionOriginID: selectedID,
+            action: deeper ? .demote : .promote
+        )
+    }
+
+    private func deleteSelectedLeaf() {
+        guard let selectedID,
+              let source = LeafspanMindMapEditing.deleteLeaf(
+                in: markdown,
+                nodeID: selectedID
+              ) else {
+            return
+        }
+        let parentID = LeafspanMindMapProjection.parentByID(
+            in: nodes
+        )[selectedID]
+        commitEditedMarkdown(
+            source,
+            selectionOriginID: parentID,
+            action: .deleteNode
+        )
+    }
+
+    private func requestBranchDeletion() {
+        guard let selectedID else { return }
+        pendingBranchDeletion = LeafspanMindMapEditing.deleteNodeSubtree(
+            in: markdown,
+            nodeID: selectedID
+        )
+    }
+
+    private func confirmBranchDeletion() {
+        guard let selectedID,
+              let source = pendingBranchDeletion else {
+            pendingBranchDeletion = nil
+            return
+        }
+        let parentID = LeafspanMindMapProjection.parentByID(
+            in: nodes
+        )[selectedID]
+        pendingBranchDeletion = nil
+        commitEditedMarkdown(
+            source,
+            selectionOriginID: parentID,
+            action: .deleteBranch
+        )
+    }
+
+    private func commitEditedMarkdown(
+        _ source: String,
+        preferredNodeID: Int? = nil,
+        selectionOriginID: Int? = nil,
+        action: LeafspanMindMapEditAction
+    ) {
+        let beforeSource = markdown
+        let beforeSelectionID = selectedID
+        let oldNodes = nodes
+        let oldCollapsed = collapsed
+        let oldSelection = selectionOriginID ?? selectedID
+        let projected = LeafspanMindMapProjection.nodes(in: source)
+        let projectedIDs = Set(projected.map(\.id))
+        let mapping = LeafspanMindMapProjection.lineIndexMap(
+            from: oldNodes,
+            to: projected
+        )
+
+        let afterSelectionID: Int?
+        if let preferredNodeID,
+           projectedIDs.contains(preferredNodeID) {
+            afterSelectionID = preferredNodeID
+        } else if let oldSelection {
+            afterSelectionID = mapping[oldSelection]
+                ?? (projectedIDs.contains(oldSelection) ? oldSelection : nil)
+                ?? projected.first?.id
+        } else {
+            afterSelectionID = projected.first?.id
+        }
+
+        guard let transaction = LeafspanMindMapEditTransaction(
+            beforeSource: beforeSource,
+            afterSource: source,
+            beforeSelectionID: beforeSelectionID,
+            afterSelectionID: afterSelectionID,
+            action: action
+        ) else {
+            return
+        }
+
+        onCommit(transaction)
+        nodes = projected
+        collapsed = Set(oldCollapsed.compactMap {
+            mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
+        })
+        selectedID = afterSelectionID
+        refreshSelectedActions()
+        rebuildLayout()
+    }
+
+    private func rebuildLayout() {
+        let visible = LeafspanMindMapProjection.visibleNodes(
+            in: nodes,
+            collapsed: collapsed
+        )
+        var sizes: [Int: CGSize] = [:]
+        sizes.reserveCapacity(visible.count)
+        for node in visible {
+            let width: CGFloat = node.depth == 0 ? 220 : 236
+            let font = node.depth == 0
+                ? UIFont.preferredFont(forTextStyle: .headline)
+                : UIFont.preferredFont(forTextStyle: .body)
+            let bounds = (node.title as NSString).boundingRect(
+                with: CGSize(width: width - 68, height: 1_000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font],
+                context: nil
+            )
+            let baseHeight: CGFloat = node.depth == 0 ? 58 : 54
+            sizes[node.id] = CGSize(
+                width: width,
+                height: max(baseHeight, ceil(bounds.height + 24))
+            )
+        }
+
+        layout = LeafspanMindMapTreeLayout.layout(
+            nodes: visible,
+            nodeSizes: sizes,
+            margin: 36,
+            columnStride: 290,
+            siblingGap: 22,
+            rootGap: 36
+        )
+        didFitCurrentLayout = false
+    }
+
+    private func fitIfNeeded(viewport: CGSize) {
+        guard !didFitCurrentLayout else { return }
+        fit(viewport: viewport)
+        didFitCurrentLayout = true
+    }
+
+    private func fit(viewport: CGSize) {
+        guard let fitted =
+            LeafspanMindMapViewportGeometry.fittingViewport(
+                placements: layout.placements,
+                mapSize: layout.size,
+                viewport: viewport
+            ) else {
+            zoom = 1
+            viewportOffset = .zero
+            return
+        }
+        zoom = clampedZoom(fitted.zoom)
+        viewportOffset = fitted.offset
+    }
+
+    private func screenPoint(
+        _ point: CGPoint,
+        viewport: CGSize,
+        zoom: CGFloat,
+        offset: CGSize
+    ) -> CGPoint {
+        CGPoint(
+            x: viewport.width / 2 + offset.width
+                + (point.x - layout.size.width / 2) * zoom,
+            y: viewport.height / 2 + offset.height
+                + (point.y - layout.size.height / 2) * zoom
+        )
+    }
+
+    private func clampedZoom(_ value: CGFloat) -> CGFloat {
+        min(2.2, max(0.32, value))
+    }
+}

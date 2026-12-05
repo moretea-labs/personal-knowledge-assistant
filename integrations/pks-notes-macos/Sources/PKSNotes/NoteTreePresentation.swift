@@ -1,28 +1,11 @@
 import Foundation
 import NaturalLanguage
+import LeafspanShared
 
 /// Window-local disclosure state for the visible tree, not a second file index.
 enum NoteTreePresentation {
-    struct TransliterationKey: Sendable {
-        let value: String
-        let tokenStarts: Set<Int>
-    }
-
-    /// Reuses pure token-to-Latin conversions for one transient index build.
-    final class TransliterationTokenCache {
-        private var values: [String: String] = [:]
-
-        init(reservingCapacity: Int = 0) {
-            values.reserveCapacity(reservingCapacity)
-        }
-
-        func resolve(_ token: String) -> String? {
-            if let cached = values[token] { return cached }
-            guard let normalized = NoteTreePresentation.transliterationToken(token) else { return nil }
-            values[token] = normalized
-            return normalized
-        }
-    }
+    typealias TransliterationKey = LeafspanSearchTransliterationKey
+    typealias TransliterationTokenCache = LeafspanSearchTransliterationTokenCache
 
     struct Row: Identifiable {
         let item: NoteItem
@@ -211,26 +194,11 @@ enum NoteTreePresentation {
     }
 
     private static func fold(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        LeafspanSearchIndex.fold(value)
     }
 
     static func transliterationToken(_ token: String) -> String? {
-        let latin = token.applyingTransform(.toLatin, reverse: false) ?? token
-        let folded = latin.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: .current
-        )
-        let normalized = String(folded.unicodeScalars.filter {
-            CharacterSet.alphanumerics.contains($0)
-        })
-        return normalized.isEmpty ? nil : normalized
-    }
-
-    private static func normalizedToken(
-        _ token: String, cache: TransliterationTokenCache?
-    ) -> String? {
-        guard let cache else { return transliterationToken(token) }
-        return cache.resolve(token)
+        LeafspanSearchIndex.transliterationToken(token)
     }
 
     static func transliterationKey(
@@ -238,104 +206,25 @@ enum NoteTreePresentation {
         useASCIIIndexFastPath: Bool = false,
         tokenCache: TransliterationTokenCache? = nil
     ) -> TransliterationKey {
-        if useASCIIIndexFastPath {
-            // Most workspace paths are Latin. Keep index construction cheap;
-            // content-body transliteration stays on NaturalLanguage below.
-            let folded = value.folding(
-                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                locale: .current
-            )
-            if folded.utf8.allSatisfy({ $0 < 0x80 }) {
-                var keyBytes = [UInt8]()
-                var tokenStarts = Set<Int>()
-                var insideToken = false
-                for byte in folded.utf8 {
-                    let isAlphanumeric =
-                        (byte >= 0x30 && byte <= 0x39)
-                        || (byte >= 0x41 && byte <= 0x5A)
-                        || (byte >= 0x61 && byte <= 0x7A)
-                    if isAlphanumeric {
-                        if !insideToken { tokenStarts.insert(keyBytes.count) }
-                        keyBytes.append(byte)
-                        insideToken = true
-                    } else if byte == 0x27 && insideToken {
-                        continue
-                    } else {
-                        insideToken = false
-                    }
-                }
-                return TransliterationKey(
-                    value: String(decoding: keyBytes, as: UTF8.self),
-                    tokenStarts: tokenStarts
-                )
-            }
-        }
-
-        let tokenizer = NLTokenizer(unit: .word)
-        tokenizer.string = value
-        var key = ""
-        var tokenStarts = Set<Int>()
-        for range in tokenizer.tokens(for: value.startIndex..<value.endIndex) {
-            let token = String(value[range])
-            guard let normalized = normalizedToken(token, cache: tokenCache) else { continue }
-            tokenStarts.insert(key.count)
-            key.append(normalized)
-        }
-        return TransliterationKey(value: key, tokenStarts: tokenStarts)
+        LeafspanSearchIndex.transliterationKey(
+            value,
+            useASCIIIndexFastPath: useASCIIIndexFastPath,
+            tokenCache: tokenCache
+        )
     }
 
-    /// Build path and filename pinyin keys in one NaturalLanguage pass. The
-    /// filename is the path suffix, so its tokens can be collected while the
-    /// full path key is built instead of tokenizing the same CJK name twice.
     static func transliterationKeys(
-        path: String, filename: String, useASCIIIndexFastPath: Bool = false,
+        path: String,
+        filename: String,
+        useASCIIIndexFastPath: Bool = false,
         tokenCache: TransliterationTokenCache? = nil
     ) -> (path: TransliterationKey, name: TransliterationKey) {
-        guard path.hasSuffix(filename),
-              let filenameStart = path.index(
-                path.endIndex, offsetBy: -filename.count, limitedBy: path.startIndex
-              ) else {
-            return (
-                transliterationKey(path, useASCIIIndexFastPath: useASCIIIndexFastPath, tokenCache: tokenCache),
-                transliterationKey(filename, useASCIIIndexFastPath: useASCIIIndexFastPath, tokenCache: tokenCache)
-            )
-        }
-        if useASCIIIndexFastPath,
-           path.utf8.allSatisfy({ $0 < 0x80 })
-               || path.folding(
-                   options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current
-               ).utf8.allSatisfy({ $0 < 0x80 }) {
-            return (
-                transliterationKey(path, useASCIIIndexFastPath: true, tokenCache: tokenCache),
-                transliterationKey(filename, useASCIIIndexFastPath: true, tokenCache: tokenCache)
-            )
-        }
-
-        let filenameIsASCII = useASCIIIndexFastPath
-            && (filename.utf8.allSatisfy({ $0 < 0x80 })
-                || filename.folding(
-                    options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current
-                ).utf8.allSatisfy({ $0 < 0x80 }))
-        let tokenizer = NLTokenizer(unit: .word)
-        tokenizer.string = path
-        var pathValue = ""
-        var pathStarts: Set<Int> = []
-        var nameValue = ""
-        var nameStarts: Set<Int> = []
-        for range in tokenizer.tokens(for: path.startIndex..<path.endIndex) {
-            guard let normalized = normalizedToken(String(path[range]), cache: tokenCache) else { continue }
-            pathStarts.insert(pathValue.count)
-            pathValue.append(normalized)
-            if !filenameIsASCII, range.lowerBound >= filenameStart {
-                nameStarts.insert(nameValue.count)
-                nameValue.append(normalized)
-            }
-        }
-        let pathKey = TransliterationKey(value: pathValue, tokenStarts: pathStarts)
-        let nameKey = filenameIsASCII
-            ? transliterationKey(filename, useASCIIIndexFastPath: true, tokenCache: tokenCache)
-            : TransliterationKey(value: nameValue, tokenStarts: nameStarts)
-        return (pathKey, nameKey)
+        LeafspanSearchIndex.transliterationKeys(
+            path: path,
+            filename: filename,
+            useASCIIIndexFastPath: useASCIIIndexFastPath,
+            tokenCache: tokenCache
+        )
     }
 
     enum Direction {

@@ -8,7 +8,8 @@ let nativeCoreURL = packageRoot.appendingPathComponent(nativeCorePath)
 let hasNativeCore = FileManager.default.fileExists(atPath: nativeCoreURL.path)
 
 var appDependencies: [Target.Dependency] = [
-    .product(name: "MarkdownUI", package: "swift-markdown-ui")
+    .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+    .product(name: "LeafspanShared", package: "leafspan-shared")
 ]
 if hasNativeCore {
     appDependencies.append(.target(name: "PKSCore"))
@@ -18,7 +19,6 @@ var targets: [Target] = [
     .executableTarget(
         name: "PKSNotes",
         dependencies: appDependencies,
-        resources: [.copy("Resources/RichRender")],
         swiftSettings: [.swiftLanguageMode(.v5)],
         linkerSettings: [.linkedLibrary("z")]
     ),
@@ -37,7 +37,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [.executable(name: "PKSNotes", targets: ["PKSNotes"])],
     dependencies: [
-        .package(url: "https://github.com/gonzalezreal/swift-markdown-ui.git", exact: "2.4.1")
+        .package(url: "https://github.com/gonzalezreal/swift-markdown-ui.git", exact: "2.4.1"),
+        .package(path: "../leafspan-shared")
     ],
     targets: targets
 )
