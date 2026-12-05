@@ -43,6 +43,10 @@ struct IPadDocumentHost: View {
                         workspaceRoot: workspaceRoot,
                         initialPresentationMode: currentPresentationMode(for: document),
                         onPresentationModeChange: { updatePresentationMode($0, for: document) },
+                        initialPDFPage: foundation.session(for: document).viewport.page,
+                        onPDFPageChange: { page in
+                            foundation.updateSession(document: document) { $0.viewport.page = page }
+                        },
                         onStudyModeChange: onStudyModeChange
                     )
                     .contentShape(Rectangle())
@@ -55,6 +59,10 @@ struct IPadDocumentHost: View {
                         workspaceRoot: workspaceRoot,
                         initialPresentationMode: currentPresentationMode(for: companionDocument),
                         onPresentationModeChange: { updatePresentationMode($0, for: companionDocument) },
+                        initialPDFPage: foundation.session(for: companionDocument).viewport.page,
+                        onPDFPageChange: { page in
+                            foundation.updateSession(document: companionDocument) { $0.viewport.page = page }
+                        },
                         onStudyModeChange: nil
                     )
                     .id(companionDocument.id)
@@ -70,6 +78,12 @@ struct IPadDocumentHost: View {
                     initialPresentationMode: document.flatMap { currentPresentationMode(for: $0) },
                     onPresentationModeChange: { mode in
                         if let document { updatePresentationMode(mode, for: document) }
+                    },
+                    initialPDFPage: document.flatMap { foundation.session(for: $0).viewport.page },
+                    onPDFPageChange: { page in
+                        if let document {
+                            foundation.updateSession(document: document) { $0.viewport.page = page }
+                        }
                     },
                     onStudyModeChange: onStudyModeChange
                 )

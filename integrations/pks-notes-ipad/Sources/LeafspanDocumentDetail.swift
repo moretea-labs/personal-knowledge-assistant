@@ -8,6 +8,8 @@ struct LeafspanDocumentDetail: View {
     let workspaceRoot: URL?
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var initialPDFPage: Int? = nil
+    var onPDFPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
 
     var body: some View {
@@ -24,6 +26,8 @@ struct LeafspanDocumentDetail: View {
                     PDFFilePreview(
                         url: document.url,
                         workspaceRoot: workspaceRoot,
+                        initialPage: initialPDFPage,
+                        onPageChange: onPDFPageChange,
                         onStudyModeChange: onStudyModeChange
                     )
                 case .image:
@@ -819,18 +823,96 @@ private struct ExternalMindMapImportView: View {
 private struct LocalImagePreview: View {
     let url: URL
 
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var loadedImage: UIImage?
+    @State private var didFail = false
+    @State private var scale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @GestureState private var pinchScale: CGFloat = 1
+    @GestureState private var dragDelta: CGSize = .zero
+
+    private var effectiveScale: CGFloat {
+        min(max(scale * pinchScale, 1), 4.5)
+    }
+
     var body: some View {
-        Group {
-            if let image = UIImage(contentsOfFile: url.path) {
+        ZStack {
+            appearance.theme.canvas
+                .ignoresSafeArea()
+
+            if let image = loadedImage {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .padding()
-            } else {
+                    .scaleEffect(effectiveScale)
+                    .offset(
+                        x: effectiveScale > 1.02 ? offset.width + dragDelta.width : 0,
+                        y: effectiveScale > 1.02 ? offset.height + dragDelta.height : 0
+                    )
+                    .padding(20)
+                    .gesture(
+                        MagnificationGesture()
+                            .updating($pinchScale) { value, state, _ in
+                                state = value
+                            }
+                            .onEnded { value in
+                                scale = min(max(scale * value, 1), 4.5)
+                                if scale <= 1.02 {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        scale = 1
+                                        offset = .zero
+                                    }
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture()
+                            .updating($dragDelta) { value, state, _ in
+                                if scale > 1.02 {
+                                    state = value.translation
+                                }
+                            }
+                            .onEnded { value in
+                                guard scale > 1.02 else { return }
+                                offset.width += value.translation.width
+                                offset.height += value.translation.height
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            if scale > 1.1 {
+                                scale = 1
+                                offset = .zero
+                            } else {
+                                scale = 2.2
+                            }
+                        }
+                    }
+            } else if didFail {
                 ContentUnavailableView(
                     String(localized: "Unable to Open Document"),
                     systemImage: "exclamationmark.triangle"
                 )
+            } else {
+                ProgressView()
+                    .controlSize(.regular)
+            }
+        }
+        .clipped()
+        .task(id: url) {
+            loadedImage = nil
+            didFail = false
+            scale = 1
+            offset = .zero
+            let path = url.path
+            let decoded = await Task.detached(priority: .userInitiated) {
+                UIImage(contentsOfFile: path)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                loadedImage = decoded
+            } else {
+                didFail = true
             }
         }
     }
@@ -885,6 +967,8 @@ private struct IPadStudyNotePicker: View {
 private struct PDFFilePreview: View {
     let url: URL
     let workspaceRoot: URL?
+    var initialPage: Int? = nil
+    var onPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
 
     @EnvironmentObject private var platform: IPadPlatformServices
@@ -899,6 +983,7 @@ private struct PDFFilePreview: View {
     @State private var studyNoteError: String?
     @State private var pendingPageReference: String?
     @State private var currentPage = 1
+    @State private var pagePersistTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var copiedReference = false
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
@@ -944,8 +1029,19 @@ private struct PDFFilePreview: View {
             }
             if let loaded = PDFDocument(url: url), loaded.pageCount > 0 {
                 document = loaded
+                if let initialPage {
+                    currentPage = min(max(1, initialPage), loaded.pageCount)
+                }
             } else {
                 loadFailed = true
+            }
+        }
+        .onChange(of: currentPage) { _, newPage in
+            pagePersistTask?.cancel()
+            pagePersistTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                onPageChange?(newPage)
             }
         }
         .onChange(of: showsStudyNote) { _, active in
@@ -1533,6 +1629,7 @@ private struct IPadMindMapPreview: View {
             uniqueKeysWithValues: layout.placements.map { ($0.id, $0) }
         )
         let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
+        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
         let branchColorByID = computeBranchColors(placements: layout.placements, placementsByID: placementsByID)
 
         return ZStack {
@@ -1602,7 +1699,7 @@ private struct IPadMindMapPreview: View {
             .allowsHitTesting(false)
 
             ForEach(layout.placements, id: \.id) { placement in
-                if let node = nodes.first(where: { $0.id == placement.id }) {
+                if let node = nodesByID[placement.id] {
                     nodeCard(
                         node,
                         isParent: parentIDs.contains(node.id),
