@@ -14,7 +14,7 @@ struct SecondaryNotePaneView: View {
     let lineAdjustment: Double
     let widthAdjustment: Double
     let root: URL?
-    let onSwapWithPrimary: () -> Void
+    let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
     let onClose: () -> Void
 
@@ -25,6 +25,7 @@ struct SecondaryNotePaneView: View {
 
     @State private var saveTask: Task<Void, Never>?
     @State private var saveError: String?
+    @State private var isFlushingSave = false
     @State private var parsedContent: MarkdownContent?
     @State private var parsedRevision: UInt64?
 
@@ -54,8 +55,14 @@ struct SecondaryNotePaneView: View {
         }
         .background(theme.canvas)
         .onDisappear {
-            saveTask?.cancel()
-            flushSaveIfNeeded()
+            let pendingSave = saveTask
+            saveTask = nil
+            let session = session
+            Task { @MainActor in
+                pendingSave?.cancel()
+                await pendingSave?.value
+                _ = await DocumentSessionPersistence.flush(session)
+            }
         }
         .accessibilityIdentifier("pks-secondary-note-pane")
     }
@@ -85,12 +92,14 @@ struct SecondaryNotePaneView: View {
                 cornerRadius: 6
             ) {
                 if session.readingMode == .edit {
-                    flushSaveIfNeeded()
-                    session.readingMode = .read
+                    runAfterSaveFlush {
+                        session.readingMode = .read
+                    }
                 } else {
                     session.readingMode = .edit
                 }
             }
+            .disabled(isFlushingSave)
             .help(language.text(session.readingMode == .read ? "Edit" : "Read"))
             .accessibilityLabel(language.text(session.readingMode == .read ? "Edit" : "Read"))
             .accessibilityIdentifier("pks-secondary-note-mode-toggle")
@@ -99,9 +108,9 @@ struct SecondaryNotePaneView: View {
                 symbol: "arrow.left.arrow.right",
                 cornerRadius: 6
             ) {
-                flushSaveIfNeeded()
-                onSwapWithPrimary()
+                runAfterSaveFlushAsync(onSwapWithPrimary)
             }
+            .disabled(isFlushingSave)
             .help(language.text("Swap panes"))
             .accessibilityLabel(language.text("Swap panes"))
             .accessibilityIdentifier("pks-secondary-note-swap")
@@ -110,9 +119,9 @@ struct SecondaryNotePaneView: View {
                 symbol: "arrow.up.right.square",
                 cornerRadius: 6
             ) {
-                flushSaveIfNeeded()
-                onPromoteToPrimary()
+                runAfterSaveFlush(onPromoteToPrimary)
             }
+            .disabled(isFlushingSave)
             .help(language.text("Open note only"))
             .accessibilityLabel(language.text("Open note only"))
             .accessibilityIdentifier("pks-secondary-note-promote")
@@ -123,9 +132,9 @@ struct SecondaryNotePaneView: View {
                 cornerRadius: 6,
                 symbolSize: 11
             ) {
-                flushSaveIfNeeded()
-                onClose()
+                runAfterSaveFlush(onClose)
             }
+            .disabled(isFlushingSave)
             .help(language.text("Close split pane"))
             .accessibilityLabel(language.text("Close split pane"))
             .accessibilityIdentifier("pks-secondary-note-close")
@@ -148,34 +157,50 @@ struct SecondaryNotePaneView: View {
                 scheduleAutoSave()
             }
         )
-        return TextEditor(text: draftBinding)
-            .font(.system(
-                size: theme.typography.bodySize + fontAdjustment,
-                design: theme.typography.design
-            ))
-            .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
-            .foregroundColor(theme.ink)
-            .tint(theme.linkColor)
-            .scrollContentBackground(.hidden)
-            .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
-            .padding(.leading, 24)
-            .padding(.trailing, 28)
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(theme.canvas)
-            .background {
-                EditorTextViewProbe { textView, _ in
-                    NotesGeometry.configureMarkdownEditorTextView(textView)
+        return GeometryReader { geometry in
+            let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : 24
+            let contentWidth = NotesGeometry.adaptiveDocumentWidth(
+                viewportWidth: geometry.size.width,
+                preferredWidth: theme.typography.pageWidth + widthAdjustment,
+                horizontalInset: horizontalInset
+            )
+            TextEditor(text: draftBinding)
+                .font(.system(
+                    size: theme.typography.bodySize + fontAdjustment,
+                    design: theme.typography.design
+                ))
+                .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
+                .foregroundColor(theme.ink)
+                .tint(theme.linkColor)
+                .scrollContentBackground(.hidden)
+                .frame(maxWidth: contentWidth)
+                .padding(.leading, horizontalInset)
+                .padding(.trailing, max(horizontalInset, 28))
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.canvas)
+                .background {
+                    EditorTextViewProbe { textView, scrollView in
+                        NotesGeometry.configureMarkdownEditorTextView(textView)
+                        LeafspanScrollChrome.apply(to: scrollView)
+                    }
+                    .frame(width: 0, height: 0)
                 }
-                .frame(width: 0, height: 0)
-            }
-            .accessibilityIdentifier("pks-secondary-note-editor")
+                .accessibilityIdentifier("pks-secondary-note-editor")
+        }
     }
 
     private var previewContent: some View {
-        ScrollView {
-            Group {
-                if let parsedContent {
+        GeometryReader { geometry in
+            let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : 24
+            let contentWidth = NotesGeometry.adaptiveDocumentWidth(
+                viewportWidth: geometry.size.width,
+                preferredWidth: theme.typography.pageWidth + widthAdjustment,
+                horizontalInset: horizontalInset
+            )
+            ScrollView {
+                Group {
+                    if let parsedContent {
                     MarkdownPreviewContentView(content: parsedContent)
                         .equatable()
                         .markdownTheme(MarkdownReadingThemeCache.theme(
@@ -201,16 +226,23 @@ struct SecondaryNotePaneView: View {
                         .frame(maxWidth: .infinity, minHeight: 160)
                 }
             }
-            .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
-            .frame(maxWidth: .infinity, alignment: .top)
-            .padding(.leading, 24)
-            .padding(.trailing, 28)
-            .padding(.vertical, 20)
-            .simultaneousGesture(TapGesture(count: 2).onEnded {
-                session.readingMode = .edit
-            })
+                .frame(maxWidth: contentWidth, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .padding(.leading, horizontalInset)
+                .padding(.trailing, max(horizontalInset, 28))
+                .padding(.vertical, 20)
+                .background {
+                    EnclosingScrollViewProbe { scrollView in
+                        LeafspanScrollChrome.apply(to: scrollView)
+                    }
+                    .frame(width: 0, height: 0)
+                }
+                .simultaneousGesture(TapGesture(count: 2).onEnded {
+                    session.readingMode = .edit
+                })
+            }
+            .background(theme.canvas)
         }
-        .background(theme.canvas)
         .overlay {
             theme.splitPreviewWash
                 .allowsHitTesting(false)
@@ -239,14 +271,7 @@ struct SecondaryNotePaneView: View {
             guard !Task.isCancelled, session.isDirty, let url = session.fileURL else { return }
             let snapshot = session.draft
             let revision = session.revision
-            let writeError: String? = await Task.detached(priority: .utility) {
-                do {
-                    try snapshot.write(to: url, atomically: true, encoding: .utf8)
-                    return nil
-                } catch {
-                    return error.localizedDescription
-                }
-            }.value
+            let writeError = await DocumentSessionPersistence.writeSnapshot(snapshot, to: url)
             guard !Task.isCancelled else { return }
             if let writeError {
                 saveError = writeError
@@ -259,14 +284,49 @@ struct SecondaryNotePaneView: View {
         }
     }
 
-    private func flushSaveIfNeeded() {
-        guard session.isDirty, let url = session.fileURL else { return }
-        do {
-            try session.draft.write(to: url, atomically: true, encoding: .utf8)
-            session.markSaved()
-            saveError = nil
-        } catch {
-            saveError = error.localizedDescription
+    private func runAfterSaveFlushAsync(
+        _ action: @escaping @MainActor () async -> Void
+    ) {
+        guard !isFlushingSave else { return }
+        isFlushingSave = true
+        Task { @MainActor in
+            defer { isFlushingSave = false }
+            guard await flushSaveIfNeeded() else { return }
+            await action()
         }
     }
+
+    private func runAfterSaveFlush(_ action: @escaping @MainActor () -> Void) {
+        guard !isFlushingSave else { return }
+        isFlushingSave = true
+        Task { @MainActor in
+            defer { isFlushingSave = false }
+            guard await flushSaveIfNeeded() else { return }
+            action()
+        }
+    }
+
+    @MainActor
+    private func flushSaveIfNeeded() async -> Bool {
+        let pendingSave = saveTask
+        saveTask = nil
+
+        // Cancellation cannot stop a detached writer that already began. Join it
+        // before the explicit flush so an older autosave can never finish last.
+        pendingSave?.cancel()
+        await pendingSave?.value
+
+        switch await DocumentSessionPersistence.flush(session) {
+        case .saved:
+            saveError = nil
+            return true
+        case .unavailable:
+            saveError = language.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
+            return false
+        case .failed(let error):
+            saveError = error
+            return false
+        }
+    }
+
 }

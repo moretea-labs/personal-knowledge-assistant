@@ -31,6 +31,21 @@ enum WorkspaceLinkRelocation {
         from source: URL,
         to destination: URL,
         root: URL,
+        fileIndex: WorkspaceFileIndexSnapshot
+    ) async throws -> Prepared? {
+        try await prepare(
+            from: source,
+            to: destination,
+            root: root,
+            markdownFiles: fileIndex.linkCandidates.markdownFiles,
+            candidateBasenames: fileIndex.linkCandidates.byBasename
+        )
+    }
+
+    static func prepare(
+        from source: URL,
+        to destination: URL,
+        root: URL,
         markdownFiles: [URL] = [],
         candidateBasenames: [String: [URL]] = [:]
     ) async throws -> Prepared? {
@@ -78,6 +93,23 @@ enum WorkspaceLinkRelocation {
     /// Prepare Markdown sources whose link semantics change when a file or
     /// folder moves or is renamed. Hydrate only Markdown descendants inside
     /// that folder; unrelated cloud placeholders remain untouched and are reported.
+    static func prepareRelatedSources(
+        from movingSource: URL,
+        to movingDestination: URL,
+        movingIsDirectory: Bool,
+        root: URL,
+        fileIndex: WorkspaceFileIndexSnapshot
+    ) async throws -> RelatedPlan {
+        try await prepareRelatedSources(
+            from: movingSource,
+            to: movingDestination,
+            movingIsDirectory: movingIsDirectory,
+            root: root,
+            markdownFiles: fileIndex.linkCandidates.markdownFiles,
+            candidateBasenames: fileIndex.linkCandidates.byBasename
+        )
+    }
+
     static func prepareRelatedSources(
         from movingSource: URL,
         to movingDestination: URL,
@@ -234,6 +266,21 @@ enum WorkspaceLinkRelocation {
     /// Prepare Markdown files inside a copied folder. Original sources are read
     /// through the hydration-aware reader so cloud-only descendants participate
     /// in link rewriting; only the copied destination is ever mutated.
+    static func prepareCopiedSources(
+        from copyingSource: URL,
+        to copyingDestination: URL,
+        root: URL,
+        fileIndex: WorkspaceFileIndexSnapshot
+    ) async throws -> RelatedPlan {
+        try await prepareCopiedSources(
+            from: copyingSource,
+            to: copyingDestination,
+            root: root,
+            markdownFiles: fileIndex.linkCandidates.markdownFiles,
+            candidateBasenames: fileIndex.linkCandidates.byBasename
+        )
+    }
+
     static func prepareCopiedSources(
         from copyingSource: URL,
         to copyingDestination: URL,

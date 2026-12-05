@@ -1,0 +1,113 @@
+import SwiftUI
+
+/// Raw visual values shared by Leafspan controls.
+///
+/// Keep these values intentionally small in number. Feature views should consume
+/// semantic tokens or shared components instead of introducing local variants.
+enum LeafspanRawTokens {
+    enum Spacing {
+        static let compact: CGFloat = 4
+        static let standard: CGFloat = 8
+        static let comfortable: CGFloat = 12
+        static let section: CGFloat = 16
+    }
+
+    enum Radius {
+        static let smallControl: CGFloat = 6
+        static let compactControl: CGFloat = 7
+        static let control: CGFloat = 8
+        static let panel: CGFloat = 12
+    }
+
+    enum Control {
+        static let smallTarget: CGFloat = 24
+        static let compactTarget: CGFloat = 28
+        static let railUtilityTarget: CGFloat = 30
+        static let railNavigationTarget: CGFloat = 34
+        static let standardSymbol: CGFloat = 14
+        static let compactSymbol: CGFloat = 11.5
+    }
+
+    enum ModePicker {
+        static let spacing: CGFloat = 2
+        static let containerPadding: CGFloat = 2.5
+        static let symbolSize: CGFloat = 12.5
+        static let segmentHorizontalPadding: CGFloat = 7
+        static let segmentHeight: CGFloat = 28
+        static let toolbarWidth: CGFloat = 112
+        static let toolbarHeight: CGFloat = 35
+    }
+
+    enum Opacity {
+        static let disabled: Double = 0.36
+        static let secondarySymbol: Double = 0.72
+    }
+}
+
+/// Semantic interaction values.
+///
+/// These encode meaning rather than a feature-specific appearance. The feature
+/// layer should ask for "hover fill" or "disabled opacity", not choose another
+/// arbitrary primary-color opacity.
+enum LeafspanSemanticTokens {
+    static func controlHoverFill(for colorScheme: ColorScheme) -> Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
+    }
+
+    static func controlActiveFill(for colorScheme: ColorScheme) -> Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.075)
+    }
+
+    static func modeSelectionFill(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color.white.opacity(0.15) : Color.white.opacity(0.92)
+    }
+
+    static func modeHoverFill(for colorScheme: ColorScheme) -> Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04)
+    }
+
+    static func modeBorder(for colorScheme: ColorScheme) -> Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08)
+    }
+
+    static func modeSelectionShadow(for colorScheme: ColorScheme) -> Color {
+        Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06)
+    }
+
+    static func controlFill(active: Bool, hovered: Bool, for colorScheme: ColorScheme) -> Color {
+        if active { return controlActiveFill(for: colorScheme) }
+        if hovered { return controlHoverFill(for: colorScheme) }
+        return .clear
+    }
+
+    static func controlForeground(active: Bool, hovered: Bool) -> Color {
+        active || hovered ? .primary : .secondary
+    }
+
+    static func enabledOpacity(_ enabled: Bool) -> Double {
+        enabled ? 1 : LeafspanRawTokens.Opacity.disabled
+    }
+}
+
+/// Shared presentation for compact toolbar glyphs. The caller owns the actual
+/// Button/SettingsLink and accessibility/keyboard behavior; the label owns
+/// only its stable target, tint and interaction background.
+struct LeafspanChromeIconLabel: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    let hovered: Bool
+    var active: Bool = false
+    var target: CGFloat = LeafspanRawTokens.Control.compactTarget
+    var cornerRadius: CGFloat = LeafspanRawTokens.Radius.compactControl
+
+    func body(content: Content) -> some View {
+        content
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(LeafspanSemanticTokens.controlForeground(active: active, hovered: hovered))
+            .frame(width: target, height: target)
+            .background(
+                LeafspanSemanticTokens.controlFill(active: active, hovered: hovered, for: colorScheme),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+            .contentShape(Rectangle())
+    }
+}

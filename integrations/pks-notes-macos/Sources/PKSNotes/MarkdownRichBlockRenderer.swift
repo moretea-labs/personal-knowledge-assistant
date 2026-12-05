@@ -316,6 +316,9 @@ struct LeafspanRichWebBlockView: View {
     let kind: LeafspanRichBlockKind
     let source: String
     let theme: NotesTheme
+    var interactionMode: LeafspanRichBlockInteractionMode = .embedded
+    var viewportHeight: CGFloat? = nil
+    var controller: LeafspanRichWebBlockController? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var renderedHeight: CGFloat = 110
@@ -324,7 +327,8 @@ struct LeafspanRichWebBlockView: View {
         let inkHex = Self.hexString(from: theme.ink, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#E6E8EC" : "#22262C")
         let accentHex = Self.hexString(from: theme.chromeAccent, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#7AA2F7" : "#2E7DE9")
         let bgHex = Self.hexString(from: theme.codeBackground, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#22252C" : "#F3F5F7")
-        let renderKey = "\(kind)-\(colorScheme == .dark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(source.hashValue)"
+        let canvasHex = Self.hexString(from: theme.canvas, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#111318" : "#FFFFFF")
+        let renderKey = "\(kind)-\(interactionMode)-\(colorScheme == .dark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(canvasHex)-\(source.hashValue)"
 
         RichWebBlockRepresentable(
             kind: kind,
@@ -333,10 +337,13 @@ struct LeafspanRichWebBlockView: View {
             inkHex: inkHex,
             accentHex: accentHex,
             bgHex: bgHex,
+            canvasHex: canvasHex,
+            interactionMode: interactionMode,
+            controller: controller,
             renderKey: renderKey,
             renderedHeight: $renderedHeight
         )
-        .frame(height: max(kind == .math ? 56 : 110, renderedHeight))
+        .frame(height: viewportHeight ?? max(kind == .math ? 56 : 110, renderedHeight))
     }
 
     private static func hexString(from color: Color, dark: Bool, fallback: String) -> String {
@@ -362,12 +369,16 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
     let inkHex: String
     let accentHex: String
     let bgHex: String
+    let canvasHex: String
+    let interactionMode: LeafspanRichBlockInteractionMode
+    let controller: LeafspanRichWebBlockController?
     let renderKey: String
     @Binding var renderedHeight: CGFloat
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         var lastRenderKey: String = ""
         var onHeight: ((CGFloat) -> Void)?
+        weak var controller: LeafspanRichWebBlockController?
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "leafspanHeight" else { return }
@@ -382,10 +393,17 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
         }
     }
 
-    /// Pass-through WKWebView so scroll-wheel events bubble seamlessly to the outer Markdown ScrollView.
-    final class NonScrollingWebView: WKWebView {
+    /// Embedded renderers yield wheel events to the Markdown reader. Expanded
+    /// renderers keep native WebKit scrolling and magnification for pan/zoom.
+    final class RichBlockWebView: WKWebView {
+        var passesScrollWheelToNextResponder = true
+
         override func scrollWheel(with event: NSEvent) {
-            nextResponder?.scrollWheel(with: event)
+            if passesScrollWheelToNextResponder {
+                nextResponder?.scrollWheel(with: event)
+            } else {
+                super.scrollWheel(with: event)
+            }
         }
     }
 
@@ -403,9 +421,14 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.userContentController.add(context.coordinator, name: "leafspanHeight")
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-        let webView = NonScrollingWebView(frame: .zero, configuration: config)
+
+        let webView = RichBlockWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
-        webView.allowsMagnification = false
+        webView.passesScrollWheelToNextResponder = interactionMode == .embedded
+        webView.allowsMagnification = interactionMode == .interactive
+
+        context.coordinator.controller = controller
+        controller?.attach(webView)
         loadContent(into: webView, coordinator: context.coordinator)
         return webView
     }
@@ -416,12 +439,23 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
                 renderedHeight = newHeight
             }
         }
+
+        if let richWebView = webView as? RichBlockWebView {
+            richWebView.passesScrollWheelToNextResponder = interactionMode == .embedded
+        }
+        webView.allowsMagnification = interactionMode == .interactive
+
+        context.coordinator.controller?.detach(webView)
+        context.coordinator.controller = controller
+        controller?.attach(webView)
+
         if context.coordinator.lastRenderKey != renderKey {
             loadContent(into: webView, coordinator: context.coordinator)
         }
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.controller?.detach(webView)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "leafspanHeight")
     }
 
@@ -501,8 +535,13 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
             </html>
             """
         case .mermaid:
-            let nodeBg = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.035)"
-            let border = isDark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.18)"
+            let nodeBg = isDark ? "rgba(122,162,247,0.13)" : "rgba(46,125,233,0.085)"
+            let border = isDark ? "rgba(165,185,220,0.20)" : "rgba(57,94,135,0.14)"
+            let edge = isDark ? "rgba(214,220,230,0.55)" : "rgba(69,79,91,0.48)"
+            let overflowY = interactionMode == .interactive ? "auto" : "hidden"
+            let svgMaxWidth = interactionMode == .interactive ? "none" : "100%"
+            let useMaxWidth = interactionMode == .embedded ? "true" : "false"
+            let rootPadding = interactionMode == .interactive ? "34px 42px" : "18px 14px"
             return """
             <!doctype html>
             <html>
@@ -512,19 +551,66 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
             <style>
               html, body {
                 margin: 0; padding: 0;
-                background: transparent;
+                background: \(canvasHex);
                 color: \(inkHex);
-                overflow-x: auto; overflow-y: hidden;
-                font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+                overflow-x: auto; overflow-y: \(overflowY);
+                font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
               }
               #root {
-                padding: 16px 14px;
+                box-sizing: border-box;
+                padding: \(rootPadding);
+                background: \(canvasHex);
                 display: flex;
                 justify-content: center;
+                align-items: flex-start;
+                min-width: 100%;
               }
               #root svg {
-                max-width: 100%;
+                max-width: \(svgMaxWidth);
                 height: auto;
+                overflow: visible;
+              }
+              #root .node rect {
+                rx: 12px;
+                ry: 12px;
+              }
+              #root .node rect,
+              #root .node polygon,
+              #root .node path {
+                stroke-width: 0.75px !important;
+              }
+              #root .flowchart-link,
+              #root .edgePath path {
+                stroke-width: 1px !important;
+                opacity: 0.68;
+              }
+              #root marker path,
+              #root .marker {
+                opacity: 0.72;
+              }
+              #root .nodeLabel,
+              #root .label,
+              #root foreignObject div {
+                font-weight: 500 !important;
+                letter-spacing: -0.01em;
+              }
+              #root .edgeLabel,
+              #root .edgeLabel p,
+              #root .edgeLabel span,
+              #root .edgeLabel div {
+                background: transparent !important;
+                background-color: transparent !important;
+                color: \(inkHex) !important;
+              }
+              #root .edgeLabel rect {
+                fill: transparent !important;
+                stroke: none !important;
+                opacity: 0 !important;
+              }
+              #root .cluster rect {
+                fill: transparent !important;
+                stroke-dasharray: 3 4;
+                stroke-width: 0.75px !important;
               }
               .err {
                 font-family: ui-monospace, SFMono-Regular, monospace;
@@ -544,18 +630,27 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
                 startOnLoad: false,
                 securityLevel: 'strict',
                 theme: 'base',
+                flowchart: {
+                  curve: 'step',
+                  nodeSpacing: 46,
+                  rankSpacing: 50,
+                  padding: 12,
+                  useMaxWidth: \(useMaxWidth),
+                  htmlLabels: false
+                },
                 themeVariables: {
                   darkMode: \(isDark ? "true" : "false"),
                   background: 'transparent',
                   primaryColor: '\(nodeBg)',
                   primaryTextColor: '\(inkHex)',
-                  primaryBorderColor: '\(accentHex)',
-                  lineColor: '\(inkHex)',
+                  primaryBorderColor: '\(border)',
+                  lineColor: '\(edge)',
                   secondaryColor: '\(bgHex)',
                   tertiaryColor: '\(nodeBg)',
                   textColor: '\(inkHex)',
                   mainBkg: '\(nodeBg)',
                   nodeBorder: '\(border)',
+                  edgeLabelBackground: 'transparent',
                   clusterBkg: 'transparent',
                   clusterBorder: '\(border)',
                   fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
@@ -570,10 +665,18 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
                 try {
                   const { svg } = await mermaid.render('leafspan-mmd-' + Math.floor(Math.random() * 1e9), src);
                   root.innerHTML = svg;
+                  const rendered = root.querySelector('svg');
+                  if (rendered) {
+                    rendered.setAttribute('role', 'img');
+                    rendered.setAttribute('aria-label', 'Mermaid diagram');
+                  }
                 } catch (e) {
                   root.innerHTML = '<div class="err">' + String(e) + '</div>';
                 }
                 report();
+                if (document.fonts && document.fonts.ready) {
+                  document.fonts.ready.then(report);
+                }
                 setTimeout(report, 120);
               })();
             </script>

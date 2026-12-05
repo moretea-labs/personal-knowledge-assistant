@@ -42,6 +42,25 @@ enum NotesGeometry {
     }
 
     static let documentInset: CGFloat = 32
+
+    /// Keep the configured reading width as the comfort baseline, but let the
+    /// document canvas grow with larger windows instead of leaving most of a
+    /// full-screen workspace unused. Narrow panes still consume all available
+    /// width; wide panes use roughly 90% of their usable document area.
+    static func adaptiveDocumentWidth(
+        viewportWidth: CGFloat,
+        preferredWidth: CGFloat,
+        horizontalInset: CGFloat
+    ) -> CGFloat {
+        let trailingInset = max(horizontalInset, 28)
+        let usableWidth = max(0, viewportWidth - horizontalInset - trailingInset)
+        guard usableWidth > 0 else { return preferredWidth }
+        guard usableWidth > preferredWidth else { return usableWidth }
+
+        let responsiveWidth = usableWidth * 0.90
+        return min(usableWidth, max(preferredWidth, responsiveWidth))
+    }
+
     static let secondaryToolbarHeight: CGFloat = 38
     static let markdownFormattingToolbarHeight: CGFloat = 38
     static let markdownFormattingToolbarTarget: CGFloat = 30
@@ -167,7 +186,6 @@ enum ReadingMode: String, CaseIterable {
 
 
 struct MarkdownToolbarCommandButton: View {
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
     let title: String
     let symbol: String
@@ -177,20 +195,12 @@ struct MarkdownToolbarCommandButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .symbolRenderingMode(.monochrome)
                 .font(.system(size: NotesGeometry.markdownFormattingSymbolSize, weight: .medium))
-                .foregroundStyle(isHovered ? .primary : .secondary)
-                .frame(
-                    width: NotesGeometry.markdownFormattingToolbarTarget,
-                    height: NotesGeometry.markdownFormattingToolbarTarget
-                )
-                .background(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                        : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(Rectangle())
+                .modifier(LeafspanChromeIconLabel(
+                    hovered: isHovered,
+                    target: NotesGeometry.markdownFormattingToolbarTarget,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl
+                ))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -205,7 +215,6 @@ struct MarkdownToolbarCommandButton: View {
 /// Self-contained hoverable toolbar/chrome icon button.
 /// Isolates hover state locally so pointer movement never re-evaluates NotesWindow.body.
 struct LeafspanHoverIconButton: View {
-    @Environment(\.colorScheme) private var colorScheme
     let symbol: String
     let isActive: Bool
     let size: CGFloat
@@ -234,19 +243,13 @@ struct LeafspanHoverIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .symbolRenderingMode(.monochrome)
                 .font(.system(size: symbolSize, weight: .regular))
-                .frame(width: size, height: size)
-                .foregroundStyle(isActive || isHovered ? Color.primary : Color.secondary)
-                .background(
-                    isActive
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.075)
-                        : (isHovered
-                           ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
-                           : .clear),
-                    in: RoundedRectangle(cornerRadius: max(cornerRadius, 8), style: .continuous)
-                )
-                .contentShape(Rectangle())
+                .modifier(LeafspanChromeIconLabel(
+                    hovered: isHovered,
+                    active: isActive,
+                    target: size,
+                    cornerRadius: max(cornerRadius, LeafspanRawTokens.Radius.control)
+                ))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -277,5 +280,19 @@ struct LeafspanHoverContainer<Content: View>: View {
                 }
                 onHoverChanged?(hovering)
             }
+    }
+}
+
+/// A single resolved theme surface for the titlebar, sidebar and outer frame.
+/// Full-screen toolbars live in a separate AppKit window, so independent blur
+/// sampling cannot produce a continuous surface across that boundary.
+struct WorkspaceChromeBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let theme: NotesTheme
+
+    var body: some View {
+        theme.chromeToolbarSurface(for: colorScheme)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

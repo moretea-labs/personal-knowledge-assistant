@@ -785,6 +785,9 @@ struct MarkdownPreviewPane: View {
     let source: String
     let revision: UInt64
     let live: Bool
+    /// Keep the preview view identity alive while Edit is visible without
+    /// reparsing every draft revision behind the editor.
+    let renderEnabled: Bool
     let identity: String
     let theme: NotesTheme
     let fontAdjustment: Double
@@ -801,6 +804,7 @@ struct MarkdownPreviewPane: View {
         let matchID: String?
         let anchorSequence: UInt64?
         let live: Bool
+        let renderEnabled: Bool
     }
 
     @State private var renderedRevision = 0
@@ -862,6 +866,11 @@ struct MarkdownPreviewPane: View {
     var body: some View {
         GeometryReader { geometry in
         let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : NotesGeometry.documentInset
+        let contentWidth = NotesGeometry.adaptiveDocumentWidth(
+            viewportWidth: geometry.size.width,
+            preferredWidth: theme.typography.pageWidth + widthAdjustment,
+            horizontalInset: horizontalInset
+        )
         let trackedHeadingLevels = Set(scrollHeadings.map(\.level))
         let bodyFont = Font.system(
             size: theme.typography.bodySize + fontAdjustment,
@@ -929,12 +938,13 @@ struct MarkdownPreviewPane: View {
                         }
                     }
                     .background {
-                        if let onAttachScrollView {
-                            EnclosingScrollViewProbe(onResolve: onAttachScrollView)
-                                .frame(width: 0, height: 0)
+                        EnclosingScrollViewProbe { scrollView in
+                            LeafspanScrollChrome.apply(to: scrollView)
+                            onAttachScrollView?(scrollView)
                         }
+                        .frame(width: 0, height: 0)
                     }
-                    .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .topLeading)
+                    .frame(maxWidth: contentWidth, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.leading, horizontalInset)
                     .padding(.trailing, max(horizontalInset, scrollHeadings.isEmpty ? 24 : 38))
@@ -1008,8 +1018,10 @@ struct MarkdownPreviewPane: View {
             revision: revision,
             matchID: model.activeMatch?.id,
             anchorSequence: anchorRequest?.sequence,
-            live: live
+            live: live,
+            renderEnabled: renderEnabled
         )) {
+            guard renderEnabled else { return }
             let match = model.activeMatch
             let matchID = match?.id
             let anchor = anchorRequest
@@ -1323,20 +1335,36 @@ private struct LeafspanCodeBlockView: View {
 
     var body: some View {
         let isChinese = language.resolved == .simplifiedChinese
+
+        Group {
+            if richKind == .mermaid, LeafspanRichRenderAssets.directoryURL != nil {
+                LeafspanDiagramSurface(
+                    source: configuration.content,
+                    theme: theme,
+                    isChinese: isChinese
+                )
+            } else {
+                standardCodeBlock(isChinese: isChinese)
+            }
+        }
+    }
+
+    private func standardCodeBlock(isChinese: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(languageLabel)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(theme.ink.opacity(0.52))
                 Spacer(minLength: 8)
-                if let richKind {
+
+                if richKind == .math, LeafspanRichRenderAssets.directoryURL != nil {
                     Button {
                         withAnimation(.easeOut(duration: 0.14)) {
                             showingSource.toggle()
                         }
                     } label: {
                         Text(showingSource
-                             ? (richKind == .mermaid ? (isChinese ? "图表" : "Diagram") : (isChinese ? "公式" : "Math"))
+                             ? (isChinese ? "公式" : "Math")
                              : (isChinese ? "源码" : "Source"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.65))
@@ -1346,6 +1374,7 @@ private struct LeafspanCodeBlockView: View {
                     }
                     .buttonStyle(.plain)
                 }
+
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(configuration.content, forType: .string)
@@ -1379,9 +1408,11 @@ private struct LeafspanCodeBlockView: View {
                 .fill(theme.ink.opacity(0.07))
                 .frame(height: 0.5)
 
-            if let richKind, !showingSource, LeafspanRichRenderAssets.directoryURL != nil {
+            if richKind == .math,
+               !showingSource,
+               LeafspanRichRenderAssets.directoryURL != nil {
                 LeafspanRichWebBlockView(
-                    kind: richKind,
+                    kind: .math,
                     source: configuration.content,
                     theme: theme
                 )

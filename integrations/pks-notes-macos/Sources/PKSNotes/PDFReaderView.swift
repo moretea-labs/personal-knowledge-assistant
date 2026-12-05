@@ -438,6 +438,20 @@ enum PDFReadingPositionStore {
         defaults.set(values, forKey: defaultsKey)
     }
 
+    static func removePath(
+        _ item: URL,
+        defaults: UserDefaults = .standard
+    ) {
+        let removal = WorkspacePathRemoval(url: item)
+        guard let existing = defaults.dictionary(forKey: defaultsKey) else { return }
+        let kept = removal.removingPathKeys(existing)
+        if kept.isEmpty {
+            defaults.removeObject(forKey: defaultsKey)
+        } else {
+            defaults.set(kept, forKey: defaultsKey)
+        }
+    }
+
     /// A successful workspace rename/move changes PDF identity, not reading progress.
     /// Rebase the one existing preferences dictionary, including PDFs inside moved folders.
     static func replacePath(
@@ -1239,13 +1253,11 @@ private struct PDFToolbarIconLabel: View {
 
     var body: some View {
         Image(systemName: systemName)
-            .foregroundStyle(isHovered ? .primary : .secondary)
-            .frame(width: 24, height: 24)
-            .background(
-                isHovered ? Color.primary.opacity(0.06) : .clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .modifier(LeafspanChromeIconLabel(
+                hovered: isHovered,
+                target: LeafspanRawTokens.Control.smallTarget,
+                cornerRadius: LeafspanRawTokens.Radius.smallControl
+            ))
             .onHover { isHovered = $0 }
     }
 }

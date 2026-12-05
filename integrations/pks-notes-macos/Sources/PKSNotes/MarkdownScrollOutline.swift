@@ -6,6 +6,7 @@ import AppKit
 /// of heading identity and source positions.
 struct MarkdownScrollOutline: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notesLanguage) private var language
     let headings: [MarkdownOutlineHeading]
     let activeID: Int?
     let activity: UInt64
@@ -105,7 +106,7 @@ struct MarkdownScrollOutline: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Document outline")
+                .accessibilityLabel(language.text("Document Outline"))
             }
             .contentShape(Rectangle())
             .onHover { isInside in

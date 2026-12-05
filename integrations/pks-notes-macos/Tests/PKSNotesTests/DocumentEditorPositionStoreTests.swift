@@ -43,6 +43,24 @@ final class DocumentEditorPositionStoreTests: XCTestCase {
         )
     }
 
+    func testFolderPathReplacementRebasesDescendantEditorPositions() throws {
+        let defaults = try makeDefaults()
+        let oldFolder = URL(fileURLWithPath: "/tmp/Leafspan-Position/Old", isDirectory: true)
+        let newFolder = URL(fileURLWithPath: "/tmp/Leafspan-Position/New", isDirectory: true)
+        let oldNote = oldFolder.appendingPathComponent("Nested/Note.md")
+        let newNote = newFolder.appendingPathComponent("Nested/Note.md")
+        let position = DocumentEditorPosition(selectionLocation: 18, selectionLength: 2, scrollY: 360)
+
+        DocumentEditorPositionStore.set(position, for: oldNote.path, defaults: defaults)
+        DocumentEditorPositionStore.replacePath(oldFolder, with: newFolder, defaults: defaults)
+
+        XCTAssertNil(DocumentEditorPositionStore.position(for: oldNote.path, defaults: defaults))
+        XCTAssertEqual(DocumentEditorPositionStore.position(for: newNote.path, defaults: defaults), position)
+
+        DocumentEditorPositionStore.removePath(newFolder, defaults: defaults)
+        XCTAssertNil(DocumentEditorPositionStore.position(for: newNote.path, defaults: defaults))
+    }
+
     func testSelectionClampsToCurrentUTF16LengthAfterExternalEdit() {
         let beyondEnd = DocumentEditorPosition(
             selectionLocation: 50, selectionLength: 4, scrollY: 0

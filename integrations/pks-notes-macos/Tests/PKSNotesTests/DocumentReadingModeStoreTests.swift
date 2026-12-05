@@ -43,6 +43,30 @@ final class DocumentReadingModeStoreTests: XCTestCase {
         XCTAssertNil(defaults.dictionary(forKey: DocumentReadingModeStore.defaultsKey))
     }
 
+    func testFolderPathReplacementRebasesDescendantModes() throws {
+        let defaults = try makeDefaults()
+        let oldFolder = URL(fileURLWithPath: "/tmp/Leafspan-Mode/Old", isDirectory: true)
+        let newFolder = URL(fileURLWithPath: "/tmp/Leafspan-Mode/New", isDirectory: true)
+        let oldA = oldFolder.appendingPathComponent("A.md")
+        let oldB = oldFolder.appendingPathComponent("Nested/B.md")
+        let newA = newFolder.appendingPathComponent("A.md")
+        let newB = newFolder.appendingPathComponent("Nested/B.md")
+
+        DocumentReadingModeStore.set(.edit, for: oldA.path, defaults: defaults)
+        DocumentReadingModeStore.set(.split, for: oldB.path, defaults: defaults)
+
+        DocumentReadingModeStore.replacePath(oldFolder, with: newFolder, defaults: defaults)
+
+        XCTAssertEqual(DocumentReadingModeStore.mode(for: oldA.path, defaults: defaults), .read)
+        XCTAssertEqual(DocumentReadingModeStore.mode(for: oldB.path, defaults: defaults), .read)
+        XCTAssertEqual(DocumentReadingModeStore.mode(for: newA.path, defaults: defaults), .edit)
+        XCTAssertEqual(DocumentReadingModeStore.mode(for: newB.path, defaults: defaults), .split)
+
+        DocumentReadingModeStore.removePath(newFolder, defaults: defaults)
+        XCTAssertEqual(DocumentReadingModeStore.mode(for: newA.path, defaults: defaults), .read)
+        XCTAssertEqual(DocumentReadingModeStore.mode(for: newB.path, defaults: defaults), .read)
+    }
+
     func testDraftAndFilesystemIdentitiesDoNotCollide() throws {
         let defaults = try makeDefaults()
         let draft = "draft:12345678-1234-1234-1234-123456789ABC"

@@ -77,6 +77,51 @@ final class MindMapDragTargetSafetyTests: XCTestCase {
         XCTAssertEqual(rebased, expected)
     }
 
+    func testInitialSelectionUsesSharedProjectionWithoutReparsingEntrySource() throws {
+        let source = """
+        # Root
+        Intro
+        ## Detail
+        Body
+        - Item
+        """
+        let nodes = MindMapOutline.nodes(in: source)
+        let offsets = MindMapOutline.lineStartOffsets(in: source)
+        let detail = try XCTUnwrap(nodes.first(where: { $0.title == "Detail" }))
+        let item = try XCTUnwrap(nodes.first(where: { $0.title == "Item" }))
+
+        XCTAssertEqual(
+            MindMapInitialSelectionResolver.resolve(
+                preferredUTF16Offset: offsets[3],
+                existingNodeID: nil,
+                lineStartOffsets: offsets,
+                nodes: nodes
+            ),
+            detail.id,
+            "An editor caret in body text should select the nearest preceding projected node."
+        )
+        XCTAssertEqual(
+            MindMapInitialSelectionResolver.resolve(
+                preferredUTF16Offset: nil,
+                existingNodeID: item.id,
+                lineStartOffsets: offsets,
+                nodes: nodes
+            ),
+            item.id,
+            "Re-entering the same map should preserve a still-valid selection."
+        )
+        XCTAssertEqual(
+            MindMapInitialSelectionResolver.resolve(
+                preferredUTF16Offset: nil,
+                existingNodeID: 999,
+                lineStartOffsets: offsets,
+                nodes: nodes
+            ),
+            nodes.first?.id,
+            "A stale or missing selection falls back only after projection is ready."
+        )
+    }
+
     func testCollapsedBranchesRebaseWithinOneDocumentButResetAcrossDocuments() throws {
         let source = "# Plan\n- A\n  - A1\n- B\n"
         let inserted = "# Plan\n- A\n  - New\n  - A1\n- B\n"

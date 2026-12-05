@@ -4,9 +4,10 @@ import SwiftUI
 /// Installs a close-decision hook without replacing SwiftUI's existing window delegate behavior.
 struct WindowCloseGuard: NSViewRepresentable {
     @ObservedObject var model: NotesModel
+    let chromeColor: NSColor
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model)
+        Coordinator(model: model, chromeColor: chromeColor)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -19,6 +20,7 @@ struct WindowCloseGuard: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.model = model
+        context.coordinator.chromeColor = chromeColor
         context.coordinator.attach(to: view.window)
     }
 
@@ -30,17 +32,22 @@ struct WindowCloseGuard: NSViewRepresentable {
     final class Coordinator: NSObject, NSWindowDelegate {
         weak var model: NotesModel?
         weak var window: NSWindow?
+        var chromeColor: NSColor
         private var downstreamDelegate: NSWindowDelegate?
 
-        init(model: NotesModel) {
+        init(model: NotesModel, chromeColor: NSColor) {
             self.model = model
+            self.chromeColor = chromeColor
         }
 
         func attach(to window: NSWindow?) {
             guard let window else { return }
             // The document name is rendered once in the custom navigation toolbar.
             // Hide the native title/proxy so it cannot duplicate or drift from it.
+            window.backgroundColor = chromeColor
             window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
             if self.window === window, window.delegate === self { return }
 
             if let previousWindow = self.window, previousWindow.delegate === self {
@@ -60,6 +67,18 @@ struct WindowCloseGuard: NSViewRepresentable {
             }
             window = nil
             downstreamDelegate = nil
+        }
+
+        func window(
+            _ window: NSWindow,
+            willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+        ) -> NSApplication.PresentationOptions {
+            let options = downstreamDelegate?.window?(
+                window, willUseFullScreenPresentationOptions: proposedOptions
+            ) ?? proposedOptions
+            // Keep document actions available while the shared chrome extends
+            // behind the transparent titlebar, including on macOS 14.
+            return options.subtracting(.autoHideToolbar)
         }
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {

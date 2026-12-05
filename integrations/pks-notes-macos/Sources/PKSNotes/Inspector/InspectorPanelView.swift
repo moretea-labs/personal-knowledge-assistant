@@ -237,7 +237,7 @@ struct InspectorPanelView: View {
             }
             .padding(.trailing, 10)
             }
-            .scrollIndicators(.automatic)
+            .scrollIndicators(.hidden)
             .accessibilityIdentifier("pks-relationships-scroll")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -436,7 +436,7 @@ struct InspectorPanelView: View {
                             .padding(.top, 6)
                             .padding(.bottom, 18)
                         }
-                        .scrollIndicators(.automatic)
+                        .scrollIndicators(.hidden)
                         .accessibilityIdentifier("pks-outline-list")
                     }
                 }
@@ -626,7 +626,7 @@ struct InspectorPanelView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 18)
                 }
-                .scrollIndicators(.automatic)
+                .scrollIndicators(.hidden)
                 .accessibilityIdentifier("pks-pdf-annotations-list")
             }
         }
@@ -685,7 +685,7 @@ struct InspectorPanelView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 18)
             }
-            .scrollIndicators(.automatic)
+            .scrollIndicators(.hidden)
             .accessibilityIdentifier("pks-pdf-inspector-outline-list")
         }
     }

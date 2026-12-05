@@ -76,16 +76,16 @@ struct SidebarIconRailView: View {
         hovered: Bool,
         inGlassPill: Bool = false
     ) -> some View {
-        let size: CGFloat = inGlassPill ? 30 : 34
+        let size = inGlassPill
+            ? LeafspanRawTokens.Control.railUtilityTarget
+            : LeafspanRawTokens.Control.railNavigationTarget
         return Image(systemName: symbol)
             .symbolRenderingMode(.monochrome)
             .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .regular))
             .foregroundStyle(NotesGeometry.railSymbolTint(selected: selected, hovered: hovered))
             .frame(width: size, height: size)
             .background(
-                selected
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)
-                    : (hovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045) : .clear),
+                LeafspanSemanticTokens.controlFill(active: selected, hovered: hovered, for: colorScheme),
                 in: Circle()
             )
             .contentShape(Circle())

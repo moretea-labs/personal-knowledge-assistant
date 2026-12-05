@@ -44,6 +44,19 @@ enum WorkspaceSurface: Equatable {
         }
     }
 
+    /// The inspector container must not flip between inline and sheet merely
+    /// because one document changes its internal presentation (for example,
+    /// PDF Study note -> Mind Map). Heavy surfaces own their own compact/split
+    /// layout. Only a true two-document workspace requires a larger stable floor.
+    var auxiliaryMinimumMainWidth: CGFloat {
+        switch self {
+        case .dualMarkdown:
+            740
+        default:
+            NotesGeometry.standardMainMinimumWidth
+        }
+    }
+
     static func resolve(
         loadingNote: Bool,
         selected: URL?,

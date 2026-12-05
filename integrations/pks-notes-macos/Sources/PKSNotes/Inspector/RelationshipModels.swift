@@ -10,6 +10,7 @@ struct OutlineWarmupKey: Hashable {
 struct RelationshipWarmupKey: Hashable {
     let identity: String
     let revision: UInt64
+    let indexRevision: UInt64
     let enabled: Bool
 }
 

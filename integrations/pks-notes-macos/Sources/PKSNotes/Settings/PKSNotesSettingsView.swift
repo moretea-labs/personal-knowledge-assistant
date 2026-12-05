@@ -26,7 +26,7 @@ struct PKSNotesSettingsView: View {
                     showingGlobalSearch = false
                 }
                 settingsPaneButton(
-                    title: language.resolved == .simplifiedChinese ? "搜索" : "Search",
+                    title: language.text("Search"),
                     symbol: "magnifyingglass",
                     selected: showingGlobalSearch
                 ) {

@@ -85,11 +85,10 @@ struct NotesAppearanceSettings: View {
             }
 
             settingsGroup(title: language.text("Community Themes")) {
-                let isChinese = language.resolved == .simplifiedChinese
                 HStack(spacing: 8) {
                     Button(language.text("Import Theme…")) { importCommunityTheme() }
                         .accessibilityIdentifier("pks-community-theme-import")
-                    Button(isChinese ? "导出当前主题模板 (.json)…" : "Export Starter Template…") {
+                    Button(language.text("Export Starter Template…")) {
                         exportCommunityTheme(theme.exportStarterPackage())
                     }
                     .accessibilityIdentifier("pks-community-theme-export-template")

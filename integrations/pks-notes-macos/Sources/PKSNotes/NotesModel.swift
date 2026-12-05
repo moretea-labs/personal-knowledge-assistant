@@ -21,6 +21,7 @@ final class NotesModel: ObservableObject {
     var globalFiles: [NoteItem] { globalQuickOpenEntries.map(\.item) }
     @Published private(set) var indexingFiles = false
     @Published private(set) var globalFileIndexReady = false
+    @Published private(set) var globalFileIndexRevision: UInt64 = 0
     @Published private(set) var loadingNote = false
     @Published private(set) var selected: URL?
     @Published private(set) var anonymousDraftID: UUID?
@@ -37,6 +38,7 @@ final class NotesModel: ObservableObject {
         didSet {
             draftRevision &+= 1
             bodyRevision &+= 1
+            invalidateMarkdownSemanticSnapshot()
             scheduleAutoSave()
         }
     }
@@ -45,6 +47,10 @@ final class NotesModel: ObservableObject {
     /// Filesystem state remains authoritative; this prevents overlapping
     /// rename/move/copy mutations while hydration/link preparation is awaiting.
     @Published private(set) var fileOperationInProgress: URL?
+    /// Rare path-identity event emitted only after a successful filesystem move/rename.
+    /// Window-local presentation state consumes this; the filesystem stays authoritative.
+    @Published private(set) var pathMutation: WorkspacePathMutation?
+    @Published private(set) var pathRemoval: WorkspacePathRemoval?
     @Published private(set) var baseline: String = ""
     @Published private(set) var externalTitle: String?
     @Published private(set) var externalBody: String? {
@@ -132,6 +138,9 @@ final class NotesModel: ObservableObject {
     private var anonymousDraftFolder: URL?
     private var autoSaveTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var markdownSemanticSnapshotCache: MarkdownSemanticSnapshot?
+    private var markdownSemanticTask: Task<MarkdownSemanticSnapshot?, Never>?
+    private var markdownSemanticTaskKey: MarkdownSemanticSnapshot.Key?
     private var previewTask: Task<Void, Never>?
     private var noteLoadTask: Task<Void, Never>?
     @Published private(set) var requestedNote: URL?
@@ -162,10 +171,10 @@ final class NotesModel: ObservableObject {
     private var mutationRefreshTask: Task<Void, Never>?
     private var pendingMutationParentPaths: Set<String> = []
     private var mutationRefreshGeneration: UInt64 = 0
-    private var globalFileScanTask: Task<GlobalFileIndexSnapshot, Never>?
+    private var globalFileScanTask: Task<WorkspaceFileIndexSnapshot, Never>?
     private var globalFileScanGeneration: UInt64 = 0
     private var globalFileIndexGeneration: UInt64 = 0
-    private var globalLinkCandidates = WorkspaceLinkCandidateIndex.empty
+    private var globalFileIndexSnapshot: WorkspaceFileIndexSnapshot?
     private var knowledgeLinkTask: Task<Void, Never>?
     private var markdownAnchorSequence: UInt64 = 0
     private var fileRefreshGeneration: UInt64 = 0
@@ -189,6 +198,88 @@ final class NotesModel: ObservableObject {
             ?? previewSource?.documentId
             ?? ""
     }
+    private func invalidateMarkdownSemanticSnapshot() {
+        markdownSemanticTask?.cancel()
+        markdownSemanticTask = nil
+        markdownSemanticTaskKey = nil
+        markdownSemanticSnapshotCache = nil
+    }
+
+    func cachedMarkdownSemanticSnapshot(
+        expectedIdentity: String,
+        expectedRevision: UInt64
+    ) -> MarkdownSemanticSnapshot? {
+        guard !expectedIdentity.isEmpty,
+              documentIdentity == expectedIdentity,
+              draftRevision == expectedRevision,
+              hasActiveMarkdownDocument,
+              externalBody == nil,
+              !loadingNote else { return nil }
+        let key = MarkdownSemanticSnapshot.Key(
+            identity: expectedIdentity,
+            revision: expectedRevision
+        )
+        guard let cached = markdownSemanticSnapshotCache,
+              cached.key == key else { return nil }
+        return cached
+    }
+
+    func markdownSemanticSnapshot(
+        expectedIdentity: String,
+        expectedRevision: UInt64
+    ) async -> MarkdownSemanticSnapshot? {
+        guard !expectedIdentity.isEmpty,
+              documentIdentity == expectedIdentity,
+              draftRevision == expectedRevision,
+              hasActiveMarkdownDocument,
+              externalBody == nil,
+              !loadingNote else { return nil }
+
+        let key = MarkdownSemanticSnapshot.Key(
+            identity: expectedIdentity,
+            revision: expectedRevision
+        )
+        if let cached = cachedMarkdownSemanticSnapshot(
+            expectedIdentity: expectedIdentity,
+            expectedRevision: expectedRevision
+        ) {
+            return cached
+        }
+
+        let task: Task<MarkdownSemanticSnapshot?, Never>
+        if let current = markdownSemanticTask,
+           markdownSemanticTaskKey == key {
+            task = current
+        } else {
+            markdownSemanticTask?.cancel()
+            let source = draft
+            let created = Task.detached(priority: .userInitiated) {
+                MarkdownSemanticSnapshot.build(
+                    identity: key.identity,
+                    revision: key.revision,
+                    source: source
+                )
+            }
+            markdownSemanticTask = created
+            markdownSemanticTaskKey = key
+            task = created
+        }
+
+        let result = await task.value
+        guard documentIdentity == key.identity,
+              draftRevision == key.revision else { return nil }
+
+        if markdownSemanticTaskKey == key {
+            markdownSemanticTask = nil
+            markdownSemanticTaskKey = nil
+        }
+        if let result {
+            markdownSemanticSnapshotCache = result
+        }
+        guard !Task.isCancelled else { return nil }
+        return result
+    }
+
     var displayTitle: String {
         if isAnonymousDraft {
             return anonymousDraftTitleOverride ?? "Untitled"
@@ -231,6 +322,160 @@ final class NotesModel: ObservableObject {
         favoriteNotes = NoteNavigationStore.favorites(in: root)
     }
 
+    @discardableResult
+    private func patchGlobalFileIndex(
+        _ transform: (WorkspaceFileIndexSnapshot) -> WorkspaceFileIndexSnapshot
+    ) -> Bool {
+        guard globalFileIndexReady, let snapshot = globalFileIndexSnapshot else {
+            return false
+        }
+        let updated = transform(snapshot)
+        publishGlobalFileIndexSnapshot(updated)
+        return true
+    }
+
+    @discardableResult
+    private func applyPathRemoval(_ removal: WorkspacePathRemoval) -> Bool {
+        guard let root else { return false }
+
+        NoteNavigationStore.removePath(removal.url, in: root)
+        PDFReadingPositionStore.removePath(removal.url)
+        DocumentReadingModeStore.removePath(removal.url)
+        DocumentEditorPositionStore.removePath(removal.url)
+        navigationHistory.removePath(removal.url)
+        removeAnonymousDraftFolders(using: removal, in: root)
+
+        noteCache = removal.removingPathKeys(noteCache)
+        noteCacheOrder.removeAll { removal.containsIdentity($0) || noteCache[$0] == nil }
+        if let filePrefetchPath, removal.containsIdentity(filePrefetchPath) {
+            self.filePrefetchPath = nil
+        }
+
+        if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown"),
+           removal.containsIdentity(previous) {
+            UserDefaults.standard.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+        }
+
+        let indexPatched = patchGlobalFileIndex { $0.removing(removal) }
+        reloadNavigationPreferences()
+        pathRemoval = removal
+        return indexPatched
+    }
+
+    @discardableResult
+    private func applyPathMutation(_ mutation: WorkspacePathMutation) -> Bool {
+        guard let root else { return false }
+
+        NoteNavigationStore.replacePath(mutation.oldURL, with: mutation.newURL, in: root)
+        PDFReadingPositionStore.replacePath(mutation.oldURL, with: mutation.newURL)
+        DocumentReadingModeStore.replacePath(mutation.oldURL, with: mutation.newURL)
+        DocumentEditorPositionStore.replacePath(mutation.oldURL, with: mutation.newURL)
+        navigationHistory.replacePath(mutation.oldURL, with: mutation.newURL)
+        rebaseAnonymousDraftFolders(using: mutation, in: root)
+
+        // Derived content cache follows the same identity transaction so a rename
+        // does not force an unnecessary re-read or leave dead keys behind.
+        noteCache = mutation.rebasingPathKeys(noteCache)
+        var seenCacheKeys: Set<String> = []
+        noteCacheOrder = noteCacheOrder.compactMap { key in
+            let rebased = mutation.rebasedIdentity(key)
+            guard noteCache[rebased] != nil, seenCacheKeys.insert(rebased).inserted else { return nil }
+            return rebased
+        }
+        if let filePrefetchPath {
+            self.filePrefetchPath = mutation.rebasedIdentity(filePrefetchPath)
+        }
+
+        if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown") {
+            let rebased = mutation.rebasedIdentity(previous)
+            if rebased != previous {
+                UserDefaults.standard.set(rebased, forKey: "PKSNotesLastOpenedMarkdown")
+            }
+        }
+
+        let indexPatched = patchGlobalFileIndex { $0.applying(mutation) }
+        reloadNavigationPreferences()
+        pathMutation = mutation
+        return indexPatched
+    }
+
+    private func removeAnonymousDraftFolders(
+        using removal: WorkspacePathRemoval,
+        in root: URL
+    ) {
+        let workspace = root.standardizedFileURL
+        if removal.contains(anonymousDraftFolder) {
+            anonymousDraftFolder = workspace
+        }
+
+        let defaults = UserDefaults.standard
+        guard var folders = defaults.dictionary(
+            forKey: Self.anonymousDraftFoldersDefaultsKey
+        ) as? [String: String],
+        let workspaces = defaults.dictionary(
+            forKey: Self.anonymousDraftWorkspacesDefaultsKey
+        ) as? [String: String] else { return }
+
+        var changed = false
+        for (draftID, relativePath) in folders
+        where workspaces[draftID] == workspace.path {
+            let current = relativePath.isEmpty
+                ? workspace
+                : workspace.appendingPathComponent(
+                    relativePath,
+                    isDirectory: true
+                ).standardizedFileURL
+            if removal.contains(current), !relativePath.isEmpty {
+                folders[draftID] = ""
+                changed = true
+            }
+        }
+        if changed {
+            defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
+        }
+    }
+
+    private func rebaseAnonymousDraftFolders(
+        using mutation: WorkspacePathMutation,
+        in root: URL
+    ) {
+        let workspace = root.standardizedFileURL
+        if let current = anonymousDraftFolder,
+           let rebased = mutation.rebased(current) {
+            anonymousDraftFolder = rebased
+        }
+
+        let defaults = UserDefaults.standard
+        guard var folders = defaults.dictionary(
+            forKey: Self.anonymousDraftFoldersDefaultsKey
+        ) as? [String: String],
+        let workspaces = defaults.dictionary(
+            forKey: Self.anonymousDraftWorkspacesDefaultsKey
+        ) as? [String: String] else { return }
+
+        var changed = false
+        for (draftID, relativePath) in folders
+        where workspaces[draftID] == workspace.path {
+            let current = relativePath.isEmpty
+                ? workspace
+                : workspace.appendingPathComponent(
+                    relativePath,
+                    isDirectory: true
+                ).standardizedFileURL
+            guard let rebased = mutation.rebased(current) else { continue }
+            let nextRelative = rebased == workspace
+                ? ""
+                : String(rebased.path.dropFirst(workspace.path.count + 1))
+            if folders[draftID] != nextRelative {
+                folders[draftID] = nextRelative
+                changed = true
+            }
+        }
+        if changed {
+            defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
+        }
+    }
+
     /// Named notes retain the single-file writer. Anonymous drafts use a plain
     /// Markdown scratch file outside the workspace until the first explicit Save.
     private func scheduleAutoSave() {
@@ -253,7 +498,7 @@ final class NotesModel: ObservableObject {
             if let draftID {
                 await self.autoSaveAnonymousDraft(id: draftID, expectedRevision: revision)
             } else {
-                await self.autoSaveNamedNote(expectedNote: note, expectedRevision: revision)
+                _ = await self.autoSaveNamedNote(expectedNote: note, expectedRevision: revision)
             }
         }
     }
@@ -612,22 +857,19 @@ final class NotesModel: ObservableObject {
     }
 
     private func invalidateGlobalFileIndex() {
-        searchTask?.cancel()
-        searchTask = nil
-        hits = []
-        searching = false
-        searchFailed = false
-        searchStatus = ""
+        // Index invalidation and the user's search session are independent.
+        // In-flight searches validate snapshot revision before publication.
         globalFileScanTask?.cancel()
         globalFileScanTask = nil
         globalFileIndexGeneration &+= 1
+        globalFileIndexRevision &+= 1
         globalFileIndexReady = false
         globalQuickOpenEntries = []
-        globalLinkCandidates = .empty
+        globalFileIndexSnapshot = nil
         indexingFiles = false
     }
 
-    func refresh() {
+    func refresh(preserveGlobalFileIndex: Bool = false) {
         guard let root else { return }
         fileRefreshTask?.cancel()
         folderLoadTask?.cancel()
@@ -640,7 +882,9 @@ final class NotesModel: ObservableObject {
         pendingMutationParentPaths.removeAll()
         preferredFolderPath = nil
         loadedFolderPaths.removeAll()
-        invalidateGlobalFileIndex()
+        if !preserveGlobalFileIndex {
+            invalidateGlobalFileIndex()
+        }
 
         fileRefreshGeneration &+= 1
         let generation = fileRefreshGeneration
@@ -663,6 +907,60 @@ final class NotesModel: ObservableObject {
         fileRefreshTask = nil
         reloadNavigationPreferences()
         startPendingFolderLoad()
+    }
+
+    /// Return true only when the current complete index already describes every
+    /// changed path. Existing indexed regular files are content/metadata changes;
+    /// a new path, removed indexed path, directory event or incomplete scan still
+    /// requires structural invalidation.
+    private func externalBatchIsContentOnly(_ changedPaths: Set<String>) -> Bool {
+        guard globalFileIndexReady, let snapshot = globalFileIndexSnapshot,
+              !changedPaths.isEmpty else { return false }
+        for rawPath in changedPaths {
+            let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+            var info = Darwin.stat()
+            let status = url.path.withCString { Darwin.lstat($0, &info) }
+            guard status == 0,
+                  (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  snapshot.contains(url) else { return false }
+        }
+        return true
+    }
+
+    private func externalBatchCanReuseGlobalFileIndex(_ changedPaths: Set<String>) -> Bool {
+        guard globalFileIndexReady, let snapshot = globalFileIndexSnapshot,
+              let root else { return false }
+
+        let rootPath = root.standardizedFileURL.path
+        let indexedPaths = Set(snapshot.quickOpenEntries.map {
+            $0.item.url.standardizedFileURL.path
+        })
+
+        for rawPath in changedPaths {
+            let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+            let path = url.path
+            if path == rootPath { return false }
+
+            var info = Darwin.stat()
+            let status = path.withCString { Darwin.lstat($0, &info) }
+            if status == 0 {
+                let kind = info.st_mode & mode_t(S_IFMT)
+                guard kind == mode_t(S_IFREG), indexedPaths.contains(path) else {
+                    return false
+                }
+                continue
+            }
+
+            // Missing paths are harmless only if the current snapshot already no
+            // longer contains that exact identity or any descendant (for example,
+            // a clean-note external rename was already rebased above).
+            let prefix = path + "/"
+            if indexedPaths.contains(path)
+                || indexedPaths.contains(where: { $0.hasPrefix(prefix) }) {
+                return false
+            }
+        }
+        return true
     }
 
     /// FSEvents is an invalidation hint, never an alternate file inventory.
@@ -699,6 +997,7 @@ final class NotesModel: ObservableObject {
             let changed = self.pendingExternalPaths
             self.pendingExternalPaths.removeAll()
             self.externalRefreshTask = nil
+            let indexRevisionBeforeReconcile = self.globalFileIndexRevision
             self.followExternallyRenamedCleanNote()
             self.discardMissingLoadedSubtrees()
             self.reloadNavigationPreferences()
@@ -709,6 +1008,16 @@ final class NotesModel: ObservableObject {
                }) {
                 self.reloadPreviewPDF()
             }
+            let contentOnly = self.externalBatchIsContentOnly(changed)
+            let globalIndexHandled = contentOnly
+                || self.externalBatchCanReuseGlobalFileIndex(changed)
+            if globalIndexHandled
+                && self.globalFileIndexRevision == indexRevisionBeforeReconcile {
+                // Content changed but inventory did not. Relationships and
+                // in-flight Search still need a new queryable-workspace revision.
+                self.globalFileIndexRevision &+= 1
+            }
+
             var parents: Set<URL> = []
             for path in changed {
                 let url = URL(fileURLWithPath: path).standardizedFileURL
@@ -716,13 +1025,18 @@ final class NotesModel: ObservableObject {
                 // Directory events may include only their own path.
                 parents.insert(url)
             }
-            self.scheduleFilesystemMutationRefresh(parentFolders: Array(parents))
+            if !contentOnly {
+                self.scheduleFilesystemMutationRefresh(
+                    parentFolders: Array(parents),
+                    globalIndexHandled: globalIndexHandled
+                )
+            }
             self.refreshExternallyChangedNote()
         }
     }
 
     private func followExternallyRenamedCleanNote() {
-        guard let root, let oldNote = selected, !loadingNote, !isDirty,
+        guard let oldNote = selected, !loadingNote, !isDirty,
               ["md", "markdown"].contains(oldNote.pathExtension.lowercased()),
               let savedStamp = savedFileStamp, WorkspaceFiles.fileStamp(oldNote) == nil
         else { return }
@@ -735,10 +1049,7 @@ final class NotesModel: ObservableObject {
             return stamp.device == savedStamp.device && stamp.inode == savedStamp.inode
         } ?? []
         guard matches.count == 1, let newNote = matches.first else { return }
-        NoteNavigationStore.replacePath(oldNote, with: newNote, in: root)
-        reloadNavigationPreferences()
-        noteCache.removeValue(forKey: oldNote.path)
-        noteCacheOrder.removeAll { $0 == oldNote.path }
+        applyPathMutation(.init(oldURL: oldNote, newURL: newNote))
         autoSaveTask?.cancel()
         if autoSavePending { autoSavePending = false }
         loadNote(newNote, preservePDFPreview: true)
@@ -788,9 +1099,14 @@ final class NotesModel: ObservableObject {
     /// A local filesystem mutation only invalidates the global derived index and
     /// re-reads parent directories that are currently materialized in the UI.
     /// Directory membership still comes exclusively from a fresh filesystem scan.
-    private func scheduleFilesystemMutationRefresh(parentFolders: [URL]) {
+    private func scheduleFilesystemMutationRefresh(
+        parentFolders: [URL],
+        globalIndexHandled: Bool = false
+    ) {
         guard let root else { return }
-        invalidateGlobalFileIndex()
+        if !globalIndexHandled {
+            invalidateGlobalFileIndex()
+        }
 
         let canonicalRoot = root.standardizedFileURL
         let rootPath = canonicalRoot.path
@@ -1036,12 +1352,21 @@ final class NotesModel: ObservableObject {
         }
     }
 
+    private func publishGlobalFileIndexSnapshot(
+        _ snapshot: WorkspaceFileIndexSnapshot
+    ) {
+        globalFileIndexSnapshot = snapshot
+        globalQuickOpenEntries = snapshot.quickOpenEntries
+        globalFileIndexReady = true
+        globalFileIndexRevision &+= 1
+    }
+
     private func ensureGlobalFileIndex() async -> Bool {
         guard let root else { return false }
         if globalFileIndexReady { return true }
 
         let generation = globalFileIndexGeneration
-        let scan: Task<GlobalFileIndexSnapshot, Never>
+        let scan: Task<WorkspaceFileIndexSnapshot, Never>
         if let current = globalFileScanTask, globalFileScanGeneration == generation {
             scan = current
         } else {
@@ -1064,16 +1389,18 @@ final class NotesModel: ObservableObject {
                 }
 
                 guard !Task.isCancelled else {
-                    return GlobalFileIndexSnapshot(
+                    return WorkspaceFileIndexSnapshot(
+                        root: root,
                         quickOpenEntries: [],
                         linkCandidates: .empty
                     )
                 }
 
                 NoteTreePresentation.sortQuickOpenEntries(&quickOpenEntries)
-                return GlobalFileIndexSnapshot(
+                return WorkspaceFileIndexSnapshot(
+                    root: root,
                     quickOpenEntries: quickOpenEntries,
-                    linkCandidates: WorkspaceLinkCandidateIndex(markdownFiles: markdownFiles)
+                    markdownFiles: markdownFiles
                 )
             }
             globalFileScanTask = task
@@ -1085,9 +1412,7 @@ final class NotesModel: ObservableObject {
         guard self.root == root, globalFileIndexGeneration == generation else { return false }
         // Publish readiness before the derived entries so the SwiftUI receive path
         // can swap from shallow/local results to the complete index immediately.
-        globalFileIndexReady = true
-        globalQuickOpenEntries = snapshot.quickOpenEntries
-        globalLinkCandidates = snapshot.linkCandidates
+        publishGlobalFileIndexSnapshot(snapshot)
         indexingFiles = false
         if globalFileScanGeneration == generation {
             globalFileScanTask = nil
@@ -2225,10 +2550,10 @@ final class NotesModel: ObservableObject {
         backlinkTask = Task { [weak self] in
             guard let self else { return }
             let snapshot: [NoteItem]
-            let candidateIndex: WorkspaceLinkCandidateIndex?
+            let fileIndex: WorkspaceFileIndexSnapshot?
             if let suppliedFiles {
                 snapshot = suppliedFiles
-                candidateIndex = nil
+                fileIndex = nil
             } else {
                 guard await self.ensureGlobalFileIndex() else {
                     // A workspace switch can invalidate the index while this
@@ -2239,7 +2564,7 @@ final class NotesModel: ObservableObject {
                     return
                 }
                 snapshot = []
-                candidateIndex = self.globalLinkCandidates
+                fileIndex = self.globalFileIndexSnapshot
             }
             guard !Task.isCancelled, self.root == root else { return }
 
@@ -2247,7 +2572,7 @@ final class NotesModel: ObservableObject {
             let scanTask = Task.detached(priority: .utility) {
                 var nextCursor = startCursor
                 if hydrateCloudLimit > 0 {
-                    let sources = candidateIndex?.markdownFiles
+                    let sources = fileIndex?.markdownFiles
                         ?? WorkspaceBacklinks.markdownFiles(snapshot)
                     var attempted = 0
                     while nextCursor < sources.count && attempted < hydrateCloudLimit {
@@ -2266,7 +2591,7 @@ final class NotesModel: ObservableObject {
                     target: note,
                     root: root,
                     files: snapshot,
-                    candidateIndex: candidateIndex,
+                    fileIndex: fileIndex,
                     parseCache: parseCache
                 )
                 return (scan, nextCursor)
@@ -2316,11 +2641,12 @@ final class NotesModel: ObservableObject {
     /// Off-main atomic file write for debounced autosave so pausing typing never stalls
     /// the UI thread on APFS or iCloud Drive, while preserving the exact conflict checks
     /// and single-writer authority of synchronous save().
-    private func autoSaveNamedNote(expectedNote: URL?, expectedRevision: UInt64) async {
+    @discardableResult
+    private func autoSaveNamedNote(expectedNote: URL?, expectedRevision: UInt64) async -> Bool {
         guard !loadingNote, isDirty,
               let root, let note = selected, note == expectedNote else {
             if !isDirty, autoSavePending { autoSavePending = false }
-            return
+            return !isDirty
         }
         let snapshot = draft
         let expectedBaseline = baseline
@@ -2345,7 +2671,7 @@ final class NotesModel: ObservableObject {
             }
         }.value
 
-        guard selected == note else { return }
+        guard selected == note else { return false }
         switch outcome {
         case .saved(let updatedStamp):
             baseline = snapshot
@@ -2354,13 +2680,57 @@ final class NotesModel: ObservableObject {
             if draftRevision == expectedRevision, autoSavePending {
                 autoSavePending = false
             }
+            return true
         case .conflict:
             if autoSavePending { autoSavePending = false }
             message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
+            return false
         case .failed(let description):
             if autoSavePending { autoSavePending = false }
             message = "\(AppLanguage.current.text("Save failed")): \(description)"
+            return false
         }
+    }
+
+    /// Explicit user save without main-thread filesystem I/O.
+    ///
+    /// Join a cancelled autosave first because its detached writer may already
+    /// be in flight; otherwise that older snapshot could finish after the
+    /// explicit save and overwrite newer content.
+    @discardableResult
+    func saveAsync() async -> Bool {
+        guard !loadingNote else { return false }
+        if isAnonymousDraft {
+            guard hasAnonymousDraftContent else { return false }
+            _ = saveAs()
+            return !isDirty
+        }
+
+        let pendingAutoSave = autoSaveTask
+        autoSaveTask = nil
+        pendingAutoSave?.cancel()
+        await pendingAutoSave?.value
+
+        while isDirty {
+            guard !loadingNote, let note = selected else { return false }
+            let revision = draftRevision
+            if !autoSavePending { autoSavePending = true }
+            guard await autoSaveNamedNote(
+                expectedNote: note,
+                expectedRevision: revision
+            ), selected == note else {
+                return false
+            }
+
+            if draftRevision == revision || !isDirty {
+                return true
+            }
+            // A newer edit arrived while the disk write was in flight. Explicit
+            // Save means flush the latest revision too rather than returning with
+            // an unsaved tail.
+        }
+        if autoSavePending { autoSavePending = false }
+        return true
     }
 
     func save() {
@@ -2673,7 +3043,13 @@ final class NotesModel: ObservableObject {
             }
             try handle.write(contentsOf: Data(content.utf8))
             try handle.close()
-            scheduleFilesystemMutationRefresh(parentFolders: [folder])
+            let indexPatched = patchGlobalFileIndex {
+                $0.adding([url] + createdAttachments.map(\.url))
+            }
+            scheduleFilesystemMutationRefresh(
+                parentFolders: [folder],
+                globalIndexHandled: indexPatched
+            )
             return true
         } catch {
             try? handle.close()
@@ -2764,7 +3140,13 @@ final class NotesModel: ObservableObject {
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return false }
         do {
             try FileManager.default.removeItem(at: note)
-            scheduleFilesystemMutationRefresh(parentFolders: [note.deletingLastPathComponent()])
+            let indexPatched = patchGlobalFileIndex {
+                $0.removing(.init(url: note))
+            }
+            scheduleFilesystemMutationRefresh(
+                parentFolders: [note.deletingLastPathComponent()],
+                globalIndexHandled: indexPatched
+            )
             return true
         } catch {
             return false
@@ -2810,7 +3192,10 @@ final class NotesModel: ObservableObject {
                 at: destination,
                 withIntermediateDirectories: false
             )
-            scheduleFilesystemMutationRefresh(parentFolders: [parent])
+            scheduleFilesystemMutationRefresh(
+                parentFolders: [parent],
+                globalIndexHandled: true
+            )
             message = nil
             return destination
         } catch {
@@ -2904,32 +3289,43 @@ final class NotesModel: ObservableObject {
         _ query: String, workspaceRoot: URL, searchRoot: URL,
         searchPrefix: String, isNestedScope: Bool, searchBodies: Bool
     ) async -> WorkspaceSearch.Result {
-        guard root == workspaceRoot,
-              await ensureGlobalFileIndex(), !Task.isCancelled else {
-            return WorkspaceSearch.Result()
+        for _ in 0..<2 {
+            guard root == workspaceRoot,
+                  await ensureGlobalFileIndex(), !Task.isCancelled else {
+                return WorkspaceSearch.Result()
+            }
+            let snapshotRevision = globalFileIndexRevision
+            // Reuse the complete-vault Quick Open projection; do not create another index.
+            let entries = isNestedScope
+                ? globalQuickOpenEntries.filter {
+                    $0.item.url.standardizedFileURL.path.hasPrefix(searchPrefix)
+                }
+                : globalQuickOpenEntries
+            let currentNote = selected
+            let currentDraft = draft
+            let localTask = Task.detached(priority: .userInitiated) {
+                WorkspaceSearch.search(
+                    entries: entries, root: searchRoot, query: query,
+                    draftURL: currentNote, draft: currentDraft,
+                    searchBodies: searchBodies
+                )
+            }
+            let result = await withTaskCancellationHandler(operation: {
+                await localTask.value
+            }, onCancel: {
+                localTask.cancel()
+            })
+            guard !Task.isCancelled, root == workspaceRoot else {
+                return WorkspaceSearch.Result()
+            }
+            if globalFileIndexRevision == snapshotRevision {
+                return result
+            }
+            // One retry is enough to join the newest snapshot after a concurrent
+            // local patch or external invalidation without allowing stale results
+            // to overwrite the current search session.
         }
-        // Reuse the complete-vault Quick Open projection; do not create another index.
-        let entries = isNestedScope
-            ? globalQuickOpenEntries.filter { $0.item.url.standardizedFileURL.path.hasPrefix(searchPrefix) }
-            : globalQuickOpenEntries
-        let currentNote = selected
-        let currentDraft = draft
-        let localTask = Task.detached(priority: .userInitiated) {
-            WorkspaceSearch.search(
-                entries: entries, root: searchRoot, query: query,
-                draftURL: currentNote, draft: currentDraft,
-                searchBodies: searchBodies
-            )
-        }
-        let result = await withTaskCancellationHandler(operation: {
-            await localTask.value
-        }, onCancel: {
-            localTask.cancel()
-        })
-        guard !Task.isCancelled, root == workspaceRoot else {
-            return WorkspaceSearch.Result()
-        }
-        return result
+        return WorkspaceSearch.Result()
     }
 
     func search() {
@@ -3026,10 +3422,25 @@ final class NotesModel: ObservableObject {
     }
 
     func requestMarkdownLineNavigation(_ lineIndex: Int) {
-        guard let selected,
-              let sectionID = MarkdownOutline.previewSectionID(
-                containingLineIndex: lineIndex, in: body
-              ) else { return }
+        guard let selected else { return }
+        let identity = documentIdentity
+        let revision = draftRevision
+        let cachedSection: Int?
+        if let cached = cachedMarkdownSemanticSnapshot(
+            expectedIdentity: identity,
+            expectedRevision: revision
+        ), cached.lineStartOffsets.indices.contains(lineIndex) {
+            cachedSection = MarkdownOutline.previewSectionID(
+                containingLineIndex: lineIndex,
+                sectionStartLines: cached.rawPreviewSectionStartLines
+            )
+        } else {
+            cachedSection = nil
+        }
+        guard let sectionID = cachedSection ?? MarkdownOutline.previewSectionID(
+            containingLineIndex: lineIndex,
+            in: body
+        ) else { return }
         requestMarkdownAnchor("", note: selected, sectionID: sectionID)
     }
 
@@ -3040,6 +3451,60 @@ final class NotesModel: ObservableObject {
                 || requestedNote?.standardizedFileURL == target
         else { return }
         requestMarkdownAnchor(fragment, note: target)
+    }
+
+    func relationshipLinkPresentations(
+        for links: [MindMapLink],
+        from sourceNote: URL
+    ) async -> [RelationshipLinkPresentation]? {
+        guard let root else { return nil }
+        if links.isEmpty { return [] }
+        guard await ensureGlobalFileIndex(),
+              !Task.isCancelled,
+              self.root == root,
+              let fileIndex = globalFileIndexSnapshot else { return nil }
+        let indexRevision = globalFileIndexRevision
+
+        let source = sourceNote.standardizedFileURL
+        let resolver = Task.detached(priority: .utility) {
+            let normalizedSource = source.resolvingSymlinksInPath()
+            return links.map { link -> RelationshipLinkPresentation in
+                let target = link.target.trimmingCharacters(in: .whitespacesAndNewlines)
+                if target.hasPrefix("#") {
+                    return RelationshipLinkPresentation(link: link, kind: .currentDocument)
+                }
+                if let url = URL(string: target),
+                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    return RelationshipLinkPresentation(
+                        link: link,
+                        kind: .web(host: url.host ?? "")
+                    )
+                }
+                guard let resolved = fileIndex.resolve(target, from: source) else {
+                    return RelationshipLinkPresentation(link: link, kind: .unavailable)
+                }
+                let normalized = resolved.standardizedFileURL.resolvingSymlinksInPath()
+                if normalized == normalizedSource {
+                    return RelationshipLinkPresentation(link: link, kind: .currentDocument)
+                }
+                switch normalized.pathExtension.lowercased() {
+                case "md", "markdown":
+                    return RelationshipLinkPresentation(link: link, kind: .leafspanNote)
+                case "pdf":
+                    return RelationshipLinkPresentation(link: link, kind: .leafspanPDF)
+                default:
+                    return RelationshipLinkPresentation(link: link, kind: .workspaceFile)
+                }
+            }
+        }
+        let presentations = await withTaskCancellationHandler {
+            await resolver.value
+        } onCancel: {
+            resolver.cancel()
+        }
+        guard !Task.isCancelled, self.root == root,
+              globalFileIndexRevision == indexRevision else { return nil }
+        return presentations
     }
 
     @discardableResult
@@ -3073,15 +3538,9 @@ final class NotesModel: ObservableObject {
         // Exact relative/root paths remain immediate. Basename fallback must only
         // use a complete vault candidate set; a partially expanded sidebar can
         // otherwise make an ambiguous basename look unique.
-        let candidates = globalFileIndexReady ? globalLinkCandidates.markdownFiles : []
-        let candidateBasenames = globalFileIndexReady ? globalLinkCandidates.byBasename : [:]
-        if let resolved = WorkspaceFiles.resolveLinkedTarget(
-            value,
-            from: selected,
-            in: root,
-            candidates: candidates,
-            candidateBasenames: candidateBasenames
-        ) {
+        if globalFileIndexReady,
+           let fileIndex = globalFileIndexSnapshot,
+           let resolved = fileIndex.resolve(value, from: selected) {
             openResolvedKnowledgeLink(value, resolved: resolved)
             return true
         }
@@ -3106,14 +3565,8 @@ final class NotesModel: ObservableObject {
                 return
             }
 
-            let candidateIndex = self.globalLinkCandidates
-            guard let resolved = WorkspaceFiles.resolveLinkedTarget(
-                value,
-                from: sourceNote,
-                in: root,
-                candidates: candidateIndex.markdownFiles,
-                candidateBasenames: candidateIndex.byBasename
-            ) else {
+            guard let fileIndex = self.globalFileIndexSnapshot,
+                  let resolved = fileIndex.resolve(value, from: sourceNote) else {
                 if let onUnresolved { onUnresolved() }
                 else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
                 return
@@ -3183,6 +3636,8 @@ final class NotesModel: ObservableObject {
             || isInside(previewImage, item: target)
         if affectsCurrent && !confirmLeavingNote(decision: navigationDecision) { return nil }
 
+        let indexContainedTarget = targetIsDirectory
+            || globalFileIndexSnapshot?.contains(target) == true
         do {
             var destination: NSURL?
             try FileManager.default.trashItem(at: target, resultingItemURL: &destination)
@@ -3202,17 +3657,11 @@ final class NotesModel: ObservableObject {
                 previewSource = nil
                 activeMatch = nil
             }
-            if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown"),
-               isInside(URL(fileURLWithPath: previous), item: target) {
-                UserDefaults.standard.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
-            }
-            if let root {
-                NoteNavigationStore.removePath(target, in: root)
-                reloadNavigationPreferences()
-            }
+            let indexPatched = applyPathRemoval(.init(url: target))
             if targetIsDirectory { discardLoadedSubtree(target) }
             scheduleFilesystemMutationRefresh(
-                parentFolders: [target.deletingLastPathComponent()]
+                parentFolders: [target.deletingLastPathComponent()],
+                globalIndexHandled: indexPatched && indexContainedTarget
             )
             message = nil
             return destination as URL?
@@ -3282,8 +3731,10 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("The file changed while preparing the path change. Try again.")
             return nil
         }
-        let candidateFiles = globalLinkCandidates.markdownFiles
-        let candidateBasenames = globalLinkCandidates.byBasename
+        guard let fileIndex = globalFileIndexSnapshot else {
+            message = AppLanguage.current.text("The file index is not ready. Try again.")
+            return nil
+        }
         let ownLinkRepair: WorkspaceLinkRelocation.Prepared?
         do {
             ownLinkRepair = isFolder ? nil
@@ -3291,8 +3742,7 @@ final class NotesModel: ObservableObject {
                     from: target,
                     to: destination,
                     root: root,
-                    markdownFiles: candidateFiles,
-                    candidateBasenames: candidateBasenames
+                    fileIndex: fileIndex
                 )
         } catch {
             message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
@@ -3305,8 +3755,7 @@ final class NotesModel: ObservableObject {
                 to: destination,
                 movingIsDirectory: isFolder,
                 root: root,
-                markdownFiles: candidateFiles,
-                candidateBasenames: candidateBasenames
+                fileIndex: fileIndex
             )
         } catch {
             message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
@@ -3356,20 +3805,17 @@ final class NotesModel: ObservableObject {
             } else if let newImage = rebased(oldImage) {
                 previewImage = newImage
             }
-            if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown"),
-               let renamed = rebased(URL(fileURLWithPath: previous)) {
-                UserDefaults.standard.set(renamed.path, forKey: "PKSNotesLastOpenedMarkdown")
-            }
-            NoteNavigationStore.replacePath(target, with: destination, in: root)
-            PDFReadingPositionStore.replacePath(target, with: destination)
-            reloadNavigationPreferences()
+            let indexPatched = applyPathMutation(
+                .init(oldURL: target, newURL: destination)
+            )
             if isFolder {
-                // Directory rename rebases every descendant identity, so retain
-                // the conservative full refresh for correctness.
-                refresh()
+                // Rebuild the lazy tree conservatively, but preserve the complete
+                // flat-file snapshot when the exact path rebase already updated it.
+                refresh(preserveGlobalFileIndex: indexPatched)
             } else {
                 scheduleFilesystemMutationRefresh(
-                    parentFolders: [target.deletingLastPathComponent()]
+                    parentFolders: [target.deletingLastPathComponent()],
+                    globalIndexHandled: indexPatched
                 )
             }
             let skippedLinkSources = relatedLinkRepair.skippedCloudFiles
@@ -3473,16 +3919,17 @@ final class NotesModel: ObservableObject {
                 message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
                 return nil
             }
-            let candidateFiles = globalLinkCandidates.markdownFiles
-            let candidateBasenames = globalLinkCandidates.byBasename
+            guard let fileIndex = globalFileIndexSnapshot else {
+                message = AppLanguage.current.text("The file index is not ready. Try again.")
+                return nil
+            }
             if targetIsDirectory {
                 do {
                     folderRepair = try await WorkspaceLinkRelocation.prepareCopiedSources(
                         from: target,
                         to: destination,
                         root: root,
-                        markdownFiles: candidateFiles,
-                        candidateBasenames: candidateBasenames
+                        fileIndex: fileIndex
                     )
                 } catch {
                     message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
@@ -3494,8 +3941,7 @@ final class NotesModel: ObservableObject {
                         from: target,
                         to: destination,
                         root: root,
-                        markdownFiles: candidateFiles,
-                        candidateBasenames: candidateBasenames
+                        fileIndex: fileIndex
                     )
                 } catch {
                     message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
@@ -3527,7 +3973,13 @@ final class NotesModel: ObservableObject {
 
         let directRepaired = directRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
         let folderRepaired = folderRepair.map(WorkspaceLinkRelocation.apply)
-        scheduleFilesystemMutationRefresh(parentFolders: [folder])
+        let indexPatched = patchGlobalFileIndex {
+            $0.copyingSubtree(from: target, to: destination)
+        }
+        scheduleFilesystemMutationRefresh(
+            parentFolders: [folder],
+            globalIndexHandled: indexPatched
+        )
 
         let skippedLinkSources = (folderRepair?.skippedCloudFiles ?? 0)
             + (folderRepair?.skippedUnavailableFiles ?? 0)
@@ -3601,8 +4053,10 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("The file changed while preparing the path change. Try again.")
             return nil
         }
-        let candidateFiles = globalLinkCandidates.markdownFiles
-        let candidateBasenames = globalLinkCandidates.byBasename
+        guard let fileIndex = globalFileIndexSnapshot else {
+            message = AppLanguage.current.text("The file index is not ready. Try again.")
+            return nil
+        }
         let ownLinkRepair: WorkspaceLinkRelocation.Prepared?
         do {
             ownLinkRepair = targetIsDirectory ? nil
@@ -3610,8 +4064,7 @@ final class NotesModel: ObservableObject {
                     from: target,
                     to: destination,
                     root: root,
-                    markdownFiles: candidateFiles,
-                    candidateBasenames: candidateBasenames
+                    fileIndex: fileIndex
                 )
         } catch {
             message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
@@ -3624,8 +4077,7 @@ final class NotesModel: ObservableObject {
                 to: destination,
                 movingIsDirectory: targetIsDirectory,
                 root: root,
-                markdownFiles: candidateFiles,
-                candidateBasenames: candidateBasenames
+                fileIndex: fileIndex
             )
         } catch {
             message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
@@ -3675,20 +4127,17 @@ final class NotesModel: ObservableObject {
             } else if let newImage = rebased(oldImage) {
                 previewImage = newImage
             }
-            if let previous = UserDefaults.standard.string(forKey: "PKSNotesLastOpenedMarkdown"),
-               let moved = rebased(URL(fileURLWithPath: previous)) {
-                UserDefaults.standard.set(moved.path, forKey: "PKSNotesLastOpenedMarkdown")
-            }
-            NoteNavigationStore.replacePath(target, with: destination, in: root)
-            PDFReadingPositionStore.replacePath(target, with: destination)
-            reloadNavigationPreferences()
+            let indexPatched = applyPathMutation(
+                .init(oldURL: target, newURL: destination)
+            )
             if targetIsDirectory {
-                // Directory moves recursively rebase descendant paths; do not
-                // maintain a second in-memory path authority for that case.
-                refresh()
+                // The lazy tree still receives a conservative refresh, while the
+                // complete flat-file snapshot keeps the exact rebased identities.
+                refresh(preserveGlobalFileIndex: indexPatched)
             } else {
                 scheduleFilesystemMutationRefresh(
-                    parentFolders: [target.deletingLastPathComponent(), folder]
+                    parentFolders: [target.deletingLastPathComponent(), folder],
+                    globalIndexHandled: indexPatched
                 )
             }
             let skippedLinkSources = relatedLinkRepair.skippedCloudFiles
@@ -3770,7 +4219,12 @@ final class NotesModel: ObservableObject {
         }
         let parent = selected.deletingLastPathComponent()
         let attachmentFolder = parent.appendingPathComponent("attachments", isDirectory: true)
-        scheduleFilesystemMutationRefresh(parentFolders: [parent, attachmentFolder])
+        let attachmentURL = parent.appendingPathComponent(relative).standardizedFileURL
+        let indexPatched = patchGlobalFileIndex { $0.adding([attachmentURL]) }
+        scheduleFilesystemMutationRefresh(
+            parentFolders: [parent, attachmentFolder],
+            globalIndexHandled: indexPatched
+        )
         return "![\(altText)](\(relative))"
     }
 

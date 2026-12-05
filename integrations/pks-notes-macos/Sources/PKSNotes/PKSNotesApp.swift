@@ -142,7 +142,9 @@ struct PKSNotesApp: App {
             }
             CommandGroup(replacing: .saveItem) {
                 Button(language.text(model.isAnonymousDraft ? "Save As…" : "Save Markdown")) {
-                    model.save()
+                    Task { @MainActor in
+                        _ = await model.saveAsync()
+                    }
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
@@ -227,7 +229,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.quickOpen, object: nil)
                 }
                 .keyboardShortcut("p", modifiers: .command)
-                Button(language.resolved == .simplifiedChinese ? "全局搜索…" : "Global Search…") {
+                Button(language.text("Global Search…")) {
                     GlobalSearchController.shared.present()
                 }
                 Divider()
@@ -317,6 +319,7 @@ struct NotesWindow: View {
     @State private var showingMindMap = false
     @State private var showingMindMapSourcePane = false
     @State private var mindMapSelectionLine: Int?
+    @State private var pendingMindMapSelectionUTF16Offset: Int?
     @State private var pendingMarkdownReveal: MarkdownEditorRevealRequest?
     @State private var modeBeforeMindMap: ReadingMode = .read
     @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.system.rawValue
@@ -324,7 +327,9 @@ struct NotesWindow: View {
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
     @State private var previewCache: MarkdownPreviewSnapshot?
+    @State private var expandedDiagramSource: String?
     @State private var outlineHeadings: [MarkdownOutlineHeading] = []
+    @State private var outlineSemanticKey: MarkdownSemanticSnapshot.Key?
     @State private var outgoingLinkPresentations: [RelationshipLinkPresentation] = []
     @State private var visibleTreeRows: [NoteTreePresentation.Row] = []
     @State private var visibleTreeRevision: UInt64 = 0
@@ -352,6 +357,7 @@ struct NotesWindow: View {
     @State private var compactStudyShowsStudyPane = false
     @StateObject private var pdfReaderController = PDFReaderController()
     @StateObject private var pdfAnnotationStore = PDFAnnotationStore()
+    @StateObject private var mindMapPresentationStore = MindMapPresentationStore()
     @State private var showingPDFAnnotations = false
     @AppStorage("leafspan.pdfStudySplitRatio") private var pdfStudySplitRatio: Double = 0.55
     @AppStorage("leafspan.markdownSplitRatio") private var markdownSplitRatio: Double = 0.50
@@ -444,346 +450,18 @@ struct NotesWindow: View {
     @FocusState private var editorFocused: Bool
     @FocusState private var documentTitleFocused: Bool
 
-    var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 268, ideal: 312, max: 420)
-        } detail: {
-            GeometryReader { geometry in
-                let minimumMainWidth = currentSurface.minimumMainWidth
-                let inlineAuxiliary = auxiliaryListPresentation != "sheet"
-                    && NotesGeometry.fitsInlineAuxiliary(
-                        availableWidth: geometry.size.width, minimumMainWidth: minimumMainWidth
-                    )
-
-                HStack(spacing: NotesGeometry.workspacePanelGap) {
-                    detail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(
-                            cornerRadius: NotesGeometry.workspacePanelRadius,
-                            style: .continuous
-                        ))
-                        .overlay {
-                            RoundedRectangle(
-                                cornerRadius: NotesGeometry.workspacePanelRadius,
-                                style: .continuous
-                            )
-                            .strokeBorder(
-                                colorScheme == .dark
-                                    ? Color.white.opacity(0.09)
-                                    : Color.black.opacity(0.07),
-                                lineWidth: 0.5
-                            )
-                            .allowsHitTesting(false)
-                        }
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
-                            radius: colorScheme == .dark ? 8 : 7,
-                            x: 0,
-                            y: colorScheme == .dark ? 2 : 1.5
-                        )
-
-                    if model.externalBody == nil
-                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
-                        auxiliaryListPanel
-                            .frame(width: NotesGeometry.auxiliaryPanelWidth)
-                            .clipShape(RoundedRectangle(
-                                cornerRadius: NotesGeometry.workspacePanelRadius,
-                                style: .continuous
-                            ))
-                            .overlay {
-                                RoundedRectangle(
-                                    cornerRadius: NotesGeometry.workspacePanelRadius,
-                                    style: .continuous
-                                )
-                                .strokeBorder(
-                                    colorScheme == .dark
-                                        ? Color.white.opacity(0.09)
-                                        : Color.black.opacity(0.07),
-                                    lineWidth: 0.5
-                                )
-                                .allowsHitTesting(false)
-                            }
-                            .shadow(
-                                color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
-                                radius: colorScheme == .dark ? 8 : 7,
-                                x: 0,
-                                y: colorScheme == .dark ? 2 : 1.5
-                            )
-                    }
-                }
-                .padding(NotesGeometry.workspacePanelInset)
-                .background(.ultraThinMaterial)
-                .background(theme.chromeGlassTint(for: colorScheme))
-                .sheet(isPresented: Binding(
-                    get: {
-                        model.externalBody == nil
-                            && (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
-                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil))
-                    },
-                    set: { if !$0 { showingOutline = false; showingBacklinks = false; showingPDFAnnotations = false } }
-                )) {
-                    auxiliaryListPanel.frame(width: 550, height: 610)
-                }
-            }
+    private var workspaceCommands: some View {
+        workspaceLayout
+        .background {
+            WorkspaceChromeBackground(theme: theme).ignoresSafeArea()
         }
-        .background(WindowCloseGuard(model: model).frame(width: 0, height: 0))
+        .background(WindowCloseGuard(
+            model: model, chromeColor: NSColor(theme.chromeToolbarSurface(for: colorScheme))
+        ).frame(width: 0, height: 0))
         .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
-        .toolbarBackground(.ultraThinMaterial, for: .windowToolbar)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                HStack(spacing: 3) {
-                    DocumentHistoryControls(
-                        history: model.navigationHistory, loading: model.loadingNote,
-                        onBack: { model.navigateBack() }, onForward: { model.navigateForward() }
-                    )
-                    documentTitleToolbar
-                }.buttonStyle(.plain)
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                // These actions belong to the Markdown surface. PDF and map
-                // panes already expose their own navigation and editing tools.
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewPDF == nil
-                    && model.previewImage == nil
-                    && !model.isTransientExternalDocument
-                    && !showingMindMap {
-                    ReadingModePickerView(
-                        mode: mode,
-                        showingMindMap: showingMindMap,
-                        showingMindMapSourcePane: showingMindMapSourcePane,
-                        onSelect: { switchReadingMode(to: $0) }
-                    )
-                    .accessibilityElement(children: .contain)
-                    .frame(width: 112, height: 35)
-                }
-
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
-                    && model.previewImage == nil
-                    && !model.isTransientExternalDocument {
-                    LeafspanHoverIconButton(
-                        symbol: "point.3.connected.trianglepath.dotted",
-                        isActive: showingMindMap
-                    ) {
-                        mindMapToggleBinding.wrappedValue.toggle()
-                    }
-                    .help(language.text("Mind Map"))
-                    .accessibilityLabel(language.text("Mind Map"))
-                    .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
-                    .accessibilityIdentifier("pks-mind-map-toggle")
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
-                        .frame(width: 0.5, height: 15)
-                        .padding(.horizontal, 2)
-                }
-
-                if let pdf = model.previewPDF,
-                   model.selected == nil,
-                   model.externalBody == nil,
-                   model.root != nil,
-                   !model.isTransientExternalDocument {
-                    let isChinese = language.resolved == .simplifiedChinese
-                    if !model.backlinks.isEmpty {
-                        Menu {
-                            Section(isChinese ? "已关联到此 PDF 的笔记" : "Linked Notes") {
-                                ForEach(model.backlinks) { backlink in
-                                    Button {
-                                        model.openStudyNote(backlink.source.standardizedFileURL)
-                                    } label: {
-                                        Label(backlink.title, systemImage: "doc.text")
-                                    }
-                                }
-                            }
-                            Divider()
-                            Button {
-                                let page = pdfReaderController.referencePageForCurrentSelection()
-                                let selectedText = pdfReaderController.selectedText()
-                                let anchor = pdfReaderController.selectedSourceAnchor()
-                                beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
-                            } label: {
-                                Label(
-                                    isChinese ? "新建或关联其他笔记…" : "New or Link Another Note…",
-                                    systemImage: "plus"
-                                )
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "rectangle.split.2x1")
-                                    .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 12, weight: .regular))
-                                Text(isChinese
-                                     ? "关联笔记 (\(model.backlinks.count))"
-                                     : "Study Notes (\(model.backlinks.count))")
-                                    .font(.system(size: 12, weight: .medium))
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .medium))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 28)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .help(isChinese ? "快速打开已关联的学习笔记，或新建笔记" : "Open a linked study note or create a new one")
-                        .accessibilityLabel(language.text("Study Note"))
-                        .accessibilityIdentifier("pks-pdf-open-study-note")
-                    } else {
-                        LeafspanHoverContainer { isHovered in
-                            Button {
-                                let page = pdfReaderController.referencePageForCurrentSelection()
-                                let selectedText = pdfReaderController.selectedText()
-                                let anchor = pdfReaderController.selectedSourceAnchor()
-                                beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "rectangle.split.2x1")
-                                        .symbolRenderingMode(.monochrome)
-                                        .font(.system(size: 12, weight: .regular))
-                                    Text(language.text("Study Note"))
-                                        .font(.system(size: 12, weight: .medium))
-                                }
-                                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                                .padding(.horizontal, 10)
-                                .frame(height: 28)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(
-                                            Color.primary.opacity(isHovered ? 0.14 : (colorScheme == .dark ? 0.10 : 0.07)),
-                                            lineWidth: 0.5
-                                        )
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .help(language.text("Open or create a study note beside this PDF"))
-                        .accessibilityLabel(language.text("Study Note"))
-                        .accessibilityIdentifier("pks-pdf-open-study-note")
-                    }
-                }
-
-                if ((model.hasActiveMarkdownDocument
-                        && model.previewImage == nil
-                        && !model.isTransientExternalDocument)
-                    || model.previewPDF != nil)
-                    && model.externalBody == nil {
-                    let primaryInspectorAvailable = hasPrimaryInspectorContent
-                    LeafspanHoverIconButton(
-                        symbol: showingMindMap ? "sidebar.right" : "list.bullet.indent",
-                        isActive: showingOutline
-                    ) {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                            showingOutline.toggle()
-                            if showingOutline { showingBacklinks = false }
-                        }
-                    }
-                    .disabled(!primaryInspectorAvailable)
-                    .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .help(language.text(showingMindMap ? "Node Details" : "Document Outline"))
-                    .accessibilityLabel(language.text(showingMindMap ? "Node Details" : "Document Outline"))
-                    .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
-                    .accessibilityAddTraits(showingOutline ? .isSelected : [])
-                    .accessibilityIdentifier("pks-outline-menu")
-                }
-
-                if ((model.hasActiveMarkdownDocument
-                        && model.previewImage == nil
-                        && !model.isTransientExternalDocument)
-                    || model.previewPDF != nil)
-                    && model.externalBody == nil {
-                    LeafspanHoverIconButton(
-                        symbol: "link",
-                        isActive: showingBacklinks
-                    ) {
-                        toggleRelationships()
-                    }
-                    .keyboardShortcut("l", modifiers: [.command, .shift])
-                    .help(language.text("Links and related notes"))
-                    .accessibilityLabel(language.text("Links and related notes"))
-                    .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
-                    .accessibilityAddTraits(showingBacklinks ? .isSelected : [])
-                    .accessibilityIdentifier("pks-relationships-menu")
-                }
-
-                toolbarProgressIndicator
-
-                Menu {
-                    if model.isAnonymousDraft && model.externalBody == nil {
-                        Button(language.text("Save As…"), systemImage: "square.and.arrow.down") { _ = model.saveAs() }
-                        Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
-                            draftToDiscard = model.anonymousDraftID
-                        }
-                        Divider()
-                    }
-
-                    if let file = activeDocumentFileURL {
-                        Section {
-                            fileActions(
-                                file,
-                                includesOpenInLeafspanAction: false,
-                                knownIsFolder: false
-                            )
-                        }
-                    } else if let link = model.previewSource?.webURL {
-                        Section {
-                            Button(language.text("Open Source in Browser"), systemImage: "globe") {
-                                model.openSourceLink(link)
-                            }
-                            Button(language.text("Copy Source Link"), systemImage: "link") {
-                                model.copySource(link.absoluteString)
-                            }
-                        }
-                    } else {
-                        Section {
-                            Button(language.text("Add Workspace…"), systemImage: "folder.badge.plus") {
-                                model.chooseWorkspace()
-                            }
-                            Button(language.text("Quick Open…"), systemImage: "magnifyingglass") {
-                                openQuickPicker()
-                            }
-                            Button(language.text("Search Workspace"), systemImage: "magnifyingglass") {
-                                focusKnowledgeSearch()
-                            }
-                        }
-                    }
-
-                    if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
-                        Section {
-                            Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
-                                showingProUpsell = true
-                            }
-                        }
-                    }
-                } label: {
-                    LeafspanHoverContainer { isHovered in
-                        toolbarSymbol("ellipsis.circle")
-                            .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                            .background(
-                                isHovered
-                                    ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                                    : .clear,
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            )
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .help(language.text("More Actions"))
-                .accessibilityLabel(language.text("More Actions"))
-                .accessibilityIdentifier("pks-file-actions-menu")
-            }
-        }
+        .toolbarBackground(theme.chromeToolbarSurface(for: colorScheme), for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
+        .toolbar { workspaceToolbar }
         .sheet(isPresented: $showingProUpsell) {
             ProSettingsView()
                 .environmentObject(purchases)
@@ -881,6 +559,10 @@ struct NotesWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.insertPDFCitationAtCursor)) { _ in
             insertPDFCitationAtCursor()
         }
+    }
+
+    private var workspaceDerivedContent: some View {
+        workspaceCommands
         .task(id: "\(activePDFFileURL?.standardizedFileURL.path ?? "")#\(model.previewPDFReloadSequence)") {
             guard let requestedURL = activePDFFileURL?.standardizedFileURL else {
                 loadedPDFDocument = nil
@@ -915,6 +597,7 @@ struct NotesWindow: View {
             guard model.externalBody == nil, model.previewPDF == nil,
                   let identity = model.selected?.path else {
                 if !outlineHeadings.isEmpty { outlineHeadings = [] }
+                outlineSemanticKey = nil
                 return
             }
             let input = model.draft
@@ -925,23 +608,25 @@ struct NotesWindow: View {
             let delay = markdownDerivedWorkDelay(forUTF8Bytes: input.utf8.count)
             do { try await Task.sleep(for: delay) }
             catch { return }
-            let scanner = Task.detached(priority: .utility) {
-                MarkdownOutline.headings(in: input)
-            }
-            defer { scanner.cancel() }
-            let headings = await scanner.value
+            guard let semantic = await model.markdownSemanticSnapshot(
+                expectedIdentity: identity,
+                expectedRevision: revision
+            ) else { return }
             guard !Task.isCancelled, model.selected?.path == identity,
                   model.draftRevision == revision else { return }
-            if outlineHeadings != headings { outlineHeadings = headings }
+            if outlineHeadings != semantic.headings {
+                outlineHeadings = semantic.headings
+            }
+            outlineSemanticKey = semantic.key
         }
         .task(id: RelationshipWarmupKey(
             identity: showingBacklinks && model.previewPDF == nil ? (model.selected?.path ?? "") : "",
             revision: showingBacklinks && model.previewPDF == nil ? model.draftRevision : 0,
+            indexRevision: showingBacklinks ? model.globalFileIndexRevision : 0,
             enabled: showingBacklinks && model.previewPDF == nil && model.selected != nil
         )) {
             guard showingBacklinks, model.previewPDF == nil, model.externalBody == nil,
-                  let sourceNote = model.selected,
-                  let root = model.root else {
+                  let sourceNote = model.selected else {
                 if !outgoingLinkPresentations.isEmpty { outgoingLinkPresentations = [] }
                 return
             }
@@ -954,60 +639,24 @@ struct NotesWindow: View {
                 )
             } catch { return }
             guard !Task.isCancelled else { return }
-            let scanner = Task.detached(priority: .utility) {
-                let links = MindMapOutline.knowledgeLinks(in: input)
-                guard !links.isEmpty else {
-                    return [RelationshipLinkPresentation]()
-                }
-
-                let markdownFiles = WorkspaceFiles.flatFiles(in: root)
-                    .filter(\.isMarkdown)
-                    .map { $0.url.standardizedFileURL }
-                let candidates = WorkspaceLinkCandidateIndex(markdownFiles: markdownFiles)
-                let normalizedSource = sourceNote.standardizedFileURL.resolvingSymlinksInPath()
-
-                let presentations = links.map { link -> RelationshipLinkPresentation in
-                    let target = link.target.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if target.hasPrefix("#") {
-                        return RelationshipLinkPresentation(link: link, kind: .currentDocument)
-                    }
-                    if let url = URL(string: target),
-                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                        return RelationshipLinkPresentation(
-                            link: link,
-                            kind: .web(host: url.host ?? "")
-                        )
-                    }
-                    guard let resolved = WorkspaceFiles.resolveLinkedTarget(
-                        target,
-                        from: sourceNote,
-                        in: root,
-                        candidates: candidates.markdownFiles,
-                        candidateBasenames: candidates.byBasename
-                    ) else {
-                        return RelationshipLinkPresentation(link: link, kind: .unavailable)
-                    }
-                    let normalized = resolved.standardizedFileURL.resolvingSymlinksInPath()
-                    if normalized == normalizedSource {
-                        return RelationshipLinkPresentation(link: link, kind: .currentDocument)
-                    }
-                    switch normalized.pathExtension.lowercased() {
-                    case "md", "markdown":
-                        return RelationshipLinkPresentation(link: link, kind: .leafspanNote)
-                    case "pdf":
-                        return RelationshipLinkPresentation(link: link, kind: .leafspanPDF)
-                    default:
-                        return RelationshipLinkPresentation(link: link, kind: .workspaceFile)
-                    }
-                }
-                return presentations
-            }
-            defer { scanner.cancel() }
-            let presentations = await scanner.value
+            guard let semantic = await model.markdownSemanticSnapshot(
+                expectedIdentity: identity,
+                expectedRevision: revision
+            ) else { return }
+            guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
+                  model.selected?.path == identity, model.draftRevision == revision else { return }
+            guard let presentations = await model.relationshipLinkPresentations(
+                for: semantic.knowledgeLinks,
+                from: sourceNote
+            ) else { return }
             guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
                   model.selected?.path == identity, model.draftRevision == revision else { return }
             if outgoingLinkPresentations != presentations { outgoingLinkPresentations = presentations }
         }
+    }
+
+    private var workspaceDocumentEvents: some View {
+        workspaceDerivedContent
         .onReceive(model.$files) { files in
             visibleTreeRows = NoteTreePresentation.visibleRows(files, expandedPaths: expandedFolderPaths)
             visibleTreeRevision &+= 1
@@ -1018,6 +667,10 @@ struct NotesWindow: View {
                 quickOpenEntries = localQuickOpenEntries(files)
                 rebuildQuickOpenMatches(preserveSelection: quickOpenIndex > 0)
             }
+        }
+        .onChange(of: model.globalFileIndexRevision) { _, _ in
+            guard showingBacklinks, model.globalFileIndexReady else { return }
+            model.loadRelationships()
         }
         .onReceive(model.$globalQuickOpenEntries) { entries in
             guard showingQuickOpen else { return }
@@ -1124,6 +777,7 @@ struct NotesWindow: View {
             showingMindMapSourcePane = false
             showingOutline = false
             outlineHeadings = []
+            outlineSemanticKey = nil
             // An explicit PDF page/selection link must reveal the PDF even
             // when the note/map pane was the last compact surface.
             compactStudyShowsStudyPane = showingMindMap && model.previewPDFPage == nil
@@ -1142,91 +796,22 @@ struct NotesWindow: View {
             guard wasDirty, !isDirty else { return }
             refreshPDFBacklinksIfSaved()
         }
-        .onChange(of: model.loadingNote) { _, loading in
-            if !loading, mode != .read {
-                resetNativeEditorUndoBaseline()
-                scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
-            }
-        }
-        .onChange(of: model.documentIdentity) { _, newIdentity in
+        .onChange(of: model.documentIdentity) { _, _ in
+            // A new identity owns a fresh Document Host. Persist and detach the
+            // old editor tracker here; the selected-note transition decides the
+            // new mode and restores that document exactly once.
             editorPositionTracker.detach()
-            guard model.hasActiveMarkdownDocument else { return }
-            scheduleEditorPositionTracking(expectedIdentity: newIdentity)
+        }
+        .onChange(of: model.pathMutation) { _, mutation in
+            guard let mutation else { return }
+            applyWindowPathMutation(mutation)
+        }
+        .onChange(of: model.pathRemoval) { _, removal in
+            guard let removal else { return }
+            applyWindowPathRemoval(removal)
         }
         .onChange(of: model.selected) { oldNote, note in
-            if let note,
-               let secondaryURL = secondarySession?.fileURL,
-               note.standardizedFileURL == secondaryURL.standardizedFileURL {
-                closeSecondaryNote()
-            }
-            showingMindMapSourcePane = false
-            mindMapSelectionLine = nil
-            let openAsMap = note != nil && note == pendingMindMapOpen
-            let promotedDraftID = model.lastPromotedAnonymousDraftID
-            let promotedAnonymousMap = oldNote == nil
-                && note != nil
-                && activeAnonymousMindMapID != nil
-                && promotedDraftID == activeAnonymousMindMapID
-            if openAsMap {
-                showingMindMap = ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
-            } else if promotedAnonymousMap {
-                showingMindMap = true
-                activeAnonymousMindMapID = nil
-            } else if note != nil || !model.isAnonymousDraft {
-                showingMindMap = false
-                activeAnonymousMindMapID = nil
-            }
-            if openAsMap {
-                pendingMindMapOpen = nil
-                if let note {
-                    modeBeforeMindMap = DocumentReadingModeStore.mode(for: note.path)
-                }
-                mode = .read
-                if model.previewPDF != nil {
-                    compactStudyShowsStudyPane = true
-                }
-            }
-            showingBacklinks = false
-            showingOutline = false
-            outgoingLinkPresentations = []
-            outlineHeadings = []
-            if let note, let root = model.root {
-                let ancestors = NoteTreePresentation.ancestorPaths(for: note, in: root)
-                expandedFolderPaths.formUnion(ancestors)
-                model.prioritizeExpandedPath(
-                    ancestors,
-                    toward: note.deletingLastPathComponent()
-                )
-                treeCursorPath = note.path
-            }
-            if note == pendingBacklinkNote,
-               let line = pendingBacklinkLine,
-               let expectedStamp = pendingBacklinkStamp {
-                pendingBacklinkNote = nil
-                pendingBacklinkLine = nil
-                pendingBacklinkStamp = nil
-                guard let note,
-                      WorkspaceFiles.fileStamp(note) == expectedStamp else {
-                    model.message = language.text("Link target not available in this workspace.")
-                    return
-                }
-                revealMarkdownLineIndex(line)
-            } else if note == pendingEditorFocus, note != nil {
-                pendingEditorFocus = nil
-                setReadingMode(.edit)
-                Task { @MainActor in
-                    await Task.yield()
-                    editorFocused = true
-                    applyPendingMarkdownReveal()
-                }
-            } else if let note, !openAsMap {
-                // Reading mode is lightweight per-document UI state. A note that
-                // has never opted into Edit/Split still opens in Read by default.
-                mode = DocumentReadingModeStore.mode(for: note.path)
-                if mode != .read {
-                    scheduleEditorPositionTracking(expectedIdentity: note.path)
-                }
-            }
+            selectedNoteChanged(from: oldNote, to: note)
         }
         .onChange(of: model.anonymousDraftID) { oldID, newID in
             guard let activeID = activeAnonymousMindMapID,
@@ -1245,6 +830,10 @@ struct NotesWindow: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        workspaceDocumentEvents
         .sheet(isPresented: $showingQuickOpen) {
             quickOpenSheet
         }
@@ -1398,7 +987,7 @@ struct NotesWindow: View {
                             .accessibilityLabel(toolbarDocumentFileName)
                             .accessibilityIdentifier("pks-document-title-control")
 
-                        if !showingMindMap, let path = documentPathPresentation {
+                        if let path = documentPathPresentation {
                             LeafspanHoverContainer { isPathHovered in
                                 HStack(spacing: 4) {
                                     Text(path.breadcrumb)
@@ -1447,13 +1036,19 @@ struct NotesWindow: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
+                            // Mind Map owns its path inside the document toolbar, but
+                            // keep this row's geometry mounted so the window toolbar
+                            // title does not change height when entering/leaving Map.
+                            .opacity(showingMindMap ? 0 : 1)
+                            .allowsHitTesting(!showingMindMap)
+                            .accessibilityHidden(showingMindMap)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
 
                     if model.isTransientExternalDocument {
-                        Text(language.resolved == .simplifiedChinese ? "临时" : "Temporary")
+                        Text(language.text("Temporary"))
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
@@ -1475,8 +1070,8 @@ struct NotesWindow: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
-                        .help(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
-                        .accessibilityLabel(language.resolved == .simplifiedChinese ? "关闭临时文件" : "Close Temporary File")
+                        .help(language.text("Close Temporary File"))
+                        .accessibilityLabel(language.text("Close Temporary File"))
                         .accessibilityIdentifier("pks-close-transient-document")
                     }
                 } else {
@@ -1613,19 +1208,39 @@ struct NotesWindow: View {
         if mode == .edit,
            choice != .edit,
            targetIdentity == model.documentIdentity,
-           let offset = currentEditorVisibleUTF16Offset(),
-           let section = MarkdownOutline.previewSectionID(
-               containingUTF16Offset: offset,
-               in: model.draft
-           ) {
-            model.navigationHistory.readingSections[targetIdentity] = section
+           let offset = currentEditorVisibleUTF16Offset() {
+            let revision = model.draftRevision
+            let cachedSection = model.cachedMarkdownSemanticSnapshot(
+                expectedIdentity: targetIdentity,
+                expectedRevision: revision
+            ).flatMap {
+                MarkdownOutline.previewSectionID(
+                    containingUTF16Offset: offset,
+                    lineStartOffsets: $0.lineStartOffsets,
+                    sectionStartLines: $0.rawPreviewSectionStartLines
+                )
+            }
+            if let section = cachedSection ?? MarkdownOutline.previewSectionID(
+                containingUTF16Offset: offset,
+                in: model.draft
+            ) {
+                model.navigationHistory.readingSections[targetIdentity] = section
+            }
         }
+        let previousMode = mode
         if choice == .read {
+            // The stable Markdown host keeps NSTextView mounted behind Read.
+            // Explicitly resign SwiftUI focus before hiding it so keyboard input
+            // can never continue editing an invisible document.
+            editorFocused = false
             editorPositionTracker.detach()
         }
         mode = choice
         DocumentReadingModeStore.set(choice, for: targetIdentity)
         if choice != .read {
+            if previousMode == .read {
+                resetNativeEditorUndoBaseline()
+            }
             scheduleEditorPositionTracking(expectedIdentity: targetIdentity)
         }
     }
@@ -1633,24 +1248,45 @@ struct NotesWindow: View {
     private func scheduleEditorPositionTracking(expectedIdentity: String) {
         guard !expectedIdentity.isEmpty else { return }
         Task { @MainActor in
+            // Stable mode switches keep NSTextView mounted, so the first
+            // post-render yield normally resolves immediately. A document
+            // identity change intentionally remounts the host; only that path
+            // needs the bounded fallback delay.
             await Task.yield()
+            if attachEditorPositionTrackingIfReady(expectedIdentity: expectedIdentity) {
+                return
+            }
             try? await Task.sleep(for: .milliseconds(80))
-            guard !Task.isCancelled,
-                  mode != .read,
-                  model.hasActiveMarkdownDocument,
-                  model.externalBody == nil,
-                  model.documentIdentity == expectedIdentity,
-                  !model.loadingNote,
-                  let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else { return }
-            NotesGeometry.configureMarkdownEditorTextView(textView)
-            editorPositionTracker.attach(to: textView, identity: expectedIdentity)
-            syncSplitScrollEnabled()
-            splitScrollSynchronizer.attachEditor(textView.enclosingScrollView)
+            guard !Task.isCancelled else { return }
+            _ = attachEditorPositionTrackingIfReady(expectedIdentity: expectedIdentity)
         }
     }
 
+    @discardableResult
+    private func attachEditorPositionTrackingIfReady(expectedIdentity: String) -> Bool {
+        guard mode != .read,
+              model.hasActiveMarkdownDocument,
+              model.externalBody == nil,
+              model.documentIdentity == expectedIdentity,
+              !model.loadingNote,
+              let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else {
+            return false
+        }
+        NotesGeometry.configureMarkdownEditorTextView(textView)
+        if let scrollView = textView.enclosingScrollView {
+            LeafspanScrollChrome.apply(to: scrollView)
+        }
+        editorPositionTracker.attach(to: textView, identity: expectedIdentity)
+        syncSplitScrollEnabled()
+        splitScrollSynchronizer.attachEditor(textView.enclosingScrollView)
+        return true
+    }
+
     private func switchReadingMode(to choice: ReadingMode) {
-        guard model.hasActiveMarkdownDocument, model.previewPDF == nil, model.externalBody == nil else { return }
+        guard model.hasActiveMarkdownDocument, model.externalBody == nil else { return }
+        // PDF Study already consumes one side of the two-pane workspace. Read/Edit
+        // still control the note surface, but Split would require a third pane.
+        if model.previewPDF != nil, choice == .split { return }
         if showingMindMap {
             if choice == .split {
                 toggleMindMapSourcePane()
@@ -1661,9 +1297,10 @@ struct NotesWindow: View {
 
         let previousMode = mode
         let preserveEditorFocus = editorFocused && previousMode != .read && choice != .read
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            setReadingMode(choice)
-        }
+        // Keep the mode mutation outside a window-wide animation transaction. The
+        // toolbar/chrome also depends on this state, so animating the write here
+        // makes AppKit-backed window surfaces participate in the transition.
+        setReadingMode(choice)
 
         if choice == .edit {
             if model.isAnonymousDraft {
@@ -1862,7 +1499,7 @@ struct NotesWindow: View {
         if let file = model.transientExternalURL {
             let parent = file.deletingLastPathComponent().standardizedFileURL
             let sourceName = parent.lastPathComponent.isEmpty ? parent.path : parent.lastPathComponent
-            let temporary = language.resolved == .simplifiedChinese ? "临时" : "Temporary"
+            let temporary = language.text("Temporary")
             return WorkspacePathPresentation.make(
                 file: file,
                 in: parent,
@@ -2000,7 +1637,8 @@ struct NotesWindow: View {
         showingMindMapSourcePane = false
         showingBacklinks = false
         showingOutline = false
-        mindMapSelectionLine = MindMapOutline.nodes(in: model.draft).first?.id
+        mindMapSelectionLine = nil
+        pendingMindMapSelectionUTF16Offset = nil
         modeBeforeMindMap = .read
         mode = .read
         showingMindMap = true
@@ -2040,7 +1678,8 @@ struct NotesWindow: View {
         showingMindMapSourcePane = false
         showingBacklinks = false
         showingOutline = false
-        mindMapSelectionLine = MindMapOutline.nodes(in: model.draft).first?.id
+        mindMapSelectionLine = nil
+        pendingMindMapSelectionUTF16Offset = nil
         compactStudyShowsStudyPane = true
         modeBeforeMindMap = .read
         mode = .read
@@ -2519,7 +2158,8 @@ struct NotesWindow: View {
         model.message = nil
     }
 
-    private func createLinkedNoteFromMindMap(nodeID: Int) {
+    @MainActor
+    private func createLinkedNoteFromMindMap(nodeID: Int) async {
         guard let root = model.root,
               let sourceNote = model.selected?.standardizedFileURL,
               sourceNote.pathExtension.lowercased() == "md"
@@ -2532,8 +2172,8 @@ struct NotesWindow: View {
         }
 
         if model.isDirty {
-            model.save()
-            guard !model.isDirty else { return }
+            guard await model.saveAsync(), !model.isDirty,
+                  model.selected?.standardizedFileURL == sourceNote else { return }
         }
 
         guard let node = MindMapOutline.nodes(in: model.draft).first(where: { $0.id == nodeID }) else {
@@ -2573,9 +2213,10 @@ struct NotesWindow: View {
 
         let sourceBeforeLink = model.draft
         model.draft = updated
-        model.save()
+        let linkSaved = await model.saveAsync()
         mindMapSelectionLine = nodeID
-        guard !model.isDirty else {
+        guard linkSaved, !model.isDirty,
+              model.selected?.standardizedFileURL == sourceNote else {
             let rolledBack = model.rollbackNewNoteIfUnchanged(
                 created,
                 expectedContent: linkedNoteContent
@@ -3103,6 +2744,7 @@ struct NotesWindow: View {
                         .padding(.trailing, 16)
                         .padding(.vertical, 8)
                     }
+                    .scrollIndicators(.hidden)
                     .onChange(of: quickOpenQuery) { _, _ in
                         guard !matches.isEmpty else { return }
                         // Query changes should reveal the best-ranked result at the
@@ -3714,6 +3356,532 @@ struct NotesWindow: View {
         .accessibilityIdentifier("pks-workspace-selector")
     }
 
+    private func applyWindowPathRemoval(_ removal: WorkspacePathRemoval) {
+        mindMapPresentationStore.removePath(removal.url)
+        pdfAnnotationStore.removePath(removal.url, in: model.root)
+
+        if let secondaryURL = secondarySession?.fileURL, removal.contains(secondaryURL) {
+            closeSecondaryNote()
+        }
+        workbenchState.removePath(removal.url)
+
+        if removal.contains(loadedPDFURL) {
+            loadedPDFURL = nil
+            loadedPDFDocument = nil
+            loadedPDFLoadFailure = nil
+            loadedPDFIsDownloading = false
+        }
+        if let request = pdfCaptureRequest, removal.contains(request.pdf) {
+            pdfCaptureTask?.cancel()
+            pdfCaptureTask = nil
+            pdfCaptureRequest = nil
+        }
+        if let request = pendingMarkdownReveal, removal.contains(request.note) {
+            pendingMarkdownReveal = nil
+        }
+        if let request = linkRepairRequest, removal.contains(request.source) {
+            linkRepairRequest = nil
+        }
+
+        if removal.contains(mindMapSectionTarget) { mindMapSectionTarget = nil }
+        if removal.contains(pendingEditorFocus) { pendingEditorFocus = nil }
+        if removal.contains(pendingBacklinkNote) {
+            pendingBacklinkNote = nil
+            pendingBacklinkLine = nil
+            pendingBacklinkStamp = nil
+        }
+        if removal.contains(pendingMindMapOpen) { pendingMindMapOpen = nil }
+        if removal.contains(renameCandidate) {
+            renameCandidate = nil
+            showingRename = false
+        }
+        if removal.contains(newFolderParent) {
+            newFolderParent = nil
+            showingNewFolder = false
+        }
+        if removal.contains(folderTrashCandidate) { folderTrashCandidate = nil }
+
+        expandedFolderPaths = Set(expandedFolderPaths.filter { !removal.containsIdentity($0) })
+        if let treeCursorPath, removal.containsIdentity(treeCursorPath) {
+            self.treeCursorPath = nil
+        }
+        if let pendingTreeScrollRestorePath, removal.containsIdentity(pendingTreeScrollRestorePath) {
+            self.pendingTreeScrollRestorePath = nil
+        }
+        if let fileDropTargetPath, removal.containsIdentity(fileDropTargetPath) {
+            self.fileDropTargetPath = nil
+        }
+    }
+
+    private func applyWindowPathMutation(_ mutation: WorkspacePathMutation) {
+        mindMapPresentationStore.replacePath(mutation.oldURL, with: mutation.newURL)
+        pdfAnnotationStore.replacePath(mutation.oldURL, with: mutation.newURL, in: model.root)
+        secondarySession?.replacePath(mutation.oldURL, with: mutation.newURL)
+        workbenchState.replacePath(mutation.oldURL, with: mutation.newURL)
+
+        if let current = loadedPDFURL, let rebased = mutation.rebased(current) {
+            loadedPDFURL = rebased
+        }
+        if let request = pdfCaptureRequest, let rebasedPDF = mutation.rebased(request.pdf) {
+            pdfCaptureRequest = PDFCaptureRequest(
+                pdf: rebasedPDF,
+                page: request.page,
+                selectedText: request.selectedText,
+                anchor: request.anchor,
+                selectionWasUnanchored: request.selectionWasUnanchored
+            )
+        }
+        if let request = pendingMarkdownReveal, let rebased = mutation.rebased(request.note) {
+            pendingMarkdownReveal = MarkdownEditorRevealRequest(
+                note: rebased,
+                target: request.target,
+                keepsMindMapVisible: request.keepsMindMapVisible
+            )
+        }
+        if let request = linkRepairRequest, let rebased = mutation.rebased(request.source) {
+            linkRepairRequest = (source: rebased, target: request.target, revision: request.revision)
+        }
+
+        mindMapSectionTarget = mindMapSectionTarget.flatMap { mutation.rebased($0) ?? $0 }
+        pendingEditorFocus = pendingEditorFocus.flatMap { mutation.rebased($0) ?? $0 }
+        pendingBacklinkNote = pendingBacklinkNote.flatMap { mutation.rebased($0) ?? $0 }
+        pendingMindMapOpen = pendingMindMapOpen.flatMap { mutation.rebased($0) ?? $0 }
+        renameCandidate = renameCandidate.flatMap { mutation.rebased($0) ?? $0 }
+        newFolderParent = newFolderParent.flatMap { mutation.rebased($0) ?? $0 }
+        folderTrashCandidate = folderTrashCandidate.flatMap { mutation.rebased($0) ?? $0 }
+
+        expandedFolderPaths = Set(expandedFolderPaths.map(mutation.rebasedIdentity))
+        treeCursorPath = treeCursorPath.map(mutation.rebasedIdentity)
+        pendingTreeScrollRestorePath = pendingTreeScrollRestorePath.map(mutation.rebasedIdentity)
+        fileDropTargetPath = fileDropTargetPath.map(mutation.rebasedIdentity)
+    }
+
+    private func selectedNoteChanged(from oldNote: URL?, to note: URL?) {
+        if let note,
+           let secondaryURL = secondarySession?.fileURL,
+           note.standardizedFileURL == secondaryURL.standardizedFileURL {
+            closeSecondaryNote()
+        }
+        showingMindMapSourcePane = false
+        mindMapSelectionLine = nil
+        pendingMindMapSelectionUTF16Offset = nil
+        let openAsMap = note != nil && note == pendingMindMapOpen
+        let promotedDraftID = model.lastPromotedAnonymousDraftID
+        let promotedAnonymousMap = oldNote == nil
+            && note != nil
+            && activeAnonymousMindMapID != nil
+            && promotedDraftID == activeAnonymousMindMapID
+        if openAsMap {
+            showingMindMap = ProAccess.allows(.mindMap, unlocked: purchases.unlocked)
+        } else if promotedAnonymousMap {
+            showingMindMap = true
+            activeAnonymousMindMapID = nil
+        } else if note != nil || !model.isAnonymousDraft {
+            showingMindMap = false
+            activeAnonymousMindMapID = nil
+        }
+        if openAsMap {
+            pendingMindMapOpen = nil
+            if let note {
+                modeBeforeMindMap = DocumentReadingModeStore.mode(for: note.path)
+            }
+            mode = .read
+            if model.previewPDF != nil {
+                compactStudyShowsStudyPane = true
+            }
+        }
+        showingBacklinks = false
+        showingOutline = false
+        outgoingLinkPresentations = []
+        outlineHeadings = []
+        outlineSemanticKey = nil
+        if let note, let root = model.root {
+            let ancestors = NoteTreePresentation.ancestorPaths(for: note, in: root)
+            expandedFolderPaths.formUnion(ancestors)
+            model.prioritizeExpandedPath(
+                ancestors,
+                toward: note.deletingLastPathComponent()
+            )
+            treeCursorPath = note.path
+        }
+        if note == pendingBacklinkNote,
+           let line = pendingBacklinkLine,
+           let expectedStamp = pendingBacklinkStamp {
+            pendingBacklinkNote = nil
+            pendingBacklinkLine = nil
+            pendingBacklinkStamp = nil
+            guard let note,
+                  WorkspaceFiles.fileStamp(note) == expectedStamp else {
+                model.message = language.text("Link target not available in this workspace.")
+                return
+            }
+            revealMarkdownLineIndex(line)
+        } else if note == pendingEditorFocus, note != nil {
+            pendingEditorFocus = nil
+            setReadingMode(.edit)
+            Task { @MainActor in
+                await Task.yield()
+                editorFocused = true
+                applyPendingMarkdownReveal()
+            }
+        } else if let note, !openAsMap, !promotedAnonymousMap {
+            // Reading mode is lightweight per-document UI state. A note that
+            // has never opted into Edit/Split still opens in Read by default.
+            mode = DocumentReadingModeStore.mode(for: note.path)
+            if mode != .read {
+                resetNativeEditorUndoBaseline()
+                scheduleEditorPositionTracking(expectedIdentity: note.path)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var workspaceToolbar: some ToolbarContent {
+            ToolbarItem(placement: .navigation) {
+                HStack(spacing: 3) {
+                    DocumentHistoryControls(
+                        history: model.navigationHistory, loading: model.loadingNote,
+                        onBack: { model.navigateBack() }, onForward: { model.navigateForward() }
+                    )
+                    documentTitleToolbar
+                }.buttonStyle(.plain)
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                // Keep the mode control mounted for the full Markdown document
+                // lifecycle, including Mind Map. Removing it when the map opens
+                // reflows every following AppKit toolbar item and makes the whole
+                // chrome appear to flash. The picker already owns the map-state
+                // transition: Split toggles the source pane; Edit/Read leave Map.
+                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument {
+                    let pdfStudyActive = model.previewPDF != nil
+                    ReadingModePickerView(
+                        mode: pdfStudyActive && mode == .split ? .edit : mode,
+                        showingMindMap: showingMindMap,
+                        showingMindMapSourcePane: showingMindMapSourcePane,
+                        allowsSplit: !pdfStudyActive,
+                        onSelect: { switchReadingMode(to: $0) }
+                    )
+                    .accessibilityElement(children: .contain)
+                    .frame(
+                        width: LeafspanRawTokens.ModePicker.toolbarWidth,
+                        height: LeafspanRawTokens.ModePicker.toolbarHeight
+                    )
+                }
+
+                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                    && model.previewImage == nil
+                    && !model.isTransientExternalDocument {
+                    LeafspanHoverIconButton(
+                        symbol: "point.3.connected.trianglepath.dotted",
+                        isActive: showingMindMap
+                    ) {
+                        mindMapToggleBinding.wrappedValue.toggle()
+                    }
+                    .help(language.text("Mind Map"))
+                    .accessibilityLabel(language.text("Mind Map"))
+                    .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
+                    .accessibilityIdentifier("pks-mind-map-toggle")
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
+                        .frame(width: 0.5, height: 15)
+                        .padding(.horizontal, 2)
+                }
+
+                if let pdf = model.previewPDF,
+                   model.selected == nil,
+                   model.externalBody == nil,
+                   model.root != nil,
+                   !model.isTransientExternalDocument {
+                    let isChinese = language.resolved == .simplifiedChinese
+                    if !model.backlinks.isEmpty {
+                        Menu {
+                            Section(isChinese ? "已关联到此 PDF 的笔记" : "Linked Notes") {
+                                ForEach(model.backlinks) { backlink in
+                                    Button {
+                                        model.openStudyNote(backlink.source.standardizedFileURL)
+                                    } label: {
+                                        Label(backlink.title, systemImage: "doc.text")
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button {
+                                let page = pdfReaderController.referencePageForCurrentSelection()
+                                let selectedText = pdfReaderController.selectedText()
+                                let anchor = pdfReaderController.selectedSourceAnchor()
+                                beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
+                            } label: {
+                                Label(
+                                    isChinese ? "新建或关联其他笔记…" : "New or Link Another Note…",
+                                    systemImage: "plus"
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .symbolRenderingMode(.monochrome)
+                                    .font(.system(size: 12, weight: .regular))
+                                Text(isChinese
+                                     ? "关联笔记 (\(model.backlinks.count))"
+                                     : "Study Notes (\(model.backlinks.count))")
+                                    .font(.system(size: 12, weight: .medium))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay {
+                                Capsule()
+                                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .help(isChinese ? "快速打开已关联的学习笔记，或新建笔记" : "Open a linked study note or create a new one")
+                        .accessibilityLabel(language.text("Study Note"))
+                        .accessibilityIdentifier("pks-pdf-open-study-note")
+                    } else {
+                        LeafspanHoverContainer { isHovered in
+                            Button {
+                                let page = pdfReaderController.referencePageForCurrentSelection()
+                                let selectedText = pdfReaderController.selectedText()
+                                let anchor = pdfReaderController.selectedSourceAnchor()
+                                beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "rectangle.split.2x1")
+                                        .symbolRenderingMode(.monochrome)
+                                        .font(.system(size: 12, weight: .regular))
+                                    Text(language.text("Study Note"))
+                                        .font(.system(size: 12, weight: .medium))
+                                }
+                                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay {
+                                    Capsule()
+                                        .strokeBorder(
+                                            Color.primary.opacity(isHovered ? 0.14 : (colorScheme == .dark ? 0.10 : 0.07)),
+                                            lineWidth: 0.5
+                                        )
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .help(language.text("Open or create a study note beside this PDF"))
+                        .accessibilityLabel(language.text("Study Note"))
+                        .accessibilityIdentifier("pks-pdf-open-study-note")
+                    }
+                }
+
+                if ((model.hasActiveMarkdownDocument
+                        && model.previewImage == nil
+                        && !model.isTransientExternalDocument)
+                    || model.previewPDF != nil)
+                    && model.externalBody == nil {
+                    let primaryInspectorAvailable = hasPrimaryInspectorContent
+                    LeafspanHoverIconButton(
+                        symbol: showingMindMap ? "sidebar.right" : "list.bullet.indent",
+                        isActive: showingOutline
+                    ) {
+                        toggleOutline()
+                    }
+                    .disabled(!primaryInspectorAvailable)
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .help(language.text(showingMindMap ? "Node Details" : "Document Outline"))
+                    .accessibilityLabel(language.text(showingMindMap ? "Node Details" : "Document Outline"))
+                    .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
+                    .accessibilityAddTraits(showingOutline ? .isSelected : [])
+                    .accessibilityIdentifier("pks-outline-menu")
+                }
+
+                if ((model.hasActiveMarkdownDocument
+                        && model.previewImage == nil
+                        && !model.isTransientExternalDocument)
+                    || model.previewPDF != nil)
+                    && model.externalBody == nil {
+                    LeafspanHoverIconButton(
+                        symbol: "link",
+                        isActive: showingBacklinks
+                    ) {
+                        toggleRelationships()
+                    }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .help(language.text("Links and related notes"))
+                    .accessibilityLabel(language.text("Links and related notes"))
+                    .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
+                    .accessibilityAddTraits(showingBacklinks ? .isSelected : [])
+                    .accessibilityIdentifier("pks-relationships-menu")
+                }
+
+                toolbarProgressIndicator
+
+                Menu {
+                    if model.isAnonymousDraft && model.externalBody == nil {
+                        Button(language.text("Save As…"), systemImage: "square.and.arrow.down") { _ = model.saveAs() }
+                        Button(language.text("Discard Draft…"), systemImage: "trash", role: .destructive) {
+                            draftToDiscard = model.anonymousDraftID
+                        }
+                        Divider()
+                    }
+
+                    if let file = activeDocumentFileURL {
+                        Section {
+                            fileActions(
+                                file,
+                                includesOpenInLeafspanAction: false,
+                                knownIsFolder: false
+                            )
+                        }
+                    } else if let link = model.previewSource?.webURL {
+                        Section {
+                            Button(language.text("Open Source in Browser"), systemImage: "globe") {
+                                model.openSourceLink(link)
+                            }
+                            Button(language.text("Copy Source Link"), systemImage: "link") {
+                                model.copySource(link.absoluteString)
+                            }
+                        }
+                    } else {
+                        Section {
+                            Button(language.text("Add Workspace…"), systemImage: "folder.badge.plus") {
+                                model.chooseWorkspace()
+                            }
+                            Button(language.text("Quick Open…"), systemImage: "magnifyingglass") {
+                                openQuickPicker()
+                            }
+                            Button(language.text("Search Workspace"), systemImage: "magnifyingglass") {
+                                focusKnowledgeSearch()
+                            }
+                        }
+                    }
+
+                    if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                        Section {
+                            Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
+                                showingProUpsell = true
+                            }
+                        }
+                    }
+                } label: {
+                    LeafspanHoverContainer { isHovered in
+                        toolbarSymbol("ellipsis.circle")
+                            .modifier(LeafspanChromeIconLabel(hovered: isHovered))
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 28, height: 28)
+                .help(language.text("More Actions"))
+                .accessibilityLabel(language.text("More Actions"))
+                .accessibilityIdentifier("pks-file-actions-menu")
+            }
+    }
+
+    private func toggleOutline() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            showingOutline.toggle()
+            if showingOutline { showingBacklinks = false }
+        }
+    }
+
+    private var workspaceLayout: some View {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 268, ideal: 312, max: 420)
+                .toolbarBackground(theme.chromeToolbarSurface(for: colorScheme), for: .windowToolbar)
+                .toolbarBackground(.visible, for: .windowToolbar)
+        } detail: {
+            GeometryReader { geometry in
+                let auxiliaryMinimumMainWidth = currentSurface.auxiliaryMinimumMainWidth
+                let inlineAuxiliary = auxiliaryListPresentation != "sheet"
+                    && NotesGeometry.fitsInlineAuxiliary(
+                        availableWidth: geometry.size.width,
+                        minimumMainWidth: auxiliaryMinimumMainWidth
+                    )
+
+                HStack(spacing: NotesGeometry.workspacePanelGap) {
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(
+                            cornerRadius: NotesGeometry.workspacePanelRadius,
+                            style: .continuous
+                        ))
+                        .overlay {
+                            RoundedRectangle(
+                                cornerRadius: NotesGeometry.workspacePanelRadius,
+                                style: .continuous
+                            )
+                            .strokeBorder(
+                                colorScheme == .dark
+                                    ? Color.white.opacity(0.09)
+                                    : Color.black.opacity(0.07),
+                                lineWidth: 0.5
+                            )
+                            .allowsHitTesting(false)
+                        }
+                        .shadow(
+                            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
+                            radius: colorScheme == .dark ? 8 : 7,
+                            x: 0,
+                            y: colorScheme == .dark ? 2 : 1.5
+                        )
+
+                    if model.externalBody == nil
+                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
+                        auxiliaryListPanel
+                            .frame(width: NotesGeometry.auxiliaryPanelWidth)
+                            .clipShape(RoundedRectangle(
+                                cornerRadius: NotesGeometry.workspacePanelRadius,
+                                style: .continuous
+                            ))
+                            .overlay {
+                                RoundedRectangle(
+                                    cornerRadius: NotesGeometry.workspacePanelRadius,
+                                    style: .continuous
+                                )
+                                .strokeBorder(
+                                    colorScheme == .dark
+                                        ? Color.white.opacity(0.09)
+                                        : Color.black.opacity(0.07),
+                                    lineWidth: 0.5
+                                )
+                                .allowsHitTesting(false)
+                            }
+                            .shadow(
+                                color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
+                                radius: colorScheme == .dark ? 8 : 7,
+                                x: 0,
+                                y: colorScheme == .dark ? 2 : 1.5
+                            )
+                    }
+                }
+                .padding(NotesGeometry.workspacePanelInset)
+                .background { WorkspaceChromeBackground(theme: theme) }
+                .sheet(isPresented: Binding(
+                    get: {
+                        model.externalBody == nil
+                            && (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
+                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil))
+                    },
+                    set: { if !$0 { showingOutline = false; showingBacklinks = false; showingPDFAnnotations = false } }
+                )) {
+                    auxiliaryListPanel.frame(width: 550, height: 610)
+                }
+            }
+        }
+    }
+
     private var sidebar: some View {
         HStack(spacing: 0) {
             SidebarIconRailView(
@@ -4086,8 +4254,9 @@ struct NotesWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(.ultraThinMaterial)
-        .background(theme.chromeGlassTint(for: colorScheme))
+        .background {
+            WorkspaceChromeBackground(theme: theme).ignoresSafeArea()
+        }
     }
 
     private func revealTreeRowIfAvailable(_ path: String, using proxy: ScrollViewProxy) {
@@ -4561,12 +4730,22 @@ struct NotesWindow: View {
     }
 
     private func jumpToOutlineHeading(_ heading: MarkdownOutlineHeading) {
-        guard let targetNote = model.selected?.standardizedFileURL,
-              MarkdownOutline.currentUTF16Offset(for: heading, in: model.draft) != nil else {
+        guard let targetNote = model.selected?.standardizedFileURL else { return }
+        let revision = model.draftRevision
+        let key = MarkdownSemanticSnapshot.Key(
+            identity: targetNote.path,
+            revision: revision
+        )
+        guard outlineSemanticKey == key,
+              outlineHeadings.indices.contains(heading.id),
+              outlineHeadings[heading.id] == heading else {
             showingOutline = false
             outlineHeadings = []
+            outlineSemanticKey = nil
             return
         }
+        let location = heading.utf16Offset
+        let expectedSource = model.draft
 
         // Outline navigation is a locator, not a mode switch. Read scrolls the
         // preview, Edit moves the native text cursor, and Split synchronizes both.
@@ -4587,14 +4766,14 @@ struct NotesWindow: View {
             // replaced the preview after another navigation action.
             try? await Task.sleep(for: .milliseconds(40))
             guard model.selected?.standardizedFileURL == targetNote,
+                  model.draftRevision == revision,
+                  model.draft == expectedSource,
                   !model.loadingNote, model.externalBody == nil,
                   mode == .edit || mode == .split,
                   let documentWindow,
                   documentWindow.isVisible,
                   let textView = markdownTextView(in: documentWindow.contentView),
-                  let location = MarkdownOutline.currentUTF16Offset(
-                    for: heading, in: textView.string
-                  ) else {
+                  textView.string == expectedSource else {
                 // Keep the current outline available for retry. A transient
                 // responder/window lookup failure must not disable navigation.
                 showingOutline = false
@@ -4795,6 +4974,30 @@ struct NotesWindow: View {
             }
         }
         .background(theme.canvas)
+        .overlay {
+            if let expandedDiagramSource {
+                LeafspanDiagramExpandedView(
+                    source: expandedDiagramSource,
+                    theme: theme,
+                    isChinese: language.resolved == .simplifiedChinese,
+                    onClose: {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                            self.expandedDiagramSource = nil
+                        }
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.canvas)
+                .transition(.opacity)
+                .zIndex(30)
+                .accessibilityIdentifier("pks-diagram-content-expanded")
+            }
+        }
+        .environment(\.leafspanDiagramExpand) { diagramSource in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                expandedDiagramSource = diagramSource
+            }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             openDroppedDocumentFiles(urls)
         } isTargeted: { targeted in
@@ -4847,10 +5050,10 @@ struct NotesWindow: View {
             ImageReaderView(url: url, language: language)
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
-        case .transientMarkdown, .externalPreview, .markdown(.read):
-            renderedNote
-        case .markdown(.edit):
-            editor
+        case .transientMarkdown, .externalPreview:
+            renderedNote(live: false)
+        case .markdown:
+            markdownDocumentHost()
         case .dualMarkdown:
             if let secondary = secondarySession {
                 LeafspanResizableSplit(
@@ -4889,11 +5092,7 @@ struct NotesWindow: View {
                                 .frame(height: 0.5)
                         }
 
-                        if mode == .edit {
-                            editor
-                        } else {
-                            renderedNote
-                        }
+                        markdownDocumentHost(allowsSplit: false)
                     }
                     .background(theme.canvas)
                     .accessibilityIdentifier("pks-dual-primary-note-pane")
@@ -4905,42 +5104,16 @@ struct NotesWindow: View {
                         lineAdjustment: lineAdjustment,
                         widthAdjustment: widthAdjustment,
                         root: model.root,
-                        onSwapWithPrimary: { swapPrimaryAndSecondaryNote() },
+                        onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
                         onPromoteToPrimary: { promoteSecondaryNote() },
                         onClose: { closeSecondaryNote() }
                     )
                 }
                 .accessibilityIdentifier("pks-dual-markdown-workspace")
             } else {
-                Group {
-                    if mode == .edit {
-                        editor
-                    } else {
-                        renderedNote
-                    }
-                }
-                .background(theme.canvas)
-                .accessibilityIdentifier("pks-dual-markdown-workspace")
-            }
-        case .markdown(.split):
-            LeafspanResizableSplit(
-                minLeadingWidth: 270,
-                minTrailingWidth: 270,
-                defaultRatio: 0.50,
-                coordinateSpaceName: "leafspan-md-split",
-                ratio: $markdownSplitRatio
-            ) {
-                editor
+                markdownDocumentHost(allowsSplit: false)
                     .background(theme.canvas)
-                    .accessibilityIdentifier("pks-markdown-edit-pane")
-            } trailing: {
-                renderedNote
-                    .background(theme.canvas)
-                    .overlay {
-                        theme.splitPreviewWash
-                            .allowsHitTesting(false)
-                    }
-                    .accessibilityIdentifier("pks-markdown-read-pane")
+                    .accessibilityIdentifier("pks-dual-markdown-workspace")
             }
         case .mindMap(let showSource):
             if showSource {
@@ -5030,6 +5203,79 @@ struct NotesWindow: View {
         }
     }
 
+    /// Stable Read / Edit / Split host. Editor and preview keep the same SwiftUI
+    /// identities while AnyLayout changes only their geometry. This preserves
+    /// NSTextView/ScrollView state instead of replacing the whole document tree
+    /// whenever the reading mode changes.
+    private func markdownDocumentHost(
+        allowsSplit: Bool = true,
+        splitFallback: ReadingMode = .read
+    ) -> some View {
+        GeometryReader { geometry in
+            let totalWidth = geometry.size.width
+            let totalHeight = geometry.size.height
+            let effectiveMode = (!allowsSplit && mode == .split) ? splitFallback : mode
+            let split = allowsSplit && effectiveMode == .split
+            let effectiveMinLeading = min(CGFloat(270), max(160, totalWidth * 0.45))
+            let effectiveMinTrailing = min(CGFloat(270), max(160, totalWidth * 0.45))
+            let maxLeading = max(effectiveMinLeading, totalWidth - effectiveMinTrailing)
+            let leadingWidth = split
+                ? min(max(totalWidth * CGFloat(markdownSplitRatio), effectiveMinLeading), maxLeading)
+                : totalWidth
+            let trailingWidth = split ? max(0, totalWidth - leadingWidth) : totalWidth
+            let documentLayout = split
+                ? AnyLayout(HStackLayout(spacing: 0))
+                : AnyLayout(ZStackLayout())
+
+            documentLayout {
+                editor
+                    .frame(width: leadingWidth, height: totalHeight)
+                    .opacity(effectiveMode == .read ? 0 : 1)
+                    .allowsHitTesting(effectiveMode != .read)
+                    .disabled(effectiveMode == .read || model.loadingNote)
+                    .accessibilityHidden(effectiveMode == .read)
+                    .accessibilityIdentifier("pks-markdown-edit-pane")
+                    .zIndex(effectiveMode == .read ? 0 : 1)
+
+                renderedNote(live: split, renderEnabled: effectiveMode != .edit)
+                    .frame(width: trailingWidth, height: totalHeight)
+                    .background(theme.canvas)
+                    .overlay {
+                        if split {
+                            theme.splitPreviewWash
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .opacity(effectiveMode == .edit ? 0 : 1)
+                    .allowsHitTesting(effectiveMode != .edit)
+                    .accessibilityHidden(effectiveMode == .edit)
+                    .accessibilityIdentifier("pks-markdown-read-pane")
+                    .zIndex(effectiveMode == .edit ? 0 : 1)
+            }
+            .frame(width: totalWidth, height: totalHeight, alignment: .topLeading)
+            .overlay(alignment: .leading) {
+                if split {
+                    LeafspanSplitDividerOverlay(
+                        totalWidth: totalWidth,
+                        minLeadingWidth: effectiveMinLeading,
+                        maxLeadingWidth: maxLeading,
+                        defaultRatio: 0.50,
+                        coordinateSpaceName: "leafspan-md-split",
+                        ratio: $markdownSplitRatio
+                    )
+                    .offset(x: leadingWidth - 5)
+                }
+            }
+            .coordinateSpace(name: "leafspan-md-split")
+        }
+        .background(theme.canvas)
+        .accessibilityIdentifier("pks-markdown-document-host")
+        // Mode changes stay inside one host. A different document gets one
+        // fresh editor/preview subtree so AppKit selection, scroll and undo
+        // presentation state can never bleed across file identities.
+        .id(model.documentIdentity)
+    }
+
     private func syncSplitScrollEnabled() {
         let isSplitMarkdown = (
             mode == .split
@@ -5049,11 +5295,21 @@ struct NotesWindow: View {
            primary.standardizedFileURL == targetURL {
             return
         }
-        if let existing = secondarySession, existing.isDirty, let existingURL = existing.fileURL {
-            try? existing.draft.write(to: existingURL, atomically: true, encoding: .utf8)
-            existing.markSaved()
-        }
+        let existingSession = secondarySession
         Task { @MainActor in
+            if let existingSession, existingSession.isDirty {
+                switch await DocumentSessionPersistence.flush(existingSession) {
+                case .saved:
+                    break
+                case .unavailable:
+                    model.message = language.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
+                    return
+                case .failed(let error):
+                    model.message = "\(language.text("Save failed")): \(error)"
+                    return
+                }
+            }
+            guard secondarySession === existingSession else { return }
             let loaded: Result<String, Error> = await Task.detached(priority: .userInitiated) {
                 do {
                     try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(targetURL, timeout: .seconds(30))
@@ -5086,10 +5342,6 @@ struct NotesWindow: View {
     }
 
     private func closeSecondaryNote() {
-        if let existing = secondarySession, existing.isDirty, let existingURL = existing.fileURL {
-            try? existing.draft.write(to: existingURL, atomically: true, encoding: .utf8)
-            existing.markSaved()
-        }
         secondarySession = nil
         workbenchState.closeSecondary()
         syncSplitScrollEnabled()
@@ -5101,18 +5353,20 @@ struct NotesWindow: View {
         model.openFile(targetURL)
     }
 
-    private func swapPrimaryAndSecondaryNote() {
+    @MainActor
+    private func swapPrimaryAndSecondaryNote() async {
         guard let oldPrimaryURL = model.selected,
               let oldSecondary = secondarySession,
               let oldSecondaryURL = oldSecondary.fileURL,
               oldPrimaryURL.standardizedFileURL != oldSecondaryURL.standardizedFileURL else { return }
         if model.isDirty {
-            model.save()
+            guard await model.saveAsync(), !model.isDirty,
+                  model.selected?.standardizedFileURL == oldPrimaryURL.standardizedFileURL else {
+                return
+            }
         }
-        if oldSecondary.isDirty {
-            try? oldSecondary.draft.write(to: oldSecondaryURL, atomically: true, encoding: .utf8)
-            oldSecondary.markSaved()
-        }
+        // The SecondaryNotePane action flushes its session before invoking
+        // swapPrimaryAndSecondaryNote. Programmatic closes rely on onDisappear.
         let oldPrimaryDraft = model.draft
         let swappedSecondary = DocumentSession(
             fileURL: oldPrimaryURL,
@@ -5142,7 +5396,10 @@ struct NotesWindow: View {
         return MindMapCanvas(
             source: $model.draft,
             selectedID: $mindMapSelectionLine,
+            initialSelectionUTF16Offset: $pendingMindMapSelectionUTF16Offset,
             revision: model.draftRevision,
+            presentationIdentity: sourceIdentity,
+            presentationStore: mindMapPresentationStore,
             validateSource: { expectedRevision, expectedSource in
                 model.documentIdentity == sourceIdentity
                     && model.hasActiveMarkdownDocument
@@ -5177,7 +5434,11 @@ struct NotesWindow: View {
             },
             connectNote: { nodeID in beginMindMapLink(nodeID: nodeID) },
             connectSection: { nodeID in beginMindMapLink(nodeID: nodeID, section: true) },
-            createLinkedNote: { nodeID in createLinkedNoteFromMindMap(nodeID: nodeID) },
+            createLinkedNote: { nodeID in
+                Task { @MainActor in
+                    await createLinkedNoteFromMindMap(nodeID: nodeID)
+                }
+            },
             revealSource: { line in
                 if model.isAnonymousDraft {
                     model.message = language.text("Save the mind map before using note links or source navigation.")
@@ -5221,10 +5482,24 @@ struct NotesWindow: View {
                     guard PDFStudyNoteTarget.resolve(
                         note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody
                     )?.standardizedFileURL == note.standardizedFileURL else { return }
-                    let targetNode = showingMindMap
-                        ? (mindMapSelectionLine ?? MindMapOutline.nodes(in: model.draft).first?.id)
-                        : nil
+                    let targetsMindMap = showingMindMap
+                    let existingTargetNode = targetsMindMap ? mindMapSelectionLine : nil
                     Task { @MainActor in
+                        var targetNode = existingTargetNode
+                        if targetsMindMap, targetNode == nil {
+                            let identity = model.documentIdentity
+                            let revision = model.draftRevision
+                            targetNode = await model.markdownSemanticSnapshot(
+                                expectedIdentity: identity,
+                                expectedRevision: revision
+                            )?.nodes.first?.id
+                            guard model.selected?.standardizedFileURL
+                                == note.standardizedFileURL else { return }
+                            if mindMapSelectionLine == nil {
+                                mindMapSelectionLine = targetNode
+                            }
+                        }
+
                         let saved: Bool
                         if targetNode == nil,
                            let root = model.root,
@@ -5563,10 +5838,11 @@ struct NotesWindow: View {
             // Preserve the normal read/edit mode whenever the map is not visible.
             if showingMindMap {
                 mindMapCanvas(embeddedInStudy: true)
-            } else if mode == .read {
-                renderedNote
             } else {
-                editor
+                // PDF Study already consumes one pane for the PDF. Keep the
+                // note surface stable and collapse Split to Edit rather than
+                // creating a third column.
+                markdownDocumentHost(allowsSplit: false, splitFallback: .edit)
             }
         }
         .background(theme.canvas)
@@ -5660,9 +5936,17 @@ struct NotesWindow: View {
             let horizontalInset: CGFloat = geometry.size.width < 560
                 ? 20
                 : NotesGeometry.documentInset
+            let contentWidth = NotesGeometry.adaptiveDocumentWidth(
+                viewportWidth: geometry.size.width,
+                preferredWidth: theme.typography.pageWidth + widthAdjustment,
+                horizontalInset: horizontalInset
+            )
             VStack(spacing: 0) {
                 if showMarkdownToolbar {
-                    markdownFormattingToolbar(horizontalInset: horizontalInset)
+                    markdownFormattingToolbar(
+                        horizontalInset: horizontalInset,
+                        contentWidth: contentWidth
+                    )
                 }
                 TextEditor(text: $model.draft)
                     .focused($editorFocused)
@@ -5672,7 +5956,7 @@ struct NotesWindow: View {
                     .foregroundColor(theme.ink)
                     .tint(theme.linkColor)
                     .scrollContentBackground(.hidden)
-                    .frame(maxWidth: theme.typography.pageWidth + widthAdjustment)
+                    .frame(maxWidth: contentWidth)
                     .padding(.leading, horizontalInset)
                     .padding(.trailing, max(horizontalInset, 28))
                     .padding(.top, NotesGeometry.editorContentTopInset(
@@ -5728,11 +6012,15 @@ struct NotesWindow: View {
                         }
                     }
                     .onAppear {
-                        resetNativeEditorUndoBaseline()
-                        scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
-                        Task { @MainActor in
-                            await Task.yield()
-                            applyPendingMarkdownReveal()
+                        // The stable host may mount the editor while Read is
+                        // visible. Defer editor-only work until it is interactive.
+                        if mode != .read {
+                            resetNativeEditorUndoBaseline()
+                            scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
+                            Task { @MainActor in
+                                await Task.yield()
+                                applyPendingMarkdownReveal()
+                            }
                         }
                     }
             }
@@ -5760,7 +6048,10 @@ struct NotesWindow: View {
         }
     }
 
-    private func markdownFormattingToolbar(horizontalInset: CGFloat) -> some View {
+    private func markdownFormattingToolbar(
+        horizontalInset: CGFloat,
+        contentWidth: CGFloat
+    ) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
                 markdownCommandButton(
@@ -5820,7 +6111,7 @@ struct NotesWindow: View {
                 Spacer(minLength: 0)
             }
         }
-        .frame(maxWidth: theme.typography.pageWidth + widthAdjustment, alignment: .leading)
+        .frame(maxWidth: contentWidth, alignment: .leading)
         .padding(.horizontal, horizontalInset)
         .frame(maxWidth: .infinity, alignment: .center)
         .buttonStyle(.plain)
@@ -5863,13 +6154,14 @@ struct NotesWindow: View {
                     Text(language.text("Format"))
                         .font(.caption.weight(.medium))
                 }
-                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                .foregroundStyle(LeafspanSemanticTokens.controlForeground(active: false, hovered: isHovered))
                 .padding(.trailing, 6)
                 .background(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                        : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    isHovered ? LeafspanSemanticTokens.controlHoverFill(for: colorScheme) : .clear,
+                    in: RoundedRectangle(
+                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                        style: .continuous
+                    )
                 )
             }
         }
@@ -5899,13 +6191,11 @@ struct NotesWindow: View {
                     size: NotesGeometry.markdownFormattingSymbolSize,
                     target: NotesGeometry.markdownFormattingToolbarTarget
                 )
-                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                .background(
-                    isHovered
-                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-                        : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
+                .modifier(LeafspanChromeIconLabel(
+                    hovered: isHovered,
+                    target: NotesGeometry.markdownFormattingToolbarTarget,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl
+                ))
             }
         }
         .menuStyle(.borderlessButton)
@@ -5965,13 +6255,12 @@ struct NotesWindow: View {
             showingMindMapSourcePane = false
             if let textView = MarkdownNativeCommand.activeTextView()
                 ?? markdownTextView(in: NSApp.keyWindow?.contentView) {
-                mindMapSelectionLine = MindMapOutline.nodeID(
-                    atUTF16Offset: textView.selectedRange().location,
-                    in: model.draft
-                )
-            } else if mindMapSelectionLine == nil {
-                mindMapSelectionLine = MindMapOutline.nodes(in: model.draft).first?.id
+                // Capture intent only. The mounted Canvas resolves this caret
+                // against its shared semantic snapshot off the entry path.
+                pendingMindMapSelectionUTF16Offset = textView.selectedRange().location
             }
+            // Without an active editor, retain any one-shot navigation intent
+            // captured by backlink/source navigation. The Canvas consumes it.
             showingMindMap = true
             if model.previewPDF != nil {
                 compactStudyShowsStudyPane = true
@@ -5985,6 +6274,7 @@ struct NotesWindow: View {
             showingMindMap = false
             showingMindMapSourcePane = false
             activeAnonymousMindMapID = nil
+            pendingMindMapSelectionUTF16Offset = nil
             pendingMarkdownReveal = nil
             mode = restoredMode
             if restoredMode != .read {
@@ -5997,20 +6287,33 @@ struct NotesWindow: View {
     }
 
     private func revealMarkdownLine(_ line: Int) {
-        guard MindMapOutline.sourceLineRange(in: model.draft, nodeID: line) != nil else { return }
         revealMarkdownLineIndex(
             line,
-            keepMindMapVisible: showingMindMap && model.previewPDF == nil
+            keepMindMapVisible: showingMindMap && model.previewPDF == nil,
+            preferredMindMapNodeID: line
         )
     }
 
-    private func revealMarkdownLineIndex(_ line: Int, keepMindMapVisible: Bool = false) {
+    private func revealMarkdownLineIndex(
+        _ line: Int,
+        keepMindMapVisible: Bool = false,
+        preferredMindMapNodeID: Int? = nil
+    ) {
         guard let note = model.selected,
               let range = MarkdownOutline.lineRange(in: model.draft, lineIndex: line) else {
             model.message = language.text("Link target not available in this directory.")
             return
         }
-        mindMapSelectionLine = MindMapOutline.nodeID(atUTF16Offset: range.location, in: model.draft)
+        if let preferredMindMapNodeID {
+            mindMapSelectionLine = preferredMindMapNodeID
+            pendingMindMapSelectionUTF16Offset = nil
+        } else {
+            // Backlink locations are arbitrary Markdown lines. Preserve only the
+            // canonical text offset; resolve the nearest node later from the
+            // shared semantic snapshot if the user opens Mind Map.
+            mindMapSelectionLine = nil
+            pendingMindMapSelectionUTF16Offset = range.location
+        }
         pendingMarkdownReveal = MarkdownEditorRevealRequest(
             note: note.standardizedFileURL,
             target: .line(line),
@@ -6069,9 +6372,13 @@ struct NotesWindow: View {
     }
 
 
-    private var renderedNote: some View {
+    private func renderedNote(
+        live: Bool,
+        renderEnabled: Bool = true
+    ) -> some View {
         MarkdownPreviewPane(source: model.body, revision: model.bodyRevision,
-                            live: mode == .split,
+                            live: live,
+                            renderEnabled: renderEnabled,
                             identity: model.documentIdentity,
                             theme: theme,
                             fontAdjustment: fontAdjustment,

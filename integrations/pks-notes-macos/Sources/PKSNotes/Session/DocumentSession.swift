@@ -60,6 +60,14 @@ final class DocumentSession: Identifiable {
         revision &+= 1
     }
 
+    func replacePath(_ old: URL, with new: URL) {
+        guard let current = fileURL else { return }
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        if let rebased = mutation.rebased(current) {
+            fileURL = rebased
+        }
+    }
+
     func markSaved(to url: URL? = nil) {
         if let url {
             fileURL = url
@@ -140,6 +148,46 @@ final class DualPaneWorkbenchState {
         primary = sec
         secondary = pri
         focusedSlot = focusedSlot == .primary ? .secondary : .primary
+    }
+
+    func removePath(_ item: URL) {
+        let removal = WorkspacePathRemoval(url: item)
+        if let primary, isRemoved(primary, by: removal) {
+            self.primary = secondary
+            secondary = nil
+            focusedSlot = .primary
+            return
+        }
+        if let secondary, isRemoved(secondary, by: removal) {
+            self.secondary = nil
+            focusedSlot = .primary
+        }
+    }
+
+    func replacePath(_ old: URL, with new: URL) {
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        primary = primary.map { rebased($0, using: mutation) }
+        secondary = secondary.map { rebased($0, using: mutation) }
+    }
+
+    private func isRemoved(_ item: SlotItem, by removal: WorkspacePathRemoval) -> Bool {
+        switch item {
+        case .markdown:
+            return false
+        case .pdf(let url), .image(let url):
+            return removal.contains(url)
+        }
+    }
+
+    private func rebased(_ item: SlotItem, using mutation: WorkspacePathMutation) -> SlotItem {
+        switch item {
+        case .markdown:
+            return item
+        case .pdf(let url):
+            return .pdf(mutation.rebased(url) ?? url)
+        case .image(let url):
+            return .image(mutation.rebased(url) ?? url)
+        }
     }
 
     func focus(_ slot: WorkbenchSlot) {

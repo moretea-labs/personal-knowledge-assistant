@@ -61,9 +61,130 @@ struct WorkspaceLinkCandidateIndex: Sendable {
     static let empty = WorkspaceLinkCandidateIndex(markdownFiles: [])
 }
 
-struct GlobalFileIndexSnapshot {
+/// Complete-vault session index shared by Quick Open, link activation,
+/// relationship presentation and backlink matching.
+///
+/// The filesystem remains authoritative. This snapshot only centralizes the
+/// candidate set and resolution semantics so features never build competing
+/// basename/path indexes.
+struct WorkspaceFileIndexSnapshot: Sendable {
+    let root: URL
     let quickOpenEntries: [NoteTreePresentation.QuickOpenEntry]
     let linkCandidates: WorkspaceLinkCandidateIndex
+
+    init(
+        root: URL,
+        quickOpenEntries: [NoteTreePresentation.QuickOpenEntry],
+        linkCandidates: WorkspaceLinkCandidateIndex
+    ) {
+        self.root = root.standardizedFileURL
+        self.quickOpenEntries = quickOpenEntries
+        self.linkCandidates = linkCandidates
+    }
+
+    init(
+        root: URL,
+        quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = [],
+        markdownFiles: [URL]
+    ) {
+        self.init(
+            root: root,
+            quickOpenEntries: quickOpenEntries,
+            linkCandidates: WorkspaceLinkCandidateIndex(markdownFiles: markdownFiles)
+        )
+    }
+
+    var markdownFiles: [URL] { linkCandidates.markdownFiles }
+
+    func contains(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return quickOpenEntries.contains {
+            $0.item.url.standardizedFileURL.path == path
+        }
+    }
+
+    func applying(_ mutation: WorkspacePathMutation) -> WorkspaceFileIndexSnapshot {
+        var changed = false
+        let entries = quickOpenEntries.map { entry in
+            guard let rebased = mutation.rebased(entry.item.url) else { return entry }
+            changed = true
+            return NoteTreePresentation.QuickOpenEntry(
+                item: NoteItem(url: rebased, children: nil),
+                insertionOrder: entry.insertionOrder
+            )
+        }
+        return changed ? rebuilding(entries) : self
+    }
+
+    func removing(_ removal: WorkspacePathRemoval) -> WorkspaceFileIndexSnapshot {
+        let entries = quickOpenEntries.filter { !removal.contains($0.item.url) }
+        return entries.count == quickOpenEntries.count ? self : rebuilding(entries)
+    }
+
+    func adding(_ urls: [URL]) -> WorkspaceFileIndexSnapshot {
+        guard !urls.isEmpty else { return self }
+        var entries = quickOpenEntries
+        var seen = Set(entries.map { $0.item.url.standardizedFileURL.path })
+        var nextOrder = (entries.map(\.insertionOrder).max() ?? -1) + 1
+        var changed = false
+        for raw in urls {
+            let url = raw.standardizedFileURL
+            guard WorkspaceFiles.contains(url, in: root),
+                  seen.insert(url.path).inserted else { continue }
+            entries.append(.init(
+                item: NoteItem(url: url, children: nil),
+                insertionOrder: nextOrder
+            ))
+            nextOrder += 1
+            changed = true
+        }
+        return changed ? rebuilding(entries) : self
+    }
+
+    func copyingSubtree(
+        from source: URL,
+        to destination: URL
+    ) -> WorkspaceFileIndexSnapshot {
+        let mapping = WorkspacePathMutation(oldURL: source, newURL: destination)
+        let copied = quickOpenEntries.compactMap { entry -> URL? in
+            mapping.rebased(entry.item.url)
+        }
+        return adding(copied)
+    }
+
+    private func rebuilding(
+        _ sourceEntries: [NoteTreePresentation.QuickOpenEntry]
+    ) -> WorkspaceFileIndexSnapshot {
+        var entries = sourceEntries
+        NoteTreePresentation.sortQuickOpenEntries(&entries)
+        return WorkspaceFileIndexSnapshot(
+            root: root,
+            quickOpenEntries: entries,
+            markdownFiles: entries.compactMap { entry in
+                entry.item.isMarkdown ? entry.item.url.standardizedFileURL : nil
+            }
+        )
+    }
+
+    func resolve(_ rawTarget: String, from note: URL) -> URL? {
+        WorkspaceFiles.resolveLinkedTarget(
+            rawTarget,
+            from: note,
+            in: root,
+            candidates: linkCandidates.markdownFiles,
+            candidateBasenames: linkCandidates.byBasename
+        )
+    }
+
+    func matches(_ rawTarget: String, from note: URL, target: URL) -> Bool {
+        WorkspaceFiles.linkedTargetMatches(
+            rawTarget,
+            from: note,
+            target: target,
+            in: root,
+            candidateBasenames: linkCandidates.byBasename
+        )
+    }
 }
 
 /// Session-only memoization of raw outgoing Markdown links. The file itself
@@ -213,7 +334,30 @@ enum WorkspaceBacklinks {
         target: URL,
         root: URL,
         files: [NoteItem],
-        candidateIndex suppliedCandidateIndex: WorkspaceLinkCandidateIndex? = nil,
+        candidateIndex: WorkspaceLinkCandidateIndex?,
+        parseCache: WorkspaceBacklinkParseCache? = nil
+    ) -> BacklinkScanResult {
+        let fileIndex = candidateIndex.map {
+            WorkspaceFileIndexSnapshot(
+                root: root,
+                quickOpenEntries: [],
+                linkCandidates: $0
+            )
+        }
+        return scan(
+            target: target,
+            root: root,
+            files: files,
+            fileIndex: fileIndex,
+            parseCache: parseCache
+        )
+    }
+
+    static func scan(
+        target: URL,
+        root: URL,
+        files: [NoteItem],
+        fileIndex suppliedFileIndex: WorkspaceFileIndexSnapshot? = nil,
         parseCache: WorkspaceBacklinkParseCache? = nil
     ) -> BacklinkScanResult {
         let target = target.standardizedFileURL
@@ -226,10 +370,9 @@ enum WorkspaceBacklinks {
             )
         }
 
-        let candidateIndex = suppliedCandidateIndex
-            ?? WorkspaceLinkCandidateIndex(markdownFiles: markdownFiles(files))
-        let candidates = candidateIndex.markdownFiles
-        let candidateBasenames = candidateIndex.byBasename
+        let fileIndex = suppliedFileIndex
+            ?? WorkspaceFileIndexSnapshot(root: root, markdownFiles: markdownFiles(files))
+        let candidates = fileIndex.markdownFiles
         var result: [NoteBacklink] = []
         var skippedDatalessFiles = 0
         var skippedUnavailableFiles = 0
@@ -266,12 +409,10 @@ enum WorkspaceBacklinks {
 
             var lineCounts: [Int: Int] = [:]
             var lineContexts: [Int: String] = [:]
-            for occurrence in occurrences where WorkspaceFiles.linkedTargetMatches(
+            for occurrence in occurrences where fileIndex.matches(
                 occurrence.link.target,
                 from: source,
-                target: target,
-                in: root,
-                candidateBasenames: candidateBasenames
+                target: target
             ) {
                 lineCounts[occurrence.lineIndex, default: 0] += 1
                 if lineContexts[occurrence.lineIndex] == nil {

@@ -47,6 +47,35 @@ enum DocumentEditorPositionStore {
         ).normalized
     }
 
+    static func removePath(
+        _ item: URL,
+        defaults: UserDefaults = .standard
+    ) {
+        let removal = WorkspacePathRemoval(url: item)
+        guard let existing = defaults.dictionary(forKey: defaultsKey) else { return }
+        let kept = removal.removingPathKeys(existing)
+        if kept.isEmpty {
+            defaults.removeObject(forKey: defaultsKey)
+        } else {
+            defaults.set(kept, forKey: defaultsKey)
+        }
+    }
+
+    static func replacePath(
+        _ old: URL,
+        with new: URL,
+        defaults: UserDefaults = .standard
+    ) {
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        guard let existing = defaults.dictionary(forKey: defaultsKey) else { return }
+        let rebased = mutation.rebasingPathKeys(existing)
+        if rebased.isEmpty {
+            defaults.removeObject(forKey: defaultsKey)
+        } else {
+            defaults.set(rebased, forKey: defaultsKey)
+        }
+    }
+
     static func set(
         _ position: DocumentEditorPosition,
         for identity: String,

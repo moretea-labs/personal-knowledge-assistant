@@ -2,6 +2,7 @@
 set -euo pipefail
 source_root="$(cd "$(dirname "$0")/.." && pwd)"
 python3 "$source_root/scripts/verify-app-icon.py"
+python3 "$source_root/scripts/verify-localization.py"
 binary="$source_root/.build/release/PKSNotes"
 icon="$source_root/Resources/AppIcon.icns"
 if [[ ! -f "$icon" ]]; then

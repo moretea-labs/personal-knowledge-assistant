@@ -142,6 +142,64 @@ final class PDFAnnotationStore: ObservableObject {
         }
     }
 
+    func removePath(_ item: URL, in root: URL?) {
+        guard let root else { return }
+        let rootURL = root.standardizedFileURL
+        guard let relative = NoteNavigationStore.relativePath(item, in: rootURL) else { return }
+        let prefix = relative + "/"
+        let oldCount = annotationsByPDF.count
+        annotationsByPDF = annotationsByPDF.filter { key, _ in
+            key != relative && !key.hasPrefix(prefix)
+        }
+        if annotationsByPDF.count != oldCount {
+            scheduleSave(for: rootURL)
+        }
+    }
+
+    func replacePath(_ old: URL, with new: URL, in root: URL?) {
+        guard let root else { return }
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        let rootURL = root.standardizedFileURL
+
+        var moved: [(String, [PDFStudyAnnotation])] = []
+        for (key, annotations) in annotationsByPDF {
+            let absolute = rootURL.appendingPathComponent(key).standardizedFileURL
+            guard let rebased = mutation.rebased(absolute),
+                  let newKey = NoteNavigationStore.relativePath(rebased, in: rootURL) else { continue }
+            let rewritten = annotations.map {
+                PDFStudyAnnotation(
+                    id: $0.id,
+                    pdfKey: newKey,
+                    page: $0.page,
+                    quote: $0.quote,
+                    note: $0.note,
+                    color: $0.color,
+                    anchor: $0.anchor,
+                    createdAt: $0.createdAt
+                )
+            }
+            moved.append((newKey, rewritten))
+        }
+        guard !moved.isEmpty else { return }
+
+        let oldRelative = NoteNavigationStore.relativePath(old, in: rootURL)
+        let newRelative = NoteNavigationStore.relativePath(new, in: rootURL)
+        if let oldRelative {
+            annotationsByPDF = annotationsByPDF.filter { key, _ in
+                key != oldRelative && !key.hasPrefix(oldRelative + "/")
+            }
+        }
+        if let newRelative {
+            annotationsByPDF = annotationsByPDF.filter { key, _ in
+                key != newRelative && !key.hasPrefix(newRelative + "/")
+            }
+        }
+        for (key, annotations) in moved {
+            annotationsByPDF[key] = annotations
+        }
+        scheduleSave(for: rootURL)
+    }
+
     func annotations(for pdf: URL, in root: URL?) -> [PDFStudyAnnotation] {
         let key = Self.pdfKey(for: pdf, in: root)
         return (annotationsByPDF[key] ?? []).sorted { lhs, rhs in

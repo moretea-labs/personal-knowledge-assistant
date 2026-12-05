@@ -93,6 +93,147 @@ final class MarkdownOutlineTests: XCTestCase {
         XCTAssertTrue(nodes.contains { $0.attachedBodyFingerprint != 0 })
     }
 
+    func testSemanticSnapshotMatchesCanonicalRawMarkdownProjections() throws {
+        let source = """
+        # Root
+        Intro with [Guide](Docs/Guide.md)
+
+        - Parent
+          body
+          - Child
+            [Reference](../Reference.md)
+
+        ~~~markdown
+        ## Hidden
+        [Ignored](Hidden.md)
+        ~~~
+
+        ## Visible
+        """
+
+        let snapshot = try XCTUnwrap(MarkdownSemanticSnapshot.build(
+            identity: "/tmp/Note.md",
+            revision: 7,
+            source: source
+        ))
+        let directNodes = MindMapOutline.nodes(in: source)
+        let directCodeLines = MindMapOutline.blockCodeLineFlags(in: source)
+        let directHeadings = MarkdownOutline.headings(in: source)
+        let directLinks = MindMapOutline.knowledgeLinks(in: source)
+
+        XCTAssertEqual(snapshot.key.identity, "/tmp/Note.md")
+        XCTAssertEqual(snapshot.key.revision, 7)
+        XCTAssertEqual(snapshot.nodes, directNodes)
+        XCTAssertEqual(snapshot.codeLines, directCodeLines)
+        XCTAssertEqual(snapshot.headings, directHeadings)
+        XCTAssertEqual(snapshot.knowledgeLinks, directLinks)
+        XCTAssertEqual(snapshot.lineStartOffsets, MindMapOutline.lineStartOffsets(in: source))
+        XCTAssertEqual(
+            snapshot.rawPreviewSectionStartLines,
+            MarkdownOutline.previewSectionStartLines(
+                in: source,
+                codeLines: directCodeLines
+            )
+        )
+        XCTAssertEqual(snapshot.parentNodeIDs, MindMapOutline.parentIDs(in: directNodes))
+        XCTAssertEqual(
+            snapshot.nodePresentations,
+            MindMapOutline.presentations(in: source, nodes: directNodes)
+        )
+    }
+
+    func testPrecomputedNodesPreserveCodeAndLinkScanningSemantics() {
+        let source = """
+        # Root
+        - Parent
+          body [One](One.md)
+          - Child
+            ~~~swift
+            [Ignored](Hidden.md)
+            ~~~
+            [Two](Two.md)
+        """
+        let nodes = MindMapOutline.nodes(in: source)
+
+        XCTAssertEqual(
+            MindMapOutline.blockCodeLineFlags(in: source, nodes: nodes),
+            MindMapOutline.blockCodeLineFlags(in: source)
+        )
+        XCTAssertEqual(
+            MindMapOutline.knowledgeLinks(in: source, nodes: nodes),
+            MindMapOutline.knowledgeLinks(in: source)
+        )
+    }
+
+    func testCachedPreviewSectionLocatorMatchesCanonicalLookup() throws {
+        let headingDocument = """
+        # Root
+        Intro 😀 text.
+
+        ## First
+        Paragraph one.
+
+        ~~~swift
+        ## Not a section
+        ~~~
+
+        ## Second
+        Final paragraph.
+        """
+        let proseParagraph = String(repeating: "A long prose sentence with words. ", count: 80)
+        let longProse = Array(repeating: proseParagraph, count: 12)
+            .joined(separator: "\n\n")
+
+        for source in [headingDocument, longProse] {
+            let codeLines = MindMapOutline.blockCodeLineFlags(in: source)
+            let starts = MarkdownOutline.previewSectionStartLines(
+                in: source,
+                codeLines: codeLines
+            )
+            let lineOffsets = MindMapOutline.lineStartOffsets(in: source)
+            XCTAssertFalse(starts.isEmpty)
+
+            for line in lineOffsets.indices {
+                XCTAssertEqual(
+                    MarkdownOutline.previewSectionID(
+                        containingLineIndex: line,
+                        sectionStartLines: starts
+                    ),
+                    MarkdownOutline.previewSectionID(
+                        containingLineIndex: line,
+                        in: source
+                    )
+                )
+            }
+            XCTAssertNil(
+                MarkdownOutline.previewSectionID(
+                    containingLineIndex: lineOffsets.count,
+                    in: source
+                )
+            )
+
+            let utf16Length = (source as NSString).length
+            let sampleOffsets = Set(
+                [0, utf16Length]
+                + lineOffsets
+                + lineOffsets.map { min(utf16Length, $0 + 1) }
+            )
+            for offset in sampleOffsets {
+                XCTAssertEqual(
+                    MarkdownOutline.previewSectionID(
+                        containingUTF16Offset: offset,
+                        lineStartOffsets: lineOffsets,
+                        sectionStartLines: starts
+                    ),
+                    MarkdownOutline.previewSectionID(
+                        containingUTF16Offset: offset,
+                        in: source
+                    )
+                )
+            }
+        }
+    }
+
     func testHeadingOffsetsUseUTF16ForNativeTextViewSelection() {
         let source = "😀 preface\n# 标题\nBody\n## Next"
         let headings = MarkdownOutline.headings(in: source)

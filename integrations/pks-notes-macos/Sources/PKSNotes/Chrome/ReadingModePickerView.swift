@@ -5,38 +5,39 @@ import SwiftUI
 struct ReadingModePickerView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let mode: ReadingMode
     let showingMindMap: Bool
     let showingMindMapSourcePane: Bool
+    let allowsSplit: Bool
     let onSelect: (ReadingMode) -> Void
 
     @Namespace private var readingModeNamespace
     @State private var hoveredReadingMode: ReadingMode?
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: LeafspanRawTokens.ModePicker.spacing) {
             ForEach(ReadingMode.allCases, id: \.self) { choice in
+                let enabled = choice != .split || allowsSplit
                 let selected = showingMindMap ? choice == .split && showingMindMapSourcePane : mode == choice
                 Button {
                     onSelect(choice)
                 } label: {
                     Image(systemName: choice.symbol)
                         .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 12.5, weight: .regular))
+                        .font(.system(size: LeafspanRawTokens.ModePicker.symbolSize, weight: .regular))
                         .foregroundStyle(selected ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 7)
-                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .padding(.horizontal, LeafspanRawTokens.ModePicker.segmentHorizontalPadding)
+                        .frame(maxWidth: .infinity, minHeight: LeafspanRawTokens.ModePicker.segmentHeight)
                         .background {
                             if selected {
                                 Capsule()
                                     .fill(
-                                        colorScheme == .dark
-                                            ? Color.white.opacity(0.15)
-                                            : Color.white.opacity(0.92)
+                                        LeafspanSemanticTokens.modeSelectionFill(for: colorScheme)
                                     )
                                     .shadow(
-                                        color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                                        color: LeafspanSemanticTokens.modeSelectionShadow(for: colorScheme),
                                         radius: 3,
                                         x: 0,
                                         y: 1
@@ -44,12 +45,14 @@ struct ReadingModePickerView: View {
                                     .matchedGeometryEffect(id: "reading-mode", in: readingModeNamespace)
                             } else if hoveredReadingMode == choice {
                                 Capsule()
-                                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04))
+                                    .fill(LeafspanSemanticTokens.modeHoverFill(for: colorScheme))
                             }
                         }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(!enabled)
+                .opacity(LeafspanSemanticTokens.enabledOpacity(enabled))
                 .onHover { hovering in
                     if hovering {
                         hoveredReadingMode = choice
@@ -58,23 +61,31 @@ struct ReadingModePickerView: View {
                     }
                 }
                 .keyboardShortcut(choice.shortcut, modifiers: .command)
-                .help(showingMindMap && choice == .split
-                      ? language.text("Show Markdown Beside Map")
-                      : "\(language.text(choice.rawValue)) Markdown")
+                .help(!enabled
+                      ? (language.resolved == .simplifiedChinese
+                         ? "PDF 学习模式下不提供第三栏分屏"
+                         : "Split is unavailable while PDF Study is open")
+                      : (showingMindMap && choice == .split
+                         ? language.text("Show Markdown Beside Map")
+                         : "\(language.text(choice.rawValue)) Markdown"))
                 .accessibilityLabel(language.text(choice.rawValue))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("pks-mode-\(choice.rawValue.lowercased())")
             }
         }
-        .padding(2.5)
+        .padding(LeafspanRawTokens.ModePicker.containerPadding)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay {
             Capsule()
                 .strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                    LeafspanSemanticTokens.modeBorder(for: colorScheme),
                     lineWidth: 0.5
                 )
                 .allowsHitTesting(false)
         }
+        // Animate only the selector capsule. Mode changes must not put the
+        // surrounding window toolbar/sidebar chrome into the same transaction.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: mode)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showingMindMapSourcePane)
     }
 }

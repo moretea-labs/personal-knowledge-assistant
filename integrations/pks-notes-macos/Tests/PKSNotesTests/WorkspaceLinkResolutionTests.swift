@@ -84,6 +84,92 @@ final class WorkspaceLinkResolutionTests: XCTestCase {
         XCTAssertEqual(resolved?.standardizedFileURL.path, target.standardizedFileURL.path)
     }
 
+    func testWorkspaceFileIndexSnapshotSharesResolveAndBacklinkMatchSemantics() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let source = root.appendingPathComponent("Source.md")
+        let local = root.appendingPathComponent("Notes/Target.md")
+        let other = root.appendingPathComponent("Archive/Target.md")
+        try write("# Source", to: source)
+        try write("# Local", to: local)
+        try write("# Other", to: other)
+
+        let index = WorkspaceFileIndexSnapshot(
+            root: root,
+            markdownFiles: [source, local, other]
+        )
+
+        XCTAssertNil(index.resolve("Target", from: source))
+        XCTAssertEqual(
+            index.resolve("Notes/Target.md", from: source)?.standardizedFileURL.path,
+            local.standardizedFileURL.path
+        )
+        XCTAssertTrue(index.matches("Notes/Target.md", from: source, target: local))
+        XCTAssertFalse(index.matches("Notes/Target.md", from: source, target: other))
+        XCTAssertEqual(
+            index.resolve("/Archive/Target.md", from: source)?.standardizedFileURL.path,
+            other.standardizedFileURL.path
+        )
+        XCTAssertTrue(index.matches("/Archive/Target.md", from: source, target: other))
+    }
+
+    func testWorkspaceFileIndexSnapshotPatchesLocalFilesystemMutationsInMemory() throws {
+        let root = try makeWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("Notes", isDirectory: true)
+        let movedFolder = root.appendingPathComponent("Renamed", isDirectory: true)
+        let note = folder.appendingPathComponent("Alpha.md")
+        let pdf = folder.appendingPathComponent("Guide.pdf")
+        try write("# Alpha", to: note)
+        try FileManager.default.createDirectory(
+            at: pdf.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data([37, 80, 68, 70]).write(to: pdf)
+
+        let entries = NoteTreePresentation.quickOpenEntries([
+            NoteItem(url: note, children: nil),
+            NoteItem(url: pdf, children: nil)
+        ])
+        let snapshot = WorkspaceFileIndexSnapshot(
+            root: root,
+            quickOpenEntries: entries,
+            markdownFiles: [note]
+        )
+
+        let rebased = snapshot.applying(
+            .init(oldURL: folder, newURL: movedFolder)
+        )
+        let movedNote = movedFolder.appendingPathComponent("Alpha.md")
+        let movedPDF = movedFolder.appendingPathComponent("Guide.pdf")
+        XCTAssertEqual(
+            Set(rebased.quickOpenEntries.map { $0.item.url.standardizedFileURL.path }),
+            Set([movedNote.path, movedPDF.path])
+        )
+        XCTAssertEqual(rebased.markdownFiles.map(\.path), [movedNote.path])
+
+        let copiedFolder = root.appendingPathComponent("Copied", isDirectory: true)
+        let copied = rebased.copyingSubtree(from: movedFolder, to: copiedFolder)
+        XCTAssertEqual(copied.quickOpenEntries.count, 4)
+        XCTAssertNil(copied.resolve("Alpha", from: root.appendingPathComponent("Source.md")))
+
+        let removed = copied.removing(.init(url: movedFolder))
+        XCTAssertEqual(
+            Set(removed.quickOpenEntries.map { $0.item.url.standardizedFileURL.path }),
+            Set([
+                copiedFolder.appendingPathComponent("Alpha.md").path,
+                copiedFolder.appendingPathComponent("Guide.pdf").path
+            ])
+        )
+
+        let extra = root.appendingPathComponent("Extra.md")
+        let added = removed.adding([extra, extra])
+        XCTAssertEqual(added.quickOpenEntries.count, 3)
+        XCTAssertEqual(added.markdownFiles.count, 2)
+    }
+
     func testRelativePDFSubpathWithEncodedSpacesResolvesInsideDirectory() throws {
         let root = try makeWorkspace()
         defer { try? FileManager.default.removeItem(at: root) }

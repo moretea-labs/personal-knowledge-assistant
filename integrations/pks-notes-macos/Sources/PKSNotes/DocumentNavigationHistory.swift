@@ -22,6 +22,37 @@ final class DocumentNavigationHistory: ObservableObject {
         readingSections = [:]
     }
 
+    func removePath(_ item: URL) {
+        let removal = WorkspacePathRemoval(url: item)
+        let oldVisits = visits
+        let oldIndex = index
+        let indexed = oldVisits.enumerated()
+        let kept = indexed.filter { !removal.contains($0.element.url) }
+
+        if kept.count != oldVisits.count {
+            visits = kept.map(\.element)
+            if visits.isEmpty {
+                index = -1
+            } else {
+                let keptThroughCursor = kept.filter { $0.offset <= oldIndex }.count
+                index = keptThroughCursor > 0 ? keptThroughCursor - 1 : 0
+            }
+        }
+        readingSections = removal.removingPathKeys(readingSections)
+    }
+
+    func replacePath(_ old: URL, with new: URL) {
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        let rebasedVisits = visits.map { visit in
+            guard let url = mutation.rebased(visit.url) else { return visit }
+            return Visit(url: url, page: visit.page, anchor: visit.anchor)
+        }
+        if rebasedVisits != visits {
+            visits = rebasedVisits
+        }
+        readingSections = mutation.rebasingPathKeys(readingSections)
+    }
+
     func record(_ visit: Visit, restoring target: Int? = nil) {
         if let target, visits.indices.contains(target), visits[target] == visit {
             if index != target { index = target }
@@ -80,7 +111,7 @@ struct DocumentHistoryControls: View {
             .buttonStyle(.plain)
             .onHover { hoveringBack = $0 }
             .disabled(!history.canGoBack || loading)
-            .opacity(history.canGoBack && !loading ? 1 : 0.36)
+            .opacity(LeafspanSemanticTokens.enabledOpacity(history.canGoBack && !loading))
             .help(language.text("Back") + (history.backName.map { " · " + $0 } ?? ""))
             .accessibilityLabel(language.text("Back"))
             .accessibilityIdentifier("pks-navigation-back")
@@ -92,7 +123,7 @@ struct DocumentHistoryControls: View {
             .buttonStyle(.plain)
             .onHover { hoveringForward = $0 }
             .disabled(!history.canGoForward || loading)
-            .opacity(history.canGoForward && !loading ? 1 : 0.36)
+            .opacity(LeafspanSemanticTokens.enabledOpacity(history.canGoForward && !loading))
             .help(language.text("Forward") + (history.forwardName.map { " · " + $0 } ?? ""))
             .accessibilityLabel(language.text("Forward"))
             .accessibilityIdentifier("pks-navigation-forward")
@@ -102,13 +133,7 @@ struct DocumentHistoryControls: View {
 
     private func historySymbol(_ symbol: String, hovered: Bool) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(hovered ? Color.primary : Color.secondary)
-            .frame(width: 28, height: 28)
-            .background(
-                hovered ? Color.primary.opacity(0.06) : .clear,
-                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .font(.system(size: LeafspanRawTokens.Control.compactSymbol, weight: .semibold))
+            .modifier(LeafspanChromeIconLabel(hovered: hovered))
     }
 }

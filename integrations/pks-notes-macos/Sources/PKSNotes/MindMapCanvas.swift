@@ -348,6 +348,29 @@ enum MindMapTaskAccessibility {
     }
 }
 
+enum MindMapInitialSelectionResolver {
+    static func resolve(
+        preferredUTF16Offset: Int?,
+        existingNodeID: Int?,
+        lineStartOffsets: [Int],
+        nodes: [MindMapNode]
+    ) -> Int? {
+        if let preferredUTF16Offset,
+           let resolved = MindMapOutline.nodeID(
+            atUTF16Offset: preferredUTF16Offset,
+            lineStartOffsets: lineStartOffsets,
+            nodes: nodes
+           ) {
+            return resolved
+        }
+        if let existingNodeID,
+           nodes.contains(where: { $0.id == existingNodeID }) {
+            return existingNodeID
+        }
+        return nodes.first?.id
+    }
+}
+
 enum MindMapDocumentProjectionState {
     static func hasChanged(from previous: URL?, to current: URL?) -> Bool {
         guard let previous, let current else { return previous != current }
@@ -375,7 +398,10 @@ struct MindMapCanvas: View {
     @AppStorage(MindMapLayoutDensity.defaultsKey) private var layoutDensityID = MindMapLayoutDensity.standard.rawValue
     @Binding var source: String
     @Binding var selectedID: Int?
+    @Binding var initialSelectionUTF16Offset: Int?
     let revision: UInt64
+    let presentationIdentity: String
+    let presentationStore: MindMapPresentationStore
     let validateSource: (UInt64, String) -> Bool
     let hidesNodeDetails: Bool
     let sourcePaneVisible: Bool
@@ -432,6 +458,9 @@ struct MindMapCanvas: View {
     @State private var projectionReady = false
     @State private var projectedRevision: UInt64?
     @State private var projectedDocumentURL: URL?
+    @State private var restoredPresentationIdentity: String?
+    @State private var restoredPresentationRevision: UInt64?
+    @State private var restoredViewport = false
     @State private var suppressNextCollapsedReveal = false
     @State private var canMoveUp = false
     @State private var canMoveDown = false
@@ -983,6 +1012,12 @@ struct MindMapCanvas: View {
         .focusable()
         .focusEffectDisabled()
         .focused($canvasFocused)
+        .onAppear {
+            restorePresentationIfNeeded()
+        }
+        .onDisappear {
+            persistPresentation()
+        }
         .onReceive(NotificationCenter.default.publisher(
             for: NSTextView.didChangeSelectionNotification
         )) { notification in
@@ -992,6 +1027,7 @@ struct MindMapCanvas: View {
             documentURL: model.selected?.standardizedFileURL,
             revision: revision
         )) {
+            restorePresentationIfNeeded()
             let documentURL = model.selected?.standardizedFileURL
             let documentChanged = MindMapDocumentProjectionState.hasChanged(
                 from: projectedDocumentURL, to: documentURL
@@ -1002,62 +1038,81 @@ struct MindMapCanvas: View {
             let createdSourceSnapshot = documentChanged ? nil : createdNodeDraftSnapshot
             if documentChanged || nodes.isEmpty { projectionReady = false }
 
-            let parser = Task.detached(priority: .userInitiated) {
-                () -> (nodes: [MindMapNode], lineStartOffsets: [Int],
-                       presentations: [Int: MindMapNodePresentation], parentIDs: Set<Int>,
-                       lineIndexMap: [Int: Int], createdNodeLineIndexMap: [Int: Int])? in
-                let nodes = MindMapOutline.nodes(in: input)
-                guard !Task.isCancelled else { return nil }
-                let lineStartOffsets = MindMapOutline.lineStartOffsets(in: input)
-                guard !Task.isCancelled else { return nil }
-                let presentations = MindMapOutline.presentations(in: input, nodes: nodes)
-                guard !Task.isCancelled else { return nil }
-                let parentIDs = MindMapOutline.parentIDs(in: nodes)
-                guard !Task.isCancelled else { return nil }
-                let lineIndexMap = MindMapOutline.lineIndexMap(from: previousNodes, to: nodes)
+            guard let semantic = await model.markdownSemanticSnapshot(
+                expectedIdentity: presentationIdentity,
+                expectedRevision: sourceRevision
+            ) else { return }
+            let semanticNodes = semantic.nodes
+            let mapper = Task.detached(priority: .userInitiated) {
+                () -> (lineIndexMap: [Int: Int], createdNodeLineIndexMap: [Int: Int])? in
+                let lineIndexMap = MindMapOutline.lineIndexMap(
+                    from: previousNodes,
+                    to: semanticNodes
+                )
                 guard !Task.isCancelled else { return nil }
                 let createdNodeLineIndexMap = createdSourceSnapshot.map {
-                    MindMapOutline.lineIndexMap(from: MindMapOutline.nodes(in: $0), to: nodes)
+                    MindMapOutline.lineIndexMap(
+                        from: MindMapOutline.nodes(in: $0),
+                        to: semanticNodes
+                    )
                 } ?? [:]
                 guard !Task.isCancelled else { return nil }
-                return (
-                    nodes: nodes,
-                    lineStartOffsets: lineStartOffsets,
-                    presentations: presentations,
-                    parentIDs: parentIDs,
-                    lineIndexMap: lineIndexMap,
-                    createdNodeLineIndexMap: createdNodeLineIndexMap
-                )
+                return (lineIndexMap, createdNodeLineIndexMap)
             }
-            let projection = await withTaskCancellationHandler {
-                await parser.value
+            let maps = await withTaskCancellationHandler {
+                await mapper.value
             } onCancel: {
-                parser.cancel()
+                mapper.cancel()
+            }
+            let projection = maps.map {
+                (
+                    nodes: semantic.nodes,
+                    lineStartOffsets: semantic.lineStartOffsets,
+                    presentations: semantic.nodePresentations,
+                    parentIDs: semantic.parentNodeIDs,
+                    lineIndexMap: $0.lineIndexMap,
+                    createdNodeLineIndexMap: $0.createdNodeLineIndexMap
+                )
             }
             guard let projection, !Task.isCancelled, revision == sourceRevision,
                   model.selected?.standardizedFileURL == documentURL else { return }
 
             let oldNodeIDs = Set(previousNodes.map(\.id))
             let newNodeIDs = Set(projection.nodes.map(\.id))
+            let isInitialProjection = projectedRevision == nil || documentChanged
             func rebaseNodeID(_ id: Int?) -> Int? {
                 guard !documentChanged, let id else { return nil }
                 if oldNodeIDs.contains(id) { return projection.lineIndexMap[id] }
                 return newNodeIDs.contains(id) ? id : nil
             }
 
-            let rebasedCollapsed = MindMapDocumentProjectionState.rebasedCollapsedNodeIDs(
-                collapsed,
-                from: projectedDocumentURL,
-                to: documentURL,
-                lineIndexMap: projection.lineIndexMap
-            )
+            let restoringCollapsedSnapshot = projectedRevision == nil
+                && restoredPresentationRevision == sourceRevision
+            let rebasedCollapsed = restoringCollapsedSnapshot
+                ? collapsed
+                : MindMapDocumentProjectionState.rebasedCollapsedNodeIDs(
+                    collapsed,
+                    from: projectedDocumentURL,
+                    to: documentURL,
+                    lineIndexMap: projection.lineIndexMap
+                )
             let rebasedCreatedNodeID = documentChanged
                 ? nil : editingCreatedNodeID.flatMap { projection.createdNodeLineIndexMap[$0] }
             let isEditingCreatedNode = !documentChanged && editingCreatedNodeID != nil
-            let rebasedSelectedID = documentChanged ? nil : (
-                isEditingCreatedNode && selectedID == editingCreatedNodeID
-                    ? rebasedCreatedNodeID : rebaseNodeID(selectedID)
-            )
+            let rebasedSelectedID: Int?
+            if isInitialProjection {
+                rebasedSelectedID = MindMapInitialSelectionResolver.resolve(
+                    preferredUTF16Offset: initialSelectionUTF16Offset,
+                    existingNodeID: selectedID,
+                    lineStartOffsets: projection.lineStartOffsets,
+                    nodes: projection.nodes
+                )
+            } else {
+                rebasedSelectedID = (
+                    isEditingCreatedNode && selectedID == editingCreatedNodeID
+                        ? rebasedCreatedNodeID : rebaseNodeID(selectedID)
+                )
+            }
             let rebasedEditingNodeID = documentChanged ? nil : (
                 isEditingCreatedNode && editingNodeID == editingCreatedNodeID
                     ? rebasedCreatedNodeID : rebaseNodeID(editingNodeID)
@@ -1079,6 +1134,9 @@ struct MindMapCanvas: View {
             projectedRevision = sourceRevision
             projectedDocumentURL = documentURL
             selectedID = rebasedSelectedID
+            if initialSelectionUTF16Offset != nil {
+                initialSelectionUTF16Offset = nil
+            }
             editingNodeID = rebasedEditingNodeID
             editingCreatedNodeID = rebasedCreatedNodeID
             branchDeleteCandidate = currentDeleteCandidate
@@ -1093,9 +1151,13 @@ struct MindMapCanvas: View {
             if documentChanged {
                 showingNodeDetails = false
                 interchangeError = nil
-                zoom = 1
-                viewportOffset = .zero
-                didInitializeViewport = false
+                if restoredViewport {
+                    didInitializeViewport = true
+                } else {
+                    zoom = 1
+                    viewportOffset = .zero
+                    didInitializeViewport = false
+                }
                 gestureBaseOffset = nil
                 gestureBaseZoom = nil
                 livePinchScale = 1.0
@@ -1111,9 +1173,10 @@ struct MindMapCanvas: View {
             if documentChanged || !collapsedChanged {
                 await rebuildVisibleLayout()
             }
-            if documentChanged {
+            if documentChanged && !restoredViewport {
                 didInitializeViewport = focusOnRoot(viewport: viewportSize)
             }
+            restoredPresentationRevision = sourceRevision
             projectionReady = true
             syncSelectedNodeFromMarkdownEditor(
                 NSApp.keyWindow?.firstResponder as? NSTextView
@@ -2110,7 +2173,7 @@ struct MindMapCanvas: View {
                 zoom: zoom,
                 selectedID: selectedID,
                 accessibilityLabel: language.text("Mind Map overview"),
-                accessibilityValue: language.text("\(layout.placements.count) nodes"),
+                accessibilityValue: "\(layout.placements.count) \(language.text("nodes"))",
                 accessibilityHint: language.text("Activate to focus the node nearest the map center."),
                 onActivate: {
                     focusNodeAtOverviewPoint(
@@ -2930,6 +2993,37 @@ struct MindMapCanvas: View {
             wheelPanCommitTask = nil
             commitWheelPan()
         }
+    }
+
+    private func restorePresentationIfNeeded() {
+        guard restoredPresentationIdentity != presentationIdentity else { return }
+        restoredPresentationIdentity = presentationIdentity
+        restoredPresentationRevision = nil
+        restoredViewport = false
+        didInitializeViewport = false
+        collapsed = []
+
+        guard let snapshot = presentationStore.snapshot(for: presentationIdentity) else { return }
+        zoom = snapshot.zoom
+        viewportOffset = snapshot.viewportOffset
+        restoredViewport = true
+        didInitializeViewport = true
+        if snapshot.revision == revision {
+            collapsed = snapshot.collapsedNodeIDs
+            restoredPresentationRevision = snapshot.revision
+        }
+    }
+
+    private func persistPresentation() {
+        guard !presentationIdentity.isEmpty else { return }
+        commitWheelPan()
+        presentationStore.save(
+            identity: presentationIdentity,
+            revision: revision,
+            zoom: zoom,
+            viewportOffset: viewportOffset,
+            collapsedNodeIDs: collapsed
+        )
     }
 
     private func commitWheelPan() {

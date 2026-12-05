@@ -106,6 +106,42 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertTrue(store.annotations(for: pdf, in: root).isEmpty)
     }
 
+    @MainActor
+    func testPDFAnnotationStoreRebasesFolderPathWithoutLosingAnnotations() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let oldFolder = root.appendingPathComponent("Old", isDirectory: true)
+        let newFolder = root.appendingPathComponent("New", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        let oldPDF = oldFolder.appendingPathComponent("Paper.pdf")
+        let newPDF = newFolder.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: oldPDF)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        let added = store.add(
+            pdf: oldPDF,
+            in: root,
+            page: 2,
+            quote: "Keep this highlight after rename.",
+            note: "Path identity migration",
+            color: .blue,
+            anchor: nil
+        )
+
+        store.replacePath(oldFolder, with: newFolder, in: root)
+
+        XCTAssertTrue(store.annotations(for: oldPDF, in: root).isEmpty)
+        let moved = store.annotations(for: newPDF, in: root)
+        XCTAssertEqual(moved.map(\.id), [added.id])
+        XCTAssertEqual(moved.first?.pdfKey, "New/Paper.pdf")
+        XCTAssertEqual(moved.first?.note, "Path identity migration")
+
+        store.removePath(newFolder, in: root)
+        XCTAssertTrue(store.annotations(for: newPDF, in: root).isEmpty)
+    }
+
     func testExtractCitedRegionsFindsBothInlineAndReferenceAnchoredPassages() throws {
         let root = try makeTempWorkspace()
         defer { try? FileManager.default.removeItem(at: root) }

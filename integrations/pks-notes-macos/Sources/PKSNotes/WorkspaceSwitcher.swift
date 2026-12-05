@@ -75,6 +75,7 @@ struct WorkspaceSwitcher: View {
                         }
                         .padding(6)
                     }
+                    .scrollIndicators(.hidden)
                     .frame(height: min(220, CGFloat(matches.count) * 38 + 12))
                 }
                 Divider()

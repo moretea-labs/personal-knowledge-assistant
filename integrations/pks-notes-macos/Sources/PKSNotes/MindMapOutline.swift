@@ -171,13 +171,17 @@ enum MindMapOutline {
     /// One block-code classification shared by the outline, preview and editor.
     /// Reuse the same fence lengths and list-relative indentation rules as the
     /// Mind Map parser instead of maintaining a second Markdown code scanner.
-    static func blockCodeLineFlags(in markdown: String, baseIndent: Int = 0) -> [Bool] {
+    static func blockCodeLineFlags(
+        in markdown: String,
+        baseIndent: Int = 0,
+        nodes suppliedNodes: [MindMapNode]? = nil
+    ) -> [Bool] {
         guard !Task.isCancelled else { return [] }
         let lines = markdown.components(separatedBy: "\n")
-        // Code-block classification only needs structural line/depth information.
-        // Avoid the full Mind Map node projection, which also fingerprints every
-        // attached Markdown body for transient node identity.
-        let parsedNodes = structuralNodes(in: lines, baseIndent: baseIndent)
+        // Standalone callers use the lightweight structural pass. A shared
+        // semantic snapshot supplies its already-parsed nodes and skips it.
+        let parsedNodes = suppliedNodes
+            ?? structuralNodes(in: lines, baseIndent: baseIndent)
         guard !Task.isCancelled else { return [] }
         var nodeCursor = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
@@ -1527,11 +1531,13 @@ extension MindMapOutline {
         in markdown: String,
         includeImages: Bool = false,
         baseIndent: Int = 0,
-        includeContext: Bool = false
+        includeContext: Bool = false,
+        nodes suppliedNodes: [MindMapNode]? = nil
     ) -> [MarkdownLinkOccurrence] {
         guard !Task.isCancelled else { return [] }
         let lines = markdown.components(separatedBy: "\n")
-        let parsedNodes = nodes(in: markdown, baseIndent: baseIndent)
+        let parsedNodes = suppliedNodes
+            ?? nodes(in: markdown, baseIndent: baseIndent)
         var nodeCursor = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
         let refDefs = PDFCitationReferenceComposer.referenceDefinitions(in: markdown)
@@ -2065,9 +2071,12 @@ extension MindMapOutline {
 
 extension MindMapOutline {
     /// Extract distinct user-authored links through the canonical occurrence parser.
-    static func knowledgeLinks(in markdown: String) -> [MindMapLink] {
+    static func knowledgeLinks(
+        in markdown: String,
+        nodes suppliedNodes: [MindMapNode]? = nil
+    ) -> [MindMapLink] {
         var seen: Set<String> = []
-        return linkOccurrences(in: markdown).compactMap { occurrence in
+        return linkOccurrences(in: markdown, nodes: suppliedNodes).compactMap { occurrence in
             let link = occurrence.link
             let key = link.target + "\u{0}" + link.label
             return seen.insert(key).inserted ? link : nil
