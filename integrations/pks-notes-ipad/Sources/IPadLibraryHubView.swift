@@ -37,6 +37,19 @@ enum IPadLibraryDisplayMode: String {
     case grid, list
 }
 
+enum IPadLibrarySortOrder: String, CaseIterable, Identifiable {
+    case name, modified, type
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .name: String(localized: "Name")
+        case .modified: String(localized: "Modified")
+        case .type: String(localized: "Type")
+        }
+    }
+}
+
 struct IPadLibraryHubView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
@@ -54,6 +67,11 @@ struct IPadLibraryHubView: View {
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
     @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
+    @AppStorage("leafspan.ipad.librarySortOrder") private var sortOrderRaw = IPadLibrarySortOrder.name.rawValue
+
+    private var sortOrder: IPadLibrarySortOrder {
+        IPadLibrarySortOrder(rawValue: sortOrderRaw) ?? .name
+    }
 
     private var displayMode: IPadLibraryDisplayMode {
         IPadLibraryDisplayMode(rawValue: displayModeRaw) ?? .grid
@@ -69,17 +87,41 @@ struct IPadLibraryHubView: View {
     }
 
     private var displayedItems: [LeafspanDocument] {
+        let base: [LeafspanDocument]
         if let folder = currentFolder {
-            return workspace.document(at: folder.url)?.children ?? folder.children
+            base = workspace.document(at: folder.url)?.children ?? folder.children
+        } else {
+            switch selectedSection {
+            case .all: base = workspace.documents
+            case .recent: return workspace.recentDocuments
+            case .favorites: base = workspace.favoriteDocuments
+            case .notes: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .markdown }
+            case .handwritten: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten }
+            case .pdfs: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .pdf }
+            case .mindMaps: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .mindMap }
+            }
         }
-        switch selectedSection {
-        case .all: return workspace.documents
-        case .recent: return workspace.recentDocuments
-        case .favorites: return workspace.favoriteDocuments
-        case .notes: return workspace.flattenedOpenableDocuments.filter { $0.kind == .markdown }
-        case .handwritten: return workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten }
-        case .pdfs: return workspace.flattenedOpenableDocuments.filter { $0.kind == .pdf }
-        case .mindMaps: return workspace.flattenedOpenableDocuments.filter { $0.kind == .mindMap }
+        switch sortOrder {
+        case .name:
+            return base
+        case .type:
+            return base.sorted { lhs, rhs in
+                if lhs.kind == .folder, rhs.kind != .folder { return true }
+                if lhs.kind != .folder, rhs.kind == .folder { return false }
+                let lTag = kindBadgeLabel(for: lhs.kind)
+                let rTag = kindBadgeLabel(for: rhs.kind)
+                if lTag != rTag { return lTag < rTag }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        case .modified:
+            return base.sorted { lhs, rhs in
+                if lhs.kind == .folder, rhs.kind != .folder { return true }
+                if lhs.kind != .folder, rhs.kind == .folder { return false }
+                let lDate = (try? lhs.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                if lDate != rDate { return lDate > rDate }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
         }
     }
 
@@ -339,6 +381,28 @@ struct IPadLibraryHubView: View {
             .background(Capsule(style: .continuous).fill(appearance.theme.surface))
             .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
 
+            Menu {
+                ForEach(IPadLibrarySortOrder.allCases) { order in
+                    Button {
+                        sortOrderRaw = order.rawValue
+                    } label: {
+                        if sortOrder == order {
+                            Label(order.title, systemImage: "checkmark")
+                        } else {
+                            Text(order.title)
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(appearance.theme.ink)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(appearance.theme.surface))
+                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+            }
+            .accessibilityLabel(String(localized: "Sort"))
+
             Button {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     displayModeRaw = displayMode == .grid
@@ -456,7 +520,11 @@ struct IPadLibraryHubView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
-                cardCover(for: item)
+                IPadShelfCardCover(
+                    item: item,
+                    isFavorite: item.kind.opensInsideLeafspan && workspace.isFavorite(item),
+                    badgeLabel: kindBadgeLabel(for: item.kind)
+                )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)
                         .font(.subheadline.weight(.semibold))
@@ -669,5 +737,160 @@ struct IPadLibraryHubView: View {
         case .folder: "DIR"
         case .other: "FILE"
         }
+    }
+}
+
+
+private struct IPadShelfCardCover: View {
+    let item: LeafspanDocument
+    let isFavorite: Bool
+    let badgeLabel: String
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var thumbnail: UIImage?
+    @State private var excerpt: String?
+
+    var body: some View {
+        let tint = item.kind.iPadTint(theme: appearance.theme)
+        ZStack(alignment: .topTrailing) {
+            if item.kind == .folder {
+                folderCover(tint: tint)
+            } else {
+                documentCover(tint: tint)
+            }
+
+            if isFavorite {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .padding(7)
+                    .background(Circle().fill(appearance.theme.canvas.opacity(0.92)))
+                    .padding(10)
+            }
+        }
+        .task(id: item.url) {
+            switch item.kind {
+            case .pdf, .image, .handwritten:
+                if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: item.url) {
+                    thumbnail = cached
+                } else {
+                    let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: item)
+                    if !Task.isCancelled {
+                        thumbnail = loaded
+                    }
+                }
+            case .markdown:
+                if let cached = IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url) {
+                    excerpt = cached
+                } else {
+                    let loaded = await IPadShelfThumbnailCache.shared.loadMarkdownExcerpt(for: item.url)
+                    if !Task.isCancelled {
+                        excerpt = loaded
+                    }
+                }
+            case .mindMap, .folder, .other:
+                break
+            }
+        }
+    }
+
+    private func folderCover(tint: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(appearance.theme.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                )
+
+            VStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 42, weight: .regular))
+                    .foregroundStyle(tint.opacity(0.86))
+
+                Text("\(item.children.count) \(String(localized: "Items"))")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Capsule(style: .continuous).fill(appearance.theme.canvas.opacity(0.88)))
+            }
+        }
+        .aspectRatio(0.84, contentMode: .fit)
+    }
+
+    private func documentCover(tint: Color) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(appearance.theme.surface)
+                .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                )
+
+            if let thumbnail {
+                Image(uiImage: thumbnail)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                    )
+                    .overlay(alignment: .bottomLeading) {
+                        Text(badgeLabel)
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.5)
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule(style: .continuous).fill(tint.opacity(0.92)))
+                            .padding(10)
+                    }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Image(systemName: item.kind.iPadSymbolName)
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(tint)
+                            .frame(width: 34, height: 34)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.12)))
+                        Spacer()
+                    }
+
+                    if let excerpt, !excerpt.isEmpty {
+                        Text(excerpt)
+                            .font(.system(size: 10.5, weight: .regular, design: appearance.fontStyle.fontDesign))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .lineSpacing(2.5)
+                            .lineLimit(5)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Spacer(minLength: 4)
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.12)).frame(height: 5)
+                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.08)).frame(width: 96, height: 5)
+                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.06)).frame(width: 68, height: 5)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(badgeLabel)
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.5)
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(tint.opacity(0.12)))
+                }
+                .padding(13)
+            }
+        }
+        .aspectRatio(0.84, contentMode: .fit)
     }
 }
