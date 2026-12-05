@@ -167,21 +167,95 @@ public struct LeafspanInkLayerDescriptor: Codable, Equatable, Sendable {
     }
 }
 
+public enum LeafspanInkCanvasMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case paged
+    case infinite
+}
+
+public enum LeafspanInkPageOrientation: String, Codable, CaseIterable, Hashable, Sendable {
+    case portrait
+    case landscape
+}
+
+public enum LeafspanInkPaperPreset: String, Codable, CaseIterable, Hashable, Sendable {
+    case a4
+    case a3
+    case b5
+    case widescreen16x9
+    case infinite
+
+    public static var pagedPresets: [LeafspanInkPaperPreset] {
+        [.a4, .a3, .b5, .widescreen16x9]
+    }
+
+    public func canvasSize(
+        orientation: LeafspanInkPageOrientation = .portrait
+    ) -> LeafspanInkCanvasSize {
+        let base: (Double, Double)
+        switch self {
+        case .a4:
+            base = (840, 1188)
+        case .a3:
+            base = (1188, 1680)
+        case .b5:
+            base = (744, 1052)
+        case .widescreen16x9:
+            return orientation == .portrait
+                ? LeafspanInkCanvasSize(width: 810, height: 1440)
+                : LeafspanInkCanvasSize(width: 1440, height: 810)
+        case .infinite:
+            return LeafspanInkCanvasSize(width: 4800, height: 3600)
+        }
+        if orientation == .landscape {
+            return LeafspanInkCanvasSize(width: base.1, height: base.0)
+        }
+        return LeafspanInkCanvasSize(width: base.0, height: base.1)
+    }
+}
+
 public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
 
     public var schemaVersion: Int
+    public var canvasMode: LeafspanInkCanvasMode
+    public var paperPreset: LeafspanInkPaperPreset
+    public var orientation: LeafspanInkPageOrientation
     public var pages: [LeafspanInkPageDescriptor]
     public var layers: [LeafspanInkLayerDescriptor]
 
     public init(
         schemaVersion: Int = currentSchemaVersion,
+        canvasMode: LeafspanInkCanvasMode = .paged,
+        paperPreset: LeafspanInkPaperPreset = .a4,
+        orientation: LeafspanInkPageOrientation = .portrait,
         pages: [LeafspanInkPageDescriptor],
         layers: [LeafspanInkLayerDescriptor]
     ) {
         self.schemaVersion = schemaVersion
+        self.canvasMode = canvasMode
+        self.paperPreset = paperPreset
+        self.orientation = orientation
         self.pages = pages
         self.layers = layers
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case canvasMode
+        case paperPreset
+        case orientation
+        case pages
+        case layers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        canvasMode = try container.decodeIfPresent(LeafspanInkCanvasMode.self, forKey: .canvasMode) ?? .paged
+        paperPreset = try container.decodeIfPresent(LeafspanInkPaperPreset.self, forKey: .paperPreset) ?? .a4
+        orientation = try container.decodeIfPresent(LeafspanInkPageOrientation.self, forKey: .orientation) ?? .portrait
+        pages = try container.decode([LeafspanInkPageDescriptor].self, forKey: .pages)
+        layers = try container.decode([LeafspanInkLayerDescriptor].self, forKey: .layers)
     }
 }
 

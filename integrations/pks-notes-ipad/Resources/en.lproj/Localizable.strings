@@ -196,3 +196,15 @@
 "Sort" = "Sort";
 "Name" = "Name";
 "Type" = "Type";
+"Canvas Mode" = "Canvas Mode";
+"Paged Notebook" = "Paged Notebook";
+"Infinite Canvas" = "Infinite Canvas";
+"Infinite" = "Infinite";
+"Paper Size" = "Paper Size";
+"Orientation" = "Orientation";
+"Portrait" = "Portrait";
+"Landscape" = "Landscape";
+"Center" = "Center";
+"Insert Sketch" = "Insert Sketch";
+"Split Edit" = "Split Edit";
+"Open" = "Open";

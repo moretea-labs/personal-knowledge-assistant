@@ -91,4 +91,47 @@ final class InkAndHandwrittenTests: XCTestCase {
         let deletedPayload = try await store.loadPayload(for: layer)
         XCTAssertNil(deletedPayload)
     }
+
+    func testCanvasModeAndPaperPresetRoundTripAndLegacyDecoding() throws {
+        let a3Landscape = LeafspanInkPaperPreset.a3.canvasSize(orientation: .landscape)
+        XCTAssertEqual(a3Landscape.width, 1680)
+        XCTAssertEqual(a3Landscape.height, 1188)
+
+        let infiniteSize = LeafspanInkPaperPreset.infinite.canvasSize()
+        XCTAssertEqual(infiniteSize.width, 4800)
+        XCTAssertEqual(infiniteSize.height, 3600)
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: infiniteSize)
+                )
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-1"),
+                    pageID: pageID
+                )
+            ]
+        )
+        let encoded = try JSONEncoder().encode(descriptor)
+        let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: encoded)
+        XCTAssertEqual(decoded.canvasMode, .infinite)
+        XCTAssertEqual(decoded.paperPreset, .infinite)
+        XCTAssertEqual(decoded.orientation, .landscape)
+
+        // Legacy payload without canvasMode/paperPreset/orientation still decodes cleanly
+        let legacyJSON = """
+        {"schemaVersion":1,"pages":[{"id":"page-1","coordinateSpace":{"canvasSize":{"width":1024,"height":1366}}}],"layers":[]}
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: legacyJSON)
+        XCTAssertEqual(legacy.canvasMode, .paged)
+        XCTAssertEqual(legacy.paperPreset, .a4)
+        XCTAssertEqual(legacy.orientation, .portrait)
+    }
 }

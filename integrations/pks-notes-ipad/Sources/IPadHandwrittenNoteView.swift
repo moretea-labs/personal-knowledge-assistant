@@ -77,16 +77,77 @@ struct IPadHandwrittenNoteView: View {
         max(1, descriptor?.pages.count ?? 1)
     }
 
+    private var isInfiniteCanvas: Bool {
+        descriptor?.canvasMode == .infinite
+    }
+
+    private var activeCanvasSize: CGSize {
+        if let desc = descriptor,
+           desc.pages.indices.contains(currentPageIndex) {
+            let size = desc.pages[currentPageIndex].coordinateSpace.canvasSize
+            return CGSize(width: size.width, height: size.height)
+        }
+        let fallback = (descriptor?.paperPreset ?? .a4).canvasSize(orientation: descriptor?.orientation ?? .portrait)
+        return CGSize(width: fallback.width, height: fallback.height)
+    }
+
+    private var activePaperAspectRatio: CGFloat {
+        let size = activeCanvasSize
+        return max(0.35, min(3.0, size.width / max(1, size.height)))
+    }
+
+    private var paperSizeLabel: String {
+        guard let desc = descriptor else { return "A4" }
+        if desc.canvasMode == .infinite {
+            return String(localized: "Infinite")
+        }
+        switch desc.paperPreset {
+        case .a4: return "A4"
+        case .a3: return "A3"
+        case .b5: return "B5"
+        case .widescreen16x9: return "16:9"
+        case .infinite: return String(localized: "Infinite")
+        }
+    }
+
     var body: some View {
         ZStack {
-            appearance.theme.canvas
+            (isInfiniteCanvas ? appearance.theme.canvas : appearance.theme.sidebarCanvas)
                 .ignoresSafeArea()
 
-            paperBackdrop
-                .allowsHitTesting(false)
+            if isInfiniteCanvas {
+                paperBackdrop
+                    .allowsHitTesting(false)
 
-            IPadPencilKitInkCanvas(host: inkState, canvasSize: CGSize(width: 1024, height: 1366))
+                IPadPencilKitInkCanvas(
+                    host: inkState,
+                    canvasSize: activeCanvasSize,
+                    isInfiniteCanvas: true
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // GoodNotes-style exact paper aspect ratio sheet on a quiet studio desk
+                ZStack {
+                    appearance.theme.canvas
+                    paperBackdrop
+                        .allowsHitTesting(false)
+                    IPadPencilKitInkCanvas(
+                        host: inkState,
+                        canvasSize: activeCanvasSize,
+                        isInfiniteCanvas: false
+                    )
+                }
+                .aspectRatio(activePaperAspectRatio, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                )
+                .shadow(color: Color.black.opacity(0.08), radius: 18, y: 6)
+                .padding(.horizontal, 24)
+                .padding(.top, 76)
+                .padding(.bottom, 84)
+            }
 
             VStack {
                 topToolDock
@@ -236,65 +297,95 @@ struct IPadHandwrittenNoteView: View {
     private var bottomPageDock: some View {
         IPadFloatingGlassPill(cornerRadius: 18) {
             HStack(spacing: 4) {
-                Button {
-                    currentPageIndex = max(0, currentPageIndex - 1)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(width: 38, height: 38)
-                }
-                .buttonStyle(.plain)
-                .disabled(currentPageIndex <= 0)
-
-                Button {
-                    showsPagesPopover.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("\(currentPageIndex + 1) / \(activePageCount)")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(appearance.theme.mutedInk)
-                    }
-                    .foregroundStyle(appearance.theme.ink)
-                    .padding(.horizontal, 8)
-                    .frame(height: 36)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showsPagesPopover) {
-                    pagesPopover
-                }
-
-                Button {
-                    currentPageIndex = min(activePageCount - 1, currentPageIndex + 1)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(currentPageIndex + 1 < activePageCount ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(width: 38, height: 38)
-                }
-                .buttonStyle(.plain)
-                .disabled(currentPageIndex + 1 >= activePageCount)
-
-                dividerBar
-
-                Button {
-                    addNewPage()
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus")
+                if isInfiniteCanvas {
+                    HStack(spacing: 6) {
+                        Image(systemName: "infinity")
                             .font(.system(size: 13, weight: .semibold))
-                        Text(String(localized: "Add Page"))
+                            .foregroundStyle(appearance.theme.accent)
+                        Text(String(localized: "Infinite Canvas"))
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
                     }
-                    .foregroundStyle(appearance.theme.accent)
                     .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .contentShape(Rectangle())
+
+                    dividerBar
+
+                    Button {
+                        inkState.centerViewport()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "scope")
+                                .font(.system(size: 13.5, weight: .medium))
+                            Text(String(localized: "Center"))
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(appearance.theme.ink)
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        currentPageIndex = max(0, currentPageIndex - 1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(currentPageIndex <= 0)
+
+                    Button {
+                        showsPagesPopover.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(currentPageIndex + 1) / \(activePageCount)")
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                        .foregroundStyle(appearance.theme.ink)
+                        .padding(.horizontal, 8)
+                        .frame(height: 36)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showsPagesPopover) {
+                        pagesPopover
+                    }
+
+                    Button {
+                        currentPageIndex = min(activePageCount - 1, currentPageIndex + 1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(currentPageIndex + 1 < activePageCount ? appearance.theme.ink : appearance.theme.mutedInk)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(currentPageIndex + 1 >= activePageCount)
+
+                    dividerBar
+
+                    Button {
+                        addNewPage()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(String(localized: "Add Page"))
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(appearance.theme.accent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
                 dividerBar
 
@@ -305,11 +396,47 @@ struct IPadHandwrittenNoteView: View {
                                 .tag(template)
                         }
                     }
+
+                    if !isInfiniteCanvas {
+                        Divider()
+                        Menu(String(localized: "Paper Size")) {
+                            ForEach(LeafspanInkPaperPreset.pagedPresets, id: \.self) { preset in
+                                Button {
+                                    updatePaperFormat(preset: preset, orientation: descriptor?.orientation ?? .portrait)
+                                } label: {
+                                    if descriptor?.paperPreset == preset {
+                                        Label(presetDisplayName(preset), systemImage: "checkmark")
+                                    } else {
+                                        Text(presetDisplayName(preset))
+                                    }
+                                }
+                            }
+                        }
+
+                        Button {
+                            let next: LeafspanInkPageOrientation = (descriptor?.orientation == .landscape) ? .portrait : .landscape
+                            updatePaperFormat(preset: descriptor?.paperPreset ?? .a4, orientation: next)
+                        } label: {
+                            Label(
+                                descriptor?.orientation == .landscape
+                                    ? String(localized: "Portrait")
+                                    : String(localized: "Landscape"),
+                                systemImage: "rotate.right"
+                            )
+                        }
+                    }
                 } label: {
-                    Image(systemName: paperTemplate.symbolName)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 36, height: 36)
+                    HStack(spacing: 4) {
+                        Image(systemName: paperTemplate.symbolName)
+                            .font(.system(size: 13.5, weight: .medium))
+                        if !isInfiniteCanvas {
+                            Text(paperSizeLabel)
+                                .font(.caption2.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(appearance.theme.ink)
+                    .padding(.horizontal, 8)
+                    .frame(height: 36)
                 }
                 .accessibilityLabel(String(localized: "Paper"))
 
@@ -344,6 +471,37 @@ struct IPadHandwrittenNoteView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
+        }
+    }
+
+    private func presetDisplayName(_ preset: LeafspanInkPaperPreset) -> String {
+        switch preset {
+        case .a4: return "A4"
+        case .a3: return "A3"
+        case .b5: return "B5"
+        case .widescreen16x9: return "16:9"
+        case .infinite: return String(localized: "Infinite")
+        }
+    }
+
+    private func updatePaperFormat(
+        preset: LeafspanInkPaperPreset,
+        orientation: LeafspanInkPageOrientation
+    ) {
+        guard var current = descriptor else { return }
+        let newSize = preset.canvasSize(orientation: orientation)
+        current.paperPreset = preset
+        current.orientation = orientation
+        current.pages = current.pages.map { page in
+            LeafspanInkPageDescriptor(
+                id: page.id,
+                coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize)
+            )
+        }
+        descriptor = current
+        let targetStore = store
+        Task {
+            try? await targetStore.saveDocument(current)
         }
     }
 

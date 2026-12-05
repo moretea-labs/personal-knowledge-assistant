@@ -10,6 +10,7 @@ final class IPadInkHostState: ObservableObject {
     @Published var inputPolicy: LeafspanInputPolicy
     @Published private(set) var drawingPayload: Data
     @Published private(set) var externalLoadRevision = 0
+    @Published private(set) var centerViewportRevision = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
 
@@ -42,6 +43,10 @@ final class IPadInkHostState: ObservableObject {
         refreshUndoAvailability()
     }
 
+    func centerViewport() {
+        centerViewportRevision &+= 1
+    }
+
     fileprivate func acceptCanvasChange(
         _ payload: Data,
         undoManager: UndoManager?
@@ -66,6 +71,7 @@ final class IPadInkHostState: ObservableObject {
 struct IPadPencilKitInkCanvas: UIViewRepresentable {
     @ObservedObject var host: IPadInkHostState
     let canvasSize: CGSize
+    var isInfiniteCanvas: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(host: host)
@@ -97,6 +103,17 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             context.coordinator.appliedExternalRevision = host.externalLoadRevision
             context.coordinator.isApplyingExternalDrawing = false
             host.bindUndoManager(canvas.undoManager)
+            if isInfiniteCanvas && !context.coordinator.didInitiallyCenter {
+                context.coordinator.didInitiallyCenter = true
+                DispatchQueue.main.async {
+                    Self.centerCanvas(canvas, animated: false)
+                }
+            }
+        }
+
+        if context.coordinator.appliedCenterRevision != host.centerViewportRevision {
+            context.coordinator.appliedCenterRevision = host.centerViewportRevision
+            Self.centerCanvas(canvas, animated: true)
         }
     }
 
@@ -107,6 +124,10 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         let width = max(1, canvasSize.width)
         let height = max(1, canvasSize.height)
         canvas.contentSize = CGSize(width: width, height: height)
+        canvas.alwaysBounceVertical = isInfiniteCanvas
+        canvas.alwaysBounceHorizontal = isInfiniteCanvas
+        canvas.minimumZoomScale = isInfiniteCanvas ? 0.25 : 0.5
+        canvas.maximumZoomScale = 5
         canvas.drawingPolicy = drawingPolicy
         canvas.tool = pencilTool
         coordinator.documentSize = canvas.contentSize
@@ -147,11 +168,30 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         )
     }
 
+
+    private static func centerCanvas(_ canvas: PKCanvasView, animated: Bool) {
+        let bounds = canvas.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let drawingBounds = canvas.drawing.bounds
+        let targetCenter: CGPoint
+        if !drawingBounds.isEmpty {
+            targetCenter = CGPoint(x: drawingBounds.midX, y: drawingBounds.midY)
+        } else {
+            targetCenter = CGPoint(x: canvas.contentSize.width / 2, y: canvas.contentSize.height / 2)
+        }
+        let scale = max(canvas.zoomScale, 0.25)
+        let offsetX = max(0, min(canvas.contentSize.width * scale - bounds.width, targetCenter.x * scale - bounds.width / 2))
+        let offsetY = max(0, min(canvas.contentSize.height * scale - bounds.height, targetCenter.y * scale - bounds.height / 2))
+        canvas.setContentOffset(CGPoint(x: offsetX, y: offsetY), animated: animated)
+    }
+
     @MainActor
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         var host: IPadInkHostState
         weak var canvas: PKCanvasView?
         var appliedExternalRevision = -1
+        var appliedCenterRevision = 0
+        var didInitiallyCenter = false
         var isApplyingExternalDrawing = false
         var documentSize = CGSize(width: 1, height: 1)
 

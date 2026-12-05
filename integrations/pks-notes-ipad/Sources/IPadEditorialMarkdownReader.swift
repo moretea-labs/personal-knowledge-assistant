@@ -3,12 +3,16 @@ import SwiftUI
 
 struct IPadEditorialMarkdownReader: View {
     let markdown: String
+    var sourceURL: URL? = nil
     var scrollToHeadingID: Binding<Int?>? = nil
     var onToggleTaskOccurrence: ((Int) -> Void)? = nil
+    var onOpenLeafnote: ((LeafspanDocument) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument) -> Void)? = nil
     let onExpand: (IPadExpandedRichBlock) -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
 
     private struct PreparedContent {
         enum FlatItem: Identifiable {
@@ -267,6 +271,16 @@ struct IPadEditorialMarkdownReader: View {
         case .table(let headers, let rows):
             IPadMarkdownTableCard(headers: headers, rows: rows)
 
+        case .leafnoteEmbed(let target, let caption, let pageAnchor):
+            IPadInlineLeafnoteCard(
+                target: target,
+                caption: caption,
+                pageAnchor: pageAnchor,
+                sourceURL: sourceURL,
+                onOpen: onOpenLeafnote,
+                onSplit: onSplitLeafnote
+            )
+
         case .thematicBreak:
             HStack(spacing: 8) {
                 Rectangle()
@@ -489,6 +503,7 @@ struct IPadMarkdownBlock: Identifiable {
         case codeBlock(language: String, code: String)
         case listItem(marker: String, text: String, indentLevel: Int, taskChecked: Bool?, taskIndex: Int?)
         case table(headers: [String], rows: [[String]])
+        case leafnoteEmbed(target: String, caption: String?, pageAnchor: String?)
         case thematicBreak
     }
 
@@ -532,6 +547,16 @@ enum IPadMarkdownBlockParser {
                     id: "\(baseID)-code-\(blocks.count)",
                     kind: .codeBlock(language: language, code: codeLines.joined(separator: "\n"))
                 ))
+                continue
+            }
+
+            // Embedded .leafnote card: ![[Name.leafnote]] or ![Caption](./Name.leafnote)
+            if let embed = parseLeafnoteEmbed(trimmed) {
+                blocks.append(.init(
+                    id: "\(baseID)-leafnote-\(blocks.count)",
+                    kind: embed
+                ))
+                index += 1
                 continue
             }
 
@@ -620,6 +645,7 @@ enum IPadMarkdownBlockParser {
                     || nextTrimmed == "---"
                     || nextTrimmed == "***"
                     || LeafspanMarkdownParser.heading(in: nextTrimmed) != nil
+                    || parseLeafnoteEmbed(nextTrimmed) != nil
                     || isListLine(nextLine) {
                     break
                 }
@@ -633,6 +659,42 @@ enum IPadMarkdownBlockParser {
         }
 
         return blocks
+    }
+
+
+    private static func parseLeafnoteEmbed(_ trimmed: String) -> IPadMarkdownBlock.Kind? {
+        // Obsidian/WikiLink embed: ![[target.leafnote#page-2|Caption]]
+        if trimmed.hasPrefix("![[") && trimmed.hasSuffix("]]") {
+            let inner = String(trimmed.dropFirst(3).dropLast(2)).trimmingCharacters(in: .whitespaces)
+            let pipeParts = inner.split(separator: "|", maxSplits: 1).map(String.init)
+            let pathAndAnchor = pipeParts[0].trimmingCharacters(in: .whitespaces)
+            let caption = pipeParts.count > 1 ? pipeParts[1].trimmingCharacters(in: .whitespaces) : nil
+            let anchorParts = pathAndAnchor.split(separator: "#", maxSplits: 1).map(String.init)
+            let target = anchorParts[0].trimmingCharacters(in: .whitespaces)
+            let anchor = anchorParts.count > 1 ? anchorParts[1].trimmingCharacters(in: .whitespaces) : nil
+            if target.lowercased().hasSuffix(".leafnote") {
+                return .leafnoteEmbed(target: target, caption: caption, pageAnchor: anchor)
+            }
+        }
+        // Standard Markdown image-embed syntax: ![Caption](./target.leafnote)
+        if trimmed.hasPrefix("![") && trimmed.hasSuffix(")"),
+           let midRange = trimmed.range(of: "](") {
+            let caption = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<midRange.lowerBound])
+                .trimmingCharacters(in: .whitespaces)
+            let rawDest = String(trimmed[midRange.upperBound..<trimmed.index(before: trimmed.endIndex)])
+                .trimmingCharacters(in: .whitespaces)
+            let anchorParts = rawDest.split(separator: "#", maxSplits: 1).map(String.init)
+            let target = anchorParts[0].trimmingCharacters(in: .whitespaces)
+            let anchor = anchorParts.count > 1 ? anchorParts[1].trimmingCharacters(in: .whitespaces) : nil
+            if target.lowercased().hasSuffix(".leafnote") {
+                return .leafnoteEmbed(
+                    target: target,
+                    caption: caption.isEmpty ? nil : caption,
+                    pageAnchor: anchor
+                )
+            }
+        }
+        return nil
     }
 
     private static func isTableSeparator(_ line: String) -> Bool {
@@ -874,5 +936,143 @@ private enum IPadRenderMemoCache {
             codeStore.removeAll(keepingCapacity: true)
         }
         codeStore[key] = value
+    }
+}
+
+
+private struct IPadInlineLeafnoteCard: View {
+    let target: String
+    let caption: String?
+    let pageAnchor: String?
+    let sourceURL: URL?
+    let onOpen: ((LeafspanDocument) -> Void)?
+    let onSplit: ((LeafspanDocument) -> Void)?
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @State private var previewImage: UIImage?
+
+    private var resolvedDocument: LeafspanDocument? {
+        workspace.resolveLeafnoteDocument(target: target, relativeTo: sourceURL)
+    }
+
+    private var displayTitle: String {
+        if let caption, !caption.isEmpty { return caption }
+        if let doc = resolvedDocument { return doc.name }
+        return URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "pencil.and.scribble")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(appearance.theme.selectionFill)
+                    )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(displayTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(1)
+
+                    if let pageAnchor, !pageAnchor.isEmpty {
+                        Text(pageAnchor)
+                            .font(.caption2)
+                            .foregroundStyle(appearance.theme.mutedInk)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if let doc = resolvedDocument {
+                    if let onSplit {
+                        Button {
+                            onSplit(doc)
+                        } label: {
+                            Label(String(localized: "Split Edit"), systemImage: "rectangle.split.2x1")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule(style: .continuous).fill(appearance.theme.canvas))
+                                .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let onOpen {
+                        Button {
+                            onOpen(doc)
+                        } label: {
+                            Text(String(localized: "Open"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Rectangle()
+                .fill(appearance.theme.hairline)
+                .frame(height: 0.5)
+
+            Group {
+                if let previewImage {
+                    Image(uiImage: previewImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 280)
+                        .padding(12)
+                        .background(appearance.theme.canvas)
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "scribble.variable")
+                            .font(.system(size: 20, weight: .light))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                        Text(resolvedDocument != nil
+                             ? String(localized: "Handwritten Note")
+                             : target)
+                            .font(.caption)
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 88)
+                    .background(appearance.theme.canvas.opacity(0.65))
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let doc = resolvedDocument {
+                    onOpen?(doc)
+                }
+            }
+        }
+        .background(appearance.theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+        )
+        .task(id: resolvedDocument?.url) {
+            guard let doc = resolvedDocument else { return }
+            if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: doc.url) {
+                previewImage = cached
+            } else {
+                let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: doc)
+                if !Task.isCancelled {
+                    previewImage = loaded
+                }
+            }
+        }
     }
 }

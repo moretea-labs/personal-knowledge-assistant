@@ -173,14 +173,28 @@ struct LeafspanIPadRootView: View {
                 }
             }
         }
-        .alert(String(localized: "New Handwritten Note"), isPresented: $isCreatingHandwritten) {
-            TextField(String(localized: "Handwritten Note Title"), text: $newHandwrittenTitle)
-            Button(String(localized: "Cancel"), role: .cancel) { newHandwrittenTitle = "" }
-            Button(String(localized: "Create")) {
-                let title = newHandwrittenTitle
-                newHandwrittenTitle = ""
-                Task { _ = await workspace.createNewHandwrittenNote(title: title) }
-            }
+        .sheet(isPresented: $isCreatingHandwritten) {
+            IPadNewHandwrittenSheet(
+                initialTitle: newHandwrittenTitle,
+                onCreate: { title, mode, preset, orientation in
+                    isCreatingHandwritten = false
+                    newHandwrittenTitle = ""
+                    Task {
+                        _ = await workspace.createNewHandwrittenNote(
+                            title: title,
+                            canvasMode: mode,
+                            paperPreset: preset,
+                            orientation: orientation
+                        )
+                    }
+                },
+                onCancel: {
+                    isCreatingHandwritten = false
+                    newHandwrittenTitle = ""
+                }
+            )
+            .environmentObject(appearance)
+            .presentationDetents([.medium])
         }
         .alert(
             String(localized: "Rename"),
@@ -312,5 +326,80 @@ private struct IPadWelcomeStudioView: View {
         .padding(36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(appearance.theme.canvas)
+    }
+}
+
+
+private struct IPadNewHandwrittenSheet: View {
+    let initialTitle: String
+    let onCreate: (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation) -> Void
+    let onCancel: () -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var title: String
+    @State private var canvasMode: LeafspanInkCanvasMode = .paged
+    @State private var paperPreset: LeafspanInkPaperPreset = .a4
+    @State private var orientation: LeafspanInkPageOrientation = .portrait
+
+    init(
+        initialTitle: String,
+        onCreate: @escaping (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.initialTitle = initialTitle
+        self.onCreate = onCreate
+        self.onCancel = onCancel
+        _title = State(initialValue: initialTitle)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(String(localized: "Handwritten Note Title"), text: $title)
+                }
+
+                Section(String(localized: "Canvas Mode")) {
+                    Picker(String(localized: "Canvas Mode"), selection: $canvasMode) {
+                        Label(String(localized: "Paged Notebook"), systemImage: "doc.on.doc")
+                            .tag(LeafspanInkCanvasMode.paged)
+                        Label(String(localized: "Infinite Canvas"), systemImage: "infinity")
+                            .tag(LeafspanInkCanvasMode.infinite)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if canvasMode == .paged {
+                    Section(String(localized: "Paper Size")) {
+                        Picker(String(localized: "Paper Size"), selection: $paperPreset) {
+                            Text("A4").tag(LeafspanInkPaperPreset.a4)
+                            Text("A3").tag(LeafspanInkPaperPreset.a3)
+                            Text("B5").tag(LeafspanInkPaperPreset.b5)
+                            Text("16:9").tag(LeafspanInkPaperPreset.widescreen16x9)
+                        }
+                        .pickerStyle(.segmented)
+
+                        Picker(String(localized: "Orientation"), selection: $orientation) {
+                            Text(String(localized: "Portrait")).tag(LeafspanInkPageOrientation.portrait)
+                            Text(String(localized: "Landscape")).tag(LeafspanInkPageOrientation.landscape)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+            }
+            .navigationTitle(String(localized: "New Handwritten Note"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel"), action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Create")) {
+                        onCreate(title, canvasMode, paperPreset, orientation)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
     }
 }

@@ -498,8 +498,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
 
     @discardableResult
-    func createNewHandwrittenNote(title: String) async -> LeafspanDocument? {
-        guard let dir = creationDirectory() else { return nil }
+    func createNewHandwrittenNote(
+        title: String,
+        canvasMode: LeafspanInkCanvasMode = .paged,
+        paperPreset: LeafspanInkPaperPreset = .a4,
+        orientation: LeafspanInkPageOrientation = .portrait,
+        inDirectory customDir: URL? = nil,
+        selectImmediately: Bool = true
+    ) async -> LeafspanDocument? {
+        guard let dir = customDir ?? creationDirectory() else { return nil }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseName = cleaned.isEmpty ? String(localized: "Handwritten Note") : cleaned
         let safeBase = baseName
@@ -511,14 +518,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             candidate = dir.appendingPathComponent("\(safeBase) \(suffix).leafnote")
             suffix += 1
         }
+        let effectivePreset: LeafspanInkPaperPreset = canvasMode == .infinite ? .infinite : paperPreset
+        let canvasSize = effectivePreset.canvasSize(orientation: orientation)
         let pageID = LeafspanInkPageID(rawValue: "page-1")
         let descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: canvasMode,
+            paperPreset: effectivePreset,
+            orientation: orientation,
             pages: [
                 LeafspanInkPageDescriptor(
                     id: pageID,
-                    coordinateSpace: LeafspanInkCoordinateSpace(
-                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
-                    )
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: canvasSize)
                 )
             ],
             layers: [
@@ -531,12 +541,49 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         do {
             try await LeafspanInkPackageStore(rootURL: candidate).saveDocument(descriptor)
             let created = LeafspanDocument(url: candidate, kind: .handwritten)
-            selectedDocument = created
-            refresh(selecting: candidate)
+            if selectImmediately {
+                selectedDocument = created
+                refresh(selecting: candidate)
+            } else {
+                refresh()
+            }
             return created
         } catch {
             errorMessage = error.localizedDescription
             return nil
+        }
+    }
+
+    func resolveLeafnoteDocument(
+        target: String,
+        relativeTo baseURL: URL?
+    ) -> LeafspanDocument? {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let decoded = trimmed.removingPercentEncoding ?? trimmed
+        let normalizedName = decoded.hasSuffix(".leafnote") ? decoded : decoded + ".leafnote"
+
+        if let baseDir = baseURL?.deletingLastPathComponent() {
+            let direct = baseDir.appendingPathComponent(normalizedName).standardizedFileURL
+            if let found = document(at: direct) {
+                return found
+            }
+            if FileManager.default.fileExists(atPath: direct.path) {
+                return LeafspanDocument(url: direct, kind: .handwritten)
+            }
+        }
+
+        if let root {
+            let fromRoot = root.appendingPathComponent(normalizedName).standardizedFileURL
+            if let found = document(at: fromRoot) {
+                return found
+            }
+        }
+
+        let targetLower = URL(fileURLWithPath: normalizedName).deletingPathExtension().lastPathComponent.lowercased()
+        return flattenedOpenableDocuments.first { doc in
+            doc.kind == .handwritten &&
+            (doc.name.lowercased() == targetLower || doc.url.lastPathComponent.lowercased() == normalizedName.lowercased())
         }
     }
 

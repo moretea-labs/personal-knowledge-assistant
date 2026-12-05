@@ -159,6 +159,7 @@ private struct MarkdownFilePreview: View {
     @Environment(\.undoManager) private var undoManager
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
@@ -463,6 +464,17 @@ private struct MarkdownFilePreview: View {
                     quickInsertButton(symbol: "chevron.left.forwardslash.chevron.right", snippet: "\n```\n\n```\n", accessibility: String(localized: "Code Block"))
                     quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
                     quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
+                    Button {
+                        insertLinkedSketch()
+                    } label: {
+                        Image(systemName: "pencil.and.scribble")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                            .frame(minWidth: 40, minHeight: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Insert Sketch"))
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
@@ -504,6 +516,25 @@ private struct MarkdownFilePreview: View {
             document.updateDraft(current + String(snippet.dropFirst()))
         } else {
             document.updateDraft(current + snippet)
+        }
+    }
+
+    private func insertLinkedSketch() {
+        let baseTitle = url.deletingPathExtension().lastPathComponent + " Sketch"
+        let folder = url.deletingLastPathComponent()
+        Task {
+            if let created = await workspace.createNewHandwrittenNote(
+                title: baseTitle,
+                canvasMode: .infinite,
+                paperPreset: .infinite,
+                orientation: .landscape,
+                inDirectory: folder,
+                selectImmediately: false
+            ) {
+                let embedLine = "\n![[\(created.url.lastPathComponent)]]\n"
+                appendMarkdownSnippet(embedLine)
+                foundation.activateCompanion(created)
+            }
         }
     }
 
@@ -553,11 +584,18 @@ private struct MarkdownFilePreview: View {
     private var readerSurface: some View {
         IPadEditorialMarkdownReader(
             markdown: document.draft,
+            sourceURL: url,
             scrollToHeadingID: $scrollToHeadingID,
             onToggleTaskOccurrence: { index in
                 if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
                     document.updateDraft(updated)
                 }
+            },
+            onOpenLeafnote: { targetDoc in
+                workspace.selectedDocument = targetDoc
+            },
+            onSplitLeafnote: { targetDoc in
+                foundation.activateCompanion(targetDoc)
             },
             onExpand: {
                 expandedRichBlock = $0

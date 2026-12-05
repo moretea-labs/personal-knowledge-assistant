@@ -196,3 +196,15 @@
 "Sort" = "排序";
 "Name" = "名称";
 "Type" = "类型";
+"Canvas Mode" = "画布模式";
+"Paged Notebook" = "分页纸张";
+"Infinite Canvas" = "无限画布";
+"Infinite" = "无限";
+"Paper Size" = "纸张规格";
+"Orientation" = "纸张方向";
+"Portrait" = "竖版";
+"Landscape" = "横版";
+"Center" = "居中";
+"Insert Sketch" = "插入手写草图";
+"Split Edit" = "分屏编辑";
+"Open" = "打开";
