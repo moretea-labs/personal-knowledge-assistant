@@ -860,14 +860,17 @@ struct IPadHandwrittenNoteView: View {
         isExporting = true
         defer { isExporting = false }
         let page = descriptor.pages[currentPageIndex]
-        let renderer = IPadPencilKitInkPreviewRenderer()
+        let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
+        let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
+        let payload = inkState.drawingPayload
         do {
-            let data = try await renderer.render(
-                payload: inkState.drawingPayload,
-                format: .pencilKitDrawingV1,
+            let image = await renderCompositePageImage(
                 page: page,
-                output: .png
+                payload: payload,
+                nodes: pageNodes,
+                connectors: pageConnectors
             )
+            guard let data = image.pngData() else { return }
             let tempURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-p\(currentPageIndex + 1).png")
             try data.write(to: tempURL, options: .atomic)
@@ -942,6 +945,14 @@ struct IPadHandwrittenNoteView: View {
     private func clearCurrentPage() {
         inkState.replaceDrawingPayload(Data())
         scheduleSave(payload: Data())
+        if var current = descriptor {
+            current.nodes.removeAll { $0.pageID == currentPageID }
+            current.connectors.removeAll { $0.pageID == currentPageID }
+            descriptor = current
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            persistDescriptor(current)
+        }
     }
 
     private func deletePage(at index: Int) {
@@ -950,6 +961,8 @@ struct IPadHandwrittenNoteView: View {
         let removedPage = current.pages.remove(at: index)
         let removedLayers = current.layers.filter { $0.pageID == removedPage.id }
         current.layers.removeAll { $0.pageID == removedPage.id }
+        current.nodes.removeAll { $0.pageID == removedPage.id }
+        current.connectors.removeAll { $0.pageID == removedPage.id }
         descriptor = current
 
         let packageStore = store
@@ -977,7 +990,6 @@ struct IPadHandwrittenNoteView: View {
         // Ensure current page edits are captured
         let currentPayload = inkState.drawingPayload
         let currentIdx = currentPageIndex
-        let renderer = IPadPencilKitInkPreviewRenderer()
         let packageStore = store
 
         var renderedImages: [(CGSize, UIImage)] = []
@@ -994,16 +1006,15 @@ struct IPadHandwrittenNoteView: View {
                 width: page.coordinateSpace.canvasSize.width,
                 height: page.coordinateSpace.canvasSize.height
             )
-            if let pngData = try? await renderer.render(
-                payload: payload,
-                format: .pencilKitDrawingV1,
+            let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
+            let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
+            let composite = await renderCompositePageImage(
                 page: page,
-                output: .png
-            ), let image = UIImage(data: pngData) {
-                renderedImages.append((size, image))
-            } else {
-                renderedImages.append((size, UIImage()))
-            }
+                payload: payload,
+                nodes: pageNodes,
+                connectors: pageConnectors
+            )
+            renderedImages.append((size, composite))
         }
 
         let pdfData = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 1024, height: 1366)).pdfData { ctx in
@@ -1026,4 +1037,107 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
+
+    private func renderCompositePageImage(
+        page: LeafspanInkPageDescriptor,
+        payload: Data,
+        nodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector]
+    ) async -> UIImage {
+        let size = CGSize(
+            width: max(320, page.coordinateSpace.canvasSize.width),
+            height: max(320, page.coordinateSpace.canvasSize.height)
+        )
+        let inkRenderer = IPadPencilKitInkPreviewRenderer()
+        let inkImage: UIImage?
+        if !payload.isEmpty,
+           let pngData = try? await inkRenderer.render(
+               payload: payload,
+               format: .pencilKitDrawingV1,
+               page: page,
+               output: .png
+           ) {
+            inkImage = UIImage(data: pngData)
+        } else {
+            inkImage = nil
+        }
+
+        return await Task.detached(priority: .userInitiated) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = size.width > 2000 ? 1.0 : 2.0
+            let renderer = UIGraphicsImageRenderer(size: size, format: format)
+            return renderer.image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+
+                if let inkImage {
+                    inkImage.draw(in: CGRect(origin: .zero, size: size))
+                }
+
+                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                let accent = UIColor.systemBlue
+
+                // Connectors
+                ctx.cgContext.setStrokeColor(accent.withAlphaComponent(0.85).cgColor)
+                ctx.cgContext.setLineWidth(2.0)
+                for conn in connectors {
+                    guard let from = nodesByID[conn.fromNodeID],
+                          let to = nodesByID[conn.toNodeID] else { continue }
+                    let p1 = CGPoint(x: from.x, y: from.y)
+                    let p2 = CGPoint(x: to.x, y: to.y)
+                    let midY = (p1.y + p2.y) / 2
+                    let path = UIBezierPath()
+                    path.move(to: p1)
+                    path.addCurve(to: p2, controlPoint1: CGPoint(x: p1.x, y: midY), controlPoint2: CGPoint(x: p2.x, y: midY))
+                    path.lineWidth = 2.0
+                    path.stroke()
+                }
+
+                // Flowchart nodes + centered text
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = .center
+                let textAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+                    .foregroundColor: UIColor.label,
+                    .paragraphStyle: paragraph,
+                ]
+
+                for node in nodes {
+                    let rect = CGRect(
+                        x: node.x - node.width / 2,
+                        y: node.y - node.height / 2,
+                        width: node.width,
+                        height: node.height
+                    )
+                    let path: UIBezierPath
+                    switch node.shape {
+                    case .rectangle:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: 10)
+                        UIColor.white.setFill()
+                    case .rounded:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2)
+                        accent.withAlphaComponent(0.12).setFill()
+                    case .diamond:
+                        path = UIBezierPath()
+                        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+                        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+                        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+                        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+                        path.close()
+                        UIColor.secondarySystemBackground.setFill()
+                    case .sticky:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: 12)
+                        UIColor.systemYellow.withAlphaComponent(0.22).setFill()
+                    }
+                    path.fill()
+                    accent.withAlphaComponent(0.6).setStroke()
+                    path.lineWidth = 1.5
+                    path.stroke()
+
+                    let textRect = rect.insetBy(dx: 12, dy: max(6, (rect.height - 22) / 2))
+                    (node.title as NSString).draw(in: textRect, withAttributes: textAttrs)
+                }
+            }
+        }.value
+    }
 }
