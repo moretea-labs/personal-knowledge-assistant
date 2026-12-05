@@ -7,6 +7,8 @@ struct IPadDocumentHost: View {
     var onStudyModeChange: ((Bool) -> Void)? = nil
 
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var showsAppearancePopover = false
 
     var body: some View {
         LeafspanDocumentDetail(
@@ -16,6 +18,7 @@ struct IPadDocumentHost: View {
             onPresentationModeChange: updatePresentationMode,
             onStudyModeChange: onStudyModeChange
         )
+        .background(appearance.theme.canvas)
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: document?.id) {
@@ -25,27 +28,39 @@ struct IPadDocumentHost: View {
             if document != nil, !foundation.isSplit {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        if foundation.isContentFocused {
-                            foundation.showNavigation()
-                        } else {
-                            foundation.focusPrimary()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            if foundation.isContentFocused {
+                                foundation.showNavigation()
+                            } else {
+                                foundation.focusPrimary()
+                            }
                         }
                     } label: {
                         Image(
                             systemName: foundation.isContentFocused
                                 ? "sidebar.left"
-                                : "rectangle.inset.filled"
+                                : "arrow.up.left.and.arrow.down.right"
                         )
-                        .frame(
-                            width: 44,
-                            height: 44
-                        )
+                        .frame(width: 44, height: 44)
                     }
                     .accessibilityLabel(
                         foundation.isContentFocused
                             ? String(localized: "Show Navigation")
                             : String(localized: "Focus Document")
                     )
+                }
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showsAppearancePopover.toggle()
+                } label: {
+                    Image(systemName: "textformat.size")
+                }
+                .accessibilityLabel(String(localized: "Appearance"))
+                .popover(isPresented: $showsAppearancePopover) {
+                    IPadAppearancePopover()
+                        .environmentObject(appearance)
                 }
             }
         }

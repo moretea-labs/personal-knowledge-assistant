@@ -97,6 +97,112 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
     }
 
+
+    struct WorkspaceStats: Equatable {
+        let notes: Int
+        let pdfs: Int
+        let mindMaps: Int
+        let images: Int
+    }
+
+    var workspaceStats: WorkspaceStats {
+        var notes = 0
+        var pdfs = 0
+        var mindMaps = 0
+        var images = 0
+        for doc in flattenedOpenableDocuments {
+            switch doc.kind {
+            case .markdown: notes += 1
+            case .pdf: pdfs += 1
+            case .mindMap: mindMaps += 1
+            case .image: images += 1
+            case .folder, .other: break
+            }
+        }
+        return WorkspaceStats(notes: notes, pdfs: pdfs, mindMaps: mindMaps, images: images)
+    }
+
+    var flattenedOpenableDocuments: [LeafspanDocument] {
+        var result: [LeafspanDocument] = []
+        func visit(_ items: [LeafspanDocument]) {
+            for item in items {
+                if item.kind.opensInsideLeafspan {
+                    result.append(item)
+                }
+                if !item.children.isEmpty {
+                    visit(item.children)
+                }
+            }
+        }
+        visit(documents)
+        return result
+    }
+
+    @discardableResult
+    func createNewNote(title: String = "") -> LeafspanDocument? {
+        guard let root else { return nil }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = cleaned.isEmpty ? String(localized: "Untitled Note") : cleaned
+        let safeBase = baseName
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        var candidate = root.appendingPathComponent("\(safeBase).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = root.appendingPathComponent("\(safeBase) \(suffix).md")
+            suffix += 1
+        }
+        let heading = "# \(baseName)\n\n"
+        do {
+            try heading.write(to: candidate, atomically: true, encoding: .utf8)
+            refresh()
+            selectDocument(at: candidate)
+            return selectedDocument
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+
+    func renameDocument(_ document: LeafspanDocument, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let safeBase = trimmed
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        let directory = document.url.deletingLastPathComponent()
+        let ext = document.url.pathExtension
+        let targetName = (document.kind == .markdown && !safeBase.lowercased().hasSuffix(".md"))
+            ? "\(safeBase).md"
+            : (ext.isEmpty || safeBase.contains(".") ? safeBase : "\(safeBase).\(ext)")
+        let destination = directory.appendingPathComponent(targetName)
+        guard destination.standardizedFileURL != document.url.standardizedFileURL else { return }
+        do {
+            try FileManager.default.moveItem(at: document.url, to: destination)
+            let wasSelected = selectedDocument?.id == document.id
+            refresh()
+            if wasSelected {
+                selectDocument(at: destination)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func deleteDocument(_ document: LeafspanDocument) {
+        do {
+            let wasSelected = selectedDocument?.id == document.id
+            try FileManager.default.removeItem(at: document.url)
+            if wasSelected {
+                selectedDocument = nil
+            }
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func releaseAccess() {
         searchTask?.cancel()
         guard let accessingURL else { return }

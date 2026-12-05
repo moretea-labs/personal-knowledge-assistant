@@ -61,6 +61,7 @@ struct IPadRichBlockSurface: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var appearance: IPadAppearanceStore
     @StateObject private var controller = IPadRichWebBlockController()
     @State private var renderedHeight: CGFloat = 110
     @State private var showingSource = false
@@ -159,7 +160,7 @@ struct IPadRichBlockSurface: View {
             .padding(.top, 4)
             .padding(.trailing, 4)
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(appearance.theme.canvas)
         .alert(
             String(localized: "Action Failed"),
             isPresented: errorBinding
@@ -186,7 +187,7 @@ struct IPadRichBlockSurface: View {
         .scrollIndicators(.hidden)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
+                .fill(appearance.theme.codeBackground)
         )
     }
 

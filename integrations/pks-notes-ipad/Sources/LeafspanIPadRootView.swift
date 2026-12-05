@@ -6,10 +6,20 @@ struct LeafspanIPadRootView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var appearance: IPadAppearanceStore
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
-    @State private var navigation = LeafspanNavigationState()
+    @State private var isCreatingNote = false
+    @State private var newNoteTitle = ""
+    @State private var showsAppearancePopover = false
+    @State private var renamingDocument: LeafspanDocument?
+    @State private var renameDocumentTitle = ""
+    @State private var deletingDocument: LeafspanDocument?
+
+    private var isSearchActive: Bool {
+        !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -19,56 +29,17 @@ struct LeafspanIPadRootView: View {
                 columnVisibility: $columnVisibility,
                 preferredCompactColumn: $preferredCompactColumn
             ) {
-                List {
-                    Section {
-                        sidebarButton(
-                            section: .files,
-                            title: String(localized: "Files"),
-                            symbol: "doc.text"
-                        )
-                        sidebarButton(
-                            section: .search,
-                            title: String(localized: "Search"),
-                            symbol: "magnifyingglass"
-                        )
-                    } header: {
-                        Text(String(localized: "Workspace"))
-                    }
-
-                    Section {
-                        Button {
-                            platform.requestWorkspacePicker()
-                        } label: {
-                            Label(
-                                workspace.root == nil
-                                    ? String(localized: "Open Workspace…")
-                                    : String(localized: "Switch Workspace…"),
-                                systemImage: "folder"
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .navigationTitle("Leafspan")
-                .listStyle(.sidebar)
-                .navigationSplitViewColumnWidth(
-                    min: 188,
-                    ideal: 220,
-                    max: 260
-                )
-            } content: {
-                workspaceColumn(layout: layout)
+                sidebarColumn(layout: layout)
                     .navigationSplitViewColumnWidth(
-                        min: 270,
-                        ideal: 320,
-                        max: 390
+                        min: 268,
+                        ideal: 308,
+                        max: 370
                     )
             } detail: {
                 detailColumn(layout: layout)
             }
             .navigationSplitViewStyle(.balanced)
+            .background(appearance.theme.canvas)
             .task(id: layout.paneClass) {
                 applyColumnLayout(layout)
             }
@@ -81,8 +52,8 @@ struct LeafspanIPadRootView: View {
             }
             .onChange(of: workspace.selectedDocument?.id) { _, selectedID in
                 foundation.activatePrimary(workspace.selectedDocument)
-                if layout.paneClass != .expanded {
-                    preferredCompactColumn = selectedID == nil ? .content : .detail
+                if layout.paneClass == .compact {
+                    preferredCompactColumn = selectedID == nil ? .sidebar : .detail
                 }
             }
             .onChange(of: foundation.interaction.layout) { _, _ in
@@ -111,6 +82,62 @@ struct LeafspanIPadRootView: View {
         }
         .sheet(item: $platform.shareRequest) { request in
             IPadActivityView(items: request.items)
+        }
+        .alert(
+            String(localized: "New Note"),
+            isPresented: $isCreatingNote
+        ) {
+            TextField(String(localized: "Note Title"), text: $newNoteTitle)
+            Button(String(localized: "Cancel"), role: .cancel) {
+                newNoteTitle = ""
+            }
+            Button(String(localized: "Create")) {
+                let title = newNoteTitle
+                newNoteTitle = ""
+                if let created = workspace.createNewNote(title: title) {
+                    foundation.updateSession(document: created) { session in
+                        session.presentationMode = .edit
+                    }
+                }
+            }
+        }
+        .alert(
+            String(localized: "Rename Document"),
+            isPresented: Binding(
+                get: { renamingDocument != nil },
+                set: { if !$0 { renamingDocument = nil } }
+            )
+        ) {
+            TextField(String(localized: "Document Name"), text: $renameDocumentTitle)
+            Button(String(localized: "Cancel"), role: .cancel) {
+                renamingDocument = nil
+            }
+            Button(String(localized: "Rename")) {
+                if let doc = renamingDocument {
+                    workspace.renameDocument(doc, to: renameDocumentTitle)
+                }
+                renamingDocument = nil
+            }
+        }
+        .confirmationDialog(
+            String(localized: "Delete Document?"),
+            isPresented: Binding(
+                get: { deletingDocument != nil },
+                set: { if !$0 { deletingDocument = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Delete"), role: .destructive) {
+                if let doc = deletingDocument {
+                    workspace.deleteDocument(doc)
+                }
+                deletingDocument = nil
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                deletingDocument = nil
+            }
+        } message: {
+            Text(deletingDocument?.name ?? "")
         }
         .alert(
             String(localized: "Unable to Open Workspace"),
@@ -142,52 +169,352 @@ struct LeafspanIPadRootView: View {
 
         switch layout.paneClass {
         case .expanded, .balanced:
-            // iPad foundation V2 defaults to workspace navigation + document.
-            // The global sidebar is secondary and can be surfaced on demand later.
-            columnVisibility = .doubleColumn
+            columnVisibility = .all
         case .compact:
             columnVisibility = .automatic
         }
 
         preferredCompactColumn = workspace.selectedDocument == nil
-            ? .content
+            ? .sidebar
             : .detail
     }
 
-    private func sidebarButton(
-        section: LeafspanPrimarySection,
-        title: String,
-        symbol: String
-    ) -> some View {
-        Button {
-            navigation.section = section
-            preferredCompactColumn = .content
+    @ViewBuilder
+    private func sidebarColumn(layout: LeafspanAdaptiveLayout) -> some View {
+        VStack(spacing: 0) {
+            if workspace.root != nil {
+                sidebarSearchField
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+                    .padding(.bottom, 10)
+            }
+
+            if workspace.root == nil {
+                sidebarNoWorkspace
+            } else if isSearchActive {
+                searchResultsList
+            } else {
+                fileTreeList
+            }
+        }
+        .background(appearance.theme.sidebarCanvas)
+        .navigationTitle(workspace.root?.lastPathComponent ?? "Leafspan")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if workspace.root != nil {
+                    Button {
+                        newNoteTitle = ""
+                        isCreatingNote = true
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel(String(localized: "New Note"))
+                }
+
+                Menu {
+                    if workspace.root != nil {
+                        Button {
+                            workspace.refresh()
+                        } label: {
+                            Label(String(localized: "Refresh"), systemImage: "arrow.clockwise")
+                        }
+
+                        Divider()
+                    }
+
+                    Button {
+                        platform.requestWorkspacePicker()
+                    } label: {
+                        Label(
+                            workspace.root == nil
+                                ? String(localized: "Open Workspace…")
+                                : String(localized: "Switch Workspace…"),
+                            systemImage: "folder"
+                        )
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel(String(localized: "Workspace"))
+            }
+        }
+    }
+
+    private var sidebarSearchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(appearance.theme.mutedInk)
+
+            TextField(
+                String(localized: "Search notes"),
+                text: Binding(
+                    get: { workspace.searchQuery },
+                    set: { workspace.updateSearch($0) }
+                )
+            )
+            .font(.subheadline)
+            .foregroundStyle(appearance.theme.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+
+            if isSearchActive {
+                Button {
+                    workspace.updateSearch("")
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(appearance.theme.mutedInk)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear Search"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(appearance.theme.canvas.opacity(0.75))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+        )
+    }
+
+    private var sidebarNoWorkspace: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "folder")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(appearance.theme.mutedInk)
+            Text(String(localized: "No Workspace"))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(appearance.theme.secondaryInk)
+            Button(String(localized: "Open Workspace…")) {
+                platform.requestWorkspacePicker()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.regular)
+            Spacer()
+        }
+        .padding(20)
+    }
+
+    private var fileTreeList: some View {
+        List {
+            if workspace.documents.isEmpty {
+                VStack(spacing: 10) {
+                    Text(String(localized: "This folder is empty."))
+                        .font(.subheadline)
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                    Button {
+                        newNoteTitle = ""
+                        isCreatingNote = true
+                    } label: {
+                        Label(String(localized: "New Note"), systemImage: "plus")
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                OutlineGroup(workspace.documents, children: \.outlineChildren) { item in
+                    fileTreeRow(item)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(appearance.theme.sidebarCanvas)
+    }
+
+    private func fileTreeRow(_ item: LeafspanDocument) -> some View {
+        let isSelected = workspace.selectedDocument?.id == item.id
+        return Button {
+            guard item.kind.opensInsideLeafspan else { return }
+            workspace.selectedDocument = item
         } label: {
-            Label(title, systemImage: symbol)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: 10) {
+                Image(systemName: item.kind.iPadSymbolName)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(item.kind.iPadTint(theme: appearance.theme))
+                    .frame(width: 20, alignment: .center)
+
+                Text(item.name)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.88))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 6)
+
+                if item.kind == .folder, !item.children.isEmpty {
+                    Text("\(item.children.count)")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(appearance.theme.hairline.opacity(0.7))
+                        )
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? appearance.theme.selectionFill : Color.clear)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(
-            navigation.section == section
-                ? Color.accentColor.opacity(0.10)
-                : Color.clear
-        )
-        .accessibilityAddTraits(
-            navigation.section == section ? .isSelected : []
-        )
+        .disabled(!item.kind.opensInsideLeafspan)
+        .contextMenu {
+            if item.kind.opensInsideLeafspan {
+                Button {
+                    renameDocumentTitle = item.name
+                    renamingDocument = item
+                } label: {
+                    Label(String(localized: "Rename"), systemImage: "pencil")
+                }
+
+                Button {
+                    platform.share(url: item.url)
+                } label: {
+                    Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+                }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    deletingDocument = item
+                } label: {
+                    Label(String(localized: "Delete"), systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var searchResultsList: some View {
+        if workspace.isSearching && workspace.searchResult.hits.isEmpty {
+            VStack {
+                Spacer()
+                ProgressView()
+                    .controlSize(.regular)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        } else if workspace.searchResult.hits.isEmpty {
+            VStack(spacing: 10) {
+                Spacer()
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                Text(String(localized: "No Results"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                Text(String(localized: "No matching notes found."))
+                    .font(.caption)
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .padding(24)
+        } else {
+            List {
+                ForEach(workspace.searchResult.hits) { hit in
+                    let isSelected = workspace.selectedDocument?.url.standardizedFileURL.path == hit.localFileURL?.standardizedFileURL.path
+                    Button {
+                        workspace.openSearchHit(hit)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(highlightedText(hit.title))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                                .lineLimit(1)
+
+                            if !hit.sourceLocation.isEmpty {
+                                Text(hit.sourceLocation)
+                                    .font(.caption2)
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                                    .lineLimit(1)
+                            }
+
+                            if let snippet = hit.snippet, !snippet.isEmpty {
+                                Text(highlightedText(snippet))
+                                    .font(.caption)
+                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isSelected ? appearance.theme.selectionFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+
+                if workspace.searchResult.coverage.limited {
+                    Text(String(localized: "Search was limited to keep the workspace responsive."))
+                        .font(.caption)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(appearance.theme.sidebarCanvas)
+        }
     }
 
     @ViewBuilder
     private func detailColumn(layout: LeafspanAdaptiveLayout) -> some View {
         if workspace.root == nil {
-            ContentUnavailableView {
-                Label(String(localized: "No Workspace"), systemImage: "folder")
-            } description: {
-                Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
-            } actions: {
-                Button(String(localized: "Open Workspace…")) {
-                    platform.requestWorkspacePicker()
+            IPadWelcomeStudioView(
+                onOpenWorkspace: { platform.requestWorkspacePicker() }
+            )
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    appearanceToolbarButton
+                }
+            }
+        } else if workspace.selectedDocument == nil {
+            IPadWorkspaceOverviewView(
+                workspaceName: workspace.root?.lastPathComponent ?? "Leafspan",
+                stats: workspace.workspaceStats,
+                recentDocuments: Array(workspace.flattenedOpenableDocuments.prefix(6)),
+                onSelectDocument: { workspace.selectedDocument = $0 },
+                onCreateNote: {
+                    newNoteTitle = ""
+                    isCreatingNote = true
+                }
+            )
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    appearanceToolbarButton
                 }
             }
         } else {
@@ -202,247 +529,224 @@ struct LeafspanIPadRootView: View {
         }
     }
 
-    @ViewBuilder
-    private func workspaceColumn(
-        layout: LeafspanAdaptiveLayout
-    ) -> some View {
-        Group {
-            switch navigation.section {
-            case .files:
-                List(selection: Binding(
-                get: { workspace.selectedDocument?.id },
-                set: { id in
-                    guard let document = findDocument(id: id, in: workspace.documents),
-                          document.kind.opensInsideLeafspan
-                    else { return }
-                    workspace.selectedDocument = document
-                }
-            )) {
-                if workspace.root == nil {
-                    ContentUnavailableView {
-                        Label(String(localized: "No Workspace"), systemImage: "folder")
-                    } description: {
-                        Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
-                    } actions: {
-                        Button(String(localized: "Open Workspace…")) {
-                            platform.requestWorkspacePicker()
-                        }
-                    }
-                } else {
-                    OutlineGroup(workspace.documents, children: \.outlineChildren) { item in
-                        HStack(spacing: 10) {
-                            Image(systemName: item.kind.symbolName)
-                                .frame(width: 18)
-                                .foregroundStyle(
-                                    item.kind == .folder ? .secondary : .primary
-                                )
-
-                            Text(item.name)
-                                .foregroundStyle(.primary)
-                                .lineLimit(nil)
-                                .multilineTextAlignment(.leading)
-
-                            Spacer(minLength: 8)
-                        }
-                        .tag(item.id)
-                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                        .contentShape(Rectangle())
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationTitle(workspace.root?.lastPathComponent ?? String(localized: "Files"))
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        workspace.refresh()
-                    } label: {
-                        Label(String(localized: "Refresh"), systemImage: "arrow.clockwise")
-                    }
-                    .disabled(workspace.root == nil)
-
-                    Button {
-                        platform.requestWorkspacePicker()
-                    } label: {
-                        Label(String(localized: "Open Workspace…"), systemImage: "folder.badge.plus")
-                    }
-                }
-            }
-
-            case .search:
-                searchColumn
-            }
+    private var appearanceToolbarButton: some View {
+        Button {
+            showsAppearancePopover.toggle()
+        } label: {
+            Image(systemName: "textformat.size")
         }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                        Button {
-                            navigation.section = .files
-                            preferredCompactColumn = .content
-                        } label: {
-                            Label(String(localized: "Files"), systemImage: "doc.text")
-                        }
-
-                        Button {
-                            navigation.section = .search
-                            preferredCompactColumn = .content
-                        } label: {
-                            Label(String(localized: "Search"), systemImage: "magnifyingglass")
-                        }
-
-                        Divider()
-
-                        Button {
-                            platform.requestWorkspacePicker()
-                        } label: {
-                            Label(
-                                workspace.root == nil
-                                    ? String(localized: "Open Workspace…")
-                                    : String(localized: "Switch Workspace…"),
-                                systemImage: "folder"
-                            )
-                        }
-                    } label: {
-                        Label(
-                            navigation.section == .files
-                                ? String(localized: "Files")
-                                : String(localized: "Search"),
-                            systemImage: navigation.section == .files
-                                ? "doc.text"
-                                : "magnifyingglass"
-                        )
-                    }
-                    .accessibilityLabel(String(localized: "Workspace"))
-            }
+        .accessibilityLabel(String(localized: "Appearance"))
+        .popover(isPresented: $showsAppearancePopover) {
+            IPadAppearancePopover()
+                .environmentObject(appearance)
         }
     }
 
-    @ViewBuilder
-    private var searchColumn: some View {
-        Group {
-            if workspace.root == nil {
-                ContentUnavailableView {
-                    Label(String(localized: "No Workspace"), systemImage: "folder")
-                } description: {
-                    Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
-                } actions: {
-                    Button(String(localized: "Open Workspace…")) {
-                        platform.requestWorkspacePicker()
-                    }
-                }
-            } else if workspace.searchQuery
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .isEmpty {
-                ContentUnavailableView(
-                    String(localized: "Search"),
-                    systemImage: "magnifyingglass",
-                    description: Text(
-                        String(localized: "Type to search file names and Markdown content.")
-                    )
-                )
-            } else if workspace.isSearching && workspace.searchResult.hits.isEmpty {
-                ProgressView()
-                    .controlSize(.large)
-            } else if workspace.searchResult.hits.isEmpty {
-                ContentUnavailableView(
-                    String(localized: "No Results"),
-                    systemImage: "magnifyingglass",
-                    description: Text(String(localized: "No matching notes found."))
-                )
-            } else {
-                List {
-                    ForEach(workspace.searchResult.hits) { hit in
-                        Button {
-                            workspace.openSearchHit(hit)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(hit.title)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-
-                                if let snippet = hit.snippet,
-                                   !snippet.trimmingCharacters(
-                                    in: .whitespacesAndNewlines
-                                   ).isEmpty {
-                                    Text(snippet)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-
-                                Text(hit.sourceLocation)
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
-                            .frame(
-                                maxWidth: .infinity,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                alignment: .leading
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if workspace.searchResult.coverage.limited {
-                        Text(String(
-                            localized: "Search was limited to keep the workspace responsive."
-                        ))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .listStyle(.plain)
-        .navigationTitle(String(localized: "Search"))
-        .searchable(
-            text: Binding(
-                get: { workspace.searchQuery },
-                set: { workspace.updateSearch($0) }
-            ),
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: String(localized: "Search notes")
+    private func highlightedText(_ source: String) -> AttributedString {
+        let pieces = LeafspanMatchHighlighter.pieces(
+            in: source,
+            query: workspace.searchQuery
         )
+        var result = AttributedString()
+        for piece in pieces {
+            var part = AttributedString(piece.text)
+            if piece.matched {
+                part.backgroundColor = appearance.theme.accent.opacity(0.22)
+                part.foregroundColor = appearance.theme.ink
+            }
+            result.append(part)
+        }
+        return result
+    }
+}
+
+private struct IPadWelcomeStudioView: View {
+    let onOpenWorkspace: () -> Void
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer()
+
+            ZStack {
+                Circle()
+                    .fill(appearance.theme.accent.opacity(0.10))
+                    .frame(width: 96, height: 96)
+
+                Circle()
+                    .fill(appearance.theme.accent.opacity(0.16))
+                    .frame(width: 68, height: 68)
+
+                Image(systemName: "leaf.fill")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(appearance.theme.accent)
+            }
+
+            VStack(spacing: 10) {
+                Text("Leafspan")
+                    .font(.system(size: 32, weight: .bold, design: appearance.fontStyle.fontDesign))
+                    .foregroundStyle(appearance.theme.ink)
+
+                Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
+                    .font(.body)
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+            }
+
+            Button(action: onOpenWorkspace) {
+                Label(String(localized: "Open Workspace…"), systemImage: "folder.badge.plus")
+                    .font(.headline.weight(.semibold))
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 13)
+            }
+            .buttonStyle(.borderedProminent)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.top, 4)
+
+            Spacer()
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(appearance.theme.canvas)
+    }
+}
+
+private struct IPadWorkspaceOverviewView: View {
+    let workspaceName: String
+    let stats: IPadWorkspaceCoordinator.WorkspaceStats
+    let recentDocuments: [LeafspanDocument]
+    let onSelectDocument: (LeafspanDocument) -> Void
+    let onCreateNote: () -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    private let gridColumns = [
+        GridItem(.adaptive(minimum: 210, maximum: 280), spacing: 14),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "leaf.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(appearance.theme.selectionFill)
+                            )
+
+                        Text(workspaceName)
+                            .font(.system(size: 28, weight: .bold, design: appearance.fontStyle.fontDesign))
+                            .foregroundStyle(appearance.theme.ink)
+                    }
+
+                    HStack(spacing: 10) {
+                        statPill(count: stats.notes, label: String(localized: "Notes"), symbol: "doc.text")
+                        if stats.pdfs > 0 {
+                            statPill(count: stats.pdfs, label: String(localized: "PDFs"), symbol: "doc.richtext")
+                        }
+                        if stats.mindMaps > 0 {
+                            statPill(count: stats.mindMaps, label: String(localized: "Mind Maps"), symbol: "point.3.connected.trianglepath.dotted")
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button(action: onCreateNote) {
+                            Label(String(localized: "New Note"), systemImage: "plus")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                }
+
+                if !recentDocuments.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(String(localized: "Documents"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+
+                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 14) {
+                            ForEach(recentDocuments) { doc in
+                                Button {
+                                    onSelectDocument(doc)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: doc.kind.iPadSymbolName)
+                                            .font(.system(size: 16, weight: .medium))
+                                            .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                                            .frame(width: 36, height: 36)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .fill(appearance.theme.canvas)
+                                            )
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(doc.name)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.ink)
+                                                .lineLimit(1)
+
+                                            Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                                                .font(.caption)
+                                                .foregroundStyle(appearance.theme.mutedInk)
+                                                .lineLimit(1)
+                                        }
+
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(appearance.theme.surface)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.horizontal, 32)
+            .padding(.top, 44)
+            .padding(.bottom, 40)
+        }
+        .background(appearance.theme.canvas)
     }
 
-    private func findDocument(id: String?, in documents: [LeafspanDocument]) -> LeafspanDocument? {
-        guard let id else { return nil }
-        for document in documents {
-            if document.id == id {
-                return document
-            }
-            if let child = findDocument(id: id, in: document.children) {
-                return child
-            }
+    private func statPill(count: Int, label: String, symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(appearance.theme.secondaryInk)
+            Text("\(count)")
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(appearance.theme.ink)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(appearance.theme.secondaryInk)
         }
-        return nil
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            Capsule(style: .continuous)
+                .fill(appearance.theme.surface)
+        )
     }
 }
 
 private extension LeafspanDocument {
     var outlineChildren: [LeafspanDocument]? {
         kind == .folder ? children : nil
-    }
-}
-
-private extension LeafspanDocumentKind {
-    var symbolName: String {
-        switch self {
-        case .folder:
-            "folder"
-        case .markdown:
-            "doc.text"
-        case .pdf:
-            "doc.richtext"
-        case .image:
-            "photo"
-        case .mindMap:
-            "point.3.connected.trianglepath.dotted"
-        case .other:
-            "doc"
-        }
     }
 }

@@ -146,6 +146,7 @@ private struct MarkdownFilePreview: View {
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
+    @EnvironmentObject private var appearance: IPadAppearanceStore
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
@@ -155,6 +156,12 @@ private struct MarkdownFilePreview: View {
     @State private var loadFailed = false
     @State private var saveFailed = false
     @State private var loadedURL: URL?
+    @State private var showsOutlinePopover = false
+    @State private var scrollToHeadingID: Int?
+
+    private var headings: [LeafspanMarkdownHeading] {
+        LeafspanMarkdownParser.headings(in: document.draft)
+    }
 
     var body: some View {
         Group {
@@ -168,16 +175,7 @@ private struct MarkdownFilePreview: View {
                     onCommit: commitMindMapTransaction
                 )
             } else if mode == .edit {
-                TextEditor(
-                    text: Binding(
-                        get: { document.draft },
-                        set: { document.updateDraft($0) }
-                    )
-                )
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, LeafspanDesignMetrics.regularHorizontalPadding)
-                .accessibilityLabel(String(localized: "Markdown Editor"))
+                editorSurface
             } else if let expandedRichBlock {
                 IPadRichBlockExpandedView(
                     block: expandedRichBlock,
@@ -186,8 +184,14 @@ private struct MarkdownFilePreview: View {
                     }
                 )
             } else {
-                IPadMarkdownReader(
+                IPadEditorialMarkdownReader(
                     markdown: document.draft,
+                    scrollToHeadingID: $scrollToHeadingID,
+                    onToggleTaskOccurrence: { index in
+                        if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
+                            document.updateDraft(updated)
+                        }
+                    },
                     onExpand: {
                         expandedRichBlock = $0
                     }
@@ -203,6 +207,7 @@ private struct MarkdownFilePreview: View {
                 )
             }
         }
+        .background(appearance.theme.canvas)
         .overlay {
             if loadFailed {
                 ContentUnavailableView(
@@ -237,37 +242,77 @@ private struct MarkdownFilePreview: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.accent)
                     Text(url.deletingPathExtension().lastPathComponent)
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    modePicker
+                    modeSegmentedPill(compact: true)
                     if document.isDirty {
                         Button {
                             save()
                         } label: {
-                            Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
-                                .labelStyle(.iconOnly)
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(appearance.theme.accent)
+                                .frame(width: 34, height: 34)
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Save"))
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(appearance.theme.sidebarCanvas)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(appearance.theme.hairline)
+                        .frame(height: 0.5)
+                }
             }
         }
         .toolbar {
             if presentation == .document {
+                ToolbarItem(placement: .principal) {
+                    modeSegmentedPill(compact: false)
+                }
+
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    modePicker
+                    if mode != .mindMap, !headings.isEmpty {
+                        Button {
+                            showsOutlinePopover.toggle()
+                        } label: {
+                            Image(systemName: "list.bullet.indent")
+                        }
+                        .accessibilityLabel(String(localized: "Outline"))
+                        .popover(isPresented: $showsOutlinePopover) {
+                            outlinePopover
+                        }
+                    }
+
                     if document.isDirty {
                         Button {
                             save()
                         } label: {
-                            Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(appearance.theme.accent)
+                                    .frame(width: 6, height: 6)
+                                Text(String(localized: "Save"))
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(appearance.theme.selectionFill)
+                            )
                         }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -295,23 +340,172 @@ private struct MarkdownFilePreview: View {
         }
     }
 
-    private var modePicker: some View {
-        Menu {
+    private func modeSegmentedPill(compact: Bool) -> some View {
+        HStack(spacing: 2) {
             ForEach(IPadMarkdownMode.allCases, id: \.self) { candidate in
+                let isSelected = candidate == mode
                 Button {
-                    setMode(candidate)
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                        setMode(candidate)
+                    }
                 } label: {
-                    if candidate == mode {
-                        Label(candidate.title, systemImage: "checkmark")
-                    } else {
-                        Label(candidate.title, systemImage: candidate.symbolName)
+                    HStack(spacing: 5) {
+                        Image(systemName: candidate.symbolName)
+                            .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
+                        if !compact || isSelected {
+                            Text(candidate.title)
+                                .font(.system(size: compact ? 12 : 13, weight: isSelected ? .semibold : .medium))
+                        }
+                    }
+                    .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.secondaryInk)
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .padding(.vertical, compact ? 5 : 6)
+                    .background {
+                        if isSelected {
+                            Capsule(style: .continuous)
+                                .fill(appearance.theme.canvas)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.5)
+                                )
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(appearance.theme.surface)
+        )
+        .disabled(loadFailed)
+    }
+
+    private var editorSurface: some View {
+        ZStack(alignment: .bottom) {
+            TextEditor(
+                text: Binding(
+                    get: { document.draft },
+                    set: { document.updateDraft($0) }
+                )
+            )
+            .font(appearance.bodyFont())
+            .foregroundStyle(appearance.theme.ink)
+            .lineSpacing(appearance.readingScale.lineSpacing - 1)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24)
+            .padding(.top, 16)
+            .padding(.bottom, 76)
+            .background(appearance.theme.canvas)
+            .accessibilityLabel(String(localized: "Markdown Editor"))
+
+            editorQuickInsertBar
+                .padding(.bottom, 16)
+                .padding(.horizontal, 16)
+        }
+    }
+
+    private var editorQuickInsertBar: some View {
+        IPadFloatingGlassPill(cornerRadius: 16) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    quickInsertButton(label: "H1", snippet: "\n# ")
+                    quickInsertButton(label: "H2", snippet: "\n## ")
+                    quickInsertButton(symbol: "bold", snippet: "**text**", accessibility: String(localized: "Bold"))
+                    quickInsertButton(symbol: "italic", snippet: "*text*", accessibility: String(localized: "Italic"))
+                    quickInsertButton(symbol: "text.quote", snippet: "\n> ", accessibility: String(localized: "Quote"))
+                    quickInsertButton(symbol: "chevron.left.forwardslash.chevron.right", snippet: "\n```\n\n```\n", accessibility: String(localized: "Code Block"))
+                    quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
+                    quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .frame(maxWidth: 460)
+        }
+    }
+
+    private func quickInsertButton(label: String, snippet: String) -> some View {
+        Button {
+            appendMarkdownSnippet(snippet)
+        } label: {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(appearance.theme.ink)
+                .frame(minWidth: 40, minHeight: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quickInsertButton(symbol: String, snippet: String, accessibility: String) -> some View {
+        Button {
+            appendMarkdownSnippet(snippet)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(appearance.theme.ink)
+                .frame(minWidth: 40, minHeight: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility)
+    }
+
+    private func appendMarkdownSnippet(_ snippet: String) {
+        let current = document.draft
+        if snippet.hasPrefix("\n") && (current.isEmpty || current.hasSuffix("\n")) {
+            document.updateDraft(current + String(snippet.dropFirst()))
+        } else {
+            document.updateDraft(current + snippet)
+        }
+    }
+
+    private var outlinePopover: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(headings.enumerated()), id: \.element.id) { idx, heading in
+                        Button {
+                            showsOutlinePopover = false
+                            if mode != .read {
+                                setMode(.read)
+                            }
+                            scrollToHeadingID = idx
+                        } label: {
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(heading.level == 1 ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.45))
+                                    .frame(width: 3, height: heading.level == 1 ? 16 : 12)
+
+                                Text(heading.title)
+                                    .font(heading.level == 1 ? .subheadline.weight(.semibold) : .subheadline)
+                                    .foregroundStyle(appearance.theme.ink)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.leading, CGFloat(max(0, heading.level - 1)) * 14)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(12)
             }
-        } label: {
-            Label(mode.title, systemImage: mode.symbolName)
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Outline"))
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .disabled(loadFailed)
+        .frame(width: 300, height: 380)
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {
@@ -660,6 +854,7 @@ private struct PDFFilePreview: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var document: PDFDocument?
     @State private var studyNoteURL: URL?
     @State private var showsStudyNote = false
@@ -670,6 +865,7 @@ private struct PDFFilePreview: View {
     @State private var currentPage = 1
     @State private var loadFailed = false
     @State private var copiedReference = false
+    @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
     var body: some View {
         Group {
@@ -743,37 +939,7 @@ private struct PDFFilePreview: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if let document {
-                    Button {
-                        goToPreviousPage()
-                    } label: {
-                        Label(
-                            String(localized: "Previous Page"),
-                            systemImage: "chevron.left"
-                        )
-                    }
-                    .disabled(currentPage <= 1)
-
-                    Text(
-                        String(
-                            format: String(localized: "Page %d of %d"),
-                            currentPage,
-                            document.pageCount
-                        )
-                    )
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-
-                    Button {
-                        goToNextPage()
-                    } label: {
-                        Label(
-                            String(localized: "Next Page"),
-                            systemImage: "chevron.right"
-                        )
-                    }
-                    .disabled(currentPage >= document.pageCount)
-
+                if document != nil {
                     Menu {
                         if studyNoteURL != nil {
                             Button {
@@ -798,6 +964,7 @@ private struct PDFFilePreview: View {
                             Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
                         }
                         if studyNoteURL != nil, pageReference != nil {
+                            Divider()
                             Button {
                                 insertCurrentPageReference()
                             } label: {
@@ -810,21 +977,6 @@ private struct PDFFilePreview: View {
                     } label: {
                         Label(String(localized: "Study Notes"), systemImage: "rectangle.split.2x1")
                     }
-
-                    if pageReference != nil {
-                        Button {
-                            copyPageReference()
-                        } label: {
-                            Label(
-                                copiedReference
-                                    ? String(localized: "Copied")
-                                    : String(localized: "Copy Page Reference"),
-                                systemImage: copiedReference
-                                    ? "checkmark"
-                                    : "link"
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -833,7 +985,117 @@ private struct PDFFilePreview: View {
     @ViewBuilder
     private var pdfSurface: some View {
         if let document {
-            PDFKitReader(document: document, currentPage: $currentPage)
+            ZStack(alignment: .bottom) {
+                PDFKitReader(document: document, currentPage: $currentPage)
+                    .colorInvert(if: pdfDarkComfort)
+                    .opacity(pdfDarkComfort ? 0.90 : 1.0)
+                    .background(appearance.theme.canvas)
+
+                IPadFloatingGlassPill(cornerRadius: 20) {
+                    HStack(spacing: 4) {
+                        Button {
+                            goToPreviousPage()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentPage <= 1)
+                        .foregroundStyle(currentPage <= 1 ? appearance.theme.mutedInk : appearance.theme.ink)
+                        .accessibilityLabel(String(localized: "Previous Page"))
+
+                        Text("\(currentPage) / \(document.pageCount)")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(appearance.theme.ink)
+                            .padding(.horizontal, 6)
+
+                        Button {
+                            goToNextPage()
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(currentPage >= document.pageCount)
+                        .foregroundStyle(currentPage >= document.pageCount ? appearance.theme.mutedInk : appearance.theme.ink)
+                        .accessibilityLabel(String(localized: "Next Page"))
+
+                        if pageReference != nil {
+                            Rectangle()
+                                .fill(appearance.theme.hairline)
+                                .frame(width: 1, height: 18)
+                                .padding(.horizontal, 4)
+
+                            Button {
+                                if showsStudyNote, studyNoteURL != nil {
+                                    insertCurrentPageReference()
+                                } else {
+                                    copyPageReference()
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: copiedReference ? "checkmark" : (showsStudyNote ? "text.badge.plus" : "quote.opening"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text(copiedReference ? String(localized: "Copied") : String(localized: "Cite"))
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(copiedReference ? appearance.theme.accent : appearance.theme.ink)
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Rectangle()
+                            .fill(appearance.theme.hairline)
+                            .frame(width: 1, height: 18)
+                            .padding(.horizontal, 4)
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                pdfDarkComfort.toggle()
+                            }
+                        } label: {
+                            Image(systemName: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(pdfDarkComfort ? appearance.theme.accent : appearance.theme.ink)
+                                .frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "PDF Dark Comfort"))
+
+                        if studyNoteURL != nil {
+                            Rectangle()
+                                .fill(appearance.theme.hairline)
+                                .frame(width: 1, height: 18)
+                                .padding(.horizontal, 4)
+
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    setStudyNoteVisible(!showsStudyNote)
+                                }
+                            } label: {
+                                Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(showsStudyNote ? appearance.theme.accent : appearance.theme.ink)
+                                    .frame(width: 40, height: 40)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(
+                                showsStudyNote
+                                    ? String(localized: "Hide Study Note")
+                                    : String(localized: "Show Study Note")
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                }
+                .padding(.bottom, 18)
+            }
         } else if loadFailed {
             ContentUnavailableView(
                 String(localized: "Unable to Open Document"),
@@ -1072,6 +1334,7 @@ private struct IPadMindMapPreview: View {
     @Binding var selectionRequest: Int?
     let onCommit: (LeafspanMindMapEditTransaction) -> Void
 
+    @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var nodes: [LeafspanMindMapNode] = []
     @State private var layout = LeafspanMindMapLayoutGeometry(
         placements: [],
@@ -1243,13 +1506,31 @@ private struct IPadMindMapPreview: View {
             uniqueKeysWithValues: layout.placements.map { ($0.id, $0) }
         )
         let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
+        let branchColorByID = computeBranchColors(placements: layout.placements, placementsByID: placementsByID)
 
         return ZStack {
-            Color.clear
+            appearance.theme.canvas
                 .contentShape(Rectangle())
                 .onTapGesture {
                     selectedID = nil
                 }
+
+            Canvas { context, size in
+                let spacing = max(18, 28 * effectiveZoom)
+                let startX = effectiveOffset.width.truncatingRemainder(dividingBy: spacing)
+                let startY = effectiveOffset.height.truncatingRemainder(dividingBy: spacing)
+                let dotColor = appearance.theme.hairline.opacity(0.95)
+                var y = startY - spacing
+                while y < size.height + spacing {
+                    var x = startX - spacing
+                    while x < size.width + spacing {
+                        context.fill(Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)), with: .color(dotColor))
+                        x += spacing
+                    }
+                    y += spacing
+                }
+            }
+            .allowsHitTesting(false)
 
             Canvas { context, _ in
                 for placement in layout.placements {
@@ -1283,10 +1564,11 @@ private struct IPadMindMapPreview: View {
                         control1: CGPoint(x: start.x + bend, y: start.y),
                         control2: CGPoint(x: end.x - bend, y: end.y)
                     )
+                    let lineColor = (branchColorByID[placement.id] ?? appearance.theme.accent).opacity(0.55)
                     context.stroke(
                         path,
-                        with: .color(.secondary.opacity(0.32)),
-                        lineWidth: max(0.75, effectiveZoom)
+                        with: .color(lineColor),
+                        style: StrokeStyle(lineWidth: max(1.4, 1.8 * effectiveZoom), lineCap: .round)
                     )
                 }
             }
@@ -1296,7 +1578,8 @@ private struct IPadMindMapPreview: View {
                 if let node = nodes.first(where: { $0.id == placement.id }) {
                     nodeCard(
                         node,
-                        isParent: parentIDs.contains(node.id)
+                        isParent: parentIDs.contains(node.id),
+                        branchColor: branchColorByID[node.id] ?? appearance.theme.accent
                     )
                     .frame(
                         width: placement.size.width,
@@ -1371,8 +1654,12 @@ private struct IPadMindMapPreview: View {
                         .accessibilityLabel(String(localized: "Zoom In"))
                     }
                     .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                     )
                 }
 
@@ -1473,8 +1760,12 @@ private struct IPadMindMapPreview: View {
                     }
                     .font(.subheadline)
                     .background(
-                        .regularMaterial,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                     )
                 }
             }
@@ -1515,17 +1806,64 @@ private struct IPadMindMapPreview: View {
         )
     }
 
+    private func computeBranchColors(
+        placements: [LeafspanMindMapPlacementGeometry],
+        placementsByID: [Int: LeafspanMindMapPlacementGeometry]
+    ) -> [Int: Color] {
+        let palette = appearance.theme.mindMapBranchPalette
+        guard !palette.isEmpty else { return [:] }
+        var branchIndexByID: [Int: Int] = [:]
+        var nextBranchIndex = 0
+
+        for placement in placements {
+            if placement.parentID == nil {
+                branchIndexByID[placement.id] = 0
+            } else if let parentID = placement.parentID, placementsByID[parentID]?.parentID == nil {
+                branchIndexByID[placement.id] = nextBranchIndex % palette.count
+                nextBranchIndex += 1
+            }
+        }
+
+        func resolveIndex(for id: Int) -> Int {
+            if let existing = branchIndexByID[id] { return existing }
+            if let parentID = placementsByID[id]?.parentID {
+                let resolved = resolveIndex(for: parentID)
+                branchIndexByID[id] = resolved
+                return resolved
+            }
+            return 0
+        }
+
+        var result: [Int: Color] = [:]
+        for placement in placements {
+            result[placement.id] = palette[resolveIndex(for: placement.id) % palette.count]
+        }
+        return result
+    }
+
     private func nodeCard(
         _ node: LeafspanMindMapNode,
-        isParent: Bool
+        isParent: Bool,
+        branchColor: Color
     ) -> some View {
-        HStack(spacing: 8) {
+        let isRoot = node.depth == 0
+        let isSelected = selectedID == node.id
+        let isDropTarget = dropTargetID == node.id
+
+        return HStack(spacing: 8) {
+            if !isRoot {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(branchColor.opacity(0.85))
+                    .frame(width: 3.5)
+                    .padding(.vertical, 8)
+            }
+
             Button {
                 selectedID = node.id
             } label: {
                 Text(node.title)
-                    .font(node.depth == 0 ? .headline : .body)
-                    .foregroundStyle(.primary)
+                    .font(isRoot ? .headline.weight(.semibold) : .subheadline.weight(.medium))
+                    .foregroundStyle(isRoot ? Color.white : appearance.theme.ink)
                     .multilineTextAlignment(.leading)
                     .lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1545,6 +1883,7 @@ private struct IPadMindMapPreview: View {
                             : "chevron.down"
                     )
                     .font(.caption.weight(.semibold))
+                    .foregroundStyle(isRoot ? Color.white.opacity(0.85) : appearance.theme.secondaryInk)
                     .frame(width: 28, height: 36)
                     .contentShape(Rectangle())
                 }
@@ -1556,15 +1895,29 @@ private struct IPadMindMapPreview: View {
                 )
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, isRoot ? 16 : 10)
+        .padding(.trailing, 12)
         .background(
-            dropTargetID == node.id
-                ? Color.accentColor.opacity(0.18)
-                : (selectedID == node.id
-                    ? Color.accentColor.opacity(0.12)
-                    : Color(uiColor: .secondarySystemBackground))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(
+                    isRoot
+                        ? appearance.theme.accent
+                        : (isDropTarget
+                            ? appearance.theme.accent.opacity(0.18)
+                            : (isSelected
+                                ? appearance.theme.selectionFill
+                                : appearance.theme.surface))
+                )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isSelected
+                        ? appearance.theme.accent
+                        : (isDropTarget ? appearance.theme.accent : appearance.theme.hairline),
+                    lineWidth: isSelected || isDropTarget ? 2 : 0.75
+                )
+        )
     }
 
     private func dragPayload(for nodeID: Int) -> String {
@@ -1947,5 +2300,17 @@ private struct IPadMindMapPreview: View {
 
     private func clampedZoom(_ value: CGFloat) -> CGFloat {
         min(2.2, max(0.32, value))
+    }
+}
+
+
+private extension View {
+    @ViewBuilder
+    func colorInvert(if condition: Bool) -> some View {
+        if condition {
+            self.colorInvert()
+        } else {
+            self
+        }
     }
 }
