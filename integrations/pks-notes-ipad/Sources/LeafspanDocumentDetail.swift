@@ -116,6 +116,7 @@ private struct MarkdownFilePreview: View {
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
+    @State private var autosaveTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var saveFailed = false
 
@@ -208,6 +209,9 @@ private struct MarkdownFilePreview: View {
                 }
             }
         }
+        .onChange(of: document.revision) { _, _ in
+            scheduleAutosave()
+        }
         .alert(
             String(localized: "Unable to Save Document"),
             isPresented: $saveFailed
@@ -219,6 +223,10 @@ private struct MarkdownFilePreview: View {
             documentCommandActions
         )
         .onDisappear {
+            autosaveTask?.cancel()
+            if document.isDirty && !loadFailed {
+                save()
+            }
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapUndoTarget.apply = nil
         }
@@ -282,6 +290,17 @@ private struct MarkdownFilePreview: View {
             return String(localized: "Delete Mind Map Node")
         case .deleteBranch:
             return String(localized: "Delete Mind Map Branch")
+        }
+    }
+
+    private func scheduleAutosave() {
+        autosaveTask?.cancel()
+        guard document.isDirty, !loadFailed else { return }
+
+        autosaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled, document.isDirty, !loadFailed else { return }
+            save()
         }
     }
 
@@ -355,6 +374,16 @@ private struct PDFFilePreview: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let document {
+                    Button {
+                        goToPreviousPage()
+                    } label: {
+                        Label(
+                            String(localized: "Previous Page"),
+                            systemImage: "chevron.left"
+                        )
+                    }
+                    .disabled(currentPage <= 1)
+
                     Text(
                         String(
                             format: String(localized: "Page %d of %d"),
@@ -362,8 +391,18 @@ private struct PDFFilePreview: View {
                             document.pageCount
                         )
                     )
-                    .font(.caption)
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+
+                    Button {
+                        goToNextPage()
+                    } label: {
+                        Label(
+                            String(localized: "Next Page"),
+                            systemImage: "chevron.right"
+                        )
+                    }
+                    .disabled(currentPage >= document.pageCount)
 
                     if pageReference != nil {
                         Button {
@@ -382,6 +421,15 @@ private struct PDFFilePreview: View {
                 }
             }
         }
+    }
+
+    private func goToPreviousPage() {
+        currentPage = max(1, currentPage - 1)
+    }
+
+    private func goToNextPage() {
+        guard let document else { return }
+        currentPage = min(document.pageCount, currentPage + 1)
     }
 
     private var pageReference: String? {
@@ -424,13 +472,20 @@ private struct PDFKitReader: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.currentPage = $currentPage
+
         if view.document !== document {
             view.document = document
-            if let firstPage = document.page(at: max(0, currentPage - 1)) {
-                view.go(to: firstPage)
-            }
-            context.coordinator.publishPage(from: view)
         }
+
+        let targetIndex = min(
+            max(0, currentPage - 1),
+            max(0, document.pageCount - 1)
+        )
+        if let targetPage = document.page(at: targetIndex),
+           view.currentPage !== targetPage {
+            view.go(to: targetPage)
+        }
+        context.coordinator.publishPage(from: view)
     }
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
