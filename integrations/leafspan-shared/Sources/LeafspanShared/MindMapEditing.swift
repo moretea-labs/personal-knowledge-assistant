@@ -176,6 +176,24 @@ public enum LeafspanMindMapEditing {
         "# \(title)\n"
     }
 
+    public static func createMap(
+        in source: String,
+        title: String = "New Mind Map"
+    ) -> String {
+        let map = createMap(title: title)
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return map
+        }
+
+        if source.hasSuffix("\n\n") {
+            return source + map
+        }
+        if source.hasSuffix("\n") {
+            return source + "\n" + map
+        }
+        return source + "\n\n" + map
+    }
+
     public static func actionAvailability(
         in source: String,
         nodeID: Int

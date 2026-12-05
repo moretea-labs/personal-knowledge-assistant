@@ -5,11 +5,11 @@ import UniformTypeIdentifiers
 struct LeafspanIPadRootView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
     @State private var navigation = LeafspanNavigationState()
-    @State private var isStudyModeActive = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -72,12 +72,24 @@ struct LeafspanIPadRootView: View {
             .task(id: layout.paneClass) {
                 applyColumnLayout(layout)
             }
-            .onChange(of: workspace.root) { _, _ in
+            .onChange(of: workspace.root) { _, newRoot in
+                if newRoot == nil {
+                    foundation.activatePrimary(nil)
+                    foundation.showNavigation()
+                }
                 applyColumnLayout(layout)
             }
             .onChange(of: workspace.selectedDocument?.id) { _, selectedID in
-                guard !layout.supportsThreeColumns else { return }
-                preferredCompactColumn = selectedID == nil ? .content : .detail
+                foundation.activatePrimary(workspace.selectedDocument)
+                if layout.paneClass != .expanded {
+                    preferredCompactColumn = selectedID == nil ? .content : .detail
+                }
+            }
+            .onChange(of: foundation.interaction.layout) { _, _ in
+                applyColumnLayout(layout)
+            }
+            .onChange(of: foundation.interaction.navigation) { _, _ in
+                applyColumnLayout(layout)
             }
         }
         .task {
@@ -116,16 +128,22 @@ struct LeafspanIPadRootView: View {
     }
 
     private func applyColumnLayout(_ layout: LeafspanAdaptiveLayout) {
-        guard workspace.root != nil, !isStudyModeActive else {
+        guard workspace.root != nil else {
+            columnVisibility = .detailOnly
+            preferredCompactColumn = .detail
+            return
+        }
+
+        if foundation.isContentFocused || foundation.isSplit {
             columnVisibility = .detailOnly
             preferredCompactColumn = .detail
             return
         }
 
         switch layout.paneClass {
-        case .expanded:
-            columnVisibility = .all
-        case .balanced:
+        case .expanded, .balanced:
+            // iPad foundation V2 defaults to workspace navigation + document.
+            // The global sidebar is secondary and can be surfaced on demand later.
             columnVisibility = .doubleColumn
         case .compact:
             columnVisibility = .automatic
@@ -177,7 +195,7 @@ struct LeafspanIPadRootView: View {
                 document: workspace.selectedDocument,
                 workspaceRoot: workspace.root,
                 onStudyModeChange: { active in
-                    isStudyModeActive = active
+                    foundation.setStudyModeActive(active)
                     applyColumnLayout(layout)
                 }
             )
@@ -256,9 +274,8 @@ struct LeafspanIPadRootView: View {
             }
         }
         .toolbar {
-            if !layout.supportsThreeColumns {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
                         Button {
                             navigation.section = .files
                             preferredCompactColumn = .content
@@ -272,6 +289,19 @@ struct LeafspanIPadRootView: View {
                         } label: {
                             Label(String(localized: "Search"), systemImage: "magnifyingglass")
                         }
+
+                        Divider()
+
+                        Button {
+                            platform.requestWorkspacePicker()
+                        } label: {
+                            Label(
+                                workspace.root == nil
+                                    ? String(localized: "Open Workspace…")
+                                    : String(localized: "Switch Workspace…"),
+                                systemImage: "folder"
+                            )
+                        }
                     } label: {
                         Label(
                             navigation.section == .files
@@ -283,7 +313,6 @@ struct LeafspanIPadRootView: View {
                         )
                     }
                     .accessibilityLabel(String(localized: "Workspace"))
-                }
             }
         }
     }

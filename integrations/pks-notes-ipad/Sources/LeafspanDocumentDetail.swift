@@ -1644,7 +1644,10 @@ private struct IPadMindMapPreview: View {
         )
         guard !title.isEmpty else { return }
 
-        let source = LeafspanMindMapEditing.createMap(title: title)
+        let source = LeafspanMindMapEditing.createMap(
+            in: markdown,
+            title: title
+        )
         let rootID = LeafspanMindMapProjection.nodes(in: source).first?.id
         commitEditedMarkdown(
             source,
