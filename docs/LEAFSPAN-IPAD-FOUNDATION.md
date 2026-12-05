@@ -66,6 +66,19 @@ The first Markdown extraction is now part of the shared authority:
 
 The existing macOS rich renderer remains the feature reference during migration. iPad must not grow a separate rich-rendering engine; rich rendering is extracted only when the existing renderer can move behind a shared presentation boundary without regressing macOS behavior.
 
+## Shared search and retrieval foundation
+
+Workspace search now has one cross-platform authority in `LeafspanShared`:
+- `LeafspanSearchHit` is the shared result contract for local and provider-backed retrieval;
+- `LeafspanSearchIndex` owns folding, NaturalLanguage tokenization, transliteration/pinyin keys and the ASCII fast path;
+- `LeafspanWorkspaceSearch` owns path/body matching, typo tolerance, pinyin matching, ranking, snippets, result limits and local/remote merge semantics;
+- search file reads retain bounded byte/file/result limits and symlink containment checks instead of introducing a database or a second document index;
+- search grouping, literal highlighting and Markdown section targeting are shared presentation primitives.
+
+The macOS host now adapts its existing Quick Open entries into the shared engine, so the migration does not fork or rewrite established ranking behavior. The iPad host builds the same transient search entries from the shared workspace tree and runs the same engine with a short UI debounce. Search results open the canonical workspace document directly.
+
+Provider transport remains a host integration boundary: external PKS/provider processes can supply `LeafspanSearchHit` values, while ranking/merging/presentation contracts stay shared. iPad must not add a second provider protocol merely to obtain feature parity.
+
 ## Migration order
 
 1. Workspace and document model.

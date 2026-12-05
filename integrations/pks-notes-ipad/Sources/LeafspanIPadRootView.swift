@@ -40,7 +40,7 @@ struct LeafspanIPadRootView: View {
                         max: 420
                     )
             } detail: {
-                LeafspanDocumentDetail(document: workspace.selectedDocument)
+                detailColumn
             }
             .navigationSplitViewStyle(.balanced)
             .task(id: layout.paneClass) {
@@ -107,6 +107,23 @@ struct LeafspanIPadRootView: View {
     }
 
     @ViewBuilder
+    private var detailColumn: some View {
+        if workspace.root == nil {
+            ContentUnavailableView {
+                Label(String(localized: "No Workspace"), systemImage: "folder")
+            } description: {
+                Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
+            } actions: {
+                Button(String(localized: "Open Workspace…")) {
+                    importingWorkspace = true
+                }
+            }
+        } else {
+            LeafspanDocumentDetail(document: workspace.selectedDocument)
+        }
+    }
+
+    @ViewBuilder
     private var workspaceColumn: some View {
         switch navigation.section {
         case .files:
@@ -154,14 +171,98 @@ struct LeafspanIPadRootView: View {
             }
 
         case .search:
-            ContentUnavailableView(
-                String(localized: "Search"),
-                systemImage: "magnifyingglass",
-                description: Text(
-                    String(localized: "Search will reuse Leafspan's shared retrieval layer in the next migration step.")
-                )
-            )
+            searchColumn
         }
+    }
+
+    @ViewBuilder
+    private var searchColumn: some View {
+        Group {
+            if workspace.root == nil {
+                ContentUnavailableView {
+                    Label(String(localized: "No Workspace"), systemImage: "folder")
+                } description: {
+                    Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
+                } actions: {
+                    Button(String(localized: "Open Workspace…")) {
+                        importingWorkspace = true
+                    }
+                }
+            } else if workspace.searchQuery
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .isEmpty {
+                ContentUnavailableView(
+                    String(localized: "Search"),
+                    systemImage: "magnifyingglass",
+                    description: Text(
+                        String(localized: "Type to search file names and Markdown content.")
+                    )
+                )
+            } else if workspace.isSearching && workspace.searchResult.hits.isEmpty {
+                ProgressView()
+                    .controlSize(.large)
+            } else if workspace.searchResult.hits.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "No Results"),
+                    systemImage: "magnifyingglass",
+                    description: Text(String(localized: "No matching notes found."))
+                )
+            } else {
+                List {
+                    ForEach(workspace.searchResult.hits) { hit in
+                        Button {
+                            workspace.openSearchHit(hit)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(hit.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                if let snippet = hit.snippet,
+                                   !snippet.trimmingCharacters(
+                                    in: .whitespacesAndNewlines
+                                   ).isEmpty {
+                                    Text(snippet)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+
+                                Text(hit.sourceLocation)
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                alignment: .leading
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if workspace.searchResult.coverage.limited {
+                        Text(String(
+                            localized: "Search was limited to keep the workspace responsive."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle(String(localized: "Search"))
+        .searchable(
+            text: Binding(
+                get: { workspace.searchQuery },
+                set: { workspace.updateSearch($0) }
+            ),
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: String(localized: "Search notes")
+        )
     }
 
     private func findDocument(id: String?, in documents: [LeafspanDocument]) -> LeafspanDocument? {

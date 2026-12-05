@@ -17,3 +17,8 @@
 "Save" = "Save";
 "Markdown Editor" = "Markdown Editor";
 "Unable to Save Document" = "Unable to Save Document";
+"Search notes" = "Search notes";
+"Type to search file names and Markdown content." = "Type to search file names and Markdown content.";
+"No Results" = "No Results";
+"No matching notes found." = "No matching notes found.";
+"Search was limited to keep the workspace responsive." = "Search was limited to keep the workspace responsive.";

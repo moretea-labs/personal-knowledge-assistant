@@ -6,47 +6,7 @@ import UniformTypeIdentifiers
 import OSLog
 import LeafspanShared
 
-struct SearchHit: Decodable, Identifiable, Sendable {
-    let documentId: String
-    let chunkId: String?
-    let title: String
-    let uri: String
-    let sourceType: String?
-    let snippet: String?
-    let score: Double?
-    let headingPath: String?
-
-    var id: String { chunkId ?? documentId }
-
-    // The related-knowledge index may contain workspace files and other user-owned files.
-    // Never interpret network/opaque source URIs as local filesystem paths.
-    var localFileURL: URL? {
-        guard ["local", "managed"].contains(sourceType?.lowercased() ?? ""),
-              uri.hasPrefix("/"), !uri.hasPrefix("//"), !uri.contains("\0") else { return nil }
-        return URL(fileURLWithPath: uri).standardizedFileURL
-    }
-
-    var webURL: URL? {
-        guard let url = URL(string: uri),
-              ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
-              url.host != nil else { return nil }
-        return url
-    }
-
-    var sourceLabel: String {
-        if let file = localFileURL {
-            return file.path.contains("/Mobile Documents/") ? "iCloud Drive" : "Local file"
-        }
-        if webURL != nil { return "Web page" }
-        return sourceType?.capitalized ?? "Source"
-    }
-
-    var sourceLocation: String {
-        if let file = localFileURL { return file.deletingLastPathComponent().lastPathComponent }
-        if let url = webURL { return url.host ?? uri }
-        return uri
-    }
-}
+typealias SearchHit = LeafspanSearchHit
 
 struct ReadResponse: Decodable {
     let content: String
