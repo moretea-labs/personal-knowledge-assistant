@@ -20,6 +20,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var isLoadingWorkspace = false
     @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
     @Published private(set) var workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
+    @Published private(set) var sectionCounts = SectionCounts(all: 0, markdown: 0, handwritten: 0, pdfs: 0, mindMaps: 0)
+    @Published private(set) var modificationDates: [String: Date] = [:]
     @Published private(set) var recentDocuments: [LeafspanDocument] = []
     @Published private(set) var favoriteDocuments: [LeafspanDocument] = []
     @Published private(set) var searchResult = LeafspanWorkspaceSearch.Result()
@@ -56,10 +58,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    private nonisolated static func summarize(_ scanned: [LeafspanDocument]) -> ([LeafspanDocument], WorkspaceStats) {
+    private nonisolated static func summarize(_ scanned: [LeafspanDocument]) -> ([LeafspanDocument], WorkspaceStats, SectionCounts, [String: Date]) {
         var flat: [LeafspanDocument] = []
+        var mtimes: [String: Date] = [:]
         func visit(_ items: [LeafspanDocument]) {
             for item in items {
+                if let date = try? item.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+                    mtimes[item.url.standardizedFileURL.path] = date
+                }
                 if item.kind.opensInsideLeafspan {
                     flat.append(item)
                 }
@@ -69,17 +75,20 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
         }
         visit(scanned)
-        var notes = 0, pdfs = 0, mindMaps = 0, images = 0
+        var markdown = 0, handwritten = 0, pdfs = 0, mindMaps = 0, images = 0
         for doc in flat {
             switch doc.kind {
-            case .markdown, .handwritten: notes += 1
+            case .markdown: markdown += 1
+            case .handwritten: handwritten += 1
             case .pdf: pdfs += 1
             case .mindMap: mindMaps += 1
             case .image: images += 1
             case .folder, .other: break
             }
         }
-        return (flat, WorkspaceStats(notes: notes, pdfs: pdfs, mindMaps: mindMaps, images: images))
+        let stats = WorkspaceStats(notes: markdown + handwritten, pdfs: pdfs, mindMaps: mindMaps, images: images)
+        let counts = SectionCounts(all: flat.count, markdown: markdown, handwritten: handwritten, pdfs: pdfs, mindMaps: mindMaps)
+        return (flat, stats, counts, mtimes)
     }
 
     func refresh(selecting targetURL: URL? = nil) {
@@ -97,11 +106,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
-            let shallowOutcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .userInitiated) {
+            let shallowOutcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats, SectionCounts, [String: Date]), Error> = await Task.detached(priority: .userInitiated) {
                 do {
                     let topLevel = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: false)
-                    let (flat, stats) = Self.summarize(topLevel)
-                    return .success((topLevel, flat, stats))
+                    let (flat, stats, counts, mtimes) = Self.summarize(topLevel)
+                    return .success((topLevel, flat, stats, counts, mtimes))
                 } catch {
                     return .failure(error)
                 }
@@ -110,11 +119,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
 
             switch shallowOutcome {
-            case .success(let (topLevel, flat, stats)):
+            case .success(let (topLevel, flat, stats, counts, mtimes)):
                 if self.documents.isEmpty {
                     self.documents = topLevel
                     self.flattenedOpenableDocuments = flat
                     self.workspaceStats = stats
+                    self.sectionCounts = counts
+                    self.modificationDates = mtimes
                     self.rebuildDerivedCollections()
                     if let preferredPath, self.selectedDocument == nil {
                         self.selectedDocument = self.findDocument(path: preferredPath, in: topLevel)
@@ -136,11 +147,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
 
             // Phase 2: Full recursive tree scan in background.
-            let fullOutcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .utility) {
+            let fullOutcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats, SectionCounts, [String: Date]), Error> = await Task.detached(priority: .utility) {
                 do {
                     let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: true)
-                    let (flat, stats) = Self.summarize(scanned)
-                    return .success((scanned, flat, stats))
+                    let (flat, stats, counts, mtimes) = Self.summarize(scanned)
+                    return .success((scanned, flat, stats, counts, mtimes))
                 } catch {
                     return .failure(error)
                 }
@@ -148,7 +159,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
             guard !Task.isCancelled, self.root == currentRoot else { return }
 
-            if case .success(let (scanned, flat, stats)) = fullOutcome {
+            if case .success(let (scanned, flat, stats, counts, mtimes)) = fullOutcome {
                 if self.documents != scanned {
                     self.documents = scanned
                 }
@@ -158,6 +169,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 if self.workspaceStats != stats {
                     self.workspaceStats = stats
                 }
+                if self.sectionCounts != counts {
+                    self.sectionCounts = counts
+                }
+                self.modificationDates = mtimes
                 self.rebuildDerivedCollections()
                 if let preferredPath {
                     if let matched = self.findDocument(path: preferredPath, in: scanned),
@@ -289,6 +304,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let pdfs: Int
         let mindMaps: Int
         let images: Int
+    }
+
+    struct SectionCounts: Equatable {
+        let all: Int
+        let markdown: Int
+        let handwritten: Int
+        let pdfs: Int
+        let mindMaps: Int
     }
 
 

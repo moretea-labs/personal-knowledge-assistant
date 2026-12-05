@@ -146,6 +146,12 @@ struct IPadHandwrittenNoteView: View {
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
 
+            if !isInfiniteCanvas {
+                pagedBoundaryGuide
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            }
+
             IPadPencilKitInkCanvas(
                 host: inkState,
                 canvasSize: activeCanvasSize,
@@ -635,6 +641,8 @@ struct IPadHandwrittenNoteView: View {
         IPadCanvasDiagramOverlay(
             nodes: activePageNodes,
             connectors: activePageConnectors,
+            contentOffset: inkState.contentOffset,
+            zoomScale: inkState.zoomScale,
             selectedNodeID: $selectedNodeID,
             connectingFromNodeID: $connectingFromNodeID,
             onMoveNode: { id, pt in moveNode(id, to: pt) },
@@ -653,8 +661,11 @@ struct IPadHandwrittenNoteView: View {
     private func addFlowchartNode(shape: LeafspanCanvasNodeShape, defaultTitle: String) {
         guard var current = descriptor else { return }
         let existingCount = activePageNodes.count
-        let baseX = 240.0 + Double((existingCount % 3) * 190)
-        let baseY = 220.0 + Double((existingCount / 3) * 110)
+        let safeZoom = max(0.25, Double(inkState.zoomScale))
+        let viewOriginX = Double(inkState.contentOffset.x) / safeZoom
+        let viewOriginY = Double(inkState.contentOffset.y) / safeZoom
+        let baseX = viewOriginX + 260.0 + Double((existingCount % 3) * 180)
+        let baseY = viewOriginY + 220.0 + Double(((existingCount / 3) % 4) * 105)
         let width: Double = shape == .diamond ? 150 : 164
         let height: Double = shape == .diamond ? 96 : (shape == .sticky ? 110 : 60)
         let node = LeafspanCanvasNode(
@@ -731,6 +742,25 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
+    private var pagedBoundaryGuide: some View {
+        Canvas { context, _ in
+            let zoom = inkState.zoomScale
+            let offset = inkState.contentOffset
+            let pageRect = CGRect(
+                x: -offset.x,
+                y: -offset.y,
+                width: activeCanvasSize.width * zoom,
+                height: activeCanvasSize.height * zoom
+            )
+            let path = Path(roundedRect: pageRect, cornerRadius: 4)
+            context.stroke(
+                path,
+                with: .color(appearance.theme.hairline.opacity(1.4)),
+                style: StrokeStyle(lineWidth: 1, dash: [6, 5])
+            )
+        }
+    }
+
     private var dividerBar: some View {
         Rectangle()
             .fill(appearance.theme.hairline)
@@ -760,33 +790,46 @@ struct IPadHandwrittenNoteView: View {
     private var paperBackdrop: some View {
         Canvas { context, size in
             let color = appearance.theme.hairline.opacity(0.9)
+            let zoom = max(0.35, min(3.5, inkState.zoomScale))
+            let offset = inkState.contentOffset
+
+            func phase(_ value: CGFloat, step: CGFloat) -> CGFloat {
+                let rem = (-value).truncatingRemainder(dividingBy: step)
+                return rem < 0 ? rem + step : rem
+            }
+
             switch paperTemplate {
             case .blank:
                 break
             case .dotGrid:
-                let step: CGFloat = 28
-                var y: CGFloat = step
+                let step = max(14, 28 * zoom)
+                let dotR = max(0.85, min(1.8, 1.0 * zoom))
+                let startX = phase(offset.x, step: step)
+                var y = phase(offset.y, step: step)
                 while y < size.height {
-                    var x: CGFloat = step
+                    var x = startX
                     while x < size.width {
-                        context.fill(Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)), with: .color(color))
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)),
+                            with: .color(color)
+                        )
                         x += step
                     }
                     y += step
                 }
             case .lined:
-                let step: CGFloat = 34
-                var y: CGFloat = 80
+                let step = max(16, 34 * zoom)
+                var y = phase(offset.y, step: step)
                 while y < size.height {
                     var path = Path()
-                    path.move(to: CGPoint(x: 24, y: y))
-                    path.addLine(to: CGPoint(x: size.width - 24, y: y))
+                    path.move(to: CGPoint(x: 0, y: y))
+                    path.addLine(to: CGPoint(x: size.width, y: y))
                     context.stroke(path, with: .color(color), lineWidth: 0.75)
                     y += step
                 }
             case .grid:
-                let step: CGFloat = 28
-                var x: CGFloat = step
+                let step = max(14, 28 * zoom)
+                var x = phase(offset.x, step: step)
                 while x < size.width {
                     var path = Path()
                     path.move(to: CGPoint(x: x, y: 0))
@@ -794,7 +837,7 @@ struct IPadHandwrittenNoteView: View {
                     context.stroke(path, with: .color(color.opacity(0.75)), lineWidth: 0.6)
                     x += step
                 }
-                var y: CGFloat = step
+                var y = phase(offset.y, step: step)
                 while y < size.height {
                     var path = Path()
                     path.move(to: CGPoint(x: 0, y: y))

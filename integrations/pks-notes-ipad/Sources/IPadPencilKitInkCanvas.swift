@@ -13,6 +13,8 @@ final class IPadInkHostState: ObservableObject {
     @Published private(set) var centerViewportRevision = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    @Published private(set) var contentOffset: CGPoint = .zero
+    @Published private(set) var zoomScale: CGFloat = 1.0
 
     var onDrawingChange: ((Data) -> Void)?
 
@@ -60,6 +62,17 @@ final class IPadInkHostState: ObservableObject {
     fileprivate func bindUndoManager(_ undoManager: UndoManager?) {
         self.undoManager = undoManager
         refreshUndoAvailability()
+    }
+
+    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat) {
+        let clampedZoom = max(0.2, zoom)
+        if abs(contentOffset.x - offset.x) > 0.25
+            || abs(contentOffset.y - offset.y) > 0.25 {
+            contentOffset = offset
+        }
+        if abs(zoomScale - clampedZoom) > 0.002 {
+            zoomScale = clampedZoom
+        }
     }
 
     private func refreshUndoAvailability() {
@@ -207,6 +220,14 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 canvasView.drawing.dataRepresentation(),
                 undoManager: canvasView.undoManager
             )
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale)
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale)
         }
 
         func normalizedPoint(

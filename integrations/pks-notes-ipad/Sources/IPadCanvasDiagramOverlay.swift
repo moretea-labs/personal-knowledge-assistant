@@ -4,6 +4,8 @@ import SwiftUI
 struct IPadCanvasDiagramOverlay: View {
     let nodes: [LeafspanCanvasNode]
     let connectors: [LeafspanCanvasConnector]
+    let contentOffset: CGPoint
+    let zoomScale: CGFloat
     @Binding var selectedNodeID: String?
     @Binding var connectingFromNodeID: String?
     let onMoveNode: (String, CGPoint) -> Void
@@ -42,10 +44,10 @@ struct IPadCanvasDiagramOverlay: View {
 
                     // Arrowhead at target edge midpoint
                     let angle = atan2(p2.y - midY, p2.x - p1.x)
-                    let arrowLen: CGFloat = 10
+                    let arrowLen: CGFloat = 10 * zoomScale
                     let tip = CGPoint(
-                        x: p2.x - cos(angle) * min(CGFloat(to.width), CGFloat(to.height)) * 0.42,
-                        y: p2.y - sin(angle) * min(CGFloat(to.width), CGFloat(to.height)) * 0.42
+                        x: p2.x - cos(angle) * min(CGFloat(to.width), CGFloat(to.height)) * zoomScale * 0.42,
+                        y: p2.y - sin(angle) * min(CGFloat(to.width), CGFloat(to.height)) * zoomScale * 0.42
                     )
                     var head = Path()
                     head.move(to: tip)
@@ -71,28 +73,27 @@ struct IPadCanvasDiagramOverlay: View {
             ForEach(nodes) { node in
                 let isSelected = selectedNodeID == node.id
                 let isConnectSource = connectingFromNodeID == node.id
-                let offset = dragOffsets[node.id] ?? .zero
 
+                let screenPos = effectiveCenter(for: node)
                 nodeView(node, isSelected: isSelected, isConnectSource: isConnectSource)
+                    .scaleEffect(zoomScale)
                     .overlay(alignment: .top) {
                         if isSelected {
                             nodeActionBar(for: node)
-                                .offset(y: -44)
+                                .offset(y: -(CGFloat(node.height) * zoomScale * 0.5) - 26)
                         }
                     }
-                    .position(
-                        x: CGFloat(node.x) + offset.width,
-                        y: CGFloat(node.y) + offset.height
-                    )
+                    .position(x: screenPos.x, y: screenPos.y)
                     .gesture(
                         DragGesture(minimumDistance: 4)
                             .onChanged { value in
                                 dragOffsets[node.id] = value.translation
                             }
                             .onEnded { value in
+                                let safeZoom = max(0.2, zoomScale)
                                 let finalPoint = CGPoint(
-                                    x: CGFloat(node.x) + value.translation.width,
-                                    y: CGFloat(node.y) + value.translation.height
+                                    x: CGFloat(node.x) + value.translation.width / safeZoom,
+                                    y: CGFloat(node.y) + value.translation.height / safeZoom
                                 )
                                 dragOffsets[node.id] = nil
                                 onMoveNode(node.id, finalPoint)
@@ -108,8 +109,8 @@ struct IPadCanvasDiagramOverlay: View {
     private func effectiveCenter(for node: LeafspanCanvasNode) -> CGPoint {
         let offset = dragOffsets[node.id] ?? .zero
         return CGPoint(
-            x: CGFloat(node.x) + offset.width,
-            y: CGFloat(node.y) + offset.height
+            x: CGFloat(node.x) * zoomScale - contentOffset.x + offset.width,
+            y: CGFloat(node.y) * zoomScale - contentOffset.y + offset.height
         )
     }
 

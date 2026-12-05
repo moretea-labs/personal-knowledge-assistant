@@ -119,8 +119,8 @@ struct IPadLibraryHubView: View {
             return base.sorted { lhs, rhs in
                 if lhs.kind == .folder, rhs.kind != .folder { return true }
                 if lhs.kind != .folder, rhs.kind == .folder { return false }
-                let lDate = (try? lhs.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let rDate = (try? rhs.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let lDate = workspace.modificationDates[lhs.url.standardizedFileURL.path] ?? .distantPast
+                let rDate = workspace.modificationDates[rhs.url.standardizedFileURL.path] ?? .distantPast
                 if lDate != rDate { return lDate > rDate }
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
@@ -288,13 +288,13 @@ struct IPadLibraryHubView: View {
 
     private func countForSection(_ section: IPadLibrarySection) -> Int {
         switch section {
-        case .all: workspace.flattenedOpenableDocuments.count
+        case .all: workspace.sectionCounts.all
         case .recent: workspace.recentDocuments.count
         case .favorites: workspace.favoriteDocuments.count
-        case .notes: workspace.flattenedOpenableDocuments.filter { $0.kind == .markdown }.count
-        case .handwritten: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten }.count
-        case .pdfs: workspace.flattenedOpenableDocuments.filter { $0.kind == .pdf }.count
-        case .mindMaps: workspace.flattenedOpenableDocuments.filter { $0.kind == .mindMap }.count
+        case .notes: workspace.sectionCounts.markdown
+        case .handwritten: workspace.sectionCounts.handwritten
+        case .pdfs: workspace.sectionCounts.pdfs
+        case .mindMaps: workspace.sectionCounts.mindMaps
         }
     }
 
