@@ -1,0 +1,399 @@
+import CoreGraphics
+import Darwin
+import Foundation
+
+public struct LeafspanPDFSourceAnchor: Equatable, Sendable {
+    public static let maxRects = 32
+    public static let maxFragmentBytes = 4_096
+
+    public let page: Int
+    public let normalizedRects: [CGRect]
+    public let fingerprint: String
+
+    public static func == (lhs: LeafspanPDFSourceAnchor, rhs: LeafspanPDFSourceAnchor) -> Bool {
+        guard lhs.page == rhs.page,
+              lhs.fingerprint == rhs.fingerprint,
+              lhs.normalizedRects.count == rhs.normalizedRects.count else {
+            return false
+        }
+        return zip(lhs.normalizedRects, rhs.normalizedRects).allSatisfy { left, right in
+            left.origin.x == right.origin.x
+                && left.origin.y == right.origin.y
+                && left.size.width == right.size.width
+                && left.size.height == right.size.height
+        }
+    }
+
+    public init?(page: Int, normalizedRects: [CGRect], fingerprint: String) {
+        let cleanFingerprint = fingerprint.lowercased()
+        guard page > 0,
+              !normalizedRects.isEmpty,
+              normalizedRects.count <= Self.maxRects,
+              cleanFingerprint.count == 16,
+              cleanFingerprint.allSatisfy({ $0.isHexDigit }) else {
+            return nil
+        }
+
+        guard normalizedRects.allSatisfy({ rect in
+            rect.origin.x.isFinite && rect.origin.y.isFinite
+                && rect.size.width.isFinite && rect.size.height.isFinite
+                && rect.size.width > 0 && rect.size.height > 0
+                && rect.origin.x >= 0 && rect.origin.y >= 0
+                && (rect.origin.x + rect.size.width).isFinite
+                && (rect.origin.y + rect.size.height).isFinite
+                && rect.origin.x + rect.size.width <= 1.000_01
+                && rect.origin.y + rect.size.height <= 1.000_01
+        }) else {
+            return nil
+        }
+
+        self.page = page
+        self.normalizedRects = normalizedRects
+        self.fingerprint = cleanFingerprint
+    }
+
+    public static func fingerprint(for text: String) -> String? {
+        let normalized = text
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .precomposedStringWithCanonicalMapping
+        guard !normalized.isEmpty else { return nil }
+
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in normalized.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    public func matches(text: String) -> Bool {
+        Self.fingerprint(for: text) == fingerprint
+    }
+
+    public var fragment: String {
+        let locale = Locale(identifier: "en_US_POSIX")
+        let rects = normalizedRects.map { rect in
+            String(
+                format: "%.5f,%.5f,%.5f,%.5f",
+                locale: locale,
+                rect.minX, rect.minY, rect.width, rect.height
+            )
+        }.joined(separator: "~")
+        return "page=\(page)&rects=\(rects)&fp=\(fingerprint)"
+    }
+
+    public func rects(in pageBounds: CGRect) -> [CGRect] {
+        normalizedRects.map { rect in
+            CGRect(
+                x: pageBounds.minX + rect.minX * pageBounds.width,
+                y: pageBounds.minY + rect.minY * pageBounds.height,
+                width: rect.width * pageBounds.width,
+                height: rect.height * pageBounds.height
+            )
+        }
+    }
+
+    public static func parse(fragment: String) -> LeafspanPDFSourceAnchor? {
+        guard fragment.utf8.count <= maxFragmentBytes else { return nil }
+
+        var page: Int?
+        var rectString: String?
+        var fingerprint: String?
+
+        for part in fragment.split(separator: "&", omittingEmptySubsequences: false) {
+            guard !part.isEmpty else { return nil }
+            let pair = part.split(
+                separator: "=",
+                maxSplits: 1,
+                omittingEmptySubsequences: false
+            )
+            guard pair.count == 2, !pair[0].isEmpty else { return nil }
+
+            switch pair[0].lowercased() {
+            case "page":
+                guard page == nil, let value = Int(pair[1]), value > 0 else {
+                    return nil
+                }
+                page = value
+            case "rects":
+                guard rectString == nil, !pair[1].isEmpty else { return nil }
+                rectString = String(pair[1])
+            case "fp":
+                guard fingerprint == nil, !pair[1].isEmpty else { return nil }
+                fingerprint = String(pair[1])
+            default:
+                continue
+            }
+        }
+
+        guard let page, let rectString, let fingerprint else { return nil }
+        let encodedRects = rectString.split(
+            separator: "~",
+            omittingEmptySubsequences: false
+        )
+        guard !encodedRects.isEmpty,
+              encodedRects.count <= maxRects,
+              encodedRects.allSatisfy({ !$0.isEmpty }) else {
+            return nil
+        }
+
+        let rects = encodedRects.compactMap { encoded -> CGRect? in
+            let values = encoded.split(
+                separator: ",",
+                omittingEmptySubsequences: false
+            )
+            guard values.count == 4,
+                  let x = Double(values[0]),
+                  let y = Double(values[1]),
+                  let width = Double(values[2]),
+                  let height = Double(values[3]),
+                  x.isFinite, y.isFinite, width.isFinite, height.isFinite,
+                  x >= 0, y >= 0, width > 0, height > 0,
+                  x + width <= 1.000_01,
+                  y + height <= 1.000_01 else {
+                return nil
+            }
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+        guard rects.count == encodedRects.count else { return nil }
+        return LeafspanPDFSourceAnchor(
+            page: page,
+            normalizedRects: rects,
+            fingerprint: fingerprint
+        )
+    }
+}
+
+public struct LeafspanPDFNavigationTarget: Equatable, Sendable {
+    public let page: Int
+    public let anchor: LeafspanPDFSourceAnchor?
+
+    public init?(page: Int, anchor: LeafspanPDFSourceAnchor? = nil) {
+        guard page > 0, anchor == nil || anchor?.page == page else { return nil }
+        self.page = page
+        self.anchor = anchor
+    }
+
+    public init?(url: URL) {
+        if let anchor = LeafspanPDFPageReference.anchor(from: url) {
+            self.init(page: anchor.page, anchor: anchor)
+        } else if let page = LeafspanPDFPageReference.page(from: url) {
+            self.init(page: page)
+        } else {
+            return nil
+        }
+    }
+}
+
+public struct LeafspanMarkdownAnchorRequest: Equatable, Sendable {
+    public let note: URL
+    public let fragment: String
+    public let sectionID: Int?
+    public let sequence: UInt64
+
+    public init(note: URL, fragment: String, sectionID: Int?, sequence: UInt64) {
+        self.note = note
+        self.fragment = fragment
+        self.sectionID = sectionID
+        self.sequence = sequence
+    }
+}
+
+public enum LeafspanPDFPageReference {
+    public static func page(from url: URL) -> Int? {
+        guard let fragment = url.fragment else { return nil }
+        var requestedPage: Int?
+        for part in fragment.split(separator: "&") {
+            let pair = part.split(
+                separator: "=",
+                maxSplits: 1,
+                omittingEmptySubsequences: false
+            )
+            guard pair.count == 2, pair[0].lowercased() == "page" else {
+                continue
+            }
+            guard requestedPage == nil,
+                  let page = Int(pair[1]),
+                  page > 0 else {
+                return nil
+            }
+            requestedPage = page
+        }
+        return requestedPage
+    }
+
+    public static func anchor(from url: URL) -> LeafspanPDFSourceAnchor? {
+        guard let fragment = url.fragment else { return nil }
+        return LeafspanPDFSourceAnchor.parse(fragment: fragment)
+    }
+
+    public static func markdown(
+        for url: URL,
+        page: Int,
+        root: URL,
+        anchor: LeafspanPDFSourceAnchor? = nil
+    ) -> String? {
+        guard page > 0 else { return nil }
+        let canonicalRoot = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let canonicalURL = url.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        guard containsWithoutSymlink(
+            canonicalURL,
+            inCanonicalRootPath: canonicalRoot.path
+        ) else {
+            return nil
+        }
+
+        let rootPath = canonicalRoot.path
+        let relative = String(canonicalURL.path.dropFirst(rootPath.count + 1))
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "#?()%")
+        guard let encoded = relative.addingPercentEncoding(
+            withAllowedCharacters: allowed
+        ) else {
+            return nil
+        }
+
+        let label = escapeMarkdownLinkLabel(canonicalURL.lastPathComponent)
+        let fragment = anchor?.page == page
+            ? anchor!.fragment
+            : "page=\(page)"
+        return "[\(label) · p. \(page)](/\(encoded)#\(fragment))"
+    }
+
+    public static func noteSnippet(
+        for url: URL,
+        page: Int,
+        root: URL,
+        commentary: String? = nil,
+        selectedText: String? = nil,
+        anchor: LeafspanPDFSourceAnchor? = nil
+    ) -> String? {
+        let trimmedSelection = selectedText?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let validAnchor: LeafspanPDFSourceAnchor?
+
+        if let trimmedSelection, !trimmedSelection.isEmpty {
+            if let anchor {
+                guard anchor.page == page,
+                      anchor.matches(text: trimmedSelection) else {
+                    return nil
+                }
+                validAnchor = anchor
+            } else {
+                validAnchor = nil
+            }
+        } else {
+            guard anchor == nil else { return nil }
+            validAnchor = nil
+        }
+
+        guard let reference = markdown(
+            for: url,
+            page: page,
+            root: root,
+            anchor: validAnchor
+        ) else {
+            return nil
+        }
+
+        var sections: [String] = []
+        if let commentary {
+            let trimmed = commentary.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+            if !trimmed.isEmpty {
+                sections.append(trimmed)
+            }
+        }
+        sections.append(reference)
+
+        if validAnchor != nil,
+           let trimmedSelection,
+           !trimmedSelection.isEmpty {
+            let quote = trimmedSelection
+                .components(separatedBy: .newlines)
+                .map { "> \(escapeInlineText($0))" }
+                .joined(separator: "\n")
+            sections.append(quote)
+        }
+
+        return sections.joined(separator: "\n\n")
+    }
+
+    private static func containsWithoutSymlink(
+        _ candidate: URL,
+        inCanonicalRootPath canonicalRoot: String
+    ) -> Bool {
+        let path = candidate.standardizedFileURL.path
+        let prefix = canonicalRoot.hasSuffix("/")
+            ? canonicalRoot
+            : canonicalRoot + "/"
+        guard path != canonicalRoot, path.hasPrefix(prefix) else { return false }
+        let relativePath = path.dropFirst(prefix.count)
+        guard !relativePath.isEmpty else { return false }
+
+        var cursor = URL(
+            fileURLWithPath: canonicalRoot,
+            isDirectory: true
+        )
+        for part in relativePath.split(separator: "/") {
+            cursor.appendPathComponent(String(part))
+            var info = Darwin.stat()
+            if Darwin.lstat(cursor.path, &info) == 0,
+               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func escapeInlineText(_ text: String) -> String {
+        let flattened = text.components(separatedBy: .newlines)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let entitySafe = flattened.replacingOccurrences(
+            of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
+            with: "&amp;",
+            options: .regularExpression
+        )
+        let startsOrderedList = flattened.range(
+            of: #"^\d{1,9}[.)]\s"#,
+            options: .regularExpression
+        ) != nil
+        let markdownPunctuation: Set<Character> = [
+            "\\", "`", "*", "_", "{", "}", "[", "]",
+            "#", "+", "-", "!", "|", "~"
+        ]
+        var escaped = ""
+        for character in entitySafe {
+            switch character {
+            case "<":
+                escaped += "&lt;"
+            case ">":
+                escaped += "&gt;"
+            default:
+                let orderedListMarker = startsOrderedList
+                    && (character == "." || character == ")")
+                if markdownPunctuation.contains(character) || orderedListMarker {
+                    escaped.append("\\")
+                }
+                escaped.append(character)
+            }
+        }
+        return escaped
+    }
+
+    private static func escapeMarkdownLinkLabel(_ label: String) -> String {
+        label
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "[", with: "&#91;")
+            .replacingOccurrences(of: "]", with: "&#93;")
+    }
+}

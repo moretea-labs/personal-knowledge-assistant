@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import Darwin
 import AppKit
 import SwiftUI
@@ -305,10 +306,5 @@ enum WorkspaceBacklinks {
     }
 }
 
-struct MarkdownAnchorRequest: Equatable {
-    let note: URL
-    let fragment: String
-    let sectionID: Int?
-    let sequence: UInt64
-}
+typealias MarkdownAnchorRequest = LeafspanMarkdownAnchorRequest
 

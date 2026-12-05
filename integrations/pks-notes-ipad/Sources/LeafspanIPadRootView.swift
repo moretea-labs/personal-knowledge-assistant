@@ -119,7 +119,7 @@ struct LeafspanIPadRootView: View {
                 }
             }
         } else {
-            LeafspanDocumentDetail(document: workspace.selectedDocument)
+            LeafspanDocumentDetail(document: workspace.selectedDocument, workspaceRoot: workspace.root)
         }
     }
 

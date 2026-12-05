@@ -79,6 +79,16 @@ The macOS host now adapts its existing Quick Open entries into the shared engine
 
 Provider transport remains a host integration boundary: external PKS/provider processes can supply `LeafspanSearchHit` values, while ranking/merging/presentation contracts stay shared. iPad must not add a second provider protocol merely to obtain feature parity.
 
+## Shared PDF navigation and source anchors
+
+PDF rendering remains a thin platform surface (`PDFView`/PDFKit), while navigation and source-reference semantics are shared in `LeafspanShared`:
+- `LeafspanPDFSourceAnchor` owns normalized page rectangles, text fingerprints, bounded fragment encoding and strict fragment parsing;
+- `LeafspanPDFPageReference` owns page extraction, anchored-reference parsing, workspace-relative Markdown link generation and quote snippets;
+- `LeafspanPDFNavigationTarget` is the shared page/anchor target used to move between document links and reader state;
+- `LeafspanMarkdownAnchorRequest` is the shared reverse-navigation request contract for Markdown source targets.
+
+The shared formatter keeps workspace containment and symlink rejection intact before creating a Markdown reference. macOS now aliases its established PDF reader/citation flow to the shared contracts instead of defining them inside `PDFReaderView`. iPad uses the same reference formatter and tracks the live PDFKit page, so copied page references are compatible with the Mac reader and future Markdown-link navigation. Precise text-selection rectangles are produced by each platform's PDFKit adapter, but their validation, fingerprinting, serialization and reverse parsing must stay shared.
+
 ## Migration order
 
 1. Workspace and document model.

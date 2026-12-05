@@ -22,3 +22,6 @@
 "No Results" = "无搜索结果";
 "No matching notes found." = "没有找到匹配的笔记。";
 "Search was limited to keep the workspace responsive." = "为保持工作区流畅，已限制本次搜索范围。";
+"Page %d of %d" = "第 %d 页，共 %d 页";
+"Copy Page Reference" = "复制页面引用";
+"Copied" = "已复制";

@@ -22,3 +22,6 @@
 "No Results" = "No Results";
 "No matching notes found." = "No matching notes found.";
 "Search was limited to keep the workspace responsive." = "Search was limited to keep the workspace responsive.";
+"Page %d of %d" = "Page %d of %d";
+"Copy Page Reference" = "Copy Page Reference";
+"Copied" = "Copied";
