@@ -9,6 +9,7 @@ struct LeafspanIPadRootView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
     @State private var navigation = LeafspanNavigationState()
+    @State private var isStudyModeActive = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -65,24 +66,14 @@ struct LeafspanIPadRootView: View {
                         max: 390
                     )
             } detail: {
-                detailColumn
+                detailColumn(layout: layout)
             }
             .navigationSplitViewStyle(.balanced)
             .task(id: layout.paneClass) {
-                switch layout.paneClass {
-                case .expanded:
-                    columnVisibility = .all
-                case .balanced:
-                    columnVisibility = .doubleColumn
-                    preferredCompactColumn = workspace.selectedDocument == nil
-                        ? .content
-                        : .detail
-                case .compact:
-                    columnVisibility = .automatic
-                    preferredCompactColumn = workspace.selectedDocument == nil
-                        ? .content
-                        : .detail
-                }
+                applyColumnLayout(layout)
+            }
+            .onChange(of: workspace.root) { _, _ in
+                applyColumnLayout(layout)
             }
             .onChange(of: workspace.selectedDocument?.id) { _, selectedID in
                 guard !layout.supportsThreeColumns else { return }
@@ -124,6 +115,27 @@ struct LeafspanIPadRootView: View {
         }
     }
 
+    private func applyColumnLayout(_ layout: LeafspanAdaptiveLayout) {
+        guard workspace.root != nil, !isStudyModeActive else {
+            columnVisibility = .detailOnly
+            preferredCompactColumn = .detail
+            return
+        }
+
+        switch layout.paneClass {
+        case .expanded:
+            columnVisibility = .all
+        case .balanced:
+            columnVisibility = .doubleColumn
+        case .compact:
+            columnVisibility = .automatic
+        }
+
+        preferredCompactColumn = workspace.selectedDocument == nil
+            ? .content
+            : .detail
+    }
+
     private func sidebarButton(
         section: LeafspanPrimarySection,
         title: String,
@@ -149,7 +161,7 @@ struct LeafspanIPadRootView: View {
     }
 
     @ViewBuilder
-    private var detailColumn: some View {
+    private func detailColumn(layout: LeafspanAdaptiveLayout) -> some View {
         if workspace.root == nil {
             ContentUnavailableView {
                 Label(String(localized: "No Workspace"), systemImage: "folder")
@@ -161,7 +173,14 @@ struct LeafspanIPadRootView: View {
                 }
             }
         } else {
-            LeafspanDocumentDetail(document: workspace.selectedDocument, workspaceRoot: workspace.root)
+            LeafspanDocumentDetail(
+                document: workspace.selectedDocument,
+                workspaceRoot: workspace.root,
+                onStudyModeChange: { active in
+                    isStudyModeActive = active
+                    applyColumnLayout(layout)
+                }
+            )
         }
     }
 

@@ -6,6 +6,7 @@ import UIKit
 struct LeafspanDocumentDetail: View {
     let document: LeafspanDocument?
     let workspaceRoot: URL?
+    var onStudyModeChange: ((Bool) -> Void)? = nil
 
     var body: some View {
         Group {
@@ -14,7 +15,11 @@ struct LeafspanDocumentDetail: View {
                 case .markdown:
                     MarkdownFilePreview(url: document.url)
                 case .pdf:
-                    PDFFilePreview(url: document.url, workspaceRoot: workspaceRoot)
+                    PDFFilePreview(
+                        url: document.url,
+                        workspaceRoot: workspaceRoot,
+                        onStudyModeChange: onStudyModeChange
+                    )
                 case .image:
                     LocalImagePreview(url: document.url)
                 case .mindMap:
@@ -107,8 +112,15 @@ private enum IPadMarkdownMode: CaseIterable, Equatable {
     }
 }
 
+private enum IPadMarkdownPresentation {
+    case document
+    case studyNote
+}
+
 private struct MarkdownFilePreview: View {
     let url: URL
+    var presentation: IPadMarkdownPresentation = .document
+    var insertionRequest: Binding<String?>? = nil
 
     @Environment(\.undoManager) private var undoManager
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
@@ -119,6 +131,7 @@ private struct MarkdownFilePreview: View {
     @State private var autosaveTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var saveFailed = false
+    @State private var loadedURL: URL?
 
     var body: some View {
         Group {
@@ -167,6 +180,7 @@ private struct MarkdownFilePreview: View {
             }
         }
         .task(id: url) {
+            loadedURL = nil
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapSelectionRequest = nil
             configureMindMapUndoTarget()
@@ -176,35 +190,49 @@ private struct MarkdownFilePreview: View {
                 saveFailed = false
                 mode = .read
                 expandedRichBlock = nil
+                loadedURL = url
+                applyPendingReference()
             } catch {
                 document = LeafspanMarkdownDocumentState()
                 loadFailed = true
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    ForEach(IPadMarkdownMode.allCases, id: \.self) { candidate in
+        .onChange(of: insertionRequest?.wrappedValue) { _, _ in
+            applyPendingReference()
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if presentation == .studyNote {
+                HStack(spacing: 8) {
+                    Text(url.deletingPathExtension().lastPathComponent)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    modePicker
+                    if document.isDirty {
                         Button {
-                            setMode(candidate)
+                            save()
                         } label: {
-                            if candidate == mode {
-                                Label(candidate.title, systemImage: "checkmark")
-                            } else {
-                                Label(candidate.title, systemImage: candidate.symbolName)
-                            }
+                            Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
+                                .labelStyle(.iconOnly)
                         }
+                        .accessibilityLabel(String(localized: "Save"))
                     }
-                } label: {
-                    Label(mode.title, systemImage: mode.symbolName)
                 }
-                .disabled(loadFailed)
-
-                if document.isDirty {
-                    Button {
-                        save()
-                    } label: {
-                        Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial)
+            }
+        }
+        .toolbar {
+            if presentation == .document {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    modePicker
+                    if document.isDirty {
+                        Button {
+                            save()
+                        } label: {
+                            Label(String(localized: "Save"), systemImage: "square.and.arrow.down")
+                        }
                     }
                 }
             }
@@ -230,6 +258,25 @@ private struct MarkdownFilePreview: View {
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapUndoTarget.apply = nil
         }
+    }
+
+    private var modePicker: some View {
+        Menu {
+            ForEach(IPadMarkdownMode.allCases, id: \.self) { candidate in
+                Button {
+                    setMode(candidate)
+                } label: {
+                    if candidate == mode {
+                        Label(candidate.title, systemImage: "checkmark")
+                    } else {
+                        Label(candidate.title, systemImage: candidate.symbolName)
+                    }
+                }
+            }
+        } label: {
+            Label(mode.title, systemImage: mode.symbolName)
+        }
+        .disabled(loadFailed)
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {
@@ -293,6 +340,27 @@ private struct MarkdownFilePreview: View {
         }
     }
 
+    private func applyPendingReference() {
+        guard loadedURL == url, !loadFailed,
+              let insertionRequest,
+              let reference = insertionRequest.wrappedValue,
+              !reference.isEmpty else { return }
+
+        let separator: String
+        if document.draft.isEmpty {
+            separator = ""
+        } else if document.draft.hasSuffix("\n\n") {
+            separator = ""
+        } else if document.draft.hasSuffix("\n") {
+            separator = "\n"
+        } else {
+            separator = "\n\n"
+        }
+        document.updateDraft(document.draft + separator + reference + "\n")
+        insertionRequest.wrappedValue = nil
+        setMode(.edit)
+    }
+
     private func scheduleAutosave() {
         autosaveTask?.cancel()
         guard document.isDirty, !loadFailed else { return }
@@ -334,42 +402,166 @@ private struct LocalImagePreview: View {
     }
 }
 
+private enum IPadStudyPane: Hashable {
+    case pdf
+    case note
+}
+
+private struct IPadStudyNotePicker: View {
+    let notes: [LeafspanDocument]
+    let onSelect: (URL) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    private var filteredNotes: [LeafspanDocument] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return notes }
+        return notes.filter {
+            $0.name.localizedCaseInsensitiveContains(query) ||
+            $0.url.path.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(filteredNotes) { note in
+                Button {
+                    onSelect(note.url)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(note.name)
+                            .foregroundStyle(.primary)
+                        Text(note.url.deletingLastPathComponent().lastPathComponent)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .navigationTitle(String(localized: "Choose Study Note"))
+            .searchable(text: $search)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 private struct PDFFilePreview: View {
     let url: URL
     let workspaceRoot: URL?
+    var onStudyModeChange: ((Bool) -> Void)? = nil
 
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @State private var document: PDFDocument?
+    @State private var studyNoteURL: URL?
+    @State private var showsStudyNote = false
+    @State private var studyPane: IPadStudyPane = .pdf
+    @State private var isChoosingStudyNote = false
+    @State private var studyNoteError: String?
+    @State private var pendingPageReference: String?
     @State private var currentPage = 1
     @State private var loadFailed = false
     @State private var copiedReference = false
 
     var body: some View {
-        Group {
-            if let document {
-                PDFKitReader(
-                    document: document,
-                    currentPage: $currentPage
-                )
-            } else if loadFailed {
-                ContentUnavailableView(
-                    String(localized: "Unable to Open Document"),
-                    systemImage: "exclamationmark.triangle"
-                )
-            } else {
-                ProgressView()
-                    .controlSize(.large)
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                if showsStudyNote, studyNoteURL != nil, geometry.size.width < 840 {
+                    Picker(String(localized: "Study View"), selection: $studyPane) {
+                        Text(String(localized: "PDF")).tag(IPadStudyPane.pdf)
+                        Text(String(localized: "Notes")).tag(IPadStudyPane.note)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
+
+                if showsStudyNote, let studyNoteURL {
+                    if geometry.size.width >= 840 {
+                        HStack(spacing: 0) {
+                            pdfSurface
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Rectangle()
+                                .fill(Color.primary.opacity(0.09))
+                                .frame(width: 1)
+                            MarkdownFilePreview(
+                                url: studyNoteURL,
+                                presentation: .studyNote,
+                                insertionRequest: $pendingPageReference
+                            )
+                            .id(studyNoteURL)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    } else if studyPane == .note {
+                        MarkdownFilePreview(
+                            url: studyNoteURL,
+                            presentation: .studyNote,
+                            insertionRequest: $pendingPageReference
+                        )
+                        .id(studyNoteURL)
+                    } else {
+                        pdfSurface
+                    }
+                } else {
+                    pdfSurface
+                }
             }
         }
         .task(id: url) {
             document = nil
             loadFailed = false
             currentPage = 1
+            showsStudyNote = false
+            studyPane = .pdf
+            pendingPageReference = nil
+            let adjacent = url.deletingPathExtension().appendingPathExtension("md")
+            let stored = UserDefaults.standard.string(forKey: studyNotePreferenceKey)
+                .map { URL(fileURLWithPath: $0) }
+            if let stored, FileManager.default.fileExists(atPath: stored.path) {
+                studyNoteURL = stored
+            } else if FileManager.default.fileExists(atPath: adjacent.path) {
+                studyNoteURL = adjacent
+            } else {
+                studyNoteURL = nil
+            }
             if let loaded = PDFDocument(url: url), loaded.pageCount > 0 {
                 document = loaded
             } else {
                 loadFailed = true
             }
+        }
+        .onChange(of: showsStudyNote) { _, active in
+            onStudyModeChange?(active)
+        }
+        .onDisappear {
+            onStudyModeChange?(false)
+        }
+        .sheet(isPresented: $isChoosingStudyNote) {
+            IPadStudyNotePicker(
+                notes: availableNotes,
+                onSelect: chooseStudyNote
+            )
+        }
+        .alert(
+            String(localized: "Unable to Create Study Note"),
+            isPresented: Binding(
+                get: { studyNoteError != nil },
+                set: { if !$0 { studyNoteError = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                studyNoteError = nil
+            }
+        } message: {
+            Text(studyNoteError ?? "")
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -404,6 +596,44 @@ private struct PDFFilePreview: View {
                     }
                     .disabled(currentPage >= document.pageCount)
 
+                    Menu {
+                        if studyNoteURL != nil {
+                            Button {
+                                showsStudyNote.toggle()
+                                studyPane = .pdf
+                            } label: {
+                                Label(
+                                    showsStudyNote
+                                        ? String(localized: "Hide Study Note")
+                                        : String(localized: "Show Study Note"),
+                                    systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
+                                )
+                            }
+                        }
+                        Button {
+                            isChoosingStudyNote = true
+                        } label: {
+                            Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
+                        }
+                        Button {
+                            createStudyNote()
+                        } label: {
+                            Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
+                        }
+                        if studyNoteURL != nil, pageReference != nil {
+                            Button {
+                                insertCurrentPageReference()
+                            } label: {
+                                Label(
+                                    String(localized: "Insert Page Reference"),
+                                    systemImage: "text.badge.plus"
+                                )
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Study Notes"), systemImage: "rectangle.split.2x1")
+                    }
+
                     if pageReference != nil {
                         Button {
                             copyPageReference()
@@ -420,6 +650,68 @@ private struct PDFFilePreview: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var pdfSurface: some View {
+        if let document {
+            PDFKitReader(document: document, currentPage: $currentPage)
+        } else if loadFailed {
+            ContentUnavailableView(
+                String(localized: "Unable to Open Document"),
+                systemImage: "exclamationmark.triangle"
+            )
+        } else {
+            ProgressView().controlSize(.large)
+        }
+    }
+
+    private var studyNotePreferenceKey: String {
+        "leafspan.ipad.study-note." + url.standardizedFileURL.path
+    }
+
+    private var availableNotes: [LeafspanDocument] {
+        func flatten(_ entries: [LeafspanDocument]) -> [LeafspanDocument] {
+            entries.flatMap { entry -> [LeafspanDocument] in
+                (entry.kind == .markdown ? [entry] : []) + flatten(entry.children)
+            }
+        }
+        return flatten(workspace.documents)
+    }
+
+    private func chooseStudyNote(_ selected: URL) {
+        pendingPageReference = nil
+        studyNoteURL = selected
+        UserDefaults.standard.set(
+            selected.standardizedFileURL.path,
+            forKey: studyNotePreferenceKey
+        )
+        showsStudyNote = true
+        studyPane = .note
+    }
+
+    private func insertCurrentPageReference() {
+        guard studyNoteURL != nil, let pageReference else { return }
+        showsStudyNote = true
+        studyPane = .note
+        pendingPageReference = pageReference
+    }
+
+    private func createStudyNote() {
+        let directory = url.deletingLastPathComponent()
+        let title = url.deletingPathExtension().lastPathComponent
+        let note = directory.appendingPathComponent(title + " - Notes.md")
+        do {
+            if !FileManager.default.fileExists(atPath: note.path) {
+                let markdown = "# " + title + "\n\n"
+                try Data(markdown.utf8).write(to: note, options: .atomic)
+            }
+            workspace.refresh()
+            chooseStudyNote(note)
+            studyNoteError = nil
+        } catch {
+            studyNoteError = error.localizedDescription
         }
     }
 
