@@ -165,7 +165,7 @@ private struct MarkdownFilePreview: View {
     @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var autosaveTask: Task<Void, Never>?
-    @State private var isLoadingDocument = true
+    @State private var isLoadingDocument = false
     @State private var loadFailed = false
     @State private var loadErrorDetail: String?
     @State private var reloadToken = 0
@@ -245,7 +245,14 @@ private struct MarkdownFilePreview: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
-            isLoadingDocument = true
+            let spinnerTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled && loadedURL != url {
+                    isLoadingDocument = true
+                }
+            }
+            defer { spinnerTask.cancel() }
+            isLoadingDocument = false
             loadFailed = false
             loadErrorDetail = nil
             loadedURL = nil

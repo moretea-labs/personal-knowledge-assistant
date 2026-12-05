@@ -24,10 +24,30 @@ public enum LeafspanWorkspaceScanner {
         "DerivedData",
         "__pycache__",
         ".Trash",
-        "Pods"
+        "Pods",
+        "venv",
+        ".venv",
+        "dist",
+        "build",
+        "target",
+        ".next",
+        "Caches"
     ]
 
-    public static func scan(root: URL, recursive: Bool = true) throws -> [LeafspanDocument] {
+    public static func scan(
+        root: URL,
+        recursive: Bool = true,
+        maxDepth: Int = 8
+    ) throws -> [LeafspanDocument] {
+        try scanInternal(root: root, recursive: recursive, depth: 0, maxDepth: maxDepth)
+    }
+
+    private static func scanInternal(
+        root: URL,
+        recursive: Bool,
+        depth: Int,
+        maxDepth: Int
+    ) throws -> [LeafspanDocument] {
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey,
             .isRegularFileKey,
@@ -56,7 +76,17 @@ public enum LeafspanWorkspaceScanner {
                 if ignoredDirectoryNames.contains(url.lastPathComponent) {
                     return nil
                 }
-                let children = recursive ? ((try? scan(root: url, recursive: true)) ?? []) : []
+                let children: [LeafspanDocument]
+                if recursive, depth < maxDepth {
+                    children = (try? scanInternal(
+                        root: url,
+                        recursive: true,
+                        depth: depth + 1,
+                        maxDepth: maxDepth
+                    )) ?? []
+                } else {
+                    children = []
+                }
                 return LeafspanDocument(url: url, kind: .folder, children: children)
             }
 

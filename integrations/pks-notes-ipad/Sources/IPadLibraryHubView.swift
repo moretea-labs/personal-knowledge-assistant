@@ -1,0 +1,673 @@
+import LeafspanShared
+import SwiftUI
+
+enum IPadLibrarySection: String, CaseIterable, Identifiable {
+    case all, recent, favorites, notes, handwritten, pdfs, mindMaps
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: String(localized: "All Files")
+        case .recent: String(localized: "Recent")
+        case .favorites: String(localized: "Favorites")
+        case .notes: String(localized: "Notes")
+        case .handwritten: String(localized: "Handwritten")
+        case .pdfs: String(localized: "PDFs")
+        case .mindMaps: String(localized: "Mind Maps")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .recent: "clock"
+        case .favorites: "star"
+        case .notes: "doc.text"
+        case .handwritten: "pencil.and.scribble"
+        case .pdfs: "doc.richtext"
+        case .mindMaps: "point.3.connected.trianglepath.dotted"
+        }
+    }
+
+    static var primarySections: [IPadLibrarySection] { [.all, .recent, .favorites] }
+    static var typeSections: [IPadLibrarySection] { [.notes, .handwritten, .pdfs, .mindMaps] }
+}
+
+enum IPadLibraryDisplayMode: String {
+    case grid, list
+}
+
+struct IPadLibraryHubView: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    let onOpenDocument: (LeafspanDocument) -> Void
+    let onCreateNote: () -> Void
+    let onCreateHandwritten: () -> Void
+    let onCreateMindMap: () -> Void
+    let onRenameDocument: (LeafspanDocument) -> Void
+    let onDeleteDocument: (LeafspanDocument) -> Void
+
+    @State private var selectedSection: IPadLibrarySection = .all
+    @State private var folderStack: [LeafspanDocument] = []
+    @State private var showsAppearancePopover = false
+    @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
+
+    private var displayMode: IPadLibraryDisplayMode {
+        IPadLibraryDisplayMode(rawValue: displayModeRaw) ?? .grid
+    }
+    private var isSearchActive: Bool {
+        !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var isCompact: Bool { horizontalSizeClass == .compact }
+
+    private var currentFolder: LeafspanDocument? {
+        guard selectedSection == .all else { return nil }
+        return folderStack.last
+    }
+
+    private var displayedItems: [LeafspanDocument] {
+        if let folder = currentFolder {
+            return workspace.document(at: folder.url)?.children ?? folder.children
+        }
+        switch selectedSection {
+        case .all: return workspace.documents
+        case .recent: return workspace.recentDocuments
+        case .favorites: return workspace.favoriteDocuments
+        case .notes: return workspace.flattenedOpenableDocuments.filter { $0.kind == .markdown }
+        case .handwritten: return workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten }
+        case .pdfs: return workspace.flattenedOpenableDocuments.filter { $0.kind == .pdf }
+        case .mindMaps: return workspace.flattenedOpenableDocuments.filter { $0.kind == .mindMap }
+        }
+    }
+
+    private let gridColumns = [
+        GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 18)
+    ]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if !isCompact {
+                categoryRail
+                    .frame(width: 236)
+                    .background(appearance.theme.sidebarCanvas)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(appearance.theme.hairline).frame(width: 0.75)
+                    }
+            }
+            mainShelfArea
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(appearance.theme.canvas)
+        }
+        .onChange(of: workspace.root) { _, _ in
+            folderStack = []
+            selectedSection = .all
+        }
+    }
+
+    private var categoryRail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "leaf.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(appearance.theme.selectionFill))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(workspace.root?.lastPathComponent ?? "Leafspan")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(1)
+                    Text("\(workspace.flattenedOpenableDocuments.count) \(String(localized: "Items"))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(appearance.theme.mutedInk)
+                }
+                Spacer(minLength: 4)
+                Button { platform.requestWorkspacePicker() } label: {
+                    Image(systemName: "folder.badge.gearshape")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Switch Workspace…"))
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 16)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    railSection(title: String(localized: "Library"), sections: IPadLibrarySection.primarySections)
+                    railSection(title: String(localized: "Types"), sections: IPadLibrarySection.typeSections)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 20)
+            }
+
+            Spacer(minLength: 0)
+            Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+            HStack(spacing: 8) {
+                Button { platform.requestQuickOpen() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
+                        Text(String(localized: "Quick Open")).font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.canvas.opacity(0.8)))
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+
+                Button { workspace.refresh() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Refresh"))
+
+                Button { showsAppearancePopover.toggle() } label: {
+                    Image(systemName: "textformat.size")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Appearance"))
+                .popover(isPresented: $showsAppearancePopover) {
+                    IPadAppearancePopover().environmentObject(appearance)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func railSection(title: String, sections: [IPadLibrarySection]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption2.weight(.semibold))
+                .textCase(.uppercase)
+                .tracking(0.6)
+                .foregroundStyle(appearance.theme.mutedInk)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
+
+            ForEach(sections) { section in
+                let isSelected = selectedSection == section && !isSearchActive
+                let count = countForSection(section)
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        if isSearchActive { workspace.updateSearch("") }
+                        selectedSection = section
+                        folderStack = []
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: section.symbolName)
+                            .font(.system(size: 14.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
+                            .frame(width: 20, alignment: .center)
+                        Text(section.title)
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.caption2.weight(.medium).monospacedDigit())
+                                .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 38, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func countForSection(_ section: IPadLibrarySection) -> Int {
+        switch section {
+        case .all: workspace.flattenedOpenableDocuments.count
+        case .recent: workspace.recentDocuments.count
+        case .favorites: workspace.favoriteDocuments.count
+        case .notes: workspace.flattenedOpenableDocuments.filter { $0.kind == .markdown }.count
+        case .handwritten: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten }.count
+        case .pdfs: workspace.flattenedOpenableDocuments.filter { $0.kind == .pdf }.count
+        case .mindMaps: workspace.flattenedOpenableDocuments.filter { $0.kind == .mindMap }.count
+        }
+    }
+
+    private var mainShelfArea: some View {
+        VStack(spacing: 0) {
+            shelfHeader
+            if isCompact {
+                compactSectionStrip.padding(.bottom, 8)
+            }
+            Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+            if isSearchActive {
+                searchResultsShelf
+            } else if workspace.isLoadingWorkspace && displayedItems.isEmpty {
+                VStack { Spacer(); ProgressView().controlSize(.regular); Spacer() }
+                    .frame(maxWidth: .infinity)
+            } else if displayedItems.isEmpty {
+                emptyShelfView
+            } else {
+                ScrollView {
+                    if displayMode == .grid {
+                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
+                            ForEach(displayedItems) { item in
+                                shelfCard(item)
+                            }
+                        }
+                        .padding(.horizontal, 26)
+                        .padding(.top, 22)
+                        .padding(.bottom, 40)
+                    } else {
+                        LazyVStack(spacing: 5) {
+                            ForEach(displayedItems) { item in
+                                shelfListRow(item)
+                            }
+                        }
+                        .padding(.horizontal, 22)
+                        .padding(.top, 14)
+                        .padding(.bottom, 40)
+                    }
+                }
+            }
+        }
+    }
+
+    private var shelfHeader: some View {
+        HStack(spacing: 12) {
+            if !folderStack.isEmpty && selectedSection == .all && !isSearchActive {
+                breadcrumbBar
+            } else {
+                Text(isSearchActive ? String(localized: "Search notes") : selectedSection.title)
+                    .font(.system(size: 26, weight: .bold, design: appearance.fontStyle.fontDesign))
+                    .tracking(-0.3)
+                    .foregroundStyle(appearance.theme.ink)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 10)
+
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                TextField(
+                    String(localized: "Search notes"),
+                    text: Binding(
+                        get: { workspace.searchQuery },
+                        set: { workspace.updateSearch($0) }
+                    )
+                )
+                .font(.subheadline)
+                .foregroundStyle(appearance.theme.ink)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+
+                if isSearchActive {
+                    Button { workspace.updateSearch("") } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(width: isCompact ? 150 : 220, height: 36)
+            .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+            .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    displayModeRaw = displayMode == .grid
+                        ? IPadLibraryDisplayMode.list.rawValue
+                        : IPadLibraryDisplayMode.grid.rawValue
+                }
+            } label: {
+                Image(systemName: displayMode == .grid ? "list.bullet" : "square.grid.2x2")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(appearance.theme.ink)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(appearance.theme.surface))
+                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(displayMode == .grid ? String(localized: "List") : String(localized: "Grid"))
+
+            Menu {
+                Button(action: onCreateNote) {
+                    Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
+                }
+                Button(action: onCreateHandwritten) {
+                    Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                }
+                Button(action: onCreateMindMap) {
+                    Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                Divider()
+                Button { platform.requestDocumentImporter() } label: {
+                    Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus").font(.system(size: 14, weight: .bold))
+                    if !isCompact {
+                        Text(String(localized: "New")).font(.subheadline.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, isCompact ? 12 : 15)
+                .frame(height: 36)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(appearance.theme.accent)
+                        .shadow(color: appearance.theme.accent.opacity(0.24), radius: 6, y: 2)
+                )
+            }
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 16)
+    }
+
+    private var breadcrumbBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { folderStack = [] }
+                } label: {
+                    Text(String(localized: "All Files"))
+                        .font(.system(size: 20, weight: .semibold, design: appearance.fontStyle.fontDesign))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                }
+                .buttonStyle(.plain)
+
+                ForEach(Array(folderStack.enumerated()), id: \.element.id) { idx, folder in
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.mutedInk)
+                    let isLast = idx == folderStack.count - 1
+                    Button {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            folderStack = Array(folderStack.prefix(idx + 1))
+                        }
+                    } label: {
+                        Text(folder.name)
+                            .font(.system(size: 20, weight: isLast ? .bold : .semibold, design: appearance.fontStyle.fontDesign))
+                            .foregroundStyle(isLast ? appearance.theme.ink : appearance.theme.secondaryInk)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var compactSectionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(IPadLibrarySection.allCases) { section in
+                    let isSelected = selectedSection == section && !isSearchActive
+                    Button {
+                        selectedSection = section
+                        folderStack = []
+                    } label: {
+                        Label(section.title, systemImage: section.symbolName)
+                            .font(.caption.weight(isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : appearance.theme.secondaryInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule(style: .continuous).fill(isSelected ? appearance.theme.accent : appearance.theme.surface))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func shelfCard(_ item: LeafspanDocument) -> some View {
+        Button {
+            if item.kind == .folder {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { folderStack.append(item) }
+            } else if item.kind.opensInsideLeafspan {
+                onOpenDocument(item)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                cardCover(for: item)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(subtitle(for: item))
+                        .font(.caption2)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { documentContextMenu(for: item) }
+    }
+
+    @ViewBuilder
+    private func cardCover(for item: LeafspanDocument) -> some View {
+        let tint = item.kind.iPadTint(theme: appearance.theme)
+        ZStack(alignment: .topTrailing) {
+            if item.kind == .folder {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(appearance.theme.surface)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    VStack(spacing: 10) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 40, weight: .regular))
+                            .foregroundStyle(tint.opacity(0.85))
+                        Text("\(item.children.count) \(String(localized: "Items"))")
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Capsule(style: .continuous).fill(appearance.theme.canvas.opacity(0.85)))
+                    }
+                }
+                .aspectRatio(0.84, contentMode: .fit)
+            } else {
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(appearance.theme.surface)
+                        .shadow(color: Color.black.opacity(0.045), radius: 8, y: 3)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Image(systemName: item.kind.iPadSymbolName)
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(tint)
+                                .frame(width: 36, height: 36)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.12)))
+                            Spacer()
+                        }
+                        Spacer(minLength: 4)
+                        VStack(alignment: .leading, spacing: 6) {
+                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.12)).frame(height: 5)
+                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.08)).frame(width: 96, height: 5)
+                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.06)).frame(width: 68, height: 5)
+                        }
+                        Spacer(minLength: 6)
+                        Text(kindBadgeLabel(for: item.kind))
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.5)
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule(style: .continuous).fill(tint.opacity(0.12)))
+                    }
+                    .padding(14)
+                }
+                .aspectRatio(0.84, contentMode: .fit)
+            }
+
+            if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .padding(7)
+                    .background(Circle().fill(appearance.theme.canvas.opacity(0.92)))
+                    .padding(10)
+            }
+        }
+    }
+
+    private func shelfListRow(_ item: LeafspanDocument) -> some View {
+        let tint = item.kind.iPadTint(theme: appearance.theme)
+        return Button {
+            if item.kind == .folder {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { folderStack.append(item) }
+            } else if item.kind.opensInsideLeafspan {
+                onOpenDocument(item)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: item.kind.iPadSymbolName)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tint)
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.11)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                    Text(subtitle(for: item)).font(.caption).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
+                    Image(systemName: "star.fill").font(.system(size: 11.5)).foregroundStyle(appearance.theme.accent)
+                }
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(appearance.theme.mutedInk.opacity(0.7))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface.opacity(0.6)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { documentContextMenu(for: item) }
+    }
+
+    @ViewBuilder
+    private var searchResultsShelf: some View {
+        if workspace.isSearching && workspace.searchResult.hits.isEmpty {
+            VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity)
+        } else if workspace.searchResult.hits.isEmpty {
+            VStack(spacing: 10) {
+                Spacer()
+                Image(systemName: "magnifyingglass").font(.system(size: 28, weight: .light)).foregroundStyle(appearance.theme.mutedInk)
+                Text(String(localized: "No Results")).font(.headline).foregroundStyle(appearance.theme.ink)
+                Text(String(localized: "No matching notes found.")).font(.subheadline).foregroundStyle(appearance.theme.secondaryInk)
+                Spacer()
+            }.frame(maxWidth: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(workspace.searchResult.hits) { hit in
+                        Button {
+                            if let url = hit.localFileURL, let doc = workspace.document(at: url) {
+                                onOpenDocument(doc)
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(hit.title).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                                if !hit.sourceLocation.isEmpty {
+                                    Text(hit.sourceLocation).font(.caption2).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
+                                }
+                                if let snippet = hit.snippet, !snippet.isEmpty {
+                                    Text(snippet).font(.caption).foregroundStyle(appearance.theme.secondaryInk).lineLimit(2)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 16)
+            }
+        }
+    }
+
+    private var emptyShelfView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: selectedSection.symbolName).font(.system(size: 34, weight: .light)).foregroundStyle(appearance.theme.mutedInk)
+            Text(String(localized: "This folder is empty.")).font(.headline.weight(.medium)).foregroundStyle(appearance.theme.secondaryInk)
+            HStack(spacing: 10) {
+                Button(action: onCreateNote) { Label(String(localized: "New Note"), systemImage: "plus") }.buttonStyle(.borderedProminent)
+                Button { platform.requestWorkspacePicker() } label: { Label(String(localized: "Switch Workspace…"), systemImage: "folder") }.buttonStyle(.bordered)
+            }
+            Spacer()
+        }.frame(maxWidth: .infinity).padding(32)
+    }
+
+    @ViewBuilder
+    private func documentContextMenu(for item: LeafspanDocument) -> some View {
+        if item.kind.opensInsideLeafspan {
+            Button { workspace.toggleFavorite(item) } label: {
+                Label(workspace.isFavorite(item) ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"),
+                      systemImage: workspace.isFavorite(item) ? "star.slash" : "star")
+            }
+            Divider()
+            Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
+            Button { platform.share(url: item.url) } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
+            Divider()
+            Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
+        }
+    }
+
+    private func subtitle(for item: LeafspanDocument) -> String {
+        if item.kind == .folder {
+            return "\(item.children.count) \(String(localized: "Items"))"
+        }
+        let parent = item.url.deletingLastPathComponent().lastPathComponent
+        return parent.isEmpty ? kindBadgeLabel(for: item.kind) : parent
+    }
+
+    private func kindBadgeLabel(for kind: LeafspanDocumentKind) -> String {
+        switch kind {
+        case .markdown: "MD"
+        case .pdf: "PDF"
+        case .handwritten: "NOTE"
+        case .mindMap: "MAP"
+        case .image: "IMG"
+        case .folder: "DIR"
+        case .other: "FILE"
+        }
+    }
+}

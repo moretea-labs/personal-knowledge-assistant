@@ -54,6 +54,32 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
+    private nonisolated static func summarize(_ scanned: [LeafspanDocument]) -> ([LeafspanDocument], WorkspaceStats) {
+        var flat: [LeafspanDocument] = []
+        func visit(_ items: [LeafspanDocument]) {
+            for item in items {
+                if item.kind.opensInsideLeafspan {
+                    flat.append(item)
+                }
+                if !item.children.isEmpty {
+                    visit(item.children)
+                }
+            }
+        }
+        visit(scanned)
+        var notes = 0, pdfs = 0, mindMaps = 0, images = 0
+        for doc in flat {
+            switch doc.kind {
+            case .markdown, .handwritten: notes += 1
+            case .pdf: pdfs += 1
+            case .mindMap: mindMaps += 1
+            case .image: images += 1
+            case .folder, .other: break
+            }
+        }
+        return (flat, WorkspaceStats(notes: notes, pdfs: pdfs, mindMaps: mindMaps, images: images))
+    }
+
     func refresh(selecting targetURL: URL? = nil) {
         guard let root else { return }
         scanTask?.cancel()
@@ -62,66 +88,40 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let currentRoot = root
         let preferredPath = targetURL?.standardizedFileURL.path
             ?? selectedDocument?.url.standardizedFileURL.path
-        isLoadingWorkspace = true
+        let shouldShowInitialSpinner = documents.isEmpty
+        if shouldShowInitialSpinner {
+            isLoadingWorkspace = true
+        }
 
         scanTask = Task { [weak self] in
-            let outcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .userInitiated) {
+            // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
+            let shallowOutcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .userInitiated) {
                 do {
-                    let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot)
-                    var flat: [LeafspanDocument] = []
-                    func visit(_ items: [LeafspanDocument]) {
-                        for item in items {
-                            if item.kind.opensInsideLeafspan {
-                                flat.append(item)
-                            }
-                            if !item.children.isEmpty {
-                                visit(item.children)
-                            }
-                        }
-                    }
-                    visit(scanned)
-                    var notes = 0, pdfs = 0, mindMaps = 0, images = 0
-                    for doc in flat {
-                        switch doc.kind {
-                        case .markdown, .handwritten: notes += 1
-                        case .pdf: pdfs += 1
-                        case .mindMap: mindMaps += 1
-                        case .image: images += 1
-                        case .folder, .other: break
-                        }
-                    }
-                    return .success((scanned, flat, WorkspaceStats(notes: notes, pdfs: pdfs, mindMaps: mindMaps, images: images)))
+                    let topLevel = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: false)
+                    let (flat, stats) = Self.summarize(topLevel)
+                    return .success((topLevel, flat, stats))
                 } catch {
                     return .failure(error)
                 }
             }.value
 
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-            self.isLoadingWorkspace = false
 
-            switch outcome {
-            case .success(let (scanned, flat, stats)):
-                self.documents = scanned
-                self.flattenedOpenableDocuments = flat
-                self.workspaceStats = stats
-                self.rebuildDerivedCollections()
-                if let preferredPath {
-                    self.selectedDocument = self.findDocument(path: preferredPath, in: scanned)
-                }
-                self.errorMessage = nil
-
-                // Build search entries asynchronously at utility priority so UI is never blocked.
-                self.indexTask = Task { [weak self] in
-                    let builtEntries = await Task.detached(priority: .utility) {
-                        LeafspanSearchEntry.entries(from: scanned)
-                    }.value
-                    guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-                    self.searchEntries = builtEntries
-                    if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.updateSearch(self.searchQuery)
+            switch shallowOutcome {
+            case .success(let (topLevel, flat, stats)):
+                if self.documents.isEmpty {
+                    self.documents = topLevel
+                    self.flattenedOpenableDocuments = flat
+                    self.workspaceStats = stats
+                    self.rebuildDerivedCollections()
+                    if let preferredPath, self.selectedDocument == nil {
+                        self.selectedDocument = self.findDocument(path: preferredPath, in: topLevel)
                     }
                 }
+                self.isLoadingWorkspace = false
+                self.errorMessage = nil
             case .failure(let error):
+                self.isLoadingWorkspace = false
                 self.documents = []
                 self.flattenedOpenableDocuments = []
                 self.workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
@@ -130,6 +130,53 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 self.searchEntries = []
                 self.searchResult = LeafspanWorkspaceSearch.Result()
                 self.errorMessage = error.localizedDescription
+                return
+            }
+
+            // Phase 2: Full recursive tree scan in background.
+            let fullOutcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .utility) {
+                do {
+                    let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: true)
+                    let (flat, stats) = Self.summarize(scanned)
+                    return .success((scanned, flat, stats))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            guard !Task.isCancelled, self.root == currentRoot else { return }
+
+            if case .success(let (scanned, flat, stats)) = fullOutcome {
+                if self.documents != scanned {
+                    self.documents = scanned
+                }
+                if self.flattenedOpenableDocuments != flat {
+                    self.flattenedOpenableDocuments = flat
+                }
+                if self.workspaceStats != stats {
+                    self.workspaceStats = stats
+                }
+                self.rebuildDerivedCollections()
+                if let preferredPath {
+                    if let matched = self.findDocument(path: preferredPath, in: scanned),
+                       self.selectedDocument?.id != matched.id {
+                        self.selectedDocument = matched
+                    }
+                }
+
+                // Defer pinyin search index slightly so opening & rendering the first doc gets 100% CPU priority.
+                self.indexTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled else { return }
+                    let builtEntries = await Task.detached(priority: .background) {
+                        LeafspanSearchEntry.entries(from: scanned)
+                    }.value
+                    guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+                    self.searchEntries = builtEntries
+                    if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.updateSearch(self.searchQuery)
+                    }
+                }
             }
         }
     }
@@ -510,6 +557,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         releaseAccess()
 
         let didStart = access.beginAccess(to: url)
+        if !didStart && !FileManager.default.isReadableFile(atPath: url.path) {
+            IPadWorkspaceBookmarkStore.clear()
+            root = nil
+            isLoadingWorkspace = false
+            return
+        }
         accessingURL = didStart ? url : nil
         root = url
         selectedDocument = nil
@@ -548,6 +601,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 private enum IPadWorkspaceBookmarkStore {
     private static let bookmarkKey = "leafspan.ipad.workspace.bookmark"
 
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: bookmarkKey)
+    }
+
     static func save(_ url: URL) throws {
         let data = try url.bookmarkData(
             options: [],
@@ -566,7 +623,7 @@ private enum IPadWorkspaceBookmarkStore {
         do {
             let url = try URL(
                 resolvingBookmarkData: data,
-                options: [.withoutUI],
+                options: [],
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )

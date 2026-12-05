@@ -4,6 +4,7 @@ import SwiftUI
 struct IPadDocumentHost: View {
     let document: LeafspanDocument?
     let workspaceRoot: URL?
+    var onBackToLibrary: (() -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
 
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
@@ -132,8 +133,27 @@ struct IPadDocumentHost: View {
             }
         }
         .toolbar {
-            if foundation.isSplit {
-                ToolbarItem(placement: .topBarLeading) {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                if let onBackToLibrary {
+                    Button {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            if foundation.isSplit {
+                                foundation.activateCompanion(nil)
+                            }
+                            onBackToLibrary()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text(String(localized: "Library"))
+                                .font(.subheadline.weight(.medium))
+                        }
+                    }
+                    .keyboardShortcut("[", modifiers: .command)
+                }
+
+                if foundation.isSplit {
                     Button {
                         withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
                             foundation.activateCompanion(nil)

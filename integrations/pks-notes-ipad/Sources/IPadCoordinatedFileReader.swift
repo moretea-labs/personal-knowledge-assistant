@@ -4,11 +4,12 @@ import LeafspanShared
 import PDFKit
 import UIKit
 
-/// Off-main-thread, `NSFileCoordinator`-backed file reader for iPadOS.
+/// Fast direct-first file reader for iPadOS with automatic iCloud Drive /
+/// File Provider fallback.
 ///
-/// On physical iPad devices, workspaces opened from iCloud Drive or third-party
-/// File Providers may contain evicted (dataless) placeholders or require
-/// coordinated reads before bytes can be materialized.
+/// Local/materialized files are read directly in <1ms without blocking on
+/// `NSFileCoordinator`; coordinated reading + ubiquitous download is only
+/// invoked when a direct read cannot access an evicted cloud placeholder.
 enum IPadCoordinatedFileReader {
     enum ReadError: LocalizedError {
         case unreadableFile(String)
@@ -25,6 +26,29 @@ enum IPadCoordinatedFileReader {
     }
 
     static func readData(from url: URL) throws -> Data {
+        // 1. Fast path: read directly if already materialized locally.
+        if let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+            return direct
+        }
+
+        // 2. Try per-file security scope if needed.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        if scoped, let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+            return direct
+        }
+
+        // 3. If evicted in iCloud Drive, trigger download before coordinated read.
+        if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+           values.ubiquitousItemDownloadingStatus == .notDownloaded {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        }
+
+        // 4. Coordinated read fallback for File Providers / iCloud placeholders.
         var coordinationError: NSError?
         var readResult: Result<Data, Error>?
 
@@ -39,22 +63,19 @@ enum IPadCoordinatedFileReader {
             }
         }
 
-        if let coordinationError {
-            // Fallback direct read in case a local sandbox URL does not need coordination.
-            if let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
-                return direct
+        if let readResult {
+            switch readResult {
+            case .success(let data):
+                return data
+            case .failure(let error):
+                throw error
             }
-            throw coordinationError
         }
 
-        switch readResult {
-        case .success(let data):
-            return data
-        case .failure(let error):
-            throw error
-        case nil:
-            throw ReadError.unreadableFile(url.lastPathComponent)
+        if let coordinationError {
+            throw coordinationError
         }
+        throw ReadError.unreadableFile(url.lastPathComponent)
     }
 
     static func loadMarkdown(from url: URL) throws -> LeafspanMarkdownDocumentState {
@@ -92,30 +113,12 @@ enum IPadCoordinatedFileReader {
     }
 
     static func loadPDF(from url: URL) -> PDFDocument? {
-        var coordinationError: NSError?
-        var loaded: PDFDocument?
-
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            readingItemAt: url,
-            options: [],
-            error: &coordinationError
-        ) { coordinatedURL in
-            if let doc = PDFDocument(url: coordinatedURL), doc.pageCount > 0 {
-                loaded = doc
-            } else if let data = try? Data(contentsOf: coordinatedURL, options: [.mappedIfSafe]),
-                      let doc = PDFDocument(data: data), doc.pageCount > 0 {
-                loaded = doc
-            }
-        }
-
-        if let loaded {
-            return loaded
-        }
+        // 1. Fast direct path
         if let direct = PDFDocument(url: url), direct.pageCount > 0 {
             return direct
         }
-        if let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
+        // 2. Fallback via readData (handles security scope + iCloud download)
+        if let data = try? readData(from: url),
            let doc = PDFDocument(data: data), doc.pageCount > 0 {
             return doc
         }
@@ -142,36 +145,7 @@ enum IPadCoordinatedFileReader {
         return UIImage(data: data)
     }
 
-    static func scanWorkspace(root: URL) throws -> [LeafspanDocument] {
-        var coordinationError: NSError?
-        var scanResult: Result<[LeafspanDocument], Error>?
-
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            readingItemAt: root,
-            options: [.withoutChanges],
-            error: &coordinationError
-        ) { coordinatedRoot in
-            scanResult = Result {
-                try LeafspanWorkspaceScanner.scan(root: coordinatedRoot)
-            }
-        }
-
-        if let scanResult {
-            switch scanResult {
-            case .success(let docs):
-                return docs
-            case .failure(let error):
-                if let fallback = try? LeafspanWorkspaceScanner.scan(root: root) {
-                    return fallback
-                }
-                throw error
-            }
-        }
-
-        if let fallback = try? LeafspanWorkspaceScanner.scan(root: root) {
-            return fallback
-        }
-        throw coordinationError ?? ReadError.unreadableFile(root.lastPathComponent)
+    static func scanWorkspace(root: URL, recursive: Bool = true) throws -> [LeafspanDocument] {
+        try LeafspanWorkspaceScanner.scan(root: root, recursive: recursive)
     }
 }

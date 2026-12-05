@@ -56,6 +56,9 @@ struct IPadEditorialMarkdownReader: View {
         if let prepared, prepared.source == markdown {
             return prepared
         }
+        if markdown.count <= 16_000 {
+            return PreparedContent.build(from: markdown)
+        }
         return nil
     }
 
@@ -113,6 +116,10 @@ struct IPadEditorialMarkdownReader: View {
             .task(id: markdown) {
                 let snapshot = markdown
                 if prepared?.source == snapshot { return }
+                if snapshot.count <= 16_000 {
+                    prepared = PreparedContent.build(from: snapshot)
+                    return
+                }
                 let built = await Task.detached(priority: .userInitiated) {
                     PreparedContent.build(from: snapshot)
                 }.value
