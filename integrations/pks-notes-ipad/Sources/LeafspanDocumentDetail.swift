@@ -58,7 +58,12 @@ private struct MarkdownFilePreview: View {
     var body: some View {
         Group {
             if showsMindMap {
-                IPadMindMapPreview(markdown: document.draft)
+                IPadMindMapPreview(
+                    markdown: Binding(
+                        get: { document.draft },
+                        set: { document.updateDraft($0) }
+                    )
+                )
             } else if isEditing {
                 TextEditor(
                     text: Binding(
@@ -360,7 +365,7 @@ private struct PDFKitReader: UIViewRepresentable {
 
 
 private struct IPadMindMapPreview: View {
-    let markdown: String
+    @Binding var markdown: String
 
     @State private var nodes: [LeafspanMindMapNode] = []
     @State private var layout = LeafspanMindMapLayoutGeometry(
@@ -372,6 +377,17 @@ private struct IPadMindMapPreview: View {
     @State private var zoom: CGFloat = 1
     @State private var viewportOffset: CGSize = .zero
     @State private var didFitCurrentLayout = false
+    @State private var renameText = ""
+    @State private var showsRenamePrompt = false
+    @State private var pendingBranchDeletion: String?
+    @State private var selectedAvailability = LeafspanMindMapActionAvailability(
+        canMoveUp: false,
+        canMoveDown: false,
+        canPromote: false,
+        canDemote: false,
+        canDeleteLeaf: false
+    )
+    @State private var canDeleteSelectedBranch = false
 
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var liveMagnification: CGFloat = 1
@@ -402,16 +418,69 @@ private struct IPadMindMapPreview: View {
             }
         }
         .task(id: markdown) {
+            let oldNodes = nodes
+            let oldSelectedID = selectedID
+            let oldCollapsed = collapsed
+            let sourceSnapshot = markdown
             let projected = await Task.detached(priority: .userInitiated) {
-                LeafspanMindMapProjection.nodes(in: markdown)
+                LeafspanMindMapProjection.nodes(in: sourceSnapshot)
             }.value
             guard !Task.isCancelled else { return }
+
+            let projectedIDs = Set(projected.map(\.id))
+            if oldNodes.isEmpty {
+                collapsed = oldCollapsed.intersection(projectedIDs)
+                selectedID = oldSelectedID.flatMap {
+                    projectedIDs.contains($0) ? $0 : nil
+                }
+            } else {
+                let mapping = LeafspanMindMapProjection.lineIndexMap(
+                    from: oldNodes,
+                    to: projected
+                )
+                collapsed = Set(oldCollapsed.compactMap {
+                    mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
+                })
+                selectedID = oldSelectedID.flatMap {
+                    mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
+                }
+            }
             nodes = projected
-            collapsed = collapsed.intersection(Set(projected.map(\.id)))
+            refreshSelectedActions()
             rebuildLayout()
         }
         .onChange(of: collapsed) { _, _ in
             rebuildLayout()
+        }
+        .onChange(of: selectedID) { _, _ in
+            refreshSelectedActions()
+        }
+        .alert(
+            String(localized: "Rename Node"),
+            isPresented: $showsRenamePrompt
+        ) {
+            TextField(String(localized: "Node Title"), text: $renameText)
+            Button(String(localized: "Cancel"), role: .cancel) {}
+            Button(String(localized: "Rename")) {
+                renameSelectedNode()
+            }
+        }
+        .confirmationDialog(
+            String(localized: "Delete Branch?"),
+            isPresented: Binding(
+                get: { pendingBranchDeletion != nil },
+                set: { if !$0 { pendingBranchDeletion = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Delete Branch"), role: .destructive) {
+                confirmBranchDeletion()
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                pendingBranchDeletion = nil
+            }
+        } message: {
+            Text(String(localized: "This removes the selected node and its Markdown subtree."))
         }
     }
 
@@ -505,7 +574,106 @@ private struct IPadMindMapPreview: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Fit Mind Map"))
                 }
+
                 Spacer()
+
+                if selectedID != nil {
+                    HStack(spacing: 2) {
+                        Button {
+                            addChildToSelected()
+                        } label: {
+                            Label(
+                                String(localized: "Child"),
+                                systemImage: "arrow.turn.down.right"
+                            )
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+
+                        Button {
+                            addSiblingToSelected()
+                        } label: {
+                            Label(
+                                String(localized: "Sibling"),
+                                systemImage: "plus"
+                            )
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+
+                        Button {
+                            beginRenameSelectedNode()
+                        } label: {
+                            Label(
+                                String(localized: "Rename"),
+                                systemImage: "pencil"
+                            )
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+
+                        Menu {
+                            Button {
+                                moveSelected(.up)
+                            } label: {
+                                Label(String(localized: "Move Up"), systemImage: "arrow.up")
+                            }
+                            .disabled(!selectedAvailability.canMoveUp)
+
+                            Button {
+                                moveSelected(.down)
+                            } label: {
+                                Label(String(localized: "Move Down"), systemImage: "arrow.down")
+                            }
+                            .disabled(!selectedAvailability.canMoveDown)
+
+                            Divider()
+
+                            Button {
+                                shiftSelected(deeper: false)
+                            } label: {
+                                Label(String(localized: "Promote"), systemImage: "arrow.left")
+                            }
+                            .disabled(!selectedAvailability.canPromote)
+
+                            Button {
+                                shiftSelected(deeper: true)
+                            } label: {
+                                Label(String(localized: "Demote"), systemImage: "arrow.right")
+                            }
+                            .disabled(!selectedAvailability.canDemote)
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                deleteSelectedLeaf()
+                            } label: {
+                                Label(String(localized: "Delete Node"), systemImage: "trash")
+                            }
+                            .disabled(!selectedAvailability.canDeleteLeaf)
+
+                            Button(role: .destructive) {
+                                requestBranchDeletion()
+                            } label: {
+                                Label(String(localized: "Delete Branch"), systemImage: "trash.slash")
+                            }
+                            .disabled(!canDeleteSelectedBranch)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 6)
+                    .background(.regularMaterial, in: Capsule())
+                }
             }
             .padding(12)
         }
@@ -592,6 +760,188 @@ private struct IPadMindMapPreview: View {
                 : Color(uiColor: .secondarySystemBackground)
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func refreshSelectedActions() {
+        guard let selectedID else {
+            selectedAvailability = .init(
+                canMoveUp: false,
+                canMoveDown: false,
+                canPromote: false,
+                canDemote: false,
+                canDeleteLeaf: false
+            )
+            canDeleteSelectedBranch = false
+            return
+        }
+        selectedAvailability = LeafspanMindMapEditing.actionAvailability(
+            in: markdown,
+            nodeID: selectedID
+        )
+        canDeleteSelectedBranch = LeafspanMindMapEditing.deleteNodeSubtree(
+            in: markdown,
+            nodeID: selectedID
+        ) != nil
+    }
+
+    private func addChildToSelected() {
+        guard let selectedID,
+              let outcome = LeafspanMindMapEditing.addChildWithOutcome(
+                in: markdown,
+                parentID: selectedID
+              ) else {
+            return
+        }
+        applyEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.nodeID
+        )
+    }
+
+    private func addSiblingToSelected() {
+        guard let selectedID,
+              let outcome = LeafspanMindMapEditing.addSiblingWithOutcome(
+                in: markdown,
+                nodeID: selectedID
+              ) else {
+            return
+        }
+        applyEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.nodeID
+        )
+    }
+
+    private func beginRenameSelectedNode() {
+        guard let selectedID,
+              let node = nodes.first(where: { $0.id == selectedID }) else {
+            return
+        }
+        renameText = node.title
+        showsRenamePrompt = true
+    }
+
+    private func renameSelectedNode() {
+        guard let selectedID,
+              let source = LeafspanMindMapEditing.rename(
+                in: markdown,
+                nodeID: selectedID,
+                to: renameText
+              ) else {
+            return
+        }
+        applyEditedMarkdown(
+            source,
+            selectionOriginID: selectedID
+        )
+    }
+
+    private func moveSelected(
+        _ direction: LeafspanMindMapSiblingMoveDirection
+    ) {
+        guard let selectedID,
+              let outcome = LeafspanMindMapEditing.moveNodeToAdjacentSibling(
+                in: markdown,
+                nodeID: selectedID,
+                direction: direction
+              ) else {
+            return
+        }
+        applyEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.movedNodeID
+        )
+    }
+
+    private func shiftSelected(deeper: Bool) {
+        guard let selectedID,
+              let source = LeafspanMindMapEditing.shiftNodeSubtree(
+                in: markdown,
+                nodeID: selectedID,
+                deeper: deeper
+              ) else {
+            return
+        }
+        applyEditedMarkdown(
+            source,
+            selectionOriginID: selectedID
+        )
+    }
+
+    private func deleteSelectedLeaf() {
+        guard let selectedID,
+              let source = LeafspanMindMapEditing.deleteLeaf(
+                in: markdown,
+                nodeID: selectedID
+              ) else {
+            return
+        }
+        let parentID = LeafspanMindMapProjection.parentByID(
+            in: nodes
+        )[selectedID]
+        applyEditedMarkdown(
+            source,
+            selectionOriginID: parentID
+        )
+    }
+
+    private func requestBranchDeletion() {
+        guard let selectedID else { return }
+        pendingBranchDeletion = LeafspanMindMapEditing.deleteNodeSubtree(
+            in: markdown,
+            nodeID: selectedID
+        )
+    }
+
+    private func confirmBranchDeletion() {
+        guard let selectedID,
+              let source = pendingBranchDeletion else {
+            pendingBranchDeletion = nil
+            return
+        }
+        let parentID = LeafspanMindMapProjection.parentByID(
+            in: nodes
+        )[selectedID]
+        pendingBranchDeletion = nil
+        applyEditedMarkdown(
+            source,
+            selectionOriginID: parentID
+        )
+    }
+
+    private func applyEditedMarkdown(
+        _ source: String,
+        preferredNodeID: Int? = nil,
+        selectionOriginID: Int? = nil
+    ) {
+        let oldNodes = nodes
+        let oldCollapsed = collapsed
+        let oldSelection = selectionOriginID ?? selectedID
+        let projected = LeafspanMindMapProjection.nodes(in: source)
+        let projectedIDs = Set(projected.map(\.id))
+        let mapping = LeafspanMindMapProjection.lineIndexMap(
+            from: oldNodes,
+            to: projected
+        )
+
+        markdown = source
+        nodes = projected
+        collapsed = Set(oldCollapsed.compactMap {
+            mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
+        })
+
+        if let preferredNodeID,
+           projectedIDs.contains(preferredNodeID) {
+            selectedID = preferredNodeID
+        } else if let oldSelection {
+            selectedID = mapping[oldSelection]
+                ?? (projectedIDs.contains(oldSelection) ? oldSelection : nil)
+                ?? projected.first?.id
+        } else {
+            selectedID = projected.first?.id
+        }
+        refreshSelectedActions()
+        rebuildLayout()
     }
 
     private func rebuildLayout() {

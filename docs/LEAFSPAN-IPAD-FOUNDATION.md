@@ -104,6 +104,26 @@ iPad Markdown documents can switch into a native Mind Map surface that consumes 
 
 External MindNode/XMind/OPML import remains a format-adapter boundary. Do not treat those packages as a second persisted mind-map model, and do not add iPad-only hierarchy semantics for them.
 
+## Shared mind-map editing state machine
+
+Structural mind-map edits are now cross-platform domain behavior in `LeafspanShared`, not platform UI behavior. `LeafspanMindMapEditing` is the single writer for:
+- creating a map;
+- adding child and sibling nodes;
+- renaming nodes;
+- safe leaf deletion and confirmed subtree deletion;
+- promote/demote operations;
+- sibling reordering;
+- subtree reparenting before/after/as-child;
+- action availability derived from the current Markdown structure.
+
+These operations always return updated Markdown (and a transient line-index outcome where selection needs to follow a moved/inserted node). They do not persist a second hierarchy or node database.
+
+macOS keeps its existing `MindMapOutline` call surface for compatibility, but its public structural editing APIs delegate to `LeafspanMindMapEditing`. Platform-specific presentation, keyboard dispatch, drag gestures, undo wiring and text editing remain in the Mac host.
+
+On iPad, the Mind Map surface writes through the existing `LeafspanMarkdownDocumentState` binding, so dirty/save semantics remain identical to Markdown editing. Editing controls appear only after node selection: child, sibling and rename are primary selected-node actions; move, promote/demote and destructive actions are grouped in the overflow menu. Branch deletion requires explicit confirmation. Selection and collapsed-node state are rebased through `LeafspanMindMapProjection.lineIndexMap` after every structural mutation.
+
+Action availability is cached when selection or Markdown changes rather than recomputed during pan/pinch frames. The touch rendering hot path therefore reads state only and does not repeatedly parse Markdown.
+
 ## Migration order
 
 1. Workspace and document model.

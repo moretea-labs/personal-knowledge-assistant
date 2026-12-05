@@ -29,3 +29,15 @@
 "Fit Mind Map" = "适配脑图";
 "Expand Branch" = "展开分支";
 "Collapse Branch" = "折叠分支";
+"Rename Node" = "重命名节点";
+"Node Title" = "节点标题";
+"Child" = "子节点";
+"Sibling" = "同级";
+"Move Up" = "上移";
+"Move Down" = "下移";
+"Promote" = "提升层级";
+"Demote" = "降低层级";
+"Delete Node" = "删除节点";
+"Delete Branch" = "删除分支";
+"Delete Branch?" = "删除分支？";
+"This removes the selected node and its Markdown subtree." = "这会删除所选节点及其 Markdown 子树。";

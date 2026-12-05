@@ -29,3 +29,15 @@
 "Fit Mind Map" = "Fit Mind Map";
 "Expand Branch" = "Expand Branch";
 "Collapse Branch" = "Collapse Branch";
+"Rename Node" = "Rename Node";
+"Node Title" = "Node Title";
+"Child" = "Child";
+"Sibling" = "Sibling";
+"Move Up" = "Move Up";
+"Move Down" = "Move Down";
+"Promote" = "Promote";
+"Demote" = "Demote";
+"Delete Node" = "Delete Node";
+"Delete Branch" = "Delete Branch";
+"Delete Branch?" = "Delete Branch?";
+"This removes the selected node and its Markdown subtree." = "This removes the selected node and its Markdown subtree.";
