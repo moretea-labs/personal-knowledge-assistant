@@ -89,6 +89,21 @@ PDF rendering remains a thin platform surface (`PDFView`/PDFKit), while navigati
 
 The shared formatter keeps workspace containment and symlink rejection intact before creating a Markdown reference. macOS now aliases its established PDF reader/citation flow to the shared contracts instead of defining them inside `PDFReaderView`. iPad uses the same reference formatter and tracks the live PDFKit page, so copied page references are compatible with the Mac reader and future Markdown-link navigation. Precise text-selection rectangles are produced by each platform's PDFKit adapter, but their validation, fingerprinting, serialization and reverse parsing must stay shared.
 
+## Shared mind-map engine foundation
+
+Mind maps remain a projection of Markdown rather than a second document store. The cross-platform authority now lives in `LeafspanShared`:
+- `LeafspanMindMapNode` keeps the canonical Markdown line index, depth, title and session-local attached-body fingerprint;
+- `LeafspanMindMapProjection` owns Markdown heading/list projection, parent/child derivation, collapsed-branch filtering, branch order, caret-to-node mapping and transient node-ID rebasing after Markdown edits;
+- `LeafspanMindMapTreeLayout` owns hierarchy placement once a platform supplies measured node sizes;
+- `LeafspanMindMapViewportGeometry` owns fit, center, pan/zoom anchor preservation and coordinate conversion;
+- `LeafspanMindMapRenderingPolicy` owns the overview-vs-interactive threshold.
+
+macOS now delegates its established node projection, collapse filtering, branch indices, hierarchy placement and viewport math to these shared contracts. AppKit stays responsible for font measurement and wheel capture; existing Mac rendering and editing behavior remains the surface implementation.
+
+iPad Markdown documents can switch into a native Mind Map surface that consumes the same projection/layout/viewport engine. UIKit supplies text measurement and SwiftUI supplies touch rendering, drag-to-pan and pinch-to-zoom. Branch collapse is presentation state only and never rewrites or forks the Markdown hierarchy.
+
+External MindNode/XMind/OPML import remains a format-adapter boundary. Do not treat those packages as a second persisted mind-map model, and do not add iPad-only hierarchy semantics for them.
+
 ## Migration order
 
 1. Workspace and document model.

@@ -51,12 +51,15 @@ private struct MarkdownFilePreview: View {
 
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var isEditing = false
+    @State private var showsMindMap = false
     @State private var loadFailed = false
     @State private var saveFailed = false
 
     var body: some View {
         Group {
-            if isEditing {
+            if showsMindMap {
+                IPadMindMapPreview(markdown: document.draft)
+            } else if isEditing {
                 TextEditor(
                     text: Binding(
                         get: { document.draft },
@@ -92,6 +95,7 @@ private struct MarkdownFilePreview: View {
                 loadFailed = false
                 saveFailed = false
                 isEditing = false
+                showsMindMap = false
             } catch {
                 document = LeafspanMarkdownDocumentState()
                 loadFailed = true
@@ -100,11 +104,39 @@ private struct MarkdownFilePreview: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    isEditing.toggle()
+                    if showsMindMap {
+                        showsMindMap = false
+                        isEditing = true
+                    } else {
+                        isEditing.toggle()
+                    }
                 } label: {
                     Label(
-                        isEditing ? String(localized: "Read") : String(localized: "Edit"),
-                        systemImage: isEditing ? "book" : "square.and.pencil"
+                        showsMindMap
+                            ? String(localized: "Edit")
+                            : (isEditing
+                                ? String(localized: "Read")
+                                : String(localized: "Edit")),
+                        systemImage: showsMindMap
+                            ? "square.and.pencil"
+                            : (isEditing ? "book" : "square.and.pencil")
+                    )
+                }
+                .disabled(loadFailed)
+
+                Button {
+                    showsMindMap.toggle()
+                    if showsMindMap {
+                        isEditing = false
+                    }
+                } label: {
+                    Label(
+                        showsMindMap
+                            ? String(localized: "Read")
+                            : String(localized: "Mind Map"),
+                        systemImage: showsMindMap
+                            ? "book"
+                            : "point.3.connected.trianglepath.dotted"
                     )
                 }
                 .disabled(loadFailed)
@@ -323,5 +355,317 @@ private struct PDFKitReader: UIViewRepresentable {
                 currentPage.wrappedValue = value
             }
         }
+    }
+}
+
+
+private struct IPadMindMapPreview: View {
+    let markdown: String
+
+    @State private var nodes: [LeafspanMindMapNode] = []
+    @State private var layout = LeafspanMindMapLayoutGeometry(
+        placements: [],
+        size: CGSize(width: 560, height: 320)
+    )
+    @State private var collapsed: Set<Int> = []
+    @State private var selectedID: Int?
+    @State private var zoom: CGFloat = 1
+    @State private var viewportOffset: CGSize = .zero
+    @State private var didFitCurrentLayout = false
+
+    @GestureState private var dragTranslation: CGSize = .zero
+    @GestureState private var liveMagnification: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { geometry in
+            if nodes.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "Mind Map"),
+                    systemImage: "point.3.connected.trianglepath.dotted",
+                    description: Text(
+                        String(localized: "Add headings or list items to build a mind map.")
+                    )
+                )
+            } else {
+                canvas(viewport: geometry.size)
+                    .onAppear {
+                        fitIfNeeded(viewport: geometry.size)
+                    }
+                    .onChange(of: layout) { _, _ in
+                        fitIfNeeded(viewport: geometry.size)
+                    }
+                    .onChange(of: geometry.size) { _, size in
+                        if !didFitCurrentLayout {
+                            fitIfNeeded(viewport: size)
+                        }
+                    }
+            }
+        }
+        .task(id: markdown) {
+            let projected = await Task.detached(priority: .userInitiated) {
+                LeafspanMindMapProjection.nodes(in: markdown)
+            }.value
+            guard !Task.isCancelled else { return }
+            nodes = projected
+            collapsed = collapsed.intersection(Set(projected.map(\.id)))
+            rebuildLayout()
+        }
+        .onChange(of: collapsed) { _, _ in
+            rebuildLayout()
+        }
+    }
+
+    private func canvas(viewport: CGSize) -> some View {
+        let effectiveZoom = clampedZoom(zoom * liveMagnification)
+        let effectiveOffset = CGSize(
+            width: viewportOffset.width + dragTranslation.width,
+            height: viewportOffset.height + dragTranslation.height
+        )
+        let placementsByID = Dictionary(
+            uniqueKeysWithValues: layout.placements.map { ($0.id, $0) }
+        )
+        let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
+
+        return ZStack {
+            Canvas { context, _ in
+                for placement in layout.placements {
+                    guard let parentID = placement.parentID,
+                          let parent = placementsByID[parentID] else {
+                        continue
+                    }
+                    let start = screenPoint(
+                        CGPoint(
+                            x: parent.center.x + parent.size.width / 2,
+                            y: parent.center.y
+                        ),
+                        viewport: viewport,
+                        zoom: effectiveZoom,
+                        offset: effectiveOffset
+                    )
+                    let end = screenPoint(
+                        CGPoint(
+                            x: placement.center.x - placement.size.width / 2,
+                            y: placement.center.y
+                        ),
+                        viewport: viewport,
+                        zoom: effectiveZoom,
+                        offset: effectiveOffset
+                    )
+                    let bend = max(28, (end.x - start.x) * 0.45)
+                    var path = Path()
+                    path.move(to: start)
+                    path.addCurve(
+                        to: end,
+                        control1: CGPoint(x: start.x + bend, y: start.y),
+                        control2: CGPoint(x: end.x - bend, y: end.y)
+                    )
+                    context.stroke(
+                        path,
+                        with: .color(.secondary.opacity(0.32)),
+                        lineWidth: max(0.75, effectiveZoom)
+                    )
+                }
+            }
+            .allowsHitTesting(false)
+
+            ForEach(layout.placements, id: \.id) { placement in
+                if let node = nodes.first(where: { $0.id == placement.id }) {
+                    nodeCard(
+                        node,
+                        isParent: parentIDs.contains(node.id)
+                    )
+                    .frame(
+                        width: placement.size.width,
+                        height: placement.size.height
+                    )
+                    .scaleEffect(effectiveZoom)
+                    .position(
+                        screenPoint(
+                            placement.center,
+                            viewport: viewport,
+                            zoom: effectiveZoom,
+                            offset: effectiveOffset
+                        )
+                    )
+                }
+            }
+
+            VStack {
+                HStack {
+                    Spacer()
+                    Button {
+                        fit(viewport: viewport)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .frame(
+                                width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                height: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Fit Mind Map"))
+                }
+                Spacer()
+            }
+            .padding(12)
+        }
+        .contentShape(Rectangle())
+        .clipped()
+        .gesture(
+            DragGesture(minimumDistance: 1)
+                .updating($dragTranslation) { value, state, _ in
+                    state = value.translation
+                }
+                .onEnded { value in
+                    viewportOffset.width += value.translation.width
+                    viewportOffset.height += value.translation.height
+                }
+        )
+        .simultaneousGesture(
+            MagnificationGesture()
+                .updating($liveMagnification) { value, state, _ in
+                    state = value
+                }
+                .onEnded { value in
+                    let nextZoom = clampedZoom(zoom * value)
+                    viewportOffset =
+                        LeafspanMindMapViewportGeometry.offsetPreservingAnchor(
+                            viewportOffset,
+                            from: zoom,
+                            to: nextZoom,
+                            anchor: CGPoint(
+                                x: viewport.width / 2,
+                                y: viewport.height / 2
+                            ),
+                            viewport: viewport
+                        )
+                    zoom = nextZoom
+                }
+        )
+    }
+
+    private func nodeCard(
+        _ node: LeafspanMindMapNode,
+        isParent: Bool
+    ) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                selectedID = node.id
+            } label: {
+                Text(node.title)
+                    .font(node.depth == 0 ? .headline : .body)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isParent {
+                Button {
+                    if !collapsed.insert(node.id).inserted {
+                        collapsed.remove(node.id)
+                    }
+                } label: {
+                    Image(
+                        systemName: collapsed.contains(node.id)
+                            ? "chevron.right"
+                            : "chevron.down"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 28, height: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    collapsed.contains(node.id)
+                        ? String(localized: "Expand Branch")
+                        : String(localized: "Collapse Branch")
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .background(
+            selectedID == node.id
+                ? Color.accentColor.opacity(0.12)
+                : Color(uiColor: .secondarySystemBackground)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func rebuildLayout() {
+        let visible = LeafspanMindMapProjection.visibleNodes(
+            in: nodes,
+            collapsed: collapsed
+        )
+        var sizes: [Int: CGSize] = [:]
+        sizes.reserveCapacity(visible.count)
+        for node in visible {
+            let width: CGFloat = node.depth == 0 ? 220 : 236
+            let font = node.depth == 0
+                ? UIFont.preferredFont(forTextStyle: .headline)
+                : UIFont.preferredFont(forTextStyle: .body)
+            let bounds = (node.title as NSString).boundingRect(
+                with: CGSize(width: width - 68, height: 1_000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font],
+                context: nil
+            )
+            let baseHeight: CGFloat = node.depth == 0 ? 58 : 54
+            sizes[node.id] = CGSize(
+                width: width,
+                height: max(baseHeight, ceil(bounds.height + 24))
+            )
+        }
+
+        layout = LeafspanMindMapTreeLayout.layout(
+            nodes: visible,
+            nodeSizes: sizes,
+            margin: 36,
+            columnStride: 290,
+            siblingGap: 22,
+            rootGap: 36
+        )
+        didFitCurrentLayout = false
+    }
+
+    private func fitIfNeeded(viewport: CGSize) {
+        guard !didFitCurrentLayout else { return }
+        fit(viewport: viewport)
+        didFitCurrentLayout = true
+    }
+
+    private func fit(viewport: CGSize) {
+        guard let fitted =
+            LeafspanMindMapViewportGeometry.fittingViewport(
+                placements: layout.placements,
+                mapSize: layout.size,
+                viewport: viewport
+            ) else {
+            zoom = 1
+            viewportOffset = .zero
+            return
+        }
+        zoom = clampedZoom(fitted.zoom)
+        viewportOffset = fitted.offset
+    }
+
+    private func screenPoint(
+        _ point: CGPoint,
+        viewport: CGSize,
+        zoom: CGFloat,
+        offset: CGSize
+    ) -> CGPoint {
+        CGPoint(
+            x: viewport.width / 2 + offset.width
+                + (point.x - layout.size.width / 2) * zoom,
+            y: viewport.height / 2 + offset.height
+                + (point.y - layout.size.height / 2) * zoom
+        )
+    }
+
+    private func clampedZoom(_ value: CGFloat) -> CGFloat {
+        min(2.2, max(0.32, value))
     }
 }
