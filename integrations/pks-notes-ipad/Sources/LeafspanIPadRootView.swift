@@ -14,6 +14,9 @@ struct LeafspanIPadRootView: View {
     @State private var newMindMapTitle = ""
     @State private var isCreatingHandwritten = false
     @State private var newHandwrittenTitle = ""
+    @State private var isCreatingFolder = false
+    @State private var newFolderTitle = ""
+    @State private var newFolderParentURL: URL?
     @State private var showsAppearancePopover = false
     @State private var renamingDocument: LeafspanDocument?
     @State private var renameDocumentTitle = ""
@@ -65,6 +68,11 @@ struct LeafspanIPadRootView: View {
                     onCreateMindMap: {
                         newMindMapTitle = ""
                         isCreatingMindMap = true
+                    },
+                    onCreateFolder: { parentURL in
+                        newFolderParentURL = parentURL
+                        newFolderTitle = ""
+                        isCreatingFolder = true
                     },
                     onRenameDocument: { doc in
                         renameDocumentTitle = doc.name
@@ -160,6 +168,20 @@ struct LeafspanIPadRootView: View {
                 if let created = workspace.createNewNote(title: title) {
                     foundation.updateSession(document: created) { $0.presentationMode = .edit }
                 }
+            }
+        }
+        .alert(String(localized: "New Folder"), isPresented: $isCreatingFolder) {
+            TextField(String(localized: "Folder Name"), text: $newFolderTitle)
+            Button(String(localized: "Cancel"), role: .cancel) {
+                newFolderTitle = ""
+                newFolderParentURL = nil
+            }
+            Button(String(localized: "Create")) {
+                let name = newFolderTitle
+                let parent = newFolderParentURL
+                newFolderTitle = ""
+                newFolderParentURL = nil
+                _ = workspace.createNewFolder(name: name, inDirectory: parent)
             }
         }
         .alert(String(localized: "New Mind Map"), isPresented: $isCreatingMindMap) {

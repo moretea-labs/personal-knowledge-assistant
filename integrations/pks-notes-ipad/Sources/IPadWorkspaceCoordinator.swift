@@ -294,6 +294,31 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
 
     @discardableResult
+    func createNewFolder(name: String, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
+        guard let dir = customDir ?? creationDirectory() else { return nil }
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = cleaned.isEmpty ? String(localized: "Untitled Folder") : cleaned
+        let safeBase = baseName
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        var candidate = dir.appendingPathComponent(safeBase, isDirectory: true)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(safeBase) \(suffix)", isDirectory: true)
+            suffix += 1
+        }
+        do {
+            try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
+            let created = LeafspanDocument(url: candidate, kind: .folder)
+            refresh()
+            return created
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
     func createNewNote(title: String = "") -> LeafspanDocument? {
         guard let root = creationDirectory() else { return nil }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)

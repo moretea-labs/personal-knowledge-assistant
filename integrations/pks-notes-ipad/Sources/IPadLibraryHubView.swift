@@ -60,6 +60,7 @@ struct IPadLibraryHubView: View {
     let onCreateNote: () -> Void
     let onCreateHandwritten: () -> Void
     let onCreateMindMap: () -> Void
+    let onCreateFolder: (URL?) -> Void
     let onRenameDocument: (LeafspanDocument) -> Void
     let onDeleteDocument: (LeafspanDocument) -> Void
 
@@ -429,6 +430,9 @@ struct IPadLibraryHubView: View {
                 }
                 Button(action: onCreateMindMap) {
                     Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                Button { onCreateFolder(currentFolder?.url) } label: {
+                    Label(String(localized: "New Folder"), systemImage: "folder.badge.plus")
                 }
                 Divider()
                 Button { platform.requestDocumentImporter() } label: {
