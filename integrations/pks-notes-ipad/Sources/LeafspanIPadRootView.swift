@@ -19,16 +19,36 @@ struct LeafspanIPadRootView: View {
                 preferredCompactColumn: $preferredCompactColumn
             ) {
                 List {
-                    sidebarButton(
-                        section: .files,
-                        title: String(localized: "Files"),
-                        symbol: "doc.text"
-                    )
-                    sidebarButton(
-                        section: .search,
-                        title: String(localized: "Search"),
-                        symbol: "magnifyingglass"
-                    )
+                    Section {
+                        sidebarButton(
+                            section: .files,
+                            title: String(localized: "Files"),
+                            symbol: "doc.text"
+                        )
+                        sidebarButton(
+                            section: .search,
+                            title: String(localized: "Search"),
+                            symbol: "magnifyingglass"
+                        )
+                    } header: {
+                        Text(String(localized: "Workspace"))
+                    }
+
+                    Section {
+                        Button {
+                            platform.requestWorkspacePicker()
+                        } label: {
+                            Label(
+                                workspace.root == nil
+                                    ? String(localized: "Open Workspace…")
+                                    : String(localized: "Switch Workspace…"),
+                                systemImage: "folder"
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .navigationTitle("Leafspan")
                 .listStyle(.sidebar)
@@ -38,7 +58,7 @@ struct LeafspanIPadRootView: View {
                     max: 260
                 )
             } content: {
-                workspaceColumn
+                workspaceColumn(layout: layout)
                     .navigationSplitViewColumnWidth(
                         min: 270,
                         ideal: 320,
@@ -49,8 +69,16 @@ struct LeafspanIPadRootView: View {
             }
             .navigationSplitViewStyle(.balanced)
             .task(id: layout.paneClass) {
-                columnVisibility = layout.supportsThreeColumns ? .all : .automatic
-                if !layout.supportsThreeColumns {
+                switch layout.paneClass {
+                case .expanded:
+                    columnVisibility = .all
+                case .balanced:
+                    columnVisibility = .doubleColumn
+                    preferredCompactColumn = workspace.selectedDocument == nil
+                        ? .content
+                        : .detail
+                case .compact:
+                    columnVisibility = .automatic
                     preferredCompactColumn = workspace.selectedDocument == nil
                         ? .content
                         : .detail
@@ -135,10 +163,13 @@ struct LeafspanIPadRootView: View {
     }
 
     @ViewBuilder
-    private var workspaceColumn: some View {
-        switch navigation.section {
-        case .files:
-            List(selection: Binding(
+    private func workspaceColumn(
+        layout: LeafspanAdaptiveLayout
+    ) -> some View {
+        Group {
+            switch navigation.section {
+            case .files:
+                List(selection: Binding(
                 get: { workspace.selectedDocument?.id },
                 set: { id in
                     workspace.selectedDocument = findDocument(id: id, in: workspace.documents)
@@ -182,8 +213,40 @@ struct LeafspanIPadRootView: View {
                 }
             }
 
-        case .search:
-            searchColumn
+            case .search:
+                searchColumn
+            }
+        }
+        .toolbar {
+            if !layout.supportsThreeColumns {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button {
+                            navigation.section = .files
+                            preferredCompactColumn = .content
+                        } label: {
+                            Label(String(localized: "Files"), systemImage: "doc.text")
+                        }
+
+                        Button {
+                            navigation.section = .search
+                            preferredCompactColumn = .content
+                        } label: {
+                            Label(String(localized: "Search"), systemImage: "magnifyingglass")
+                        }
+                    } label: {
+                        Label(
+                            navigation.section == .files
+                                ? String(localized: "Files")
+                                : String(localized: "Search"),
+                            systemImage: navigation.section == .files
+                                ? "doc.text"
+                                : "magnifyingglass"
+                        )
+                    }
+                    .accessibilityLabel(String(localized: "Workspace"))
+                }
+            }
         }
     }
 
