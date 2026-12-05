@@ -45,13 +45,16 @@ struct IPadEditorialMarkdownReader: View {
 
     @State private var prepared: PreparedContent?
 
-    private var activePrepared: PreparedContent {
+    private var activePrepared: PreparedContent? {
         if let prepared { return prepared }
-        return PreparedContent.build(from: markdown)
+        if markdown.count <= 4_000 {
+            return PreparedContent.build(from: markdown)
+        }
+        return nil
     }
 
     private var readingStats: IPadReadingStats {
-        activePrepared.stats
+        activePrepared?.stats ?? IPadReadingStats(wordOrCharCount: 0, isPrimarilyCJK: false, estimatedMinutes: 1)
     }
 
     var body: some View {
@@ -63,7 +66,8 @@ struct IPadEditorialMarkdownReader: View {
                             .padding(.bottom, 4)
                     }
 
-                    ForEach(activePrepared.items) { item in
+                    if let ready = activePrepared {
+                        ForEach(ready.items) { item in
                         switch item {
                         case .blocks(_, let blocks):
                             ForEach(blocks) { block in
@@ -82,6 +86,16 @@ struct IPadEditorialMarkdownReader: View {
                                 }
                             )
                         }
+                    }
+
+                    } else {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .controlSize(.regular)
+                            Spacer()
+                        }
+                        .padding(.vertical, 48)
                     }
 
                     Spacer(minLength: 48)

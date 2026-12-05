@@ -15,6 +15,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var recentPaths: [String] = UserDefaults.standard.stringArray(forKey: "leafspan.ipad.recentDocuments") ?? []
     @Published var errorMessage: String?
 
+    @Published private(set) var isLoadingWorkspace = false
+    @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
+    @Published private(set) var workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
+    @Published private(set) var recentDocuments: [LeafspanDocument] = []
+    @Published private(set) var favoriteDocuments: [LeafspanDocument] = []
     @Published private(set) var searchResult = LeafspanWorkspaceSearch.Result()
     @Published private(set) var isSearching = false
     @Published var searchQuery = ""
@@ -22,6 +27,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private let access = SecurityScopedWorkspaceAccess()
     private var accessingURL: URL?
     private var searchEntries: [LeafspanSearchEntry] = []
+    private var scanTask: Task<Void, Never>?
+    private var indexTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
 
@@ -32,29 +39,119 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func restoreLastWorkspaceIfAvailable() {
         guard !didAttemptWorkspaceRestore else { return }
         didAttemptWorkspaceRestore = true
-        guard root == nil, let url = IPadWorkspaceBookmarkStore.restore() else { return }
-        activateWorkspace(url, persistBookmark: false)
+        guard root == nil else { return }
+        isLoadingWorkspace = true
+        Task { [weak self] in
+            let restoredURL = await Task.detached(priority: .userInitiated) {
+                IPadWorkspaceBookmarkStore.restore()
+            }.value
+            guard let self, !Task.isCancelled, self.root == nil else { return }
+            if let url = restoredURL {
+                self.activateWorkspace(url, persistBookmark: false)
+            } else {
+                self.isLoadingWorkspace = false
+            }
+        }
     }
 
-    func refresh() {
+    func refresh(selecting targetURL: URL? = nil) {
         guard let root else { return }
-        let selectedPath = selectedDocument?.url.standardizedFileURL.path
-        do {
-            documents = try LeafspanWorkspaceScanner.scan(root: root)
-            searchEntries = LeafspanSearchEntry.entries(from: documents)
-            selectedDocument = selectedPath.flatMap {
-                findDocument(path: $0, in: documents)
+        scanTask?.cancel()
+        indexTask?.cancel()
+
+        let currentRoot = root
+        let preferredPath = targetURL?.standardizedFileURL.path
+            ?? selectedDocument?.url.standardizedFileURL.path
+        isLoadingWorkspace = true
+
+        scanTask = Task { [weak self] in
+            let outcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    let scanned = try LeafspanWorkspaceScanner.scan(root: currentRoot)
+                    var flat: [LeafspanDocument] = []
+                    func visit(_ items: [LeafspanDocument]) {
+                        for item in items {
+                            if item.kind.opensInsideLeafspan {
+                                flat.append(item)
+                            }
+                            if !item.children.isEmpty {
+                                visit(item.children)
+                            }
+                        }
+                    }
+                    visit(scanned)
+                    var notes = 0, pdfs = 0, mindMaps = 0, images = 0
+                    for doc in flat {
+                        switch doc.kind {
+                        case .markdown, .handwritten: notes += 1
+                        case .pdf: pdfs += 1
+                        case .mindMap: mindMaps += 1
+                        case .image: images += 1
+                        case .folder, .other: break
+                        }
+                    }
+                    return .success((scanned, flat, WorkspaceStats(notes: notes, pdfs: pdfs, mindMaps: mindMaps, images: images)))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            self.isLoadingWorkspace = false
+
+            switch outcome {
+            case .success(let (scanned, flat, stats)):
+                self.documents = scanned
+                self.flattenedOpenableDocuments = flat
+                self.workspaceStats = stats
+                self.rebuildDerivedCollections()
+                if let preferredPath {
+                    self.selectedDocument = self.findDocument(path: preferredPath, in: scanned)
+                }
+                self.errorMessage = nil
+
+                // Build search entries asynchronously at utility priority so UI is never blocked.
+                self.indexTask = Task { [weak self] in
+                    let builtEntries = await Task.detached(priority: .utility) {
+                        LeafspanSearchEntry.entries(from: scanned)
+                    }.value
+                    guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+                    self.searchEntries = builtEntries
+                    if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.updateSearch(self.searchQuery)
+                    }
+                }
+            case .failure(let error):
+                self.documents = []
+                self.flattenedOpenableDocuments = []
+                self.workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
+                self.recentDocuments = []
+                self.favoriteDocuments = []
+                self.searchEntries = []
+                self.searchResult = LeafspanWorkspaceSearch.Result()
+                self.errorMessage = error.localizedDescription
             }
-            errorMessage = nil
-            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                updateSearch(searchQuery)
-            }
-        } catch {
-            documents = []
-            searchEntries = []
-            searchResult = LeafspanWorkspaceSearch.Result()
-            errorMessage = error.localizedDescription
         }
+    }
+
+    private func rebuildDerivedCollections() {
+        let all = flattenedOpenableDocuments
+        let byPath = Dictionary(uniqueKeysWithValues: all.map { ($0.url.standardizedFileURL.path, $0) })
+        var ordered: [LeafspanDocument] = []
+        var seen: Set<String> = []
+        for path in recentPaths {
+            if let doc = byPath[path], seen.insert(path).inserted {
+                ordered.append(doc)
+            }
+        }
+        for doc in all where ordered.count < 16 {
+            let path = doc.url.standardizedFileURL.path
+            if seen.insert(path).inserted {
+                ordered.append(doc)
+            }
+        }
+        recentDocuments = ordered
+        favoriteDocuments = all.filter { isFavorite($0) }
     }
 
     func updateSearch(_ query: String) {
@@ -112,39 +209,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let images: Int
     }
 
-    var workspaceStats: WorkspaceStats {
-        var notes = 0
-        var pdfs = 0
-        var mindMaps = 0
-        var images = 0
-        for doc in flattenedOpenableDocuments {
-            switch doc.kind {
-            case .markdown: notes += 1
-            case .pdf: pdfs += 1
-            case .mindMap: mindMaps += 1
-            case .image: images += 1
-            case .handwritten: notes += 1
-            case .folder, .other: break
-            }
-        }
-        return WorkspaceStats(notes: notes, pdfs: pdfs, mindMaps: mindMaps, images: images)
-    }
 
-    var flattenedOpenableDocuments: [LeafspanDocument] {
-        var result: [LeafspanDocument] = []
-        func visit(_ items: [LeafspanDocument]) {
-            for item in items {
-                if item.kind.opensInsideLeafspan {
-                    result.append(item)
-                }
-                if !item.children.isEmpty {
-                    visit(item.children)
-                }
-            }
-        }
-        visit(documents)
-        return result
-    }
 
     @discardableResult
     func createNewNote(title: String = "") -> LeafspanDocument? {
@@ -163,9 +228,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let heading = "# \(baseName)\n\n"
         do {
             try heading.write(to: candidate, atomically: true, encoding: .utf8)
-            refresh()
-            selectDocument(at: candidate)
-            return selectedDocument
+            let created = LeafspanDocument(url: candidate, kind: .markdown)
+            selectedDocument = created
+            refresh(selecting: candidate)
+            return created
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -212,24 +278,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
 
-    var recentDocuments: [LeafspanDocument] {
-        let all = flattenedOpenableDocuments
-        let byPath = Dictionary(uniqueKeysWithValues: all.map { ($0.url.standardizedFileURL.path, $0) })
-        var ordered: [LeafspanDocument] = []
-        var seen: Set<String> = []
-        for path in recentPaths {
-            if let doc = byPath[path], seen.insert(path).inserted {
-                ordered.append(doc)
-            }
-        }
-        for doc in all where ordered.count < 16 {
-            let path = doc.url.standardizedFileURL.path
-            if seen.insert(path).inserted {
-                ordered.append(doc)
-            }
-        }
-        return ordered
-    }
+
 
     private func recordRecentDocument(_ doc: LeafspanDocument) {
         let path = doc.url.standardizedFileURL.path
@@ -240,6 +289,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
         recentPaths = next
         UserDefaults.standard.set(next, forKey: "leafspan.ipad.recentDocuments")
+        rebuildDerivedCollections()
     }
 
     func backlinks(for target: LeafspanDocument) async -> [LeafspanDocument] {
@@ -287,11 +337,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             favoriteLocators.remove(locator)
         }
         persistFavorites()
+        rebuildDerivedCollections()
     }
 
-    var favoriteDocuments: [LeafspanDocument] {
-        flattenedOpenableDocuments.filter { isFavorite($0) }
-    }
+
 
     func relativeLocator(for url: URL) -> String? {
         guard let root else { return nil }
@@ -351,9 +400,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let content = "# \(cleaned)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
         do {
             try content.write(to: candidate, atomically: true, encoding: .utf8)
-            refresh()
-            selectDocument(at: candidate)
-            return selectedDocument
+            let created = LeafspanDocument(url: candidate, kind: .markdown)
+            selectedDocument = created
+            refresh(selecting: candidate)
+            return created
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -384,9 +434,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
         do {
             try FileManager.default.copyItem(at: sourceURL, to: destination)
-            refresh()
-            selectDocument(at: destination)
-            return selectedDocument
+            let imported = LeafspanDocument(url: destination, kind: kind)
+            selectedDocument = imported
+            refresh(selecting: destination)
+            return imported
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -427,9 +478,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
         do {
             try await LeafspanInkPackageStore(rootURL: candidate).saveDocument(descriptor)
-            refresh()
-            selectDocument(at: candidate)
-            return selectedDocument
+            let created = LeafspanDocument(url: candidate, kind: .handwritten)
+            selectedDocument = created
+            refresh(selecting: candidate)
+            return created
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -437,6 +489,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func releaseAccess() {
+        scanTask?.cancel()
+        indexTask?.cancel()
         searchTask?.cancel()
         guard let accessingURL else { return }
         access.endAccess(to: accessingURL)

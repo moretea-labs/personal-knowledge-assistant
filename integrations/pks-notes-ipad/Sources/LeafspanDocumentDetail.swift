@@ -171,9 +171,10 @@ private struct MarkdownFilePreview: View {
     @State private var showsOutlinePopover = false
     @State private var scrollToHeadingID: Int?
     @State private var splitActivePane: IPadCompanionPane = .primary
+    @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
 
     private var headings: [LeafspanMarkdownHeading] {
-        LeafspanMarkdownParser.headings(in: document.draft)
+        cachedHeadings
     }
 
     var body: some View {
@@ -226,7 +227,12 @@ private struct MarkdownFilePreview: View {
             mindMapSelectionRequest = nil
             configureMindMapUndoTarget()
             do {
-                document = try LeafspanMarkdownFileIO.load(from: url)
+                let targetURL = url
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanMarkdownFileIO.load(from: targetURL)
+                }.value
+                guard !Task.isCancelled else { return }
+                document = loaded
                 loadFailed = false
                 saveFailed = false
                 mode = IPadMarkdownMode(
@@ -298,6 +304,20 @@ private struct MarkdownFilePreview: View {
                         }
                     }
                 }
+            }
+        }
+        .task(id: document.draft) {
+            let source = document.draft
+            if source.count <= 4_000 {
+                cachedHeadings = LeafspanMarkdownParser.headings(in: source)
+            } else {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                let parsed = await Task.detached(priority: .utility) {
+                    LeafspanMarkdownParser.headings(in: source)
+                }.value
+                guard !Task.isCancelled else { return }
+                cachedHeadings = parsed
             }
         }
         .onChange(of: document.revision) { _, _ in
@@ -1017,17 +1037,25 @@ private struct PDFFilePreview: View {
             showsStudyNote = false
             studyPane = .primary
             pendingPageReference = nil
-            let adjacent = url.deletingPathExtension().appendingPathExtension("md")
-            let stored = UserDefaults.standard.string(forKey: studyNotePreferenceKey)
-                .map { URL(fileURLWithPath: $0) }
-            if let stored, FileManager.default.fileExists(atPath: stored.path) {
-                studyNoteURL = stored
-            } else if FileManager.default.fileExists(atPath: adjacent.path) {
-                studyNoteURL = adjacent
-            } else {
-                studyNoteURL = nil
-            }
-            if let loaded = PDFDocument(url: url), loaded.pageCount > 0 {
+            let targetURL = url
+            let prefKey = studyNotePreferenceKey
+            let storedPath = UserDefaults.standard.string(forKey: prefKey)
+            let loadedResult = await Task.detached(priority: .userInitiated) { () -> (PDFDocument?, URL?) in
+                let adjacent = targetURL.deletingPathExtension().appendingPathExtension("md")
+                let resolvedNote: URL?
+                if let storedPath, FileManager.default.fileExists(atPath: storedPath) {
+                    resolvedNote = URL(fileURLWithPath: storedPath)
+                } else if FileManager.default.fileExists(atPath: adjacent.path) {
+                    resolvedNote = adjacent
+                } else {
+                    resolvedNote = nil
+                }
+                let pdf = PDFDocument(url: targetURL)
+                return (pdf, resolvedNote)
+            }.value
+            guard !Task.isCancelled else { return }
+            studyNoteURL = loadedResult.1
+            if let loaded = loadedResult.0, loaded.pageCount > 0 {
                 document = loaded
                 if let initialPage {
                     currentPage = min(max(1, initialPage), loaded.pageCount)

@@ -455,7 +455,17 @@ struct LeafspanIPadRootView: View {
 
     private var fileTreeList: some View {
         List {
-            if workspace.documents.isEmpty {
+            if workspace.isLoadingWorkspace && workspace.documents.isEmpty {
+                HStack(spacing: 10) {
+                    Spacer()
+                    ProgressView()
+                        .controlSize(.small)
+                    Spacer()
+                }
+                .padding(.vertical, 32)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else if workspace.documents.isEmpty {
                 VStack(spacing: 10) {
                     Text(String(localized: "This folder is empty."))
                         .font(.subheadline)
