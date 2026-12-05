@@ -386,18 +386,23 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         return await Task.detached(priority: .utility) {
             let wikiNeedle = "[[\(targetName)]]"
             let wikiPipeNeedle = "[[\(targetName)|"
+            let wikiHashNeedle = "[[\(targetName)#"
             let fileNeedle = targetFilename
+            let encodedFileNeedle = targetFilename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? targetFilename
             var matches: [LeafspanDocument] = []
             for doc in candidateList {
                 guard !Task.isCancelled else { break }
                 guard let attrs = try? FileManager.default.attributesOfItem(atPath: doc.url.path),
                       let size = attrs[.size] as? Int, size <= 262_144,
-                      let content = try? String(contentsOf: doc.url, encoding: .utf8) else {
+                      let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: doc.url) else {
                     continue
                 }
+                let content = loaded.draft
                 if content.localizedCaseInsensitiveContains(wikiNeedle)
                     || content.localizedCaseInsensitiveContains(wikiPipeNeedle)
-                    || content.localizedCaseInsensitiveContains(fileNeedle) {
+                    || content.localizedCaseInsensitiveContains(wikiHashNeedle)
+                    || content.localizedCaseInsensitiveContains(fileNeedle)
+                    || (encodedFileNeedle != fileNeedle && content.localizedCaseInsensitiveContains(encodedFileNeedle)) {
                     matches.append(doc)
                 }
             }
