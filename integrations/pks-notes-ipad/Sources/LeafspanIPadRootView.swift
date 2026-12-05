@@ -89,6 +89,9 @@ struct LeafspanIPadRootView: View {
                 preferredCompactColumn = selectedID == nil ? .content : .detail
             }
         }
+        .task {
+            workspace.restoreLastWorkspaceIfAvailable()
+        }
         .fileImporter(
             isPresented: $platform.isWorkspacePickerPresented,
             allowedContentTypes: [.folder],
@@ -172,7 +175,10 @@ struct LeafspanIPadRootView: View {
                 List(selection: Binding(
                 get: { workspace.selectedDocument?.id },
                 set: { id in
-                    workspace.selectedDocument = findDocument(id: id, in: workspace.documents)
+                    guard let document = findDocument(id: id, in: workspace.documents),
+                          document.kind.opensInsideLeafspan
+                    else { return }
+                    workspace.selectedDocument = document
                 }
             )) {
                 if workspace.root == nil {
@@ -187,10 +193,23 @@ struct LeafspanIPadRootView: View {
                     }
                 } else {
                     OutlineGroup(workspace.documents, children: \.outlineChildren) { item in
-                        Label(item.name, systemImage: item.kind.symbolName)
-                            .tag(item.id)
-                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 10) {
+                            Image(systemName: item.kind.symbolName)
+                                .frame(width: 18)
+                                .foregroundStyle(
+                                    item.kind == .folder ? .secondary : .primary
+                                )
+
+                            Text(item.name)
+                                .foregroundStyle(.primary)
+                                .lineLimit(nil)
+                                .multilineTextAlignment(.leading)
+
+                            Spacer(minLength: 8)
+                        }
+                        .tag(item.id)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                     }
                 }
             }

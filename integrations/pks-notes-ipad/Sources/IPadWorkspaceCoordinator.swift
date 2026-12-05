@@ -16,24 +16,28 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var accessingURL: URL?
     private var searchEntries: [LeafspanSearchEntry] = []
     private var searchTask: Task<Void, Never>?
+    private var didAttemptWorkspaceRestore = false
 
     func openWorkspace(_ url: URL) {
-        releaseAccess()
+        activateWorkspace(url, persistBookmark: true)
+    }
 
-        let didStart = access.beginAccess(to: url)
-        accessingURL = didStart ? url : nil
-        root = url
-        selectedDocument = nil
-        searchQuery = ""
-        searchResult = LeafspanWorkspaceSearch.Result()
-        refresh()
+    func restoreLastWorkspaceIfAvailable() {
+        guard !didAttemptWorkspaceRestore else { return }
+        didAttemptWorkspaceRestore = true
+        guard root == nil, let url = IPadWorkspaceBookmarkStore.restore() else { return }
+        activateWorkspace(url, persistBookmark: false)
     }
 
     func refresh() {
         guard let root else { return }
+        let selectedPath = selectedDocument?.url.standardizedFileURL.path
         do {
             documents = try LeafspanWorkspaceScanner.scan(root: root)
             searchEntries = LeafspanSearchEntry.entries(from: documents)
+            selectedDocument = selectedPath.flatMap {
+                findDocument(path: $0, in: documents)
+            }
             errorMessage = nil
             if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 updateSearch(searchQuery)
@@ -89,6 +93,31 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         self.accessingURL = nil
     }
 
+
+    private func activateWorkspace(
+        _ url: URL,
+        persistBookmark: Bool
+    ) {
+        releaseAccess()
+
+        let didStart = access.beginAccess(to: url)
+        accessingURL = didStart ? url : nil
+        root = url
+        selectedDocument = nil
+        searchQuery = ""
+        searchResult = LeafspanWorkspaceSearch.Result()
+
+        if persistBookmark {
+            do {
+                try IPadWorkspaceBookmarkStore.save(url)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+
+        refresh()
+    }
+
     private func findDocument(
         path: String,
         in documents: [LeafspanDocument]
@@ -102,5 +131,43 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
         }
         return nil
+    }
+}
+
+
+private enum IPadWorkspaceBookmarkStore {
+    private static let bookmarkKey = "leafspan.ipad.workspace.bookmark"
+
+    static func save(_ url: URL) throws {
+        let data = try url.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        UserDefaults.standard.set(data, forKey: bookmarkKey)
+    }
+
+    static func restore() -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else {
+            return nil
+        }
+
+        var isStale = false
+        do {
+            let url = try URL(
+                resolvingBookmarkData: data,
+                options: [.withoutUI],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+
+            if isStale {
+                try? save(url)
+            }
+            return url
+        } catch {
+            UserDefaults.standard.removeObject(forKey: bookmarkKey)
+            return nil
+        }
     }
 }

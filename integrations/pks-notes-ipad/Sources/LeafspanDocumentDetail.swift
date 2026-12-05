@@ -79,6 +79,34 @@ private final class IPadMindMapUndoTarget: NSObject, ObservableObject {
     }
 }
 
+private enum IPadMarkdownMode: CaseIterable, Equatable {
+    case read
+    case edit
+    case mindMap
+
+    var title: String {
+        switch self {
+        case .read:
+            String(localized: "Read")
+        case .edit:
+            String(localized: "Edit")
+        case .mindMap:
+            String(localized: "Mind Map")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .read:
+            "book"
+        case .edit:
+            "square.and.pencil"
+        case .mindMap:
+            "point.3.connected.trianglepath.dotted"
+        }
+    }
+}
+
 private struct MarkdownFilePreview: View {
     let url: URL
 
@@ -86,15 +114,14 @@ private struct MarkdownFilePreview: View {
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
-    @State private var isEditing = false
-    @State private var showsMindMap = false
+    @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var loadFailed = false
     @State private var saveFailed = false
 
     var body: some View {
         Group {
-            if showsMindMap {
+            if mode == .mindMap {
                 IPadMindMapPreview(
                     markdown: Binding(
                         get: { document.draft },
@@ -103,7 +130,7 @@ private struct MarkdownFilePreview: View {
                     selectionRequest: $mindMapSelectionRequest,
                     onCommit: commitMindMapTransaction
                 )
-            } else if isEditing {
+            } else if mode == .edit {
                 TextEditor(
                     text: Binding(
                         get: { document.draft },
@@ -146,8 +173,7 @@ private struct MarkdownFilePreview: View {
                 document = try LeafspanMarkdownFileIO.load(from: url)
                 loadFailed = false
                 saveFailed = false
-                isEditing = false
-                showsMindMap = false
+                mode = .read
                 expandedRichBlock = nil
             } catch {
                 document = LeafspanMarkdownDocumentState()
@@ -156,33 +182,20 @@ private struct MarkdownFilePreview: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    toggleEditingMode()
+                Menu {
+                    ForEach(IPadMarkdownMode.allCases, id: \.self) { candidate in
+                        Button {
+                            setMode(candidate)
+                        } label: {
+                            if candidate == mode {
+                                Label(candidate.title, systemImage: "checkmark")
+                            } else {
+                                Label(candidate.title, systemImage: candidate.symbolName)
+                            }
+                        }
+                    }
                 } label: {
-                    Label(
-                        showsMindMap
-                            ? String(localized: "Edit")
-                            : (isEditing
-                                ? String(localized: "Read")
-                                : String(localized: "Edit")),
-                        systemImage: showsMindMap
-                            ? "square.and.pencil"
-                            : (isEditing ? "book" : "square.and.pencil")
-                    )
-                }
-                .disabled(loadFailed)
-
-                Button {
-                    toggleMindMapMode()
-                } label: {
-                    Label(
-                        showsMindMap
-                            ? String(localized: "Read")
-                            : String(localized: "Mind Map"),
-                        systemImage: showsMindMap
-                            ? "book"
-                            : "point.3.connected.trianglepath.dotted"
-                    )
+                    Label(mode.title, systemImage: mode.symbolName)
                 }
                 .disabled(loadFailed)
 
@@ -220,24 +233,18 @@ private struct MarkdownFilePreview: View {
         )
     }
 
-    private func toggleEditingMode() {
+    private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
         expandedRichBlock = nil
-        if showsMindMap {
-            showsMindMap = false
-            isEditing = true
-        } else {
-            isEditing.toggle()
-        }
+        mode = newMode
+    }
+
+    private func toggleEditingMode() {
+        setMode(mode == .edit ? .read : .edit)
     }
 
     private func toggleMindMapMode() {
-        guard !loadFailed else { return }
-        expandedRichBlock = nil
-        showsMindMap.toggle()
-        if showsMindMap {
-            isEditing = false
-        }
+        setMode(mode == .mindMap ? .read : .mindMap)
     }
 
     private func configureMindMapUndoTarget() {
