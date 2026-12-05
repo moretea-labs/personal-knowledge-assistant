@@ -103,7 +103,7 @@ struct IPadQuickOpenSheet: View {
     }
 
     private var recentDocumentsList: some View {
-        let items = Array(workspace.flattenedOpenableDocuments.prefix(16))
+        let items = workspace.recentDocuments
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 if !items.isEmpty {
@@ -222,7 +222,7 @@ struct IPadQuickOpenSheet: View {
         if let first = results.first {
             workspace.openSearchHit(first)
             dismiss()
-        } else if trimmedQuery.isEmpty, let first = workspace.flattenedOpenableDocuments.first {
+        } else if trimmedQuery.isEmpty, let first = workspace.recentDocuments.first {
             workspace.selectedDocument = first
             dismiss()
         }

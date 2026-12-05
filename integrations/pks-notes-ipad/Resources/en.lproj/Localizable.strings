@@ -151,3 +151,9 @@
 "Split" = "Split";
 "Split / Read" = "Split / Read";
 "All" = "All";
+"Document Info" = "Document Info";
+"Size" = "Size";
+"Modified" = "Modified";
+"Copy Path" = "Copy Path";
+"Backlinks" = "Backlinks";
+"No backlinks found in this workspace." = "No backlinks found in this workspace.";

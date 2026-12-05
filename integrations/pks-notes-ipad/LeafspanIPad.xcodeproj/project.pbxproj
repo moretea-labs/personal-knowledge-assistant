@@ -15,6 +15,7 @@
 		5C6B6FF789B89DD853DB60C5 /* IPadTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5372AF3D04A74B9562E14A8 /* IPadTheme.swift */; };
 		6FCB2EAEFB7259724E4CA148 /* IPadEditorialMarkdownReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF4A7B4BE5FBB930BB35DBB2 /* IPadEditorialMarkdownReader.swift */; };
 		767CDB768C69315CBBBFF11D /* LeafspanIPadRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6474C6CF66FD15A37626DCAE /* LeafspanIPadRootView.swift */; };
+		A0D52443A0D0F0013AC4236A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EB866B558D5D39E074FF1342 /* Assets.xcassets */; };
 		A119ACBF4C8483C09A1EF725 /* IPadPlatformServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F3CF644153BDF093EEDB941 /* IPadPlatformServices.swift */; };
 		B58594DB795AA2465019B3EB /* IPadCompanionHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 740E891C9FEF54A4DAB922F6 /* IPadCompanionHost.swift */; };
 		CD26627018486D879ED0C175 /* LeafspanShared in Frameworks */ = {isa = PBXBuildFile; productRef = 7A560A619B1252D34763F49E /* LeafspanShared */; };
@@ -40,6 +41,7 @@
 		C1DE7B4579BF328AB7DD2492 /* IPadQuickOpenSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadQuickOpenSheet.swift; sourceTree = "<group>"; };
 		D10D8AEBACB8F589498C73F8 /* LeafspanIPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LeafspanIPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DD2A2B417A4BD051C47FF399 /* leafspan-shared */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "leafspan-shared"; path = "../leafspan-shared"; sourceTree = SOURCE_ROOT; };
+		EB866B558D5D39E074FF1342 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,6 +78,7 @@
 		375CBA9DDE7DFAC7CDA1A905 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				EB866B558D5D39E074FF1342 /* Assets.xcassets */,
 				A849A84553802DDAF6367356 /* Localizable.strings */,
 			);
 			path = Resources;
@@ -173,6 +176,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A0D52443A0D0F0013AC4236A /* Assets.xcassets in Resources */,
 				151EAE4465FD71C9527A541E /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

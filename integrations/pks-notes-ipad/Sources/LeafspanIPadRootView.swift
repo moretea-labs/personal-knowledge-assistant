@@ -588,7 +588,7 @@ struct LeafspanIPadRootView: View {
             IPadWorkspaceOverviewView(
                 workspaceName: workspace.root?.lastPathComponent ?? "Leafspan",
                 stats: workspace.workspaceStats,
-                recentDocuments: Array(workspace.flattenedOpenableDocuments.prefix(6)),
+                recentDocuments: Array(workspace.recentDocuments.prefix(6)),
                 onSelectDocument: { workspace.selectedDocument = $0 },
                 onCreateNote: {
                     newNoteTitle = ""

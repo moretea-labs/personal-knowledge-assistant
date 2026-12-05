@@ -151,3 +151,9 @@
 "Split" = "分屏";
 "Split / Read" = "分屏 / 阅读";
 "All" = "全部";
+"Document Info" = "文档信息";
+"Size" = "大小";
+"Modified" = "修改时间";
+"Copy Path" = "复制路径";
+"Backlinks" = "反向链接";
+"No backlinks found in this workspace." = "当前工作区暂无指向此文档的反向链接。";

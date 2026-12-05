@@ -5,7 +5,14 @@ import LeafspanShared
 final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var root: URL?
     @Published private(set) var documents: [LeafspanDocument] = []
-    @Published var selectedDocument: LeafspanDocument?
+    @Published var selectedDocument: LeafspanDocument? {
+        didSet {
+            if let doc = selectedDocument, doc.kind.opensInsideLeafspan {
+                recordRecentDocument(doc)
+            }
+        }
+    }
+    @Published private(set) var recentPaths: [String] = UserDefaults.standard.stringArray(forKey: "leafspan.ipad.recentDocuments") ?? []
     @Published var errorMessage: String?
 
     @Published private(set) var searchResult = LeafspanWorkspaceSearch.Result()
@@ -201,6 +208,68 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+
+    var recentDocuments: [LeafspanDocument] {
+        let all = flattenedOpenableDocuments
+        let byPath = Dictionary(uniqueKeysWithValues: all.map { ($0.url.standardizedFileURL.path, $0) })
+        var ordered: [LeafspanDocument] = []
+        var seen: Set<String> = []
+        for path in recentPaths {
+            if let doc = byPath[path], seen.insert(path).inserted {
+                ordered.append(doc)
+            }
+        }
+        for doc in all where ordered.count < 16 {
+            let path = doc.url.standardizedFileURL.path
+            if seen.insert(path).inserted {
+                ordered.append(doc)
+            }
+        }
+        return ordered
+    }
+
+    private func recordRecentDocument(_ doc: LeafspanDocument) {
+        let path = doc.url.standardizedFileURL.path
+        var next = recentPaths.filter { $0 != path }
+        next.insert(path, at: 0)
+        if next.count > 16 {
+            next = Array(next.prefix(16))
+        }
+        recentPaths = next
+        UserDefaults.standard.set(next, forKey: "leafspan.ipad.recentDocuments")
+    }
+
+    func backlinks(for target: LeafspanDocument) async -> [LeafspanDocument] {
+        let targetPath = target.url.standardizedFileURL.path
+        let targetName = target.name
+        let targetFilename = target.url.lastPathComponent
+        let candidates = flattenedOpenableDocuments
+            .filter { $0.kind == .markdown && $0.url.standardizedFileURL.path != targetPath }
+            .prefix(400)
+        let candidateList = Array(candidates)
+
+        return await Task.detached(priority: .utility) {
+            let wikiNeedle = "[[\(targetName)]]"
+            let wikiPipeNeedle = "[[\(targetName)|"
+            let fileNeedle = targetFilename
+            var matches: [LeafspanDocument] = []
+            for doc in candidateList {
+                guard !Task.isCancelled else { break }
+                guard let attrs = try? FileManager.default.attributesOfItem(atPath: doc.url.path),
+                      let size = attrs[.size] as? Int, size <= 262_144,
+                      let content = try? String(contentsOf: doc.url, encoding: .utf8) else {
+                    continue
+                }
+                if content.localizedCaseInsensitiveContains(wikiNeedle)
+                    || content.localizedCaseInsensitiveContains(wikiPipeNeedle)
+                    || content.localizedCaseInsensitiveContains(fileNeedle) {
+                    matches.append(doc)
+                }
+            }
+            return matches
+        }.value
     }
 
     func releaseAccess() {
