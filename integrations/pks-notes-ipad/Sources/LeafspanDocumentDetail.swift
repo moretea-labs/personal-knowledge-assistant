@@ -387,6 +387,12 @@ private struct MarkdownFilePreview: View {
 }
 
 private struct ExternalMindMapImportView: View {
+    private enum SourceFormat {
+        case opml
+        case xmind
+        case unsupported
+    }
+
     let url: URL
 
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
@@ -396,13 +402,24 @@ private struct ExternalMindMapImportView: View {
     @State private var loadError: String?
     @State private var importError: String?
 
-    private var isOPML: Bool {
-        url.pathExtension.lowercased() == "opml"
+    private var sourceFormat: SourceFormat {
+        switch url.pathExtension.lowercased() {
+        case "opml":
+            .opml
+        case "xmind":
+            .xmind
+        default:
+            .unsupported
+        }
+    }
+
+    private var isImportable: Bool {
+        sourceFormat != .unsupported
     }
 
     var body: some View {
         Group {
-            if isOPML {
+            if isImportable {
                 if let loadError {
                     ContentUnavailableView(
                         String(localized: "Unable to Import Mind Map"),
@@ -433,13 +450,21 @@ private struct ExternalMindMapImportView: View {
             }
         }
         .task(id: url) {
-            guard isOPML else { return }
+            guard isImportable else { return }
             isLoaded = false
             loadError = nil
             selectionRequest = nil
+
             do {
-                let data = try Data(contentsOf: url)
-                markdown = try LeafspanOPMLMindMapImport.markdown(from: data)
+                switch sourceFormat {
+                case .opml:
+                    let data = try Data(contentsOf: url)
+                    markdown = try LeafspanOPMLMindMapImport.markdown(from: data)
+                case .xmind:
+                    markdown = try LeafspanXMindImport.markdown(from: url)
+                case .unsupported:
+                    return
+                }
                 isLoaded = true
             } catch {
                 markdown = ""
@@ -447,7 +472,7 @@ private struct ExternalMindMapImportView: View {
             }
         }
         .toolbar {
-            if isOPML, isLoaded, loadError == nil {
+            if isImportable, isLoaded, loadError == nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         importAsMarkdown()

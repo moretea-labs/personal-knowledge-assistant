@@ -13,7 +13,10 @@ let package = Package(
     targets: [
         .target(
             name: "LeafspanShared",
-            resources: [.copy("Resources/RichRender")]
+            resources: [.copy("Resources/RichRender")],
+            linkerSettings: [
+                .linkedLibrary("z")
+            ]
         )
     ]
 )
