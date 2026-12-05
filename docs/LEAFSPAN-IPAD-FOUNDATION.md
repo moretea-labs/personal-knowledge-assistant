@@ -1,30 +1,37 @@
-# Leafspan iPad Architecture & Design Spec
+# Leafspan iPad Foundation Architecture
 
-## Product Authority
+> Current-state specification for `integrations/pks-notes-ipad` and its shared core `integrations/leafspan-shared`.
 
-Leafspan shares one product model across macOS and iPadOS:
-- `integrations/leafspan-shared`: cross-platform domain, workspace scanning, Markdown state & parser, search/retrieval, PDF navigation/anchors, Mind Map projection/editing, and Ink package persistence (`LeafspanInkPackageStore`).
-- `integrations/pks-notes-ipad`: thin iPadOS host owning SwiftUI/UIKit presentation, PencilKit adapters, security-scoped file access, keyboard commands, and iPad-native touch chrome.
+## 1. Two-Level iPad-Native Information Architecture
 
-The selected folder in Files / iCloud Drive remains the single source of truth. No parallel content database is introduced.
+Leafspan iPad follows a two-level **Library Hub → Full-Screen Studio** model (inspired by PDF Expert and Goodnotes):
 
-## Visual Language & Chrome Discipline
+- **Level 1 — Library & Function Hub (`IPadLibraryHubView`)**:
+  - Left category rail (`All Files`, `Recent`, `Favorites`, `Notes`, `Handwritten`, `PDFs`, `Mind Maps`), workspace switcher, Quick Open (`⌘K`), refresh, and `Aa` appearance control.
+  - Main shelf with Grid / List toggle, Name / Modified / Type sorting, folder drill-down with interactive breadcrumbs, search pill, and `+ New` menu.
+  - Asynchronous, memory-bounded `IPadShelfThumbnailCache` renders real Page-1 PDF covers, `.leafnote` ink + vector flowchart thumbnails, downsampled image previews, and head-only (768B) Markdown excerpts.
+- **Level 2 — Full-Screen Document Studio (`IPadDocumentHost`)**:
+  - Owns 100% of the iPad screen for distraction-free reading, Markdown editing, PDF study, Apple Pencil handwriting, and Mind Maps.
+  - Leading `< Library` (`⌘[`) back button; automatic ultra-quiet open-tabs strip appears only when 2+ documents are open (up to 8 active tabs).
+  - Generic resizable Companion split (`IPadCompanionHost`) for side-by-side reference or MD + Sketch co-editing.
 
-Leafspan iPad adopts a **Quiet Editorial Studio** design language unified with macOS:
-- **10 Reading Themes (`IPadThemePreset`)**: `Paper` (default), `Warm`, `System`, `Midnight`, `Graphite`, `Nord`, `Catppuccin`, `Tokyo Night`, `Obsidian`, `Solarized` — with adaptive Light/Dark pairs and `Sans / Serif / Rounded` + `Compact / Comfortable / Large` typography settings via the `Aa` appearance popover.
-- **Restrained Top-Bar Chrome**:
-  - Sidebar top bar: strictly `+` (Unified New Menu: Text Note `⌘N`, Handwritten Note, Mind Map, Import File…) and `···` (Quick Open `⌘K`, Refresh, Switch Workspace…), paired with an inline search bar and a clean 3-segment `All | Recent | Favorites` scope bar.
-  - Document top bar: Leading Focus toggle; Centered 3-tab mode capsule (`Read | Edit | Mind Map`) for Markdown; Trailing `Aa` appearance popover and `···` document overflow menu (Companion split, Document Info & Backlinks, Share) plus contextual Outline popover when headings exist.
-- **Floating Frosted-Glass Chrome (`IPadFloatingGlassPill`)**: Used strictly for genuine floating controls over content canvases (PDF bottom pagination/citation/Dark Comfort pill, Markdown edit quick-insert bar, Mind Map zoom/edit docks, and Handwritten Note Pencil tool & page docks).
+## 2. Unified `.leafnote` Package (Handwritten + Infinite Canvas + Vector Flowcharts)
 
-## Core Surfaces
+Defined in `LeafspanShared/InkModel.swift` and persisted via `LeafspanInkPackageStore`:
 
-- **Editorial Markdown (`IPadEditorialMarkdownReader`)**: Block-level rendering (H1–H4 hierarchy with outline jump anchors, lexical syntax-highlighted code cards with 1-tap copy, Callouts, tables, interactive task checkboxes, `[[WikiLink]]` navigation, and Mermaid/LaTeX rich blocks). Side-by-side Split Edit/Preview is available via `⌘\`.
-- **PDF & Companion Split (`IPadCompanionHost` + `IPadDocumentHost`)**: Capability-driven generic Primary + Companion split with draggable divider (`0.30...0.72`, persisted ratio, double-tap 50/50 reset), PDF Dark Comfort filter, and bidirectional PDF ↔ Markdown page references.
-- **Mind Map Studio**: Markdown-projected interactive canvas with dot-grid backdrop, branch-colored Bezier curves, touch pan/pinch-zoom, drag-to-reparent, and native Undo/Redo.
-- **Handwritten Note Studio (`.leafnote`)**: First-class `.handwritten` package backed by `LeafspanInkPackageStore` and `IPadPencilKitInkCanvas`, supporting multi-page notebooks, paper templates (Dot Grid / Lined / Grid / Blank), Pencil/Highlighter/Eraser/Lasso tools, optional finger drawing, debounced autosave, and PNG export.
+- **Canvas Modes**:
+  - **Paged Notebook (`.paged`)**: Exact paper aspect ratios (`A4`, `A3`, `B5`, `16:9`) in Portrait or Landscape with Blank, Lined, Grid, and Dot Grid templates, multi-page management, and PNG/PDF export.
+  - **Infinite Canvas (`.infinite`)**: `4800 × 3600` virtual zoomable/pannable studio board (`0.25x–5x`) with one-tap viewport centering.
+- **Vector Flowchart Layer**: Backward-compatible `nodes` (`rectangle`, `rounded`, `diamond`, `sticky`) and `connectors` (curved arrow links) coexist seamlessly with PencilKit ink in `document.json`.
 
-## Session Persistence & Platform Commands
+## 3. Standard-Compatible Markdown ↔ `.leafnote` Linking
 
-- `IPadWorkspaceFoundationState` persists recoverable per-workspace context (Primary/Companion documents, Markdown presentation mode, PDF page) using **workspace-relative locators** and degrades safely when files are renamed, moved, or deleted.
-- Keyboard commands route through SwiftUI focused values (`IPadPlatformServices`): `⌘N` New Note, `⌘O` Open Workspace, `⌘K` Quick Open, `⌘S` Save, `⌘↩` Edit/Read, `⌘\` Split/Read, `⌘⌥M` Mind Map/Read.
+- Standard Markdown / Obsidian syntax (`![[Sketch.leafnote]]`, `![[Sketch.leafnote#page-2|Caption]]`, `![Caption](./Sketch.leafnote)`) keeps `.md` files 100% portable across external editors.
+- Inside Leafspan, `IPadEditorialMarkdownReader` renders inline interactive preview cards with live-refreshing thumbnails and one-tap **Open** / **Split Edit** actions.
+- The Markdown editor quick-insert bar includes a one-tap **Insert Sketch** button that creates a companion `.leafnote`, inserts the standard link, and opens it side-by-side.
+
+## 4. Performance & File-Access Guarantees
+
+- **Direct-first reading with iCloud fallback (`IPadCoordinatedFileReader`)**: Local files read directly in `<1ms`; `NSFileCoordinator` and `startDownloadingUbiquitousItem` are invoked only for evicted cloud placeholders.
+- **Two-phase progressive workspace scanning**: Top-level directory renders immediately; recursive traversal (capped at depth 8, skipping build/vendor directories) and pinyin search indexing run off `@MainActor`.
+- **Zero per-frame theme allocations**: `IPadThemePreset` statically caches all 10 theme palettes; `IPadEditorialMarkdownReader` uses a flattened `LazyVStack` item array.

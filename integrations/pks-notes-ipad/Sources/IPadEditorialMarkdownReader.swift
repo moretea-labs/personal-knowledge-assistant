@@ -951,6 +951,7 @@ private struct IPadInlineLeafnoteCard: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @State private var previewImage: UIImage?
+    @State private var refreshRevision = 0
 
     private var resolvedDocument: LeafspanDocument? {
         workspace.resolveLeafnoteDocument(target: target, relativeTo: sourceURL)
@@ -1063,7 +1064,13 @@ private struct IPadInlineLeafnoteCard: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
         )
-        .task(id: resolvedDocument?.url) {
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanThumbnailDidInvalidate)) { note in
+            if let path = note.object as? String,
+               path == resolvedDocument?.url.standardizedFileURL.path {
+                refreshRevision &+= 1
+            }
+        }
+        .task(id: "\(resolvedDocument?.url.standardizedFileURL.path ?? "")#\(refreshRevision)") {
             guard let doc = resolvedDocument else { return }
             if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: doc.url) {
                 previewImage = cached

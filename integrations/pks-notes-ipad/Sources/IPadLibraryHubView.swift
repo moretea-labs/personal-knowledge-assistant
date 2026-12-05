@@ -749,6 +749,7 @@ private struct IPadShelfCardCover: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var thumbnail: UIImage?
     @State private var excerpt: String?
+    @State private var refreshRevision = 0
 
     var body: some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
@@ -768,7 +769,13 @@ private struct IPadShelfCardCover: View {
                     .padding(10)
             }
         }
-        .task(id: item.url) {
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanThumbnailDidInvalidate)) { note in
+            if let path = note.object as? String,
+               path == item.url.standardizedFileURL.path {
+                refreshRevision &+= 1
+            }
+        }
+        .task(id: "\(item.url.standardizedFileURL.path)#\(refreshRevision)") {
             switch item.kind {
             case .pdf, .image, .handwritten:
                 if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: item.url) {

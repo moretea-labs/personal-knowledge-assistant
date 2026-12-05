@@ -658,8 +658,10 @@ struct IPadHandwrittenNoteView: View {
 
     private func persistDescriptor(_ updated: LeafspanInkDocumentDescriptor) {
         let targetStore = store
+        let targetURL = url
         Task {
             try? await targetStore.saveDocument(updated)
+            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
         }
     }
 

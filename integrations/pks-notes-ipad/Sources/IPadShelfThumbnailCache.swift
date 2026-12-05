@@ -12,6 +12,10 @@ import UIKit
 /// - Real Page-1 PencilKit ink previews for `.leafnote` packages
 /// - Fast ImageIO thumbnails for local images
 /// - Fast head-only (first 640 bytes) cleaned text excerpts for Markdown notes
+extension Notification.Name {
+    static let leafspanThumbnailDidInvalidate = Notification.Name("leafspan.ipad.thumbnailDidInvalidate")
+}
+
 final class IPadShelfThumbnailCache: @unchecked Sendable {
     static let shared = IPadShelfThumbnailCache()
 
@@ -34,6 +38,18 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
 
     func cachedExcerpt(for url: URL) -> String? {
         excerptCache.object(forKey: cacheKey(for: url)) as String?
+    }
+
+    func invalidate(url: URL) {
+        let key = cacheKey(for: url)
+        imageCache.removeObject(forKey: key)
+        excerptCache.removeObject(forKey: key)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .leafspanThumbnailDidInvalidate,
+                object: url.standardizedFileURL.path
+            )
+        }
     }
 
     func loadThumbnail(for document: LeafspanDocument) async -> UIImage? {
@@ -95,20 +111,82 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     private nonisolated static func renderHandwrittenThumbnail(url: URL) async -> UIImage? {
         let store = LeafspanInkPackageStore(rootURL: url)
         guard let descriptor = try? await store.loadDocument(),
-              let firstPage = descriptor.pages.first,
-              let firstLayer = descriptor.layers.first(where: { $0.pageID == firstPage.id }),
-              let payload = try? await store.loadPayload(for: firstLayer),
-              let drawing = try? PKDrawing(data: payload),
-              !drawing.bounds.isEmpty else {
+              let firstPage = descriptor.pages.first else {
             return nil
         }
-        let canvasRect = CGRect(
-            x: 0,
-            y: 0,
-            width: max(320, firstPage.coordinateSpace.canvasSize.width),
-            height: max(400, firstPage.coordinateSpace.canvasSize.height)
-        )
-        return drawing.image(from: canvasRect, scale: 0.35)
+
+        var drawing: PKDrawing?
+        if let firstLayer = descriptor.layers.first(where: { $0.pageID == firstPage.id }),
+           let payload = try? await store.loadPayload(for: firstLayer),
+           let loaded = try? PKDrawing(data: payload),
+           !loaded.bounds.isEmpty {
+            drawing = loaded
+        }
+
+        let pageNodes = descriptor.nodes.filter { $0.pageID == firstPage.id }
+        let pageConnectors = descriptor.connectors.filter { $0.pageID == firstPage.id }
+
+        guard drawing != nil || !pageNodes.isEmpty else {
+            return nil
+        }
+
+        let targetSize = CGSize(width: 320, height: 380)
+        let canvasWidth = max(320, firstPage.coordinateSpace.canvasSize.width)
+        let canvasHeight = max(400, firstPage.coordinateSpace.canvasSize.height)
+
+        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        return renderer.image { ctx in
+            UIColor.systemBackground.setFill()
+            ctx.fill(CGRect(origin: .zero, size: targetSize))
+
+            // Render PencilKit ink if present
+            if let drawing {
+                let sourceRect = drawing.bounds.insetBy(dx: -36, dy: -36)
+                let inkImg = drawing.image(from: sourceRect, scale: 1.0)
+                let fitScale = min(targetSize.width / max(1, inkImg.size.width), targetSize.height / max(1, inkImg.size.height))
+                let drawW = inkImg.size.width * fitScale
+                let drawH = inkImg.size.height * fitScale
+                let drawRect = CGRect(
+                    x: (targetSize.width - drawW) / 2,
+                    y: (targetSize.height - drawH) / 2,
+                    width: drawW,
+                    height: drawH
+                )
+                inkImg.draw(in: drawRect)
+            }
+
+            // Render vector flowchart nodes & connectors if present
+            if !pageNodes.isEmpty {
+                let scaleX = targetSize.width / canvasWidth
+                let scaleY = targetSize.height / canvasHeight
+                let scale = min(scaleX, scaleY)
+                let nodesByID = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, $0) })
+
+                ctx.cgContext.setStrokeColor(UIColor.systemBlue.withAlphaComponent(0.75).cgColor)
+                ctx.cgContext.setLineWidth(1.5)
+                for conn in pageConnectors {
+                    guard let a = nodesByID[conn.fromNodeID], let b = nodesByID[conn.toNodeID] else { continue }
+                    ctx.cgContext.move(to: CGPoint(x: a.x * scale, y: a.y * scale))
+                    ctx.cgContext.addLine(to: CGPoint(x: b.x * scale, y: b.y * scale))
+                    ctx.cgContext.strokePath()
+                }
+
+                for node in pageNodes {
+                    let rect = CGRect(
+                        x: (node.x - node.width / 2) * scale,
+                        y: (node.y - node.height / 2) * scale,
+                        width: max(22, node.width * scale),
+                        height: max(12, node.height * scale)
+                    )
+                    let path = UIBezierPath(roundedRect: rect, cornerRadius: node.shape == .rounded ? rect.height / 2 : 4)
+                    (node.shape == .sticky ? UIColor.systemYellow.withAlphaComponent(0.35) : UIColor.secondarySystemBackground).setFill()
+                    path.fill()
+                    UIColor.systemBlue.withAlphaComponent(0.55).setStroke()
+                    path.lineWidth = 1
+                    path.stroke()
+                }
+            }
+        }
     }
 
     private nonisolated static func readMarkdownExcerpt(url: URL) -> String? {
