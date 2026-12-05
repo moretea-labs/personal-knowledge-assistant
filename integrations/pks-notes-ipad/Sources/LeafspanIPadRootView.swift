@@ -191,7 +191,7 @@ struct LeafspanIPadRootView: View {
                 }
             }
         } else {
-            LeafspanDocumentDetail(
+            IPadDocumentHost(
                 document: workspace.selectedDocument,
                 workspaceRoot: workspace.root,
                 onStudyModeChange: { active in

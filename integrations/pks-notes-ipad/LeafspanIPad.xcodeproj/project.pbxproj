@@ -16,10 +16,12 @@
 		A119ACBF4C8483C09A1EF725 /* IPadPlatformServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F3CF644153BDF093EEDB941 /* IPadPlatformServices.swift */; };
 		CD26627018486D879ED0C175 /* LeafspanShared in Frameworks */ = {isa = PBXBuildFile; productRef = 7A560A619B1252D34763F49E /* LeafspanShared */; };
 		DAC64D24F70CF74B5EC1107F /* IPadWorkspaceCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D1B83D8A02F2F018831AB44 /* IPadWorkspaceCoordinator.swift */; };
+		E859E712CFCC0E34FE2A22ED /* IPadDocumentHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A6092AB1D3D0FA4B0CB4CEC /* IPadDocumentHost.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		076AFDFDE370E9B73D9CA233 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		0A6092AB1D3D0FA4B0CB4CEC /* IPadDocumentHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadDocumentHost.swift; sourceTree = "<group>"; };
 		18BE06F520118AC2B321819F /* RichBlockViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichBlockViews.swift; sourceTree = "<group>"; };
 		269ABEF189C3141D05D6DD83 /* IPadWorkspaceFoundationState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadWorkspaceFoundationState.swift; sourceTree = "<group>"; };
 		2D1B83D8A02F2F018831AB44 /* IPadWorkspaceCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadWorkspaceCoordinator.swift; sourceTree = "<group>"; };
@@ -47,6 +49,7 @@
 		05025628A35C5EBAE76AA7E7 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				0A6092AB1D3D0FA4B0CB4CEC /* IPadDocumentHost.swift */,
 				5F3CF644153BDF093EEDB941 /* IPadPlatformServices.swift */,
 				2D1B83D8A02F2F018831AB44 /* IPadWorkspaceCoordinator.swift */,
 				269ABEF189C3141D05D6DD83 /* IPadWorkspaceFoundationState.swift */,
@@ -169,6 +172,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E859E712CFCC0E34FE2A22ED /* IPadDocumentHost.swift in Sources */,
 				A119ACBF4C8483C09A1EF725 /* IPadPlatformServices.swift in Sources */,
 				DAC64D24F70CF74B5EC1107F /* IPadWorkspaceCoordinator.swift in Sources */,
 				20F3849C3425EA3FE5245AC6 /* IPadWorkspaceFoundationState.swift in Sources */,

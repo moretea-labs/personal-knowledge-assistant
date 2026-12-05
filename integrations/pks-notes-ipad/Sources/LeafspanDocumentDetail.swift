@@ -6,6 +6,8 @@ import UIKit
 struct LeafspanDocumentDetail: View {
     let document: LeafspanDocument?
     let workspaceRoot: URL?
+    var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
+    var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
 
     var body: some View {
@@ -13,7 +15,11 @@ struct LeafspanDocumentDetail: View {
             if let document {
                 switch document.kind {
                 case .markdown:
-                    MarkdownFilePreview(url: document.url)
+                    MarkdownFilePreview(
+                        url: document.url,
+                        initialPresentationMode: initialPresentationMode,
+                        onPresentationModeChange: onPresentationModeChange
+                    )
                 case .pdf:
                     PDFFilePreview(
                         url: document.url,
@@ -40,8 +46,6 @@ struct LeafspanDocumentDetail: View {
                 )
             }
         }
-        .navigationTitle(document?.name ?? "Leafspan")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -83,6 +87,28 @@ private enum IPadMarkdownMode: CaseIterable, Equatable {
     case edit
     case mindMap
 
+    init(sharedMode: LeafspanDocumentPresentationMode?) {
+        switch sharedMode {
+        case .edit:
+            self = .edit
+        case .mindMap:
+            self = .mindMap
+        default:
+            self = .read
+        }
+    }
+
+    var sharedMode: LeafspanDocumentPresentationMode {
+        switch self {
+        case .read:
+            .read
+        case .edit:
+            .edit
+        case .mindMap:
+            .mindMap
+        }
+    }
+
     var title: String {
         switch self {
         case .read:
@@ -116,6 +142,8 @@ private struct MarkdownFilePreview: View {
     var presentation: IPadMarkdownPresentation = .document
     var insertionRequest: Binding<String?>? = nil
     var onOpenLink: ((URL) -> Bool)? = nil
+    var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
+    var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
@@ -192,7 +220,10 @@ private struct MarkdownFilePreview: View {
                 document = try LeafspanMarkdownFileIO.load(from: url)
                 loadFailed = false
                 saveFailed = false
-                mode = .read
+                mode = IPadMarkdownMode(
+                    sharedMode: initialPresentationMode
+                )
+                onPresentationModeChange?(mode.sharedMode)
                 expandedRichBlock = nil
                 loadedURL = url
                 applyPendingReference()
@@ -296,6 +327,7 @@ private struct MarkdownFilePreview: View {
         guard !loadFailed else { return }
         expandedRichBlock = nil
         mode = newMode
+        onPresentationModeChange?(newMode.sharedMode)
     }
 
     private func toggleEditingMode() {
