@@ -1096,6 +1096,9 @@ private struct PDFFilePreview: View {
     @State private var pagePersistTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var copiedReference = false
+    @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
+    @State private var showsPDFOutline = false
+    @State private var highlightRequest: IPadPDFHighlightRequest?
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
     var body: some View {
@@ -1147,10 +1150,12 @@ private struct PDFFilePreview: View {
             studyNoteURL = loadedResult.1
             if let loaded = loadedResult.0, loaded.pageCount > 0 {
                 document = loaded
+                pdfOutlineItems = IPadPDFOutlineItem.extract(from: loaded)
                 if let initialPage {
                     currentPage = min(max(1, initialPage), loaded.pageCount)
                 }
             } else {
+                pdfOutlineItems = []
                 loadFailed = true
             }
         }
@@ -1194,7 +1199,14 @@ private struct PDFFilePreview: View {
     private var pdfSurface: some View {
         if let document {
             ZStack(alignment: .bottom) {
-                PDFKitReader(document: document, currentPage: $currentPage)
+                PDFKitReader(
+                    document: document,
+                    currentPage: $currentPage,
+                    highlightRequest: $highlightRequest,
+                    onDidAnnotate: {
+                        savePDFAnnotations(document)
+                    }
+                )
                     .colorInvert(if: pdfDarkComfort)
                     .opacity(pdfDarkComfort ? 0.90 : 1.0)
                     .background(appearance.theme.canvas)
@@ -1261,6 +1273,53 @@ private struct PDFFilePreview: View {
                             .fill(appearance.theme.hairline)
                             .frame(width: 1, height: 18)
                             .padding(.horizontal, 4)
+
+                        if !pdfOutlineItems.isEmpty {
+                            Button {
+                                showsPDFOutline.toggle()
+                            } label: {
+                                Image(systemName: "list.bullet.indent")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(appearance.theme.ink)
+                                    .frame(width: 38, height: 38)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Outline"))
+                            .popover(isPresented: $showsPDFOutline) {
+                                pdfOutlinePopover
+                            }
+                        }
+
+                        Menu {
+                            Button {
+                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemYellow.withAlphaComponent(0.45))
+                            } label: {
+                                Label(String(localized: "Yellow"), systemImage: "highlighter")
+                            }
+                            Button {
+                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemGreen.withAlphaComponent(0.38))
+                            } label: {
+                                Label(String(localized: "Green"), systemImage: "highlighter")
+                            }
+                            Button {
+                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemBlue.withAlphaComponent(0.32))
+                            } label: {
+                                Label(String(localized: "Blue"), systemImage: "highlighter")
+                            }
+                            Button {
+                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemPink.withAlphaComponent(0.36))
+                            } label: {
+                                Label(String(localized: "Pink"), systemImage: "highlighter")
+                            }
+                        } label: {
+                            Image(systemName: "highlighter")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                                .frame(width: 38, height: 38)
+                        } primaryAction: {
+                            highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemYellow.withAlphaComponent(0.45))
+                        }
+                        .accessibilityLabel(String(localized: "Highlight"))
 
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -1486,11 +1545,102 @@ private struct PDFFilePreview: View {
             copiedReference = false
         }
     }
+
+    private var pdfOutlinePopover: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(pdfOutlineItems) { item in
+                        Button {
+                            showsPDFOutline = false
+                            currentPage = item.pageNumber
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(item.title)
+                                    .font(item.level == 0 ? .subheadline.weight(.semibold) : .subheadline)
+                                    .foregroundStyle(appearance.theme.ink)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+                                Text("\(item.pageNumber)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                            }
+                            .padding(.leading, CGFloat(min(item.level, 3)) * 14)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+            }
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Outline"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .frame(width: 320, height: 420)
+    }
+
+    private func savePDFAnnotations(_ doc: PDFDocument) {
+        let targetURL = url
+        Task.detached(priority: .utility) {
+            _ = doc.write(to: targetURL)
+            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+        }
+    }
+}
+
+private struct IPadPDFHighlightRequest: Equatable {
+    let id = UUID()
+    let color: UIColor
+
+    static func == (lhs: IPadPDFHighlightRequest, rhs: IPadPDFHighlightRequest) -> Bool {
+        lhs.id == rhs.id
+    }
+}
+
+private struct IPadPDFOutlineItem: Identifiable {
+    let id: String
+    let title: String
+    let level: Int
+    let pageNumber: Int
+
+    static func extract(from document: PDFDocument) -> [IPadPDFOutlineItem] {
+        guard let root = document.outlineRoot else { return [] }
+        var items: [IPadPDFOutlineItem] = []
+        func visit(_ outline: PDFOutline, level: Int) {
+            for idx in 0..<outline.numberOfChildren {
+                guard let child = outline.child(at: idx) else { continue }
+                if let label = child.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !label.isEmpty,
+                   let page = child.destination?.page {
+                    let pageIndex = document.index(for: page)
+                    if pageIndex != NSNotFound {
+                        items.append(IPadPDFOutlineItem(
+                            id: "\(items.count)-\(pageIndex)",
+                            title: label,
+                            level: level,
+                            pageNumber: pageIndex + 1
+                        ))
+                    }
+                }
+                if child.numberOfChildren > 0 && items.count < 300 {
+                    visit(child, level: level + 1)
+                }
+            }
+        }
+        visit(root, level: 0)
+        return items
+    }
 }
 
 private struct PDFKitReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
+    @Binding var highlightRequest: IPadPDFHighlightRequest?
+    var onDidAnnotate: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(currentPage: $currentPage)
@@ -1520,6 +1670,33 @@ private struct PDFKitReader: UIViewRepresentable {
            view.currentPage !== targetPage {
             view.go(to: targetPage)
         }
+        if let request = highlightRequest,
+           let selection = view.currentSelection {
+            let lineSelections = selection.selectionsByLine()
+            var didAdd = false
+            for line in lineSelections {
+                for page in line.pages {
+                    let bounds = line.bounds(for: page)
+                    guard bounds.width > 1, bounds.height > 1 else { continue }
+                    let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+                    annotation.color = request.color
+                    page.addAnnotation(annotation)
+                    didAdd = true
+                }
+            }
+            view.clearSelection()
+            DispatchQueue.main.async {
+                highlightRequest = nil
+                if didAdd {
+                    onDidAnnotate?()
+                }
+            }
+        } else if highlightRequest != nil {
+            DispatchQueue.main.async {
+                highlightRequest = nil
+            }
+        }
+
         context.coordinator.publishPage(from: view)
     }
 
