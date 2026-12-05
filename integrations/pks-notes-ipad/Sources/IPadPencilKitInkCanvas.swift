@@ -1,0 +1,186 @@
+import Foundation
+import LeafspanShared
+import PencilKit
+import SwiftUI
+import UIKit
+
+@MainActor
+final class IPadInkHostState: ObservableObject {
+    @Published var tool: LeafspanInkToolState
+    @Published var inputPolicy: LeafspanInputPolicy
+    @Published private(set) var drawingPayload: Data
+    @Published private(set) var externalLoadRevision = 0
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+
+    var onDrawingChange: ((Data) -> Void)?
+
+    private weak var undoManager: UndoManager?
+
+    init(
+        tool: LeafspanInkToolState = .defaultPen,
+        inputPolicy: LeafspanInputPolicy = .inkDefault,
+        drawingPayload: Data = Data()
+    ) {
+        self.tool = tool
+        self.inputPolicy = inputPolicy
+        self.drawingPayload = drawingPayload
+    }
+
+    func replaceDrawingPayload(_ payload: Data) {
+        drawingPayload = payload
+        externalLoadRevision &+= 1
+    }
+
+    func undo() {
+        undoManager?.undo()
+        refreshUndoAvailability()
+    }
+
+    func redo() {
+        undoManager?.redo()
+        refreshUndoAvailability()
+    }
+
+    fileprivate func acceptCanvasChange(
+        _ payload: Data,
+        undoManager: UndoManager?
+    ) {
+        self.undoManager = undoManager
+        drawingPayload = payload
+        refreshUndoAvailability()
+        onDrawingChange?(payload)
+    }
+
+    fileprivate func bindUndoManager(_ undoManager: UndoManager?) {
+        self.undoManager = undoManager
+        refreshUndoAvailability()
+    }
+
+    private func refreshUndoAvailability() {
+        canUndo = undoManager?.canUndo ?? false
+        canRedo = undoManager?.canRedo ?? false
+    }
+}
+
+struct IPadPencilKitInkCanvas: UIViewRepresentable {
+    @ObservedObject var host: IPadInkHostState
+    let canvasSize: CGSize
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(host: host)
+    }
+
+    func makeUIView(context: Context) -> PKCanvasView {
+        let canvas = PKCanvasView()
+        canvas.delegate = context.coordinator
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.alwaysBounceVertical = false
+        canvas.alwaysBounceHorizontal = false
+        canvas.minimumZoomScale = 0.35
+        canvas.maximumZoomScale = 5
+        canvas.bouncesZoom = true
+        context.coordinator.canvas = canvas
+        configure(canvas, coordinator: context.coordinator)
+        host.bindUndoManager(canvas.undoManager)
+        return canvas
+    }
+
+    func updateUIView(_ canvas: PKCanvasView, context: Context) {
+        context.coordinator.host = host
+        configure(canvas, coordinator: context.coordinator)
+
+        if context.coordinator.appliedExternalRevision != host.externalLoadRevision {
+            context.coordinator.isApplyingExternalDrawing = true
+            canvas.drawing = (try? PKDrawing(data: host.drawingPayload)) ?? PKDrawing()
+            context.coordinator.appliedExternalRevision = host.externalLoadRevision
+            context.coordinator.isApplyingExternalDrawing = false
+            host.bindUndoManager(canvas.undoManager)
+        }
+    }
+
+    private func configure(
+        _ canvas: PKCanvasView,
+        coordinator: Coordinator
+    ) {
+        let width = max(1, canvasSize.width)
+        let height = max(1, canvasSize.height)
+        canvas.contentSize = CGSize(width: width, height: height)
+        canvas.drawingPolicy = drawingPolicy
+        canvas.tool = pencilTool
+        coordinator.documentSize = canvas.contentSize
+    }
+
+    private var drawingPolicy: PKCanvasViewDrawingPolicy {
+        host.inputPolicy.fingerDraws ? .anyInput : .pencilOnly
+    }
+
+    private var pencilTool: PKTool {
+        switch host.tool.kind {
+        case .pen:
+            return PKInkingTool(
+                .pen,
+                color: uiColor,
+                width: host.tool.width
+            )
+        case .highlighter:
+            return PKInkingTool(
+                .marker,
+                color: uiColor,
+                width: host.tool.width
+            )
+        case .eraser:
+            return PKEraserTool(.vector)
+        case .lasso:
+            return PKLassoTool()
+        }
+    }
+
+    private var uiColor: UIColor {
+        let color = host.tool.color
+        return UIColor(
+            red: color.red,
+            green: color.green,
+            blue: color.blue,
+            alpha: color.alpha * host.tool.opacity
+        )
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var host: IPadInkHostState
+        weak var canvas: PKCanvasView?
+        var appliedExternalRevision = -1
+        var isApplyingExternalDrawing = false
+        var documentSize = CGSize(width: 1, height: 1)
+
+        init(host: IPadInkHostState) {
+            self.host = host
+        }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard !isApplyingExternalDrawing else { return }
+            host.acceptCanvasChange(
+                canvasView.drawing.dataRepresentation(),
+                undoManager: canvasView.undoManager
+            )
+        }
+
+        func normalizedPoint(
+            from viewPoint: CGPoint
+        ) -> LeafspanInkNormalizedPoint {
+            let documentPoint = LeafspanInkDocumentPoint(
+                x: viewPoint.x + (canvas?.contentOffset.x ?? 0),
+                y: viewPoint.y + (canvas?.contentOffset.y ?? 0)
+            )
+            let space = LeafspanInkCoordinateSpace(
+                canvasSize: .init(
+                    width: documentSize.width,
+                    height: documentSize.height
+                )
+            )
+            return space.normalize(documentPoint)
+        }
+    }
+}

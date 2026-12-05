@@ -148,6 +148,64 @@ PNG export snapshots the SVG bounds from the already-painted WebKit view. It int
 
 The compact diagram action surface uses an ellipsis menu without a second dropdown affordance. Source/diagram switching, copy-as-code, rendered-image copy and PNG/SVG export are contextual actions; zoom, fit and actual-size controls belong to the expanded content-area view.
 
+## Notebook-first iPad navigation
+
+The iPad host uses a notebook-first information architecture rather than reproducing the macOS file-management chrome. This navigation is intentionally platform-specific and therefore remains in the iPad target instead of expanding Shared navigation state.
+
+The workspace column exposes five views:
+- **Recent**: openable documents ordered by actual open activity.
+- **All Notes**: Markdown notes across the active workspace.
+- **Favorites**: explicitly pinned openable documents.
+- **Search**: the existing Shared search/retrieval engine with iPad presentation.
+- **Workspace**: the full directory tree for structural browsing.
+
+Recent and Favorites are persisted per workspace. The current implementation uses the standardized local document path as a workspace-local locator, not as a rename/move-stable document identity. Workspace refresh prunes entries whose documents no longer exist. A newly restored workspace opens Recent when history exists; otherwise it starts at All Notes so the first useful screen is never an empty history view. If cross-move stable identity becomes a product requirement, it needs an explicit workspace metadata design rather than a hidden parallel content database.
+
+Document opening is centralized through \`IPadWorkspaceCoordinator.openDocument\`. File-tree selection, search hits, collection rows, PDF links and the title switcher all route through the same path so Recent history is derived from real navigation rather than a parallel tracking mechanism.
+
+In single-document mode the navigation title is also a lightweight Document Switcher backed by recent documents. Split mode does not add another switcher: Primary and Companion keep their own pane titles, preserving clear context and avoiding desktop-style permanent tab chrome.
+
+## Workspace session persistence
+
+The Foundation V2 session store is UI recovery state, not a second document database. It is scoped by workspace and stores only recoverable interaction context:
+
+- Primary and Companion document locators relative to the active workspace;
+- per-document presentation mode, such as Markdown Read / Edit / Mind Map;
+- PDF page position.
+
+The persistence layer deliberately does **not** store undo stacks, transient selection, focused object IDs, or active Pencil strokes. A missing, renamed or moved document simply invalidates the matching locator and the session degrades to the remaining valid context.
+
+Markdown scroll position and Mind Map viewport are not persisted yet because their current content surfaces do not expose a stable host-level viewport contract. They should join the same Document Session model when that contract exists, rather than adding view-specific UserDefaults keys.
+
+## Unified new-document entry
+
+The iPad workspace exposes one global New menu in the workspace chrome rather than adding creation buttons to every document surface. The first supported actions are:
+- **Text Note**: asks for a name, creates a collision-safe Markdown file and opens it directly in Edit mode.
+- **Mind Map**: asks for a name, creates a Markdown-backed map using the Shared Mind Map editing semantics and opens it in Mind Map mode.
+- **Import**: uses the native document picker, validates that the selected file is a Leafspan-openable Markdown/PDF/image/Mind Map source, copies it into the workspace without overwriting an existing item, refreshes the workspace and opens the imported document.
+
+New files and imports are placed beside the currently open document when that directory is inside the active workspace; otherwise they are placed at the workspace root. This keeps the operation low-cost without introducing a second folder-selection flow.
+
+Text and Mind Map creation intentionally require one naming step on iPad today. The iPad host does not yet have the macOS anonymous-draft store, so silently generating persistent \`Untitled N.md\` files would create avoidable workspace clutter. Command-N routes to the same Text Note request path rather than implementing a separate keyboard-only flow.
+
+Handwritten Note is deliberately not present in this menu yet. It joins the same global entry only after the Ink Host and persistence contract from P3/P4 exist.
+
+## Ink Foundation
+
+P3 establishes a reusable Ink substrate before any user-visible handwritten note UI is enabled. The boundary is deliberately split:
+
+- Shared owns page/layer identifiers, normalized document coordinates, tool state, opaque payload format identifiers, storage and preview/export contracts.
+- The iPad host owns PencilKit and UIKit adapters. Shared never imports PencilKit.
+- Pencil input defaults to drawing while finger input remains navigation-first; this policy is explicit and can vary by document mode later.
+- Ink layers are stored as opaque payloads behind a file-based package store with a small JSON manifest. This is document persistence, not a parallel content database.
+- The package store does not yet define a public Leafspan handwritten-note extension or add a new `DocumentKind`; that happens only when the Handwritten Note UX is ready to become a real workspace document type.
+- Preview/export is a separate renderer contract. The current iPad adapter can render PencilKit payloads to PNG/PDF for thumbnails, sharing and future Mac read-only preview.
+- Undo/redo stays platform-native through the active PencilKit canvas and is not serialized into the package.
+
+Normalized coordinates are defined in document/page space rather than screen pixels. Rotation, window resizing and PDF zoom must map through the page coordinate space so strokes never depend on the current device viewport.
+
+P3 foundation compiling successfully does not mean handwriting UX is complete. Handwritten Note creation remains hidden until P4 provides page management, autosave/reopen, tool palette and real-device Pencil interaction.
+
 ## Platform host boundary and commands
 
 The iPad host now owns platform-only interaction explicitly through `IPadPlatformServices`. Workspace picking, pasteboard writes, share-sheet presentation and UIKit presentation objects must stay in the iPad target; Shared models and engines must not call those APIs.
@@ -159,6 +217,15 @@ The iPad command surface is intentionally small:
 - Command-S saves only when the active Markdown document is dirty.
 - Command-Return toggles edit/read mode.
 - Command-Option-M toggles mind-map/read mode.
+
+`IPadDocumentHost` is the document-level chrome and composition authority. Concrete document surfaces publish focused action contracts upward rather than declaring competing top-level toolbars:
+- Markdown publishes save/edit/read/mind-map actions while the Host owns mode and save presentation.
+- PDF publishes page navigation, study-note and page-reference actions while the Host owns their top-level presentation.
+- Primary and Companion documents are both rendered through the same Document Host surface path. `IPadCompanionHost` only decides wide split versus narrow Primary/Companion switching.
+- Document-level controls follow `focusedPane`; tapping either wide pane or choosing the narrow segmented pane changes which document the top toolbar operates on.
+- Generic Companion selection is capability-driven. PDF keeps Study Note creation/selection as a domain shortcut, but no longer owns a private split layout.
+- PDF page references and Markdown-to-PDF links route across the Host so the existing study backlink loop survives generic composition.
+- Mind Map node editing, rich-block controls and future Pencil object tools remain contextual controls inside the content surface.
 
 The iPad host does not mirror the complete macOS menu tree. Platform commands should be added only when they serve an existing core task on iPad. Toolbar actions and keyboard commands must call the same local document functions rather than duplicate state transitions.
 

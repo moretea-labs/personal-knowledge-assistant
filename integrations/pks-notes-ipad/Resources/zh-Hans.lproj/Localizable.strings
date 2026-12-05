@@ -157,3 +157,16 @@
 "Copy Path" = "复制路径";
 "Backlinks" = "反向链接";
 "No backlinks found in this workspace." = "当前工作区暂无指向此文档的反向链接。";
+"Recent" = "最近";
+"Favorites" = "收藏";
+"New" = "新建";
+"New Text Note" = "新建文本笔记";
+"Import File…" = "导入文件…";
+"Add to Favorites" = "加入收藏";
+"Remove Favorite" = "取消收藏";
+"Choose Companion" = "选择伴随文档";
+"Choose Companion…" = "选择伴随文档…";
+"Close Companion" = "关闭分屏伴随";
+"Topic 1" = "主题 1";
+"Topic 2" = "主题 2";
+"This file type cannot be opened in Leafspan." = "Leafspan 暂不支持打开此文件类型。";

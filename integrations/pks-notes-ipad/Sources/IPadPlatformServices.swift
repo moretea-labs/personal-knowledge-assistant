@@ -5,6 +5,8 @@ import UIKit
 final class IPadPlatformServices: ObservableObject {
     @Published var isWorkspacePickerPresented = false
     @Published var isQuickOpenPresented = false
+    @Published var isNewNoteRequested = false
+    @Published var isDocumentImporterPresented = false
     @Published var shareRequest: IPadShareRequest?
 
     func requestWorkspacePicker() {
@@ -13,6 +15,14 @@ final class IPadPlatformServices: ObservableObject {
 
     func requestQuickOpen() {
         isQuickOpenPresented = true
+    }
+
+    func requestNewNote() {
+        isNewNoteRequested = true
+    }
+
+    func requestDocumentImporter() {
+        isDocumentImporterPresented = true
     }
 
     func copyText(_ value: String) {
@@ -77,6 +87,11 @@ struct LeafspanIPadCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button(String(localized: "New Note")) {
+                platform.requestNewNote()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+
             Button(String(localized: "Open Workspace…")) {
                 platform.requestWorkspacePicker()
             }

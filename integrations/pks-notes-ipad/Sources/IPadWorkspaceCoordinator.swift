@@ -147,7 +147,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     @discardableResult
     func createNewNote(title: String = "") -> LeafspanDocument? {
-        guard let root else { return nil }
+        guard let root = creationDirectory() else { return nil }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseName = cleaned.isEmpty ? String(localized: "Untitled Note") : cleaned
         let safeBase = baseName
@@ -272,6 +272,126 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }.value
     }
 
+
+    @Published private(set) var favoriteLocators: Set<String> = []
+
+    func isFavorite(_ document: LeafspanDocument) -> Bool {
+        guard let locator = relativeLocator(for: document.url) else { return false }
+        return favoriteLocators.contains(locator)
+    }
+
+    func toggleFavorite(_ document: LeafspanDocument) {
+        guard let locator = relativeLocator(for: document.url) else { return }
+        if !favoriteLocators.insert(locator).inserted {
+            favoriteLocators.remove(locator)
+        }
+        persistFavorites()
+    }
+
+    var favoriteDocuments: [LeafspanDocument] {
+        flattenedOpenableDocuments.filter { isFavorite($0) }
+    }
+
+    func relativeLocator(for url: URL) -> String? {
+        guard let root else { return nil }
+        let rootPath = root.standardizedFileURL.path
+        let docPath = url.standardizedFileURL.path
+        if docPath.hasPrefix(rootPath + "/") {
+            return String(docPath.dropFirst(rootPath.count + 1))
+        }
+        return nil
+    }
+
+    private var favoritesStorageKey: String? {
+        guard let root else { return nil }
+        return "leafspan.ipad.favorites." + root.standardizedFileURL.path
+    }
+
+    private func loadFavorites() {
+        guard let key = favoritesStorageKey else {
+            favoriteLocators = []
+            return
+        }
+        favoriteLocators = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    private func persistFavorites() {
+        guard let key = favoritesStorageKey else { return }
+        UserDefaults.standard.set(Array(favoriteLocators).sorted(), forKey: key)
+    }
+
+    private func creationDirectory() -> URL? {
+        guard let root else { return nil }
+        let rootPath = root.standardizedFileURL.path
+        if let selected = selectedDocument {
+            let dir = selected.kind == .folder ? selected.url : selected.url.deletingLastPathComponent()
+            let dirPath = dir.standardizedFileURL.path
+            if dirPath == rootPath || dirPath.hasPrefix(rootPath + "/") {
+                return dir
+            }
+        }
+        return root
+    }
+
+    @discardableResult
+    func createNewMindMap(title: String) -> LeafspanDocument? {
+        guard let dir = creationDirectory() else { return nil }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let safeBase = cleaned
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        var candidate = dir.appendingPathComponent("\(safeBase).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(safeBase) \(suffix).md")
+            suffix += 1
+        }
+        let content = "# \(cleaned)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
+        do {
+            try content.write(to: candidate, atomically: true, encoding: .utf8)
+            refresh()
+            selectDocument(at: candidate)
+            return selectedDocument
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    func importDocument(from sourceURL: URL) -> LeafspanDocument? {
+        guard let dir = creationDirectory() else { return nil }
+        let didAccess = sourceURL.startAccessingSecurityScopedResource()
+        defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let kind = LeafspanDocumentKind(url: sourceURL)
+        guard kind.opensInsideLeafspan else {
+            errorMessage = String(localized: "This file type cannot be opened in Leafspan.")
+            return nil
+        }
+
+        let base = sourceURL.deletingPathExtension().lastPathComponent
+        let ext = sourceURL.pathExtension
+        var destination = dir.appendingPathComponent(sourceURL.lastPathComponent)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: destination.path) {
+            let name = ext.isEmpty ? "\(base) \(suffix)" : "\(base) \(suffix).\(ext)"
+            destination = dir.appendingPathComponent(name)
+            suffix += 1
+        }
+
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: destination)
+            refresh()
+            selectDocument(at: destination)
+            return selectedDocument
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
     func releaseAccess() {
         searchTask?.cancel()
         guard let accessingURL else { return }
@@ -301,6 +421,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
         }
 
+        loadFavorites()
         refresh()
     }
 

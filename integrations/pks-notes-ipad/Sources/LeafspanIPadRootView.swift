@@ -1,9 +1,11 @@
 private enum IPadSidebarFilter: String, CaseIterable, Identifiable {
-    case all, notes, pdfs, mindMaps
+    case all, recent, favorites, notes, pdfs, mindMaps
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: String(localized: "All")
+        case .recent: String(localized: "Recent")
+        case .favorites: String(localized: "Favorites")
         case .notes: String(localized: "Notes")
         case .pdfs: String(localized: "PDFs")
         case .mindMaps: String(localized: "Mind Maps")
@@ -11,7 +13,7 @@ private enum IPadSidebarFilter: String, CaseIterable, Identifiable {
     }
     func matches(_ kind: LeafspanDocumentKind) -> Bool {
         switch self {
-        case .all: return true
+        case .all, .recent, .favorites: return true
         case .notes: return kind == .markdown
         case .pdfs: return kind == .pdf
         case .mindMaps: return kind == .mindMap
@@ -33,6 +35,8 @@ struct LeafspanIPadRootView: View {
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
     @State private var isCreatingNote = false
     @State private var newNoteTitle = ""
+    @State private var isCreatingMindMap = false
+    @State private var newMindMapTitle = ""
     @State private var showsAppearancePopover = false
     @State private var renamingDocument: LeafspanDocument?
     @State private var renameDocumentTitle = ""
@@ -67,10 +71,21 @@ struct LeafspanIPadRootView: View {
             }
             .onChange(of: workspace.root) { _, newRoot in
                 if newRoot == nil {
+                    foundation.bindWorkspace(root: nil, documents: [])
                     foundation.activatePrimary(nil)
                     foundation.showNavigation()
+                } else if let restored = foundation.bindWorkspace(root: newRoot, documents: workspace.documents),
+                          workspace.selectedDocument == nil {
+                    workspace.selectedDocument = restored
                 }
                 applyColumnLayout(layout)
+            }
+            .onChange(of: workspace.documents) { _, newDocs in
+                if let root = workspace.root,
+                   let restored = foundation.bindWorkspace(root: root, documents: newDocs),
+                   workspace.selectedDocument == nil {
+                    workspace.selectedDocument = restored
+                }
             }
             .onChange(of: workspace.selectedDocument?.id) { _, selectedID in
                 foundation.activatePrimary(workspace.selectedDocument)
@@ -85,8 +100,32 @@ struct LeafspanIPadRootView: View {
                 applyColumnLayout(layout)
             }
         }
+        .onChange(of: platform.isNewNoteRequested) { _, requested in
+            guard requested else { return }
+            platform.isNewNoteRequested = false
+            guard workspace.root != nil else {
+                platform.requestWorkspacePicker()
+                return
+            }
+            newNoteTitle = ""
+            isCreatingNote = true
+        }
         .task {
             workspace.restoreLastWorkspaceIfAvailable()
+        }
+        .fileImporter(
+            isPresented: $platform.isDocumentImporterPresented,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    workspace.importDocument(from: url)
+                }
+            case .failure(let error):
+                workspace.errorMessage = error.localizedDescription
+            }
         }
         .fileImporter(
             isPresented: $platform.isWorkspacePickerPresented,
@@ -125,6 +164,24 @@ struct LeafspanIPadRootView: View {
                 if let created = workspace.createNewNote(title: title) {
                     foundation.updateSession(document: created) { session in
                         session.presentationMode = .edit
+                    }
+                }
+            }
+        }
+        .alert(
+            String(localized: "New Mind Map"),
+            isPresented: $isCreatingMindMap
+        ) {
+            TextField(String(localized: "Mind Map Title"), text: $newMindMapTitle)
+            Button(String(localized: "Cancel"), role: .cancel) {
+                newMindMapTitle = ""
+            }
+            Button(String(localized: "Create")) {
+                let title = newMindMapTitle
+                newMindMapTitle = ""
+                if let created = workspace.createNewMindMap(title: title) {
+                    foundation.updateSession(document: created) { session in
+                        session.presentationMode = .mindMap
                     }
                 }
             }
@@ -216,7 +273,7 @@ struct LeafspanIPadRootView: View {
                     .padding(.top, 8)
                     .padding(.bottom, hasMultipleDocumentTypes ? 6 : 10)
 
-                if hasMultipleDocumentTypes && !isSearchActive {
+                if !isSearchActive {
                     sidebarFilterStrip
                         .padding(.bottom, 8)
                 }
@@ -243,13 +300,32 @@ struct LeafspanIPadRootView: View {
                     }
                     .accessibilityLabel(String(localized: "Quick Open"))
 
-                    Button {
-                        newNoteTitle = ""
-                        isCreatingNote = true
+                    Menu {
+                        Button {
+                            newNoteTitle = ""
+                            isCreatingNote = true
+                        } label: {
+                            Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
+                        }
+
+                        Button {
+                            newMindMapTitle = ""
+                            isCreatingMindMap = true
+                        } label: {
+                            Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+
+                        Divider()
+
+                        Button {
+                            platform.requestDocumentImporter()
+                        } label: {
+                            Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
+                        }
                     } label: {
-                        Image(systemName: "square.and.pencil")
+                        Image(systemName: "plus")
                     }
-                    .accessibilityLabel(String(localized: "New Note"))
+                    .accessibilityLabel(String(localized: "New"))
                 }
 
                 Menu {
@@ -330,15 +406,37 @@ struct LeafspanIPadRootView: View {
         return present >= 2
     }
 
+    private var availableSidebarFilters: [IPadSidebarFilter] {
+        let stats = workspace.workspaceStats
+        var filters: [IPadSidebarFilter] = [.all, .recent]
+        if !workspace.favoriteDocuments.isEmpty {
+            filters.append(.favorites)
+        }
+        if hasMultipleDocumentTypes {
+            if stats.notes > 0 { filters.append(.notes) }
+            if stats.pdfs > 0 { filters.append(.pdfs) }
+            if stats.mindMaps > 0 { filters.append(.mindMaps) }
+        }
+        return filters
+    }
+
     private var filteredDocuments: [LeafspanDocument] {
-        guard sidebarFilter != .all else { return workspace.documents }
-        return workspace.flattenedOpenableDocuments.filter { sidebarFilter.matches($0.kind) }
+        switch sidebarFilter {
+        case .all:
+            return workspace.documents
+        case .recent:
+            return workspace.recentDocuments
+        case .favorites:
+            return workspace.favoriteDocuments
+        case .notes, .pdfs, .mindMaps:
+            return workspace.flattenedOpenableDocuments.filter { sidebarFilter.matches($0.kind) }
+        }
     }
 
     private var sidebarFilterStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(IPadSidebarFilter.allCases) { filter in
+                ForEach(availableSidebarFilters) { filter in
                     let active = sidebarFilter == filter
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -438,6 +536,12 @@ struct LeafspanIPadRootView: View {
 
                 Spacer(minLength: 6)
 
+                if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(appearance.theme.accent.opacity(0.85))
+                }
+
                 if item.kind == .folder, !item.children.isEmpty {
                     Text("\(item.children.count)")
                         .font(.caption2.weight(.medium).monospacedDigit())
@@ -463,6 +567,19 @@ struct LeafspanIPadRootView: View {
         .disabled(!item.kind.opensInsideLeafspan)
         .contextMenu {
             if item.kind.opensInsideLeafspan {
+                Button {
+                    workspace.toggleFavorite(item)
+                } label: {
+                    Label(
+                        workspace.isFavorite(item)
+                            ? String(localized: "Remove Favorite")
+                            : String(localized: "Add to Favorites"),
+                        systemImage: workspace.isFavorite(item) ? "star.slash" : "star"
+                    )
+                }
+
+                Divider()
+
                 Button {
                     renameDocumentTitle = item.name
                     renamingDocument = item
@@ -604,8 +721,7 @@ struct LeafspanIPadRootView: View {
             IPadDocumentHost(
                 document: workspace.selectedDocument,
                 workspaceRoot: workspace.root,
-                onStudyModeChange: { active in
-                    foundation.setStudyModeActive(active)
+                onStudyModeChange: { _ in
                     applyColumnLayout(layout)
                 }
             )

@@ -1,3 +1,4 @@
+import Foundation
 import LeafspanShared
 import SwiftUI
 
@@ -5,6 +6,11 @@ import SwiftUI
 final class IPadWorkspaceFoundationState: ObservableObject {
     @Published private(set) var interaction = LeafspanWorkspaceInteractionState()
     @Published private(set) var sessions: [String: LeafspanDocumentSessionState] = [:]
+
+    private var workspaceRoot: URL?
+    private var workspaceNamespace: String?
+    private var knownDocuments: [String: LeafspanDocument] = [:]
+    private var pendingRestoration: PersistedWorkspaceContext?
 
     var isContentFocused: Bool {
         interaction.layout == .focus || interaction.navigation == .hidden
@@ -14,11 +20,61 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         interaction.layout == .split && interaction.companionDocumentID != nil
     }
 
+    /// Binds the transient UI state to one workspace and restores its last
+    /// Primary/Companion context when those files still exist.
+    ///
+    /// Persistence uses workspace-relative locators, not LeafspanDocument.id as
+    /// a promise of rename/move-stable identity. Missing files degrade safely.
+    @discardableResult
+    func bindWorkspace(
+        root: URL?,
+        documents: [LeafspanDocument]
+    ) -> LeafspanDocument? {
+        guard let root else {
+            clearWorkspaceBinding()
+            return nil
+        }
+
+        let namespace = Self.namespace(for: root)
+        if workspaceNamespace != namespace {
+            workspaceRoot = root.standardizedFileURL
+            workspaceNamespace = namespace
+            sessions = [:]
+            interaction = LeafspanWorkspaceInteractionState()
+            pendingRestoration = loadPersistedContext(namespace: namespace)
+        } else {
+            workspaceRoot = root.standardizedFileURL
+        }
+
+        knownDocuments = flatten(documents).reduce(into: [:]) { result, document in
+            result[document.id] = document
+        }
+
+        guard let pendingRestoration else {
+            pruneUnavailableSessions()
+            return nil
+        }
+
+        // If a restored workspace has not finished scanning yet, keep the
+        // pending payload and retry when the document list changes.
+        if documents.isEmpty,
+           pendingRestoration.hasDocumentReferences {
+            return nil
+        }
+
+        let restoredPrimary = restore(pendingRestoration)
+        self.pendingRestoration = nil
+        persistWorkspaceContext()
+        return restoredPrimary
+    }
+
     func activatePrimary(_ document: LeafspanDocument?) {
         interaction.primaryDocumentID = document?.id
         interaction.focusedPane = .primary
-        guard let document else { return }
-        ensureSession(for: document)
+        if let document {
+            ensureSession(for: document)
+        }
+        persistWorkspaceContext()
     }
 
     func activateCompanion(_ document: LeafspanDocument?) {
@@ -26,26 +82,23 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         guard let document else {
             if interaction.layout == .split {
                 interaction.layout = .browse
+                interaction.navigation = .shown
             }
+            interaction.focusedPane = .primary
+            persistWorkspaceContext()
             return
         }
+
         ensureSession(for: document)
         interaction.layout = .split
         interaction.focusedPane = .companion
         interaction.navigation = .hidden
+        persistWorkspaceContext()
     }
 
-    func setStudyModeActive(_ active: Bool) {
-        if active {
-            interaction.layout = .split
-            interaction.navigation = .hidden
-            interaction.focusedPane = .primary
-        } else {
-            interaction.layout = .browse
-            interaction.navigation = .shown
-            interaction.focusedPane = .primary
-            interaction.companionDocumentID = nil
-        }
+    func focusPane(_ pane: LeafspanWorkspaceFocusedPane) {
+        guard pane == .primary || interaction.companionDocumentID != nil else { return }
+        interaction.focusedPane = pane
     }
 
     func focusPrimary() {
@@ -68,6 +121,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             ?? LeafspanDocumentSessionState(documentID: document.id, kind: document.kind)
         update(&session)
         sessions[document.id] = session
+        persistWorkspaceContext()
     }
 
     func session(for document: LeafspanDocument) -> LeafspanDocumentSessionState {
@@ -82,4 +136,190 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             kind: document.kind
         )
     }
+
+    private func clearWorkspaceBinding() {
+        workspaceRoot = nil
+        workspaceNamespace = nil
+        knownDocuments = [:]
+        pendingRestoration = nil
+        sessions = [:]
+        interaction = LeafspanWorkspaceInteractionState()
+    }
+
+    @discardableResult
+    private func restore(
+        _ persisted: PersistedWorkspaceContext
+    ) -> LeafspanDocument? {
+        sessions = [:]
+
+        for storedSession in persisted.sessions {
+            guard let document = document(locator: storedSession.locator),
+                  document.kind == storedSession.kind else {
+                continue
+            }
+
+            var session = LeafspanDocumentSessionState(
+                documentID: document.id,
+                kind: document.kind,
+                presentationMode: storedSession.presentationMode
+            )
+            session.viewport.page = storedSession.page
+            sessions[document.id] = session
+        }
+
+        let primary = persisted.primaryLocator.flatMap(document(locator:))
+        let companion = persisted.companionLocator.flatMap(document(locator:))
+
+        interaction.primaryDocumentID = primary?.id
+        interaction.companionDocumentID = companion?.id
+        interaction.focusedPane = .primary
+
+        if companion != nil {
+            interaction.layout = .split
+            interaction.navigation = .hidden
+        } else {
+            interaction.layout = .browse
+            interaction.navigation = .shown
+        }
+
+        if let primary {
+            ensureSession(for: primary)
+        }
+        if let companion {
+            ensureSession(for: companion)
+        }
+        return primary
+    }
+
+    private func pruneUnavailableSessions() {
+        let availableIDs = Set(knownDocuments.keys)
+        let previous = sessions
+        sessions = sessions.filter { availableIDs.contains($0.key) }
+
+        if let primaryID = interaction.primaryDocumentID,
+           !availableIDs.contains(primaryID) {
+            interaction.primaryDocumentID = nil
+        }
+        if let companionID = interaction.companionDocumentID,
+           !availableIDs.contains(companionID) {
+            interaction.companionDocumentID = nil
+            if interaction.layout == .split {
+                interaction.layout = .browse
+                interaction.navigation = .shown
+                interaction.focusedPane = .primary
+            }
+        }
+
+        if previous != sessions {
+            persistWorkspaceContext()
+        }
+    }
+
+    private func document(locator: String) -> LeafspanDocument? {
+        guard let root = workspaceRoot else { return nil }
+        let candidate = root
+            .appendingPathComponent(locator)
+            .standardizedFileURL
+        return knownDocuments[candidate.path]
+            ?? knownDocuments.values.first {
+                $0.url.standardizedFileURL.path == candidate.path
+            }
+    }
+
+    private func locator(for document: LeafspanDocument) -> String? {
+        guard let root = workspaceRoot else { return nil }
+
+        let rootPath = root.standardizedFileURL.path
+        let documentPath = document.url.standardizedFileURL.path
+        guard documentPath != rootPath else { return "" }
+
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard documentPath.hasPrefix(prefix) else { return nil }
+        return String(documentPath.dropFirst(prefix.count))
+    }
+
+    private func persistWorkspaceContext() {
+        guard let namespace = workspaceNamespace else { return }
+
+        let primary = interaction.primaryDocumentID
+            .flatMap { knownDocuments[$0] }
+            .flatMap(locator(for:))
+        let companion = interaction.companionDocumentID
+            .flatMap { knownDocuments[$0] }
+            .flatMap(locator(for:))
+
+        let persistedSessions = sessions.values.compactMap { session -> PersistedSession? in
+            guard let document = knownDocuments[session.documentID],
+                  let locator = locator(for: document) else {
+                return nil
+            }
+            return PersistedSession(
+                locator: locator,
+                kind: session.kind,
+                presentationMode: session.presentationMode,
+                page: session.viewport.page
+            )
+        }
+
+        let payload = PersistedWorkspaceContext(
+            primaryLocator: primary,
+            companionLocator: companion,
+            sessions: persistedSessions.sorted { $0.locator < $1.locator }
+        )
+
+        do {
+            let data = try JSONEncoder().encode(payload)
+            UserDefaults.standard.set(
+                data,
+                forKey: Self.persistenceKey(namespace: namespace)
+            )
+        } catch {
+            // Session persistence must never block document work.
+        }
+    }
+
+    private func loadPersistedContext(
+        namespace: String
+    ) -> PersistedWorkspaceContext? {
+        guard let data = UserDefaults.standard.data(
+            forKey: Self.persistenceKey(namespace: namespace)
+        ) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(
+            PersistedWorkspaceContext.self,
+            from: data
+        )
+    }
+
+    private func flatten(_ documents: [LeafspanDocument]) -> [LeafspanDocument] {
+        documents.flatMap { document in
+            [document] + flatten(document.children)
+        }
+    }
+
+    private static func namespace(for root: URL) -> String {
+        Data(root.standardizedFileURL.path.utf8).base64EncodedString()
+    }
+
+    private static func persistenceKey(namespace: String) -> String {
+        "leafspan.ipad.session-context." + namespace
+    }
+}
+
+private struct PersistedWorkspaceContext: Codable {
+    let primaryLocator: String?
+    let companionLocator: String?
+    let sessions: [PersistedSession]
+
+    var hasDocumentReferences: Bool {
+        primaryLocator != nil || companionLocator != nil || !sessions.isEmpty
+    }
+}
+
+private struct PersistedSession: Codable {
+    let locator: String
+    let kind: LeafspanDocumentKind
+    let presentationMode: LeafspanDocumentPresentationMode
+    let page: Int?
 }

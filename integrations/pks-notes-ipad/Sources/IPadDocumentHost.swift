@@ -12,15 +12,77 @@ struct IPadDocumentHost: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @State private var showsAppearancePopover = false
     @State private var showsInfoPopover = false
+    @State private var isChoosingCompanion = false
+    @State private var activeCompanionPane: IPadCompanionPane = .primary
+
+    private var companionDocument: LeafspanDocument? {
+        guard let companionID = foundation.interaction.companionDocumentID,
+              companionID != document?.id else { return nil }
+        return workspace.flattenedOpenableDocuments.first { $0.id == companionID }
+    }
+
+    private var eligibleCompanionDocuments: [LeafspanDocument] {
+        workspace.flattenedOpenableDocuments.filter { $0.id != document?.id }
+    }
 
     var body: some View {
-        LeafspanDocumentDetail(
-            document: document,
-            workspaceRoot: workspaceRoot,
-            initialPresentationMode: currentPresentationMode,
-            onPresentationModeChange: updatePresentationMode,
-            onStudyModeChange: onStudyModeChange
-        )
+        Group {
+            if let document,
+               let companionDocument,
+               foundation.isSplit,
+               document.kind != .pdf {
+                IPadCompanionHost(
+                    activePane: $activeCompanionPane,
+                    primaryTitle: document.name,
+                    companionTitle: companionDocument.name
+                ) {
+                    LeafspanDocumentDetail(
+                        document: document,
+                        workspaceRoot: workspaceRoot,
+                        initialPresentationMode: currentPresentationMode(for: document),
+                        onPresentationModeChange: { updatePresentationMode($0, for: document) },
+                        onStudyModeChange: onStudyModeChange
+                    )
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded {
+                        foundation.focusPane(.primary)
+                    })
+                } companion: {
+                    LeafspanDocumentDetail(
+                        document: companionDocument,
+                        workspaceRoot: workspaceRoot,
+                        initialPresentationMode: currentPresentationMode(for: companionDocument),
+                        onPresentationModeChange: { updatePresentationMode($0, for: companionDocument) },
+                        onStudyModeChange: nil
+                    )
+                    .id(companionDocument.id)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded {
+                        foundation.focusPane(.companion)
+                    })
+                }
+            } else {
+                LeafspanDocumentDetail(
+                    document: document,
+                    workspaceRoot: workspaceRoot,
+                    initialPresentationMode: document.flatMap { currentPresentationMode(for: $0) },
+                    onPresentationModeChange: { mode in
+                        if let document { updatePresentationMode(mode, for: document) }
+                    },
+                    onStudyModeChange: onStudyModeChange
+                )
+            }
+        }
+        .sheet(isPresented: $isChoosingCompanion) {
+            IPadCompanionDocumentPicker(
+                documents: eligibleCompanionDocuments,
+                onSelect: { selected in
+                    foundation.activateCompanion(selected)
+                    activeCompanionPane = .companion
+                }
+            )
+            .environmentObject(appearance)
+        }
         .background(appearance.theme.canvas)
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
@@ -55,6 +117,28 @@ struct IPadDocumentHost: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if let document, document.kind != .pdf, !eligibleCompanionDocuments.isEmpty {
+                    Menu {
+                        Button {
+                            isChoosingCompanion = true
+                        } label: {
+                            Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
+                        }
+                        if foundation.isSplit {
+                            Button(role: .destructive) {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                    foundation.activateCompanion(nil)
+                                }
+                            } label: {
+                                Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: foundation.isSplit ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                    }
+                    .accessibilityLabel(String(localized: "Companion View"))
+                }
+
                 if let document {
                     Button {
                         showsInfoPopover.toggle()
@@ -91,16 +175,17 @@ struct IPadDocumentHost: View {
         }
     }
 
-    private var currentPresentationMode: LeafspanDocumentPresentationMode? {
-        guard let document else { return nil }
-        return foundation.session(for: document).presentationMode
+    private func currentPresentationMode(
+        for target: LeafspanDocument
+    ) -> LeafspanDocumentPresentationMode? {
+        foundation.session(for: target).presentationMode
     }
 
     private func updatePresentationMode(
-        _ mode: LeafspanDocumentPresentationMode
+        _ mode: LeafspanDocumentPresentationMode,
+        for target: LeafspanDocument
     ) {
-        guard let document else { return }
-        foundation.updateSession(document: document) { session in
+        foundation.updateSession(document: target) { session in
             session.presentationMode = mode
         }
     }
@@ -279,5 +364,63 @@ private struct IPadDocumentInfoPopover: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+}
+
+
+private struct IPadCompanionDocumentPicker: View {
+    let documents: [LeafspanDocument]
+    let onSelect: (LeafspanDocument) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var query = ""
+
+    private var filtered: [LeafspanDocument] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return documents }
+        return documents.filter {
+            $0.name.localizedCaseInsensitiveContains(q)
+                || $0.url.lastPathComponent.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(filtered) { doc in
+                Button {
+                    onSelect(doc)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: doc.kind.iPadSymbolName)
+                            .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                            .frame(width: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(doc.name)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(appearance.theme.ink)
+                            Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                                .font(.caption2)
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(appearance.theme.canvas)
+            }
+            .scrollContentBackground(.hidden)
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Choose Companion"))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
     }
 }

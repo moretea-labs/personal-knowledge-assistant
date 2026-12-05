@@ -157,3 +157,16 @@
 "Copy Path" = "Copy Path";
 "Backlinks" = "Backlinks";
 "No backlinks found in this workspace." = "No backlinks found in this workspace.";
+"Recent" = "Recent";
+"Favorites" = "Favorites";
+"New" = "New";
+"New Text Note" = "New Text Note";
+"Import File…" = "Import File…";
+"Add to Favorites" = "Add to Favorites";
+"Remove Favorite" = "Remove Favorite";
+"Choose Companion" = "Choose Companion";
+"Choose Companion…" = "Choose Companion…";
+"Close Companion" = "Close Companion";
+"Topic 1" = "Topic 1";
+"Topic 2" = "Topic 2";
+"This file type cannot be opened in Leafspan." = "This file type cannot be opened in Leafspan.";
