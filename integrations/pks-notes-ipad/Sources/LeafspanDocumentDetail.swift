@@ -390,6 +390,7 @@ private struct ExternalMindMapImportView: View {
     private enum SourceFormat {
         case opml
         case xmind
+        case mindNode
         case unsupported
     }
 
@@ -408,6 +409,8 @@ private struct ExternalMindMapImportView: View {
             .opml
         case "xmind":
             .xmind
+        case "mindnode":
+            .mindNode
         default:
             .unsupported
         }
@@ -462,6 +465,8 @@ private struct ExternalMindMapImportView: View {
                     markdown = try LeafspanOPMLMindMapImport.markdown(from: data)
                 case .xmind:
                     markdown = try LeafspanXMindImport.markdown(from: url)
+                case .mindNode:
+                    markdown = try LeafspanMindNodeImport.markdown(from: url)
                 case .unsupported:
                     return
                 }
