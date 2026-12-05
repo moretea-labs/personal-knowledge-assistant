@@ -92,6 +92,11 @@ struct IPadDocumentHost: View {
             }
         }
         .background(appearance.theme.canvas)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if workspace.openTabs.count >= 2 {
+                openTabsStrip
+            }
+        }
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
 
@@ -222,6 +227,69 @@ struct IPadDocumentHost: View {
                     .accessibilityLabel(String(localized: "Document"))
                 }
             }
+        }
+    }
+
+
+    private var openTabsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(workspace.openTabs) { tab in
+                    let isActive = tab.id == document?.id
+                    HStack(spacing: 6) {
+                        Button {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                                workspace.selectedDocument = tab
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: tab.kind.iPadSymbolName)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(isActive ? appearance.theme.accent : tab.kind.iPadTint(theme: appearance.theme))
+                                Text(tab.name)
+                                    .font(.caption.weight(isActive ? .semibold : .medium))
+                                    .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: 160, alignment: .leading)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                                workspace.closeTab(tab)
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(appearance.theme.mutedInk)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 5)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+                    )
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+        }
+        .background(appearance.theme.sidebarCanvas.opacity(0.95))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(appearance.theme.hairline)
+                .frame(height: 0.5)
         }
     }
 

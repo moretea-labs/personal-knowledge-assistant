@@ -5,9 +5,11 @@ import LeafspanShared
 final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var root: URL?
     @Published private(set) var documents: [LeafspanDocument] = []
+    @Published private(set) var openTabs: [LeafspanDocument] = []
     @Published var selectedDocument: LeafspanDocument? {
         didSet {
             if let doc = selectedDocument, doc.kind.opensInsideLeafspan {
+                recordOpenTab(doc)
                 recordRecentDocument(doc)
             }
         }
@@ -234,6 +236,34 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             guard !Task.isCancelled, searchQuery == query else { return }
             searchResult = result
             isSearching = false
+        }
+    }
+
+    private func recordOpenTab(_ document: LeafspanDocument) {
+        if let idx = openTabs.firstIndex(where: { $0.id == document.id }) {
+            if openTabs[idx] != document {
+                openTabs[idx] = document
+            }
+            return
+        }
+        var updated = openTabs
+        updated.append(document)
+        if updated.count > 8 {
+            updated.removeFirst(updated.count - 8)
+        }
+        openTabs = updated
+    }
+
+    func closeTab(_ document: LeafspanDocument) {
+        guard let idx = openTabs.firstIndex(where: { $0.id == document.id }) else { return }
+        openTabs.remove(at: idx)
+        if selectedDocument?.id == document.id {
+            if openTabs.isEmpty {
+                selectedDocument = nil
+            } else {
+                let nextIndex = min(idx, openTabs.count - 1)
+                selectedDocument = openTabs[nextIndex]
+            }
         }
     }
 
@@ -612,6 +642,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
         accessingURL = didStart ? url : nil
         root = url
+        openTabs = []
         selectedDocument = nil
         searchQuery = ""
         searchResult = LeafspanWorkspaceSearch.Result()
