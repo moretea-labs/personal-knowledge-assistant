@@ -41,3 +41,9 @@
 "Delete Branch" = "删除分支";
 "Delete Branch?" = "删除分支？";
 "This removes the selected node and its Markdown subtree." = "这会删除所选节点及其 Markdown 子树。";
+"Add Mind Map Node" = "新增脑图节点";
+"Rename Mind Map Node" = "重命名脑图节点";
+"Move Mind Map Node" = "移动脑图节点";
+"Change Mind Map Level" = "调整脑图层级";
+"Delete Mind Map Node" = "删除脑图节点";
+"Delete Mind Map Branch" = "删除脑图分支";

@@ -41,3 +41,9 @@
 "Delete Branch" = "Delete Branch";
 "Delete Branch?" = "Delete Branch?";
 "This removes the selected node and its Markdown subtree." = "This removes the selected node and its Markdown subtree.";
+"Add Mind Map Node" = "Add Mind Map Node";
+"Rename Mind Map Node" = "Rename Mind Map Node";
+"Move Mind Map Node" = "Move Mind Map Node";
+"Change Mind Map Level" = "Change Mind Map Level";
+"Delete Mind Map Node" = "Delete Mind Map Node";
+"Delete Mind Map Branch" = "Delete Mind Map Branch";

@@ -2449,21 +2449,20 @@ struct MindMapCanvas: View {
                 return true
             }
 
-            let placement: MindMapDropPlacement
-            let sourceIsList = MindMapOutline.isListNode(in: source, nodeID: draggedID)
-            let targetIsList = MindMapOutline.isListNode(in: source, nodeID: node.id)
-            if sourceIsList == targetIsList {
-                let edgeZone = min(16, dropHeight * 0.25)
-                if location.y < edgeZone {
-                    placement = .before
-                } else if location.y > dropHeight - edgeZone {
-                    placement = .after
-                } else {
-                    placement = .child
-                }
-            } else {
-                placement = .child
-            }
+            let sourceIsList = MindMapOutline.isListNode(
+                in: source,
+                nodeID: draggedID
+            )
+            let targetIsList = MindMapOutline.isListNode(
+                in: source,
+                nodeID: node.id
+            )
+            let placement = LeafspanMindMapDropPlacementResolver.placement(
+                sourceIsList: sourceIsList,
+                targetIsList: targetIsList,
+                locationY: Double(location.y),
+                targetHeight: Double(dropHeight)
+            )
 
             guard let outcome = MindMapOutline.moveNodeSubtreeWithOutcome(
                 in: source, nodeID: draggedID, relativeTo: node.id, placement: placement

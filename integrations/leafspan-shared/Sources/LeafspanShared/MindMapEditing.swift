@@ -11,6 +11,87 @@ public enum LeafspanMindMapSiblingMoveDirection: Equatable, Sendable {
     case down
 }
 
+public enum LeafspanMindMapEditAction: String, Equatable, Sendable {
+    case addChild
+    case addSibling
+    case rename
+    case move
+    case promote
+    case demote
+    case deleteNode
+    case deleteBranch
+}
+
+public struct LeafspanMindMapEditTransaction: Equatable, Sendable {
+    public let beforeSource: String
+    public let afterSource: String
+    public let beforeSelectionID: Int?
+    public let afterSelectionID: Int?
+    public let action: LeafspanMindMapEditAction
+
+    public init?(
+        beforeSource: String,
+        afterSource: String,
+        beforeSelectionID: Int?,
+        afterSelectionID: Int?,
+        action: LeafspanMindMapEditAction
+    ) {
+        guard beforeSource != afterSource else { return nil }
+        self.beforeSource = beforeSource
+        self.afterSource = afterSource
+        self.beforeSelectionID = beforeSelectionID
+        self.afterSelectionID = afterSelectionID
+        self.action = action
+    }
+
+    public var reversed: LeafspanMindMapEditTransaction {
+        LeafspanMindMapEditTransaction(
+            uncheckedBeforeSource: afterSource,
+            afterSource: beforeSource,
+            beforeSelectionID: afterSelectionID,
+            afterSelectionID: beforeSelectionID,
+            action: action
+        )
+    }
+
+    private init(
+        uncheckedBeforeSource beforeSource: String,
+        afterSource: String,
+        beforeSelectionID: Int?,
+        afterSelectionID: Int?,
+        action: LeafspanMindMapEditAction
+    ) {
+        self.beforeSource = beforeSource
+        self.afterSource = afterSource
+        self.beforeSelectionID = beforeSelectionID
+        self.afterSelectionID = afterSelectionID
+        self.action = action
+    }
+}
+
+public enum LeafspanMindMapDropPlacementResolver {
+    public static func placement(
+        sourceIsList: Bool,
+        targetIsList: Bool,
+        locationY: Double,
+        targetHeight: Double
+    ) -> LeafspanMindMapDropPlacement {
+        guard sourceIsList == targetIsList,
+              targetHeight > 0 else {
+            return .child
+        }
+
+        let edgeZone = min(16, targetHeight * 0.25)
+        if locationY < edgeZone {
+            return .before
+        }
+        if locationY > targetHeight - edgeZone {
+            return .after
+        }
+        return .child
+    }
+}
+
 public struct LeafspanMindMapMoveOutcome: Equatable, Sendable {
     public let source: String
     public let movedNodeID: Int

@@ -46,9 +46,45 @@ struct LeafspanDocumentDetail: View {
     }
 }
 
+private final class IPadMindMapUndoTarget: NSObject, ObservableObject {
+    var apply: ((LeafspanMindMapEditTransaction) -> Void)?
+
+    func registerUndo(
+        for transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager?,
+        actionName: String
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { target in
+            target.perform(
+                transaction.reversed,
+                undoManager: undoManager,
+                actionName: actionName
+            )
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    private func perform(
+        _ transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager,
+        actionName: String
+    ) {
+        apply?(transaction)
+        registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: actionName
+        )
+    }
+}
+
 private struct MarkdownFilePreview: View {
     let url: URL
 
+    @Environment(\.undoManager) private var undoManager
+    @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
+    @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var isEditing = false
     @State private var showsMindMap = false
@@ -62,7 +98,9 @@ private struct MarkdownFilePreview: View {
                     markdown: Binding(
                         get: { document.draft },
                         set: { document.updateDraft($0) }
-                    )
+                    ),
+                    selectionRequest: $mindMapSelectionRequest,
+                    onCommit: commitMindMapTransaction
                 )
             } else if isEditing {
                 TextEditor(
@@ -95,6 +133,9 @@ private struct MarkdownFilePreview: View {
             }
         }
         .task(id: url) {
+            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapSelectionRequest = nil
+            configureMindMapUndoTarget()
             do {
                 document = try LeafspanMarkdownFileIO.load(from: url)
                 loadFailed = false
@@ -160,6 +201,48 @@ private struct MarkdownFilePreview: View {
             isPresented: $saveFailed
         ) {
             Button(String(localized: "OK"), role: .cancel) {}
+        }
+        .onDisappear {
+            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoTarget.apply = nil
+        }
+    }
+
+    private func configureMindMapUndoTarget() {
+        mindMapUndoTarget.apply = { transaction in
+            document.updateDraft(transaction.afterSource)
+            mindMapSelectionRequest = transaction.afterSelectionID
+        }
+    }
+
+    private func commitMindMapTransaction(
+        _ transaction: LeafspanMindMapEditTransaction
+    ) {
+        mindMapUndoTarget.registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: mindMapUndoActionName(transaction.action)
+        )
+        document.updateDraft(transaction.afterSource)
+        mindMapSelectionRequest = transaction.afterSelectionID
+    }
+
+    private func mindMapUndoActionName(
+        _ action: LeafspanMindMapEditAction
+    ) -> String {
+        switch action {
+        case .addChild, .addSibling:
+            return String(localized: "Add Mind Map Node")
+        case .rename:
+            return String(localized: "Rename Mind Map Node")
+        case .move:
+            return String(localized: "Move Mind Map Node")
+        case .promote, .demote:
+            return String(localized: "Change Mind Map Level")
+        case .deleteNode:
+            return String(localized: "Delete Mind Map Node")
+        case .deleteBranch:
+            return String(localized: "Delete Mind Map Branch")
         }
     }
 
@@ -366,6 +449,8 @@ private struct PDFKitReader: UIViewRepresentable {
 
 private struct IPadMindMapPreview: View {
     @Binding var markdown: String
+    @Binding var selectionRequest: Int?
+    let onCommit: (LeafspanMindMapEditTransaction) -> Void
 
     @State private var nodes: [LeafspanMindMapNode] = []
     @State private var layout = LeafspanMindMapLayoutGeometry(
@@ -388,6 +473,8 @@ private struct IPadMindMapPreview: View {
         canDeleteLeaf: false
     )
     @State private var canDeleteSelectedBranch = false
+    @State private var dropTargetID: Int?
+    @State private var dragSessionID = UUID().uuidString
 
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var liveMagnification: CGFloat = 1
@@ -444,6 +531,12 @@ private struct IPadMindMapPreview: View {
                 selectedID = oldSelectedID.flatMap {
                     mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
                 }
+            }
+            if let requestedID = selectionRequest {
+                selectedID = projectedIDs.contains(requestedID)
+                    ? requestedID
+                    : projected.first?.id
+                selectionRequest = nil
             }
             nodes = projected
             refreshSelectedActions()
@@ -547,6 +640,21 @@ private struct IPadMindMapPreview: View {
                         width: placement.size.width,
                         height: placement.size.height
                     )
+                    .draggable(dragPayload(for: node.id))
+                    .dropDestination(for: String.self) { items, location in
+                        handleNodeDrop(
+                            items,
+                            onto: node.id,
+                            locationY: location.y,
+                            targetHeight: placement.size.height
+                        )
+                    } isTargeted: { targeted in
+                        if targeted {
+                            dropTargetID = node.id
+                        } else if dropTargetID == node.id {
+                            dropTargetID = nil
+                        }
+                    }
                     .scaleEffect(effectiveZoom)
                     .position(
                         screenPoint(
@@ -755,11 +863,80 @@ private struct IPadMindMapPreview: View {
         }
         .padding(.horizontal, 14)
         .background(
-            selectedID == node.id
-                ? Color.accentColor.opacity(0.12)
-                : Color(uiColor: .secondarySystemBackground)
+            dropTargetID == node.id
+                ? Color.accentColor.opacity(0.18)
+                : (selectedID == node.id
+                    ? Color.accentColor.opacity(0.12)
+                    : Color(uiColor: .secondarySystemBackground))
         )
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func dragPayload(for nodeID: Int) -> String {
+        "leafspan-mindmap-node:\(dragSessionID):\(nodeID)"
+    }
+
+    private func draggedNodeID(
+        from items: [String],
+        targetID: Int
+    ) -> Int? {
+        let prefix = "leafspan-mindmap-node:\(dragSessionID):"
+        guard let payload = items.first(where: { $0.hasPrefix(prefix) }),
+              let nodeID = Int(payload.dropFirst(prefix.count)),
+              nodeID != targetID,
+              nodes.contains(where: { $0.id == nodeID }) else {
+            return nil
+        }
+        return nodeID
+    }
+
+    private func handleNodeDrop(
+        _ items: [String],
+        onto targetID: Int,
+        locationY: CGFloat,
+        targetHeight: CGFloat
+    ) -> Bool {
+        defer { dropTargetID = nil }
+        guard let draggedID = draggedNodeID(
+            from: items,
+            targetID: targetID
+        ) else {
+            return false
+        }
+
+        let sourceIsList = LeafspanMindMapEditing.isListNode(
+            in: markdown,
+            nodeID: draggedID
+        )
+        let targetIsList = LeafspanMindMapEditing.isListNode(
+            in: markdown,
+            nodeID: targetID
+        )
+        let placement = LeafspanMindMapDropPlacementResolver.placement(
+            sourceIsList: sourceIsList,
+            targetIsList: targetIsList,
+            locationY: Double(locationY),
+            targetHeight: Double(targetHeight)
+        )
+
+        guard let outcome = LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+            in: markdown,
+            nodeID: draggedID,
+            relativeTo: targetID,
+            placement: placement
+        ) else {
+            return false
+        }
+
+        if placement == .child {
+            collapsed.remove(targetID)
+        }
+        commitEditedMarkdown(
+            outcome.source,
+            preferredNodeID: outcome.movedNodeID,
+            action: .move
+        )
+        return true
     }
 
     private func refreshSelectedActions() {
@@ -792,9 +969,10 @@ private struct IPadMindMapPreview: View {
               ) else {
             return
         }
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             outcome.source,
-            preferredNodeID: outcome.nodeID
+            preferredNodeID: outcome.nodeID,
+            action: .addChild
         )
     }
 
@@ -806,9 +984,10 @@ private struct IPadMindMapPreview: View {
               ) else {
             return
         }
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             outcome.source,
-            preferredNodeID: outcome.nodeID
+            preferredNodeID: outcome.nodeID,
+            action: .addSibling
         )
     }
 
@@ -830,9 +1009,10 @@ private struct IPadMindMapPreview: View {
               ) else {
             return
         }
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             source,
-            selectionOriginID: selectedID
+            selectionOriginID: selectedID,
+            action: .rename
         )
     }
 
@@ -847,9 +1027,10 @@ private struct IPadMindMapPreview: View {
               ) else {
             return
         }
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             outcome.source,
-            preferredNodeID: outcome.movedNodeID
+            preferredNodeID: outcome.movedNodeID,
+            action: .move
         )
     }
 
@@ -862,9 +1043,10 @@ private struct IPadMindMapPreview: View {
               ) else {
             return
         }
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             source,
-            selectionOriginID: selectedID
+            selectionOriginID: selectedID,
+            action: deeper ? .demote : .promote
         )
     }
 
@@ -879,9 +1061,10 @@ private struct IPadMindMapPreview: View {
         let parentID = LeafspanMindMapProjection.parentByID(
             in: nodes
         )[selectedID]
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             source,
-            selectionOriginID: parentID
+            selectionOriginID: parentID,
+            action: .deleteNode
         )
     }
 
@@ -903,17 +1086,21 @@ private struct IPadMindMapPreview: View {
             in: nodes
         )[selectedID]
         pendingBranchDeletion = nil
-        applyEditedMarkdown(
+        commitEditedMarkdown(
             source,
-            selectionOriginID: parentID
+            selectionOriginID: parentID,
+            action: .deleteBranch
         )
     }
 
-    private func applyEditedMarkdown(
+    private func commitEditedMarkdown(
         _ source: String,
         preferredNodeID: Int? = nil,
-        selectionOriginID: Int? = nil
+        selectionOriginID: Int? = nil,
+        action: LeafspanMindMapEditAction
     ) {
+        let beforeSource = markdown
+        let beforeSelectionID = selectedID
         let oldNodes = nodes
         let oldCollapsed = collapsed
         let oldSelection = selectionOriginID ?? selectedID
@@ -924,22 +1111,34 @@ private struct IPadMindMapPreview: View {
             to: projected
         )
 
-        markdown = source
+        let afterSelectionID: Int?
+        if let preferredNodeID,
+           projectedIDs.contains(preferredNodeID) {
+            afterSelectionID = preferredNodeID
+        } else if let oldSelection {
+            afterSelectionID = mapping[oldSelection]
+                ?? (projectedIDs.contains(oldSelection) ? oldSelection : nil)
+                ?? projected.first?.id
+        } else {
+            afterSelectionID = projected.first?.id
+        }
+
+        guard let transaction = LeafspanMindMapEditTransaction(
+            beforeSource: beforeSource,
+            afterSource: source,
+            beforeSelectionID: beforeSelectionID,
+            afterSelectionID: afterSelectionID,
+            action: action
+        ) else {
+            return
+        }
+
+        onCommit(transaction)
         nodes = projected
         collapsed = Set(oldCollapsed.compactMap {
             mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
         })
-
-        if let preferredNodeID,
-           projectedIDs.contains(preferredNodeID) {
-            selectedID = preferredNodeID
-        } else if let oldSelection {
-            selectedID = mapping[oldSelection]
-                ?? (projectedIDs.contains(oldSelection) ? oldSelection : nil)
-                ?? projected.first?.id
-        } else {
-            selectedID = projected.first?.id
-        }
+        selectedID = afterSelectionID
         refreshSelectedActions()
         rebuildLayout()
     }
