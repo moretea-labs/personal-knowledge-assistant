@@ -1,0 +1,94 @@
+import Foundation
+import LeafspanShared
+import XCTest
+
+final class InkAndHandwrittenTests: XCTestCase {
+    func testHandwrittenDocumentKindSemantics() {
+        let url = URL(fileURLWithPath: "/tmp/Sketchbook.leafnote")
+        let kind = LeafspanDocumentKind(url: url)
+        XCTAssertEqual(kind, .handwritten)
+        XCTAssertTrue(kind.opensInsideLeafspan)
+        XCTAssertEqual(kind.defaultPresentationMode, .write)
+        XCTAssertTrue(kind.capabilities.contains(.ink))
+        XCTAssertTrue(kind.capabilities.contains(.companion))
+        XCTAssertTrue(kind.capabilities.contains(.export))
+
+        let doc = LeafspanDocument(url: url, kind: kind)
+        XCTAssertEqual(doc.name, "Sketchbook")
+    }
+
+    func testWorkspaceScannerTreatsLeafnotePackageAsSingleDocument() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-scan-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let notePackage = root.appendingPathComponent("Lecture 1.leafnote")
+        try FileManager.default.createDirectory(at: notePackage, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: notePackage.appendingPathComponent("manifest.json"))
+        try Data("# Hello".utf8).write(to: root.appendingPathComponent("Notes.md"))
+
+        let scanned = try LeafspanWorkspaceScanner.scan(root: root)
+        XCTAssertEqual(scanned.count, 2)
+
+        let handwritten = scanned.first { $0.kind == .handwritten }
+        XCTAssertNotNil(handwritten)
+        XCTAssertEqual(handwritten?.name, "Lecture 1")
+        XCTAssertEqual(handwritten?.children.count, 0)
+    }
+
+    func testInkCoordinateSpaceNormalizeDenormalizeRoundTrip() {
+        let space = LeafspanInkCoordinateSpace(
+            canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+        )
+        let original = LeafspanInkDocumentPoint(x: 256, y: 683)
+        let normalized = space.normalize(original)
+        XCTAssertEqual(normalized.x, 0.25, accuracy: 0.0001)
+        XCTAssertEqual(normalized.y, 0.50, accuracy: 0.0001)
+
+        let restored = space.denormalize(normalized)
+        XCTAssertEqual(restored.x, original.x, accuracy: 0.001)
+        XCTAssertEqual(restored.y, original.y, accuracy: 0.001)
+    }
+
+    func testInkPackageStoreRoundTripAndDeletion() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-store-\(UUID().uuidString).leafnote")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = LeafspanInkPackageStore(rootURL: root)
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-1"),
+            pageID: pageID
+        )
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    )
+                )
+            ],
+            layers: [layer]
+        )
+
+        try await store.saveDocument(descriptor)
+        let loadedDescriptor = try await store.loadDocument()
+        XCTAssertEqual(loadedDescriptor, descriptor)
+
+        let payload = Data([0x01, 0x02, 0x03, 0x04])
+        try await store.savePayload(payload, for: layer)
+        let loadedPayload = try await store.loadPayload(for: layer)
+        XCTAssertEqual(loadedPayload, payload)
+
+        let pngPreview = Data([0x89, 0x50, 0x4E, 0x47])
+        try await store.savePreview(pngPreview, pageID: pageID, format: .png)
+        let loadedPreview = try await store.loadPreview(pageID: pageID, format: .png)
+        XCTAssertEqual(loadedPreview, pngPreview)
+
+        try await store.deletePayload(for: layer)
+        let deletedPayload = try await store.loadPayload(for: layer)
+        XCTAssertNil(deletedPayload)
+    }
+}

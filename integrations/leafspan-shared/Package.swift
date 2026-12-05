@@ -17,6 +17,10 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("z")
             ]
+        ),
+        .testTarget(
+            name: "LeafspanSharedTests",
+            dependencies: ["LeafspanShared"]
         )
     ]
 )
