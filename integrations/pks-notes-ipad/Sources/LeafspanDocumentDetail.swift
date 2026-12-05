@@ -23,13 +23,7 @@ struct LeafspanDocumentDetail: View {
                 case .image:
                     LocalImagePreview(url: document.url)
                 case .mindMap:
-                    ContentUnavailableView(
-                        String(localized: "Mind Map"),
-                        systemImage: "point.3.connected.trianglepath.dotted",
-                        description: Text(
-                            String(localized: "The shared mind-map engine will be connected after the platform foundation is stable.")
-                        )
-                    )
+                    ExternalMindMapImportView(url: document.url)
                 case .folder, .other:
                     ContentUnavailableView(
                         String(localized: "Select a Document"),
@@ -388,6 +382,142 @@ private struct MarkdownFilePreview: View {
             saveFailed = false
         } catch {
             saveFailed = true
+        }
+    }
+}
+
+private struct ExternalMindMapImportView: View {
+    let url: URL
+
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @State private var markdown = ""
+    @State private var selectionRequest: Int?
+    @State private var isLoaded = false
+    @State private var loadError: String?
+    @State private var importError: String?
+
+    private var isOPML: Bool {
+        url.pathExtension.lowercased() == "opml"
+    }
+
+    var body: some View {
+        Group {
+            if isOPML {
+                if let loadError {
+                    ContentUnavailableView(
+                        String(localized: "Unable to Import Mind Map"),
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(loadError)
+                    )
+                } else if isLoaded {
+                    IPadMindMapPreview(
+                        markdown: $markdown,
+                        selectionRequest: $selectionRequest,
+                        onCommit: { transaction in
+                            markdown = transaction.afterSource
+                            selectionRequest = transaction.afterSelectionID
+                        }
+                    )
+                } else {
+                    ProgressView()
+                        .controlSize(.large)
+                }
+            } else {
+                ContentUnavailableView(
+                    String(localized: "Mind Map Import"),
+                    systemImage: "point.3.connected.trianglepath.dotted",
+                    description: Text(
+                        String(localized: "This mind map format is not yet available for direct import on iPad. Open it in Leafspan on Mac to convert it to editable Markdown.")
+                    )
+                )
+            }
+        }
+        .task(id: url) {
+            guard isOPML else { return }
+            isLoaded = false
+            loadError = nil
+            selectionRequest = nil
+            do {
+                let data = try Data(contentsOf: url)
+                markdown = try LeafspanOPMLMindMapImport.markdown(from: data)
+                isLoaded = true
+            } catch {
+                markdown = ""
+                loadError = error.localizedDescription
+            }
+        }
+        .toolbar {
+            if isOPML, isLoaded, loadError == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        importAsMarkdown()
+                    } label: {
+                        Label(
+                            String(localized: "Import as Markdown"),
+                            systemImage: "square.and.arrow.down"
+                        )
+                    }
+                }
+            }
+        }
+        .alert(
+            String(localized: "Unable to Import Mind Map"),
+            isPresented: Binding(
+                get: { importError != nil },
+                set: { if !$0 { importError = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                importError = nil
+            }
+        } message: {
+            Text(importError ?? "")
+        }
+    }
+
+    private func importAsMarkdown() {
+        do {
+            let destination = availableMarkdownDestination()
+            try Data(markdown.utf8).write(to: destination, options: .atomic)
+            workspace.refresh()
+            workspace.selectDocument(at: destination)
+            guard workspace.selectedDocument?.url.standardizedFileURL.path
+                    == destination.standardizedFileURL.path else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            importError = nil
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
+    private func availableMarkdownDestination() -> URL {
+        let directory = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent
+
+        let direct = directory
+            .appendingPathComponent(stem)
+            .appendingPathExtension("md")
+        guard FileManager.default.fileExists(atPath: direct.path) else {
+            return direct
+        }
+
+        let imported = directory
+            .appendingPathComponent(stem + " Imported")
+            .appendingPathExtension("md")
+        guard FileManager.default.fileExists(atPath: imported.path) else {
+            return imported
+        }
+
+        var suffix = 2
+        while true {
+            let candidate = directory
+                .appendingPathComponent(stem + " Imported " + String(suffix))
+                .appendingPathExtension("md")
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            suffix += 1
         }
     }
 }

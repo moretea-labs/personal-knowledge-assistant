@@ -81,3 +81,4 @@
 "New Study Note" = "新建学习笔记";
 "Unable to Create Study Note" = "无法创建学习笔记";
 "Insert Page Reference" = "插入当前页引用";
+\n"Mind Map Import" = "导入脑图";\n"Unable to Import Mind Map" = "无法导入脑图";\n"Import as Markdown" = "导入为 Markdown";\n"This mind map format is not yet available for direct import on iPad. Open it in Leafspan on Mac to convert it to editable Markdown." = "iPad 暂未支持直接导入此脑图格式。请先在 Mac 版 Leafspan 中转换为可编辑 Markdown。";\n

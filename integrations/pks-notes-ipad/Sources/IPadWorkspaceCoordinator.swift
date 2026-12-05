@@ -83,7 +83,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     func openSearchHit(_ hit: LeafspanSearchHit) {
         guard let target = hit.localFileURL else { return }
-        selectedDocument = findDocument(path: target.path, in: documents)
+        selectDocument(at: target)
+    }
+
+    func selectDocument(at url: URL) {
+        selectedDocument = findDocument(
+            path: url.standardizedFileURL.path,
+            in: documents
+        )
     }
 
     func releaseAccess() {
