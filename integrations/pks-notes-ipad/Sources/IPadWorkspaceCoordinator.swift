@@ -87,7 +87,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func selectDocument(at url: URL) {
-        selectedDocument = findDocument(
+        selectedDocument = document(at: url)
+    }
+
+    func document(at url: URL) -> LeafspanDocument? {
+        findDocument(
             path: url.standardizedFileURL.path,
             in: documents
         )

@@ -21,6 +21,34 @@ struct IPadDocumentHost: View {
         .task(id: document?.id) {
             foundation.activatePrimary(document)
         }
+        .toolbar {
+            if document != nil, !foundation.isSplit {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        if foundation.isContentFocused {
+                            foundation.showNavigation()
+                        } else {
+                            foundation.focusPrimary()
+                        }
+                    } label: {
+                        Image(
+                            systemName: foundation.isContentFocused
+                                ? "sidebar.left"
+                                : "rectangle.inset.filled"
+                        )
+                        .frame(
+                            width: 44,
+                            height: 44
+                        )
+                    }
+                    .accessibilityLabel(
+                        foundation.isContentFocused
+                            ? String(localized: "Show Navigation")
+                            : String(localized: "Focus Document")
+                    )
+                }
+            }
+        }
     }
 
     private var currentPresentationMode: LeafspanDocumentPresentationMode? {

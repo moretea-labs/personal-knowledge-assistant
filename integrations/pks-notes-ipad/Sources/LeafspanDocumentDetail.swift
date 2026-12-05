@@ -606,11 +606,6 @@ private struct LocalImagePreview: View {
     }
 }
 
-private enum IPadStudyPane: Hashable {
-    case pdf
-    case note
-}
-
 private struct IPadStudyNotePicker: View {
     let notes: [LeafspanDocument]
     let onSelect: (URL) -> Void
@@ -664,10 +659,11 @@ private struct PDFFilePreview: View {
 
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @State private var document: PDFDocument?
     @State private var studyNoteURL: URL?
     @State private var showsStudyNote = false
-    @State private var studyPane: IPadStudyPane = .pdf
+    @State private var studyPane: IPadCompanionPane = .primary
     @State private var isChoosingStudyNote = false
     @State private var studyNoteError: String?
     @State private var pendingPageReference: String?
@@ -676,49 +672,25 @@ private struct PDFFilePreview: View {
     @State private var copiedReference = false
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                if showsStudyNote, studyNoteURL != nil, geometry.size.width < 840 {
-                    Picker(String(localized: "Study View"), selection: $studyPane) {
-                        Text(String(localized: "PDF")).tag(IPadStudyPane.pdf)
-                        Text(String(localized: "Notes")).tag(IPadStudyPane.note)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                }
-
-                if showsStudyNote, let studyNoteURL {
-                    if geometry.size.width >= 840 {
-                        HStack(spacing: 0) {
-                            pdfSurface
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.09))
-                                .frame(width: 1)
-                            MarkdownFilePreview(
-                                url: studyNoteURL,
-                                presentation: .studyNote,
-                                insertionRequest: $pendingPageReference,
-                                onOpenLink: openStudyNoteLink
-                            )
-                            .id(studyNoteURL)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    } else if studyPane == .note {
-                        MarkdownFilePreview(
-                            url: studyNoteURL,
-                            presentation: .studyNote,
-                            insertionRequest: $pendingPageReference,
-                            onOpenLink: openStudyNoteLink
-                        )
-                        .id(studyNoteURL)
-                    } else {
-                        pdfSurface
-                    }
-                } else {
+        Group {
+            if showsStudyNote, let studyNoteURL {
+                IPadCompanionHost(
+                    activePane: $studyPane,
+                    primaryTitle: String(localized: "PDF"),
+                    companionTitle: String(localized: "Notes")
+                ) {
                     pdfSurface
+                } companion: {
+                    MarkdownFilePreview(
+                        url: studyNoteURL,
+                        presentation: .studyNote,
+                        insertionRequest: $pendingPageReference,
+                        onOpenLink: openStudyNoteLink
+                    )
+                    .id(studyNoteURL)
                 }
+            } else {
+                pdfSurface
             }
         }
         .task(id: url) {
@@ -726,7 +698,7 @@ private struct PDFFilePreview: View {
             loadFailed = false
             currentPage = 1
             showsStudyNote = false
-            studyPane = .pdf
+            studyPane = .primary
             pendingPageReference = nil
             let adjacent = url.deletingPathExtension().appendingPathExtension("md")
             let stored = UserDefaults.standard.string(forKey: studyNotePreferenceKey)
@@ -805,8 +777,7 @@ private struct PDFFilePreview: View {
                     Menu {
                         if studyNoteURL != nil {
                             Button {
-                                showsStudyNote.toggle()
-                                studyPane = .pdf
+                                setStudyNoteVisible(!showsStudyNote)
                             } label: {
                                 Label(
                                     showsStudyNote
@@ -893,8 +864,22 @@ private struct PDFFilePreview: View {
             selected.standardizedFileURL.path,
             forKey: studyNotePreferenceKey
         )
-        showsStudyNote = true
-        studyPane = .note
+        setStudyNoteVisible(true)
+        studyPane = .companion
+    }
+
+    private func setStudyNoteVisible(_ visible: Bool) {
+        showsStudyNote = visible
+        if visible,
+           let studyNoteURL,
+           let companion = workspace.document(at: studyNoteURL) {
+            foundation.activateCompanion(companion)
+        } else if !visible {
+            foundation.activateCompanion(nil)
+        }
+        if !visible {
+            studyPane = .primary
+        }
     }
 
     private func openStudyNoteLink(_ link: URL) -> Bool {
@@ -908,7 +893,8 @@ private struct PDFFilePreview: View {
 
         let pageCount = document?.pageCount ?? target.page
         currentPage = min(max(1, target.page), max(1, pageCount))
-        studyPane = .pdf
+        studyPane = .primary
+        foundation.activatePrimary(workspace.document(at: url))
         return true
     }
 
@@ -947,8 +933,8 @@ private struct PDFFilePreview: View {
 
     private func insertCurrentPageReference() {
         guard studyNoteURL != nil, let pageReference else { return }
-        showsStudyNote = true
-        studyPane = .note
+        setStudyNoteVisible(true)
+        studyPane = .companion
         pendingPageReference = pageReference
     }
 
