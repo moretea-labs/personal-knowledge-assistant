@@ -157,13 +157,7 @@ private struct MarkdownFilePreview: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    expandedRichBlock = nil
-                    if showsMindMap {
-                        showsMindMap = false
-                        isEditing = true
-                    } else {
-                        isEditing.toggle()
-                    }
+                    toggleEditingMode()
                 } label: {
                     Label(
                         showsMindMap
@@ -179,11 +173,7 @@ private struct MarkdownFilePreview: View {
                 .disabled(loadFailed)
 
                 Button {
-                    expandedRichBlock = nil
-                    showsMindMap.toggle()
-                    if showsMindMap {
-                        isEditing = false
-                    }
+                    toggleMindMapMode()
                 } label: {
                     Label(
                         showsMindMap
@@ -211,9 +201,42 @@ private struct MarkdownFilePreview: View {
         ) {
             Button(String(localized: "OK"), role: .cancel) {}
         }
+        .focusedSceneValue(
+            \.leafspanDocumentCommands,
+            documentCommandActions
+        )
         .onDisappear {
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapUndoTarget.apply = nil
+        }
+    }
+
+    private var documentCommandActions: IPadDocumentCommandActions {
+        .init(
+            canSave: document.isDirty && !loadFailed,
+            save: save,
+            toggleEditing: toggleEditingMode,
+            toggleMindMap: toggleMindMapMode
+        )
+    }
+
+    private func toggleEditingMode() {
+        guard !loadFailed else { return }
+        expandedRichBlock = nil
+        if showsMindMap {
+            showsMindMap = false
+            isEditing = true
+        } else {
+            isEditing.toggle()
+        }
+    }
+
+    private func toggleMindMapMode() {
+        guard !loadFailed else { return }
+        expandedRichBlock = nil
+        showsMindMap.toggle()
+        if showsMindMap {
+            isEditing = false
         }
     }
 
@@ -289,6 +312,7 @@ private struct PDFFilePreview: View {
     let url: URL
     let workspaceRoot: URL?
 
+    @EnvironmentObject private var platform: IPadPlatformServices
     @State private var document: PDFDocument?
     @State private var currentPage = 1
     @State private var loadFailed = false
@@ -364,7 +388,7 @@ private struct PDFFilePreview: View {
 
     private func copyPageReference() {
         guard let pageReference else { return }
-        UIPasteboard.general.string = pageReference
+        platform.copyText(pageReference)
         copiedReference = true
         Task {
             try? await Task.sleep(for: .seconds(1.2))

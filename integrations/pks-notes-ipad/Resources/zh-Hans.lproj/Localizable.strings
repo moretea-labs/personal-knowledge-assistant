@@ -65,3 +65,6 @@
 "Diagram Renderer Not Ready" = "图表渲染器尚未就绪。";
 "Diagram Bounds Not Ready" = "图表边界尚未就绪。";
 "Unable to Export SVG" = "无法导出 SVG。";
+"Document" = "文稿";
+"Edit / Read" = "编辑 / 阅读";
+"Mind Map / Read" = "脑图 / 阅读";

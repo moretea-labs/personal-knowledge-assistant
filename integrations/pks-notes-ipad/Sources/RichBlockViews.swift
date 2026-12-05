@@ -60,10 +60,10 @@ struct IPadRichBlockSurface: View {
     let onExpand: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var platform: IPadPlatformServices
     @StateObject private var controller = IPadRichWebBlockController()
     @State private var renderedHeight: CGFloat = 110
     @State private var showingSource = false
-    @State private var shareItem: IPadRichShareItem?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -108,7 +108,7 @@ struct IPadRichBlockSurface: View {
                     }
 
                     Button {
-                        UIPasteboard.general.string = block.source
+                        platform.copyText(block.source)
                     } label: {
                         Label(
                             String(localized: "Copy as Code"),
@@ -120,7 +120,7 @@ struct IPadRichBlockSurface: View {
                         Divider()
 
                         Button {
-                            controller.copyRenderedImage()
+                            copyRenderedImage()
                         } label: {
                             Label(
                                 String(localized: "Copy Image"),
@@ -170,9 +170,6 @@ struct IPadRichBlockSurface: View {
         } message: {
             Text(controller.errorMessage ?? "")
         }
-        .sheet(item: $shareItem) { item in
-            IPadActivityView(items: [item.url])
-        }
     }
 
     private var sourceView: some View {
@@ -220,11 +217,22 @@ struct IPadRichBlockSurface: View {
         )
     }
 
+    private func copyRenderedImage() {
+        controller.renderedImage { result in
+            switch result {
+            case .success(let image):
+                platform.copyImage(image)
+            case .failure(let error):
+                controller.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func exportPNG() {
         controller.exportPNG { result in
             switch result {
             case .success(let url):
-                shareItem = .init(url: url)
+                platform.share(url: url)
             case .failure(let error):
                 controller.errorMessage = error.localizedDescription
             }
@@ -235,7 +243,7 @@ struct IPadRichBlockSurface: View {
         controller.exportSVG { result in
             switch result {
             case .success(let url):
-                shareItem = .init(url: url)
+                platform.share(url: url)
             case .failure(let error):
                 controller.errorMessage = error.localizedDescription
             }
@@ -248,10 +256,10 @@ struct IPadRichBlockExpandedView: View {
     let onClose: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var platform: IPadPlatformServices
     @StateObject private var controller = IPadRichWebBlockController()
     @State private var renderedHeight: CGFloat = 420
     @State private var showingSource = false
-    @State private var shareItem: IPadRichShareItem?
 
     var body: some View {
         GeometryReader { proxy in
@@ -304,7 +312,7 @@ struct IPadRichBlockExpandedView: View {
                         }
 
                         Button {
-                            UIPasteboard.general.string = block.source
+                            platform.copyText(block.source)
                         } label: {
                             Label(
                                 String(localized: "Copy as Code"),
@@ -316,7 +324,7 @@ struct IPadRichBlockExpandedView: View {
                             Divider()
 
                             Button {
-                                controller.copyRenderedImage()
+                                copyRenderedImage()
                             } label: {
                                 Label(
                                     String(localized: "Copy Image"),
@@ -405,9 +413,6 @@ struct IPadRichBlockExpandedView: View {
         } message: {
             Text(controller.errorMessage ?? "")
         }
-        .sheet(item: $shareItem) { item in
-            IPadActivityView(items: [item.url])
-        }
     }
 
     private func expandedControlIcon(_ systemName: String) -> some View {
@@ -437,11 +442,22 @@ struct IPadRichBlockExpandedView: View {
         )
     }
 
+    private func copyRenderedImage() {
+        controller.renderedImage { result in
+            switch result {
+            case .success(let image):
+                platform.copyImage(image)
+            case .failure(let error):
+                controller.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     private func exportPNG() {
         controller.exportPNG { result in
             switch result {
             case .success(let url):
-                shareItem = .init(url: url)
+                platform.share(url: url)
             case .failure(let error):
                 controller.errorMessage = error.localizedDescription
             }
@@ -452,7 +468,7 @@ struct IPadRichBlockExpandedView: View {
         controller.exportSVG { result in
             switch result {
             case .success(let url):
-                shareItem = .init(url: url)
+                platform.share(url: url)
             case .failure(let error):
                 controller.errorMessage = error.localizedDescription
             }
@@ -522,17 +538,21 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
         }
     }
 
-    func copyRenderedImage() {
-        snapshotPNG { [weak self] result in
+    func renderedImage(
+        completion: @escaping (Result<UIImage, Error>) -> Void
+    ) {
+        snapshotPNG { result in
             switch result {
             case .success(let data):
                 guard let image = UIImage(data: data) else {
-                    self?.errorMessage = String(localized: "Unable to Encode PNG")
+                    completion(
+                        .failure(IPadDiagramExportError.pngEncodingFailed)
+                    )
                     return
                 }
-                UIPasteboard.general.image = image
+                completion(.success(image))
             case .failure(let error):
-                self?.errorMessage = error.localizedDescription
+                completion(.failure(error))
             }
         }
     }
@@ -829,29 +849,6 @@ struct IPadRichWebBlockView: UIViewRepresentable {
         )
         webView.loadHTMLString(html, baseURL: assets)
     }
-}
-
-struct IPadRichShareItem: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
-struct IPadActivityView: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(
-        context: Context
-    ) -> UIActivityViewController {
-        UIActivityViewController(
-            activityItems: items,
-            applicationActivities: nil
-        )
-    }
-
-    func updateUIViewController(
-        _ uiViewController: UIActivityViewController,
-        context: Context
-    ) {}
 }
 
 private enum IPadDiagramExportError: LocalizedError {

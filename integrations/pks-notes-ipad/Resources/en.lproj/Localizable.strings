@@ -65,3 +65,6 @@
 "Diagram Renderer Not Ready" = "The diagram renderer is not ready yet.";
 "Diagram Bounds Not Ready" = "The diagram bounds are not ready yet.";
 "Unable to Export SVG" = "Unable to export SVG.";
+"Document" = "Document";
+"Edit / Read" = "Edit / Read";
+"Mind Map / Read" = "Mind Map / Read";

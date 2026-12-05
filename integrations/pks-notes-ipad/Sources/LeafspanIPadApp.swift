@@ -3,23 +3,16 @@ import SwiftUI
 @main
 struct LeafspanIPadApp: App {
     @StateObject private var workspace = IPadWorkspaceCoordinator()
+    @StateObject private var platform = IPadPlatformServices()
 
     var body: some Scene {
         WindowGroup {
             LeafspanIPadRootView()
                 .environmentObject(workspace)
+                .environmentObject(platform)
         }
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button(String(localized: "Open Workspace…")) {
-                    NotificationCenter.default.post(name: .leafspanOpenWorkspace, object: nil)
-                }
-                .keyboardShortcut("o", modifiers: .command)
-            }
+            LeafspanIPadCommands(platform: platform)
         }
     }
-}
-
-extension Notification.Name {
-    static let leafspanOpenWorkspace = Notification.Name("leafspan.ipad.open-workspace")
 }

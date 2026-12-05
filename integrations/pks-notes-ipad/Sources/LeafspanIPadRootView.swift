@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 struct LeafspanIPadRootView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var platform: IPadPlatformServices
 
-    @State private var importingWorkspace = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var navigation = LeafspanNavigationState()
 
@@ -52,7 +52,7 @@ struct LeafspanIPadRootView: View {
             }
         }
         .fileImporter(
-            isPresented: $importingWorkspace,
+            isPresented: $platform.isWorkspacePickerPresented,
             allowedContentTypes: [.folder],
             allowsMultipleSelection: false
         ) { result in
@@ -65,8 +65,8 @@ struct LeafspanIPadRootView: View {
                 workspace.errorMessage = error.localizedDescription
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanOpenWorkspace)) { _ in
-            importingWorkspace = true
+        .sheet(item: $platform.shareRequest) { request in
+            IPadActivityView(items: request.items)
         }
         .alert(
             String(localized: "Unable to Open Workspace"),
@@ -115,7 +115,7 @@ struct LeafspanIPadRootView: View {
                 Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
             } actions: {
                 Button(String(localized: "Open Workspace…")) {
-                    importingWorkspace = true
+                    platform.requestWorkspacePicker()
                 }
             }
         } else {
@@ -140,7 +140,7 @@ struct LeafspanIPadRootView: View {
                         Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
                     } actions: {
                         Button(String(localized: "Open Workspace…")) {
-                            importingWorkspace = true
+                            platform.requestWorkspacePicker()
                         }
                     }
                 } else {
@@ -163,7 +163,7 @@ struct LeafspanIPadRootView: View {
                     .disabled(workspace.root == nil)
 
                     Button {
-                        importingWorkspace = true
+                        platform.requestWorkspacePicker()
                     } label: {
                         Label(String(localized: "Open Workspace…"), systemImage: "folder.badge.plus")
                     }
@@ -185,7 +185,7 @@ struct LeafspanIPadRootView: View {
                     Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
                 } actions: {
                     Button(String(localized: "Open Workspace…")) {
-                        importingWorkspace = true
+                        platform.requestWorkspacePicker()
                     }
                 }
             } else if workspace.searchQuery

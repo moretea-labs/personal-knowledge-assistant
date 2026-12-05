@@ -148,6 +148,24 @@ PNG export snapshots the SVG bounds from the already-painted WebKit view. It int
 
 The compact diagram action surface uses an ellipsis menu without a second dropdown affordance. Source/diagram switching, copy-as-code, rendered-image copy and PNG/SVG export are contextual actions; zoom, fit and actual-size controls belong to the expanded content-area view.
 
+## Platform host boundary and commands
+
+The iPad host now owns platform-only interaction explicitly through `IPadPlatformServices`. Workspace picking, pasteboard writes, share-sheet presentation and UIKit presentation objects must stay in the iPad target; Shared models and engines must not call those APIs.
+
+Application commands are routed with SwiftUI focused values instead of process-wide notifications. The active Markdown document exposes save, edit/read and mind-map/read actions through `IPadDocumentCommandActions`; `LeafspanIPadCommands` consumes those actions at the scene level. This keeps command availability tied to the active document state and prevents hidden global event coupling.
+
+The iPad command surface is intentionally small:
+- Command-O opens a workspace.
+- Command-S saves only when the active Markdown document is dirty.
+- Command-Return toggles edit/read mode.
+- Command-Option-M toggles mind-map/read mode.
+
+The iPad host does not mirror the complete macOS menu tree. Platform commands should be added only when they serve an existing core task on iPad. Toolbar actions and keyboard commands must call the same local document functions rather than duplicate state transitions.
+
+Clipboard and sharing follow the same rule. PDF page references, rich-block source text and rendered images all route through `IPadPlatformServices`. Diagram export produces a URL, then delegates presentation to the root share sheet. Child views no longer instantiate their own activity controllers or write directly to the global pasteboard.
+
+`NotificationCenter` remains valid inside platform adapters for native framework notifications such as PDFKit page changes, but it must not be used as an application command bus.
+
 ## Migration order
 
 1. Workspace and document model.
