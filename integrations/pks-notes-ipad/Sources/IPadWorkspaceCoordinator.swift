@@ -42,12 +42,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard root == nil else { return }
         isLoadingWorkspace = true
         Task { [weak self] in
-            let restoredURL = await Task.detached(priority: .userInitiated) {
+            let restored = await Task.detached(priority: .userInitiated) {
                 IPadWorkspaceBookmarkStore.restore()
             }.value
             guard let self, !Task.isCancelled, self.root == nil else { return }
-            if let url = restoredURL {
-                self.activateWorkspace(url, persistBookmark: false)
+            if let restored {
+                self.activateWorkspace(restored.url, persistBookmark: restored.isStale)
             } else {
                 self.isLoadingWorkspace = false
             }
@@ -67,7 +67,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         scanTask = Task { [weak self] in
             let outcome: Result<([LeafspanDocument], [LeafspanDocument], WorkspaceStats), Error> = await Task.detached(priority: .userInitiated) {
                 do {
-                    let scanned = try LeafspanWorkspaceScanner.scan(root: currentRoot)
+                    let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot)
                     var flat: [LeafspanDocument] = []
                     func visit(_ items: [LeafspanDocument]) {
                         for item in items {
@@ -150,8 +150,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 ordered.append(doc)
             }
         }
-        recentDocuments = ordered
-        favoriteDocuments = all.filter { isFavorite($0) }
+        if recentDocuments != ordered {
+            recentDocuments = ordered
+        }
+        let favs = all.filter { isFavorite($0) }
+        if favoriteDocuments != favs {
+            favoriteDocuments = favs
+        }
     }
 
     func updateSearch(_ query: String) {
@@ -545,14 +550,14 @@ private enum IPadWorkspaceBookmarkStore {
 
     static func save(_ url: URL) throws {
         let data = try url.bookmarkData(
-            options: .minimalBookmark,
+            options: [],
             includingResourceValuesForKeys: nil,
             relativeTo: nil
         )
         UserDefaults.standard.set(data, forKey: bookmarkKey)
     }
 
-    static func restore() -> URL? {
+    static func restore() -> (url: URL, isStale: Bool)? {
         guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else {
             return nil
         }
@@ -565,11 +570,7 @@ private enum IPadWorkspaceBookmarkStore {
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )
-
-            if isStale {
-                try? save(url)
-            }
-            return url
+            return (url, isStale)
         } catch {
             UserDefaults.standard.removeObject(forKey: bookmarkKey)
             return nil

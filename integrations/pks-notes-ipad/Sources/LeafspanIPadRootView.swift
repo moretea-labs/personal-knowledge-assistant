@@ -19,6 +19,7 @@ struct LeafspanIPadRootView: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
@@ -38,58 +39,58 @@ struct LeafspanIPadRootView: View {
         !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var body: some View {
-        GeometryReader { proxy in
-            let layout = LeafspanAdaptiveLayout.resolve(width: proxy.size.width)
+    private var isCompactLayout: Bool {
+        horizontalSizeClass == .compact
+    }
 
-            NavigationSplitView(
-                columnVisibility: $columnVisibility,
-                preferredCompactColumn: $preferredCompactColumn
-            ) {
-                sidebarColumn(layout: layout)
-                    .navigationSplitViewColumnWidth(
-                        min: 268,
-                        ideal: 308,
-                        max: 370
-                    )
-            } detail: {
-                detailColumn(layout: layout)
+    var body: some View {
+        NavigationSplitView(
+            columnVisibility: $columnVisibility,
+            preferredCompactColumn: $preferredCompactColumn
+        ) {
+            sidebarColumn()
+                .navigationSplitViewColumnWidth(
+                    min: 272,
+                    ideal: 304,
+                    max: 360
+                )
+        } detail: {
+            detailColumn()
+        }
+        .navigationSplitViewStyle(.balanced)
+        .background(appearance.theme.canvas)
+        .task(id: horizontalSizeClass) {
+            applyColumnLayout()
+        }
+        .onChange(of: workspace.root) { _, newRoot in
+            if newRoot == nil {
+                foundation.bindWorkspace(root: nil, documents: [])
+                foundation.activatePrimary(nil)
+                foundation.showNavigation()
+            } else if let restored = foundation.bindWorkspace(root: newRoot, documents: workspace.documents),
+                      workspace.selectedDocument == nil {
+                workspace.selectedDocument = restored
             }
-            .navigationSplitViewStyle(.balanced)
-            .background(appearance.theme.canvas)
-            .task(id: layout.paneClass) {
-                applyColumnLayout(layout)
+            applyColumnLayout(forceShowSidebar: newRoot != nil)
+        }
+        .onChange(of: workspace.documents) { _, newDocs in
+            if let root = workspace.root,
+               let restored = foundation.bindWorkspace(root: root, documents: newDocs),
+               workspace.selectedDocument == nil {
+                workspace.selectedDocument = restored
             }
-            .onChange(of: workspace.root) { _, newRoot in
-                if newRoot == nil {
-                    foundation.bindWorkspace(root: nil, documents: [])
-                    foundation.activatePrimary(nil)
-                    foundation.showNavigation()
-                } else if let restored = foundation.bindWorkspace(root: newRoot, documents: workspace.documents),
-                          workspace.selectedDocument == nil {
-                    workspace.selectedDocument = restored
-                }
-                applyColumnLayout(layout, forceShowSidebar: newRoot != nil)
+        }
+        .onChange(of: workspace.selectedDocument?.id) { _, selectedID in
+            foundation.activatePrimary(workspace.selectedDocument)
+            if isCompactLayout {
+                preferredCompactColumn = selectedID == nil ? .sidebar : .detail
             }
-            .onChange(of: workspace.documents) { _, newDocs in
-                if let root = workspace.root,
-                   let restored = foundation.bindWorkspace(root: root, documents: newDocs),
-                   workspace.selectedDocument == nil {
-                    workspace.selectedDocument = restored
-                }
-            }
-            .onChange(of: workspace.selectedDocument?.id) { _, selectedID in
-                foundation.activatePrimary(workspace.selectedDocument)
-                if layout.paneClass == .compact {
-                    preferredCompactColumn = selectedID == nil ? .sidebar : .detail
-                }
-            }
-            .onChange(of: foundation.interaction.layout) { oldLayout, newLayout in
-                applyColumnLayout(layout, forceShowSidebar: oldLayout == .split && newLayout != .split)
-            }
-            .onChange(of: foundation.interaction.navigation) { _, _ in
-                applyColumnLayout(layout)
-            }
+        }
+        .onChange(of: foundation.interaction.layout) { oldLayout, newLayout in
+            applyColumnLayout(forceShowSidebar: oldLayout == .split && newLayout != .split)
+        }
+        .onChange(of: foundation.interaction.navigation) { _, _ in
+            applyColumnLayout()
         }
         .onChange(of: platform.isNewNoteRequested) { _, requested in
             guard requested else { return }
@@ -244,7 +245,7 @@ struct LeafspanIPadRootView: View {
         }
     }
 
-    private func applyColumnLayout(_ layout: LeafspanAdaptiveLayout, forceShowSidebar: Bool = false) {
+    private func applyColumnLayout(forceShowSidebar: Bool = false) {
         guard workspace.root != nil else {
             columnVisibility = .detailOnly
             preferredCompactColumn = .detail
@@ -258,12 +259,7 @@ struct LeafspanIPadRootView: View {
         }
 
         if forceShowSidebar || columnVisibility == .automatic {
-            switch layout.paneClass {
-            case .expanded, .balanced:
-                columnVisibility = .all
-            case .compact:
-                columnVisibility = .automatic
-            }
+            columnVisibility = isCompactLayout ? .automatic : .all
         }
 
         preferredCompactColumn = workspace.selectedDocument == nil
@@ -272,7 +268,7 @@ struct LeafspanIPadRootView: View {
     }
 
     @ViewBuilder
-    private func sidebarColumn(layout: LeafspanAdaptiveLayout) -> some View {
+    private func sidebarColumn() -> some View {
         VStack(spacing: 0) {
             if workspace.root != nil {
                 sidebarSearchField
@@ -373,7 +369,7 @@ struct LeafspanIPadRootView: View {
     private var sidebarSearchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(appearance.theme.mutedInk)
 
             TextField(
@@ -393,7 +389,7 @@ struct LeafspanIPadRootView: View {
                     workspace.updateSearch("")
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
+                        .font(.system(size: 14.5))
                         .foregroundStyle(appearance.theme.mutedInk)
                 }
                 .buttonStyle(.plain)
@@ -401,17 +397,16 @@ struct LeafspanIPadRootView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
+        .frame(height: 36)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(appearance.theme.canvas.opacity(0.75))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(appearance.theme.canvas.opacity(0.82))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(appearance.theme.hairline.opacity(0.85), lineWidth: 0.5)
         )
     }
-
 
     private var filteredDocuments: [LeafspanDocument] {
         switch sidebarFilter {
@@ -425,12 +420,33 @@ struct LeafspanIPadRootView: View {
     }
 
     private var sidebarFilterStrip: some View {
-        Picker(String(localized: "Workspace"), selection: $sidebarFilter) {
+        HStack(spacing: 4) {
             ForEach(IPadSidebarFilter.allCases) { filter in
-                Text(filter.title).tag(filter)
+                let isActive = sidebarFilter == filter
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        sidebarFilter = filter
+                    }
+                } label: {
+                    Text(filter.title)
+                        .font(.caption.weight(isActive ? .semibold : .medium))
+                        .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isActive ? appearance.theme.canvas : Color.clear)
+                                .shadow(color: isActive ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
+                        )
+                }
+                .buttonStyle(.plain)
             }
         }
-        .pickerStyle(.segmented)
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(appearance.theme.ink.opacity(0.045))
+        )
         .padding(.horizontal, 14)
     }
 
@@ -498,53 +514,72 @@ struct LeafspanIPadRootView: View {
 
     private func fileTreeRow(_ item: LeafspanDocument) -> some View {
         let isSelected = workspace.selectedDocument?.id == item.id
-        return Button {
-            guard item.kind.opensInsideLeafspan else { return }
-            workspace.selectedDocument = item
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: item.kind.iPadSymbolName)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(item.kind.iPadTint(theme: appearance.theme))
-                    .frame(width: 20, alignment: .center)
+        let isFolder = item.kind == .folder
+        let rowContent = HStack(spacing: 10) {
+            Image(systemName: item.kind.iPadSymbolName)
+                .font(.system(size: 14, weight: isSelected || isFolder ? .semibold : .regular))
+                .foregroundStyle(
+                    isSelected
+                        ? appearance.theme.accent
+                        : item.kind.iPadTint(theme: appearance.theme)
+                )
+                .frame(width: 20, alignment: .center)
 
-                Text(item.name)
-                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.88))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+            Text(item.name)
+                .font(.subheadline.weight(isSelected ? .semibold : (isFolder ? .medium : .regular)))
+                .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(isFolder ? 0.92 : 0.85))
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
 
-                Spacer(minLength: 6)
+            Spacer(minLength: 6)
 
-                if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(appearance.theme.accent.opacity(0.85))
-                }
-
-                if item.kind == .folder, !item.children.isEmpty {
-                    Text("\(item.children.count)")
-                        .font(.caption2.weight(.medium).monospacedDigit())
-                        .foregroundStyle(appearance.theme.mutedInk)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(appearance.theme.hairline.opacity(0.7))
-                        )
-                }
+            if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent.opacity(0.85))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? appearance.theme.selectionFill : Color.clear)
-            )
-            .contentShape(Rectangle())
+
+            if isFolder, !item.children.isEmpty {
+                Text("\(item.children.count)")
+                    .font(.caption2.weight(.medium).monospacedDigit())
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(appearance.theme.ink.opacity(0.055))
+                    )
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!item.kind.opensInsideLeafspan)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(minHeight: 40, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? appearance.theme.selectionFill : Color.clear)
+        )
+        .overlay(alignment: .leading) {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(appearance.theme.accent)
+                    .frame(width: 3, height: 18)
+                    .padding(.leading, 2)
+            }
+        }
+        .contentShape(Rectangle())
+
+        return Group {
+            if item.kind.opensInsideLeafspan {
+                Button {
+                    workspace.selectedDocument = item
+                } label: {
+                    rowContent
+                }
+                .buttonStyle(.plain)
+            } else {
+                rowContent
+            }
+        }
         .contextMenu {
             if item.kind.opensInsideLeafspan {
                 Button {
@@ -671,7 +706,7 @@ struct LeafspanIPadRootView: View {
     }
 
     @ViewBuilder
-    private func detailColumn(layout: LeafspanAdaptiveLayout) -> some View {
+    private func detailColumn() -> some View {
         if workspace.root == nil {
             IPadWelcomeStudioView(
                 onOpenWorkspace: { platform.requestWorkspacePicker() }
@@ -690,6 +725,14 @@ struct LeafspanIPadRootView: View {
                 onCreateNote: {
                     newNoteTitle = ""
                     isCreatingNote = true
+                },
+                onCreateHandwritten: {
+                    newHandwrittenTitle = ""
+                    isCreatingHandwritten = true
+                },
+                onCreateMindMap: {
+                    newMindMapTitle = ""
+                    isCreatingMindMap = true
                 }
             )
             .toolbar {
@@ -702,7 +745,7 @@ struct LeafspanIPadRootView: View {
                 document: workspace.selectedDocument,
                 workspaceRoot: workspace.root,
                 onStudyModeChange: { _ in
-                    applyColumnLayout(layout)
+                    applyColumnLayout()
                 }
             )
         }
@@ -744,48 +787,68 @@ private struct IPadWelcomeStudioView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 28) {
             Spacer()
 
             ZStack {
-                Circle()
-                    .fill(appearance.theme.accent.opacity(0.10))
-                    .frame(width: 96, height: 96)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(appearance.theme.surface)
+                    .frame(width: 92, height: 92)
+                    .rotationEffect(.degrees(-7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 1)
+                    )
 
-                Circle()
-                    .fill(appearance.theme.accent.opacity(0.16))
-                    .frame(width: 68, height: 68)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(appearance.theme.canvas)
+                    .frame(width: 92, height: 92)
+                    .shadow(color: Color.black.opacity(0.07), radius: 16, y: 8)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 1)
+                    )
 
                 Image(systemName: "leaf.fill")
-                    .font(.system(size: 30, weight: .medium))
+                    .font(.system(size: 36, weight: .medium))
                     .foregroundStyle(appearance.theme.accent)
             }
 
             VStack(spacing: 10) {
                 Text("Leafspan")
-                    .font(.system(size: 32, weight: .bold, design: appearance.fontStyle.fontDesign))
+                    .font(.system(size: 34, weight: .bold, design: appearance.fontStyle.fontDesign))
+                    .tracking(-0.5)
                     .foregroundStyle(appearance.theme.ink)
 
                 Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
                     .font(.body)
                     .foregroundStyle(appearance.theme.secondaryInk)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
+                    .frame(maxWidth: 360)
             }
 
             Button(action: onOpenWorkspace) {
-                Label(String(localized: "Open Workspace…"), systemImage: "folder.badge.plus")
-                    .font(.headline.weight(.semibold))
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 13)
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text(String(localized: "Open Workspace…"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 13)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(appearance.theme.accent)
+                        .shadow(color: appearance.theme.accent.opacity(0.28), radius: 10, y: 4)
+                )
             }
-            .buttonStyle(.borderedProminent)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .buttonStyle(.plain)
             .padding(.top, 4)
 
             Spacer()
         }
-        .padding(32)
+        .padding(36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(appearance.theme.canvas)
     }
@@ -797,61 +860,81 @@ private struct IPadWorkspaceOverviewView: View {
     let recentDocuments: [LeafspanDocument]
     let onSelectDocument: (LeafspanDocument) -> Void
     let onCreateNote: () -> Void
+    let onCreateHandwritten: () -> Void
+    let onCreateMindMap: () -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
     private let gridColumns = [
-        GridItem(.adaptive(minimum: 210, maximum: 280), spacing: 14),
+        GridItem(.adaptive(minimum: 220, maximum: 300), spacing: 14),
     ]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
                         Image(systemName: "leaf.fill")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(appearance.theme.accent)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 38, height: 38)
                             .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
                                     .fill(appearance.theme.selectionFill)
                             )
 
-                        Text(workspaceName)
-                            .font(.system(size: 28, weight: .bold, design: appearance.fontStyle.fontDesign))
-                            .foregroundStyle(appearance.theme.ink)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(workspaceName)
+                                .font(.system(size: 28, weight: .bold, design: appearance.fontStyle.fontDesign))
+                                .tracking(-0.4)
+                                .foregroundStyle(appearance.theme.ink)
+
+                            HStack(spacing: 12) {
+                                statText(count: stats.notes, label: String(localized: "Notes"))
+                                if stats.pdfs > 0 {
+                                    statDot
+                                    statText(count: stats.pdfs, label: String(localized: "PDFs"))
+                                }
+                                if stats.mindMaps > 0 {
+                                    statDot
+                                    statText(count: stats.mindMaps, label: String(localized: "Mind Maps"))
+                                }
+                            }
+                        }
                     }
 
                     HStack(spacing: 10) {
-                        statPill(count: stats.notes, label: String(localized: "Notes"), symbol: "doc.text")
-                        if stats.pdfs > 0 {
-                            statPill(count: stats.pdfs, label: String(localized: "PDFs"), symbol: "doc.richtext")
-                        }
-                        if stats.mindMaps > 0 {
-                            statPill(count: stats.mindMaps, label: String(localized: "Mind Maps"), symbol: "point.3.connected.trianglepath.dotted")
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button(action: onCreateNote) {
-                            Label(String(localized: "New Note"), systemImage: "plus")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        quickActionButton(
+                            title: String(localized: "New Note"),
+                            symbol: "doc.badge.plus",
+                            primary: true,
+                            action: onCreateNote
+                        )
+                        quickActionButton(
+                            title: String(localized: "New Handwritten Note"),
+                            symbol: "pencil.and.scribble",
+                            primary: false,
+                            action: onCreateHandwritten
+                        )
+                        quickActionButton(
+                            title: String(localized: "New Mind Map"),
+                            symbol: "point.3.connected.trianglepath.dotted",
+                            primary: false,
+                            action: onCreateMindMap
+                        )
                     }
+                    .padding(.top, 2)
                 }
 
                 if !recentDocuments.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(String(localized: "Documents"))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(appearance.theme.secondaryInk)
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(String(localized: "Recent"))
+                            .font(.caption.weight(.semibold))
+                            .textCase(.uppercase)
+                            .tracking(0.6)
+                            .foregroundStyle(appearance.theme.mutedInk)
 
-                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 14) {
+                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 12) {
                             ForEach(recentDocuments) { doc in
                                 Button {
                                     onSelectDocument(doc)
@@ -878,15 +961,18 @@ private struct IPadWorkspaceOverviewView: View {
                                                 .lineLimit(1)
                                         }
 
-                                        Spacer(minLength: 0)
+                                        Spacer(minLength: 4)
                                     }
-                                    .padding(14)
-                                    .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .fill(appearance.theme.surface)
                                     )
-                                    .contentShape(Rectangle())
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -896,36 +982,62 @@ private struct IPadWorkspaceOverviewView: View {
             }
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
-            .padding(.horizontal, 32)
-            .padding(.top, 44)
-            .padding(.bottom, 40)
+            .padding(.horizontal, 36)
+            .padding(.top, 32)
+            .padding(.bottom, 44)
         }
         .background(appearance.theme.canvas)
     }
 
-    private func statPill(count: Int, label: String, symbol: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(appearance.theme.secondaryInk)
+    private var statDot: some View {
+        Circle()
+            .fill(appearance.theme.mutedInk.opacity(0.45))
+            .frame(width: 3, height: 3)
+    }
+
+    private func statText(count: Int, label: String) -> some View {
+        HStack(spacing: 4) {
             Text("\(count)")
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(appearance.theme.ink)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(appearance.theme.secondaryInk)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(appearance.theme.secondaryInk)
+                .foregroundStyle(appearance.theme.mutedInk)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(
-            Capsule(style: .continuous)
-                .fill(appearance.theme.surface)
-        )
+    }
+
+    private func quickActionButton(
+        title: String,
+        symbol: String,
+        primary: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(primary ? Color.white : appearance.theme.ink)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(primary ? appearance.theme.accent : appearance.theme.surface)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(primary ? Color.clear : appearance.theme.hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 
 private extension LeafspanDocument {
     var outlineChildren: [LeafspanDocument]? {
-        kind == .folder ? children : nil
+        children.isEmpty ? nil : children
     }
 }

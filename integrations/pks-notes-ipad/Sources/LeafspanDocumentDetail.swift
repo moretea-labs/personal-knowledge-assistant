@@ -165,7 +165,10 @@ private struct MarkdownFilePreview: View {
     @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var autosaveTask: Task<Void, Never>?
+    @State private var isLoadingDocument = true
     @State private var loadFailed = false
+    @State private var loadErrorDetail: String?
+    @State private var reloadToken = 0
     @State private var saveFailed = false
     @State private var loadedURL: URL?
     @State private var showsOutlinePopover = false
@@ -214,14 +217,37 @@ private struct MarkdownFilePreview: View {
         }
         .background(appearance.theme.canvas)
         .overlay {
-            if loadFailed {
-                ContentUnavailableView(
-                    String(localized: "Unable to Open Document"),
-                    systemImage: "exclamationmark.triangle"
-                )
+            if isLoadingDocument {
+                ZStack {
+                    appearance.theme.canvas
+                    ProgressView()
+                        .controlSize(.regular)
+                }
+            } else if loadFailed {
+                ZStack {
+                    appearance.theme.canvas
+                    ContentUnavailableView {
+                        Label(
+                            String(localized: "Unable to Open Document"),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        if let loadErrorDetail, !loadErrorDetail.isEmpty {
+                            Text(loadErrorDetail)
+                        }
+                    } actions: {
+                        Button(String(localized: "Refresh")) {
+                            reloadToken &+= 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
             }
         }
-        .task(id: url) {
+        .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
+            isLoadingDocument = true
+            loadFailed = false
+            loadErrorDetail = nil
             loadedURL = nil
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapSelectionRequest = nil
@@ -229,11 +255,12 @@ private struct MarkdownFilePreview: View {
             do {
                 let targetURL = url
                 let loaded = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanMarkdownFileIO.load(from: targetURL)
+                    try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
                 }.value
                 guard !Task.isCancelled else { return }
                 document = loaded
                 loadFailed = false
+                loadErrorDetail = nil
                 saveFailed = false
                 mode = IPadMarkdownMode(
                     sharedMode: initialPresentationMode
@@ -241,10 +268,14 @@ private struct MarkdownFilePreview: View {
                 onPresentationModeChange?(mode.sharedMode)
                 expandedRichBlock = nil
                 loadedURL = url
+                isLoadingDocument = false
                 applyPendingReference()
             } catch {
+                guard !Task.isCancelled else { return }
                 document = LeafspanMarkdownDocumentState()
                 loadFailed = true
+                loadErrorDetail = error.localizedDescription
+                isLoadingDocument = false
             }
         }
         .onChange(of: insertionRequest?.wrappedValue) { _, _ in
@@ -938,9 +969,9 @@ private struct LocalImagePreview: View {
             didFail = false
             scale = 1
             offset = .zero
-            let path = url.path
+            let targetURL = url
             let decoded = await Task.detached(priority: .userInitiated) {
-                UIImage(contentsOfFile: path)
+                IPadCoordinatedFileReader.loadDownsampledImage(from: targetURL)
             }.value
             guard !Task.isCancelled else { return }
             if let decoded {
@@ -1064,7 +1095,7 @@ private struct PDFFilePreview: View {
                 } else {
                     resolvedNote = nil
                 }
-                let pdf = PDFDocument(url: targetURL)
+                let pdf = IPadCoordinatedFileReader.loadPDF(from: targetURL)
                 return (pdf, resolvedNote)
             }.value
             guard !Task.isCancelled else { return }

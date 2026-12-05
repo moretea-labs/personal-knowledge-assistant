@@ -87,14 +87,13 @@ struct IPadDocumentHost: View {
                     },
                     onStudyModeChange: onStudyModeChange
                 )
+                .id(document?.id)
             }
         }
         .background(appearance.theme.canvas)
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: document?.id) {
-            foundation.activatePrimary(document)
-        }
+
         .sheet(isPresented: $isChoosingCompanion) {
             IPadCompanionDocumentPicker(
                 documents: eligibleCompanionDocuments,

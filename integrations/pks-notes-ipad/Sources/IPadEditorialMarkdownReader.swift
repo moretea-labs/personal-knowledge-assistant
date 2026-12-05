@@ -11,44 +11,50 @@ struct IPadEditorialMarkdownReader: View {
     @EnvironmentObject private var platform: IPadPlatformServices
 
     private struct PreparedContent {
-        enum Item: Identifiable {
-            case blocks(id: String, [IPadMarkdownBlock])
+        enum FlatItem: Identifiable {
+            case block(IPadMarkdownBlock)
             case rich(LeafspanMarkdownRichBlock)
 
             var id: String {
                 switch self {
-                case .blocks(let id, _): return id
+                case .block(let block): return block.id
                 case .rich(let block): return "rich-\(block.id)"
                 }
             }
         }
 
-        let items: [Item]
+        let source: String
+        let items: [FlatItem]
         let stats: IPadReadingStats
 
         static func build(from markdown: String) -> PreparedContent {
             let segments = LeafspanMarkdownRichBlockParser.segments(in: markdown)
-            var items: [Item] = []
-            items.reserveCapacity(segments.count)
+            var items: [FlatItem] = []
+            items.reserveCapacity(max(16, segments.count * 4))
             for segment in segments {
                 switch segment {
                 case .markdown(let segmentID, let source):
                     let parsed = IPadMarkdownBlockParser.parse(source, baseID: String(segmentID))
-                    items.append(.blocks(id: "md-\(segmentID)", parsed))
+                    for block in parsed {
+                        items.append(.block(block))
+                    }
                 case .rich(let block):
                     items.append(.rich(block))
                 }
             }
-            return PreparedContent(items: items, stats: IPadReadingStats.compute(from: markdown))
+            return PreparedContent(
+                source: markdown,
+                items: items,
+                stats: IPadReadingStats.compute(from: markdown)
+            )
         }
     }
 
     @State private var prepared: PreparedContent?
 
     private var activePrepared: PreparedContent? {
-        if let prepared { return prepared }
-        if markdown.count <= 4_000 {
-            return PreparedContent.build(from: markdown)
+        if let prepared, prepared.source == markdown {
+            return prepared
         }
         return nil
     }
@@ -61,34 +67,31 @@ struct IPadEditorialMarkdownReader: View {
         ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    if !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        readingMetaHeader
-                            .padding(.bottom, 4)
-                    }
-
                     if let ready = activePrepared {
-                        ForEach(ready.items) { item in
-                        switch item {
-                        case .blocks(_, let blocks):
-                            ForEach(blocks) { block in
-                                blockView(block)
-                            }
-                        case .rich(let block):
-                            IPadRichBlockSurface(
-                                block: block,
-                                onExpand: {
-                                    onExpand(
-                                        .init(
-                                            kind: block.kind,
-                                            source: block.source
-                                        )
-                                    )
-                                }
-                            )
+                        if !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            readingMetaHeader
+                                .padding(.bottom, 6)
                         }
-                    }
 
-                    } else {
+                        ForEach(ready.items) { item in
+                            switch item {
+                            case .block(let block):
+                                blockView(block)
+                            case .rich(let block):
+                                IPadRichBlockSurface(
+                                    block: block,
+                                    onExpand: {
+                                        onExpand(
+                                            .init(
+                                                kind: block.kind,
+                                                source: block.source
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    } else if !markdown.isEmpty {
                         HStack {
                             Spacer()
                             ProgressView()
@@ -98,28 +101,23 @@ struct IPadEditorialMarkdownReader: View {
                         .padding(.vertical, 48)
                     }
 
-                    Spacer(minLength: 48)
+                    Spacer(minLength: 56)
                 }
                 .frame(maxWidth: appearance.readingScale.maxReadingWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .top)
-                .padding(.horizontal, 28)
-                .padding(.top, 22)
-                .padding(.bottom, 36)
+                .padding(.horizontal, 36)
+                .padding(.top, 26)
+                .padding(.bottom, 44)
             }
             .background(appearance.theme.canvas)
             .task(id: markdown) {
                 let snapshot = markdown
-                if snapshot.count <= 4_000 {
-                    prepared = PreparedContent.build(from: snapshot)
-                } else {
-                    try? await Task.sleep(for: .milliseconds(70))
-                    guard !Task.isCancelled else { return }
-                    let built = await Task.detached(priority: .userInitiated) {
-                        PreparedContent.build(from: snapshot)
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    prepared = built
-                }
+                if prepared?.source == snapshot { return }
+                let built = await Task.detached(priority: .userInitiated) {
+                    PreparedContent.build(from: snapshot)
+                }.value
+                guard !Task.isCancelled else { return }
+                prepared = built
             }
             .onChange(of: scrollToHeadingID?.wrappedValue) { _, targetID in
                 guard let targetID else { return }
@@ -132,29 +130,41 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private var readingMetaHeader: some View {
-        HStack(spacing: 12) {
-            Label {
-                Text(readingStats.formattedCount)
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: "text.alignleft")
-            }
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Label {
+                    Text(readingStats.formattedCount)
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "text.alignleft")
+                }
 
-            Circle()
-                .fill(appearance.theme.mutedInk.opacity(0.5))
-                .frame(width: 3, height: 3)
+                Circle()
+                    .fill(appearance.theme.mutedInk.opacity(0.45))
+                    .frame(width: 3, height: 3)
 
-            Label {
-                Text(readingStats.formattedMinutes)
-                    .monospacedDigit()
-            } icon: {
-                Image(systemName: "clock")
+                Label {
+                    Text(readingStats.formattedMinutes)
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "clock")
+                }
             }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(appearance.theme.secondaryInk)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(appearance.theme.surface.opacity(0.85))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+            )
 
             Spacer(minLength: 0)
         }
-        .font(.caption.weight(.medium))
-        .foregroundStyle(appearance.theme.mutedInk)
     }
 
     @ViewBuilder

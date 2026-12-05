@@ -11,6 +11,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
     private var workspaceNamespace: String?
     private var knownDocuments: [String: LeafspanDocument] = [:]
     private var pendingRestoration: PersistedWorkspaceContext?
+    private var persistTask: Task<Void, Never>?
 
     var isContentFocused: Bool {
         interaction.layout == .focus || interaction.navigation == .hidden
@@ -64,17 +65,23 @@ final class IPadWorkspaceFoundationState: ObservableObject {
 
         let restoredPrimary = restore(pendingRestoration)
         self.pendingRestoration = nil
-        persistWorkspaceContext()
+        schedulePersistWorkspaceContext()
         return restoredPrimary
     }
 
     func activatePrimary(_ document: LeafspanDocument?) {
-        interaction.primaryDocumentID = document?.id
+        let targetID = document?.id
+        if interaction.primaryDocumentID == targetID,
+           interaction.focusedPane == .primary,
+           (targetID == nil || sessions[targetID!] != nil) {
+            return
+        }
+        interaction.primaryDocumentID = targetID
         interaction.focusedPane = .primary
         if let document {
             ensureSession(for: document)
         }
-        persistWorkspaceContext()
+        schedulePersistWorkspaceContext()
     }
 
     func activateCompanion(_ document: LeafspanDocument?) {
@@ -85,7 +92,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
                 interaction.navigation = .shown
             }
             interaction.focusedPane = .primary
-            persistWorkspaceContext()
+            schedulePersistWorkspaceContext()
             return
         }
 
@@ -93,7 +100,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         interaction.layout = .split
         interaction.focusedPane = .companion
         interaction.navigation = .hidden
-        persistWorkspaceContext()
+        schedulePersistWorkspaceContext()
     }
 
     func focusPane(_ pane: LeafspanWorkspaceFocusedPane) {
@@ -121,12 +128,12 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             ?? LeafspanDocumentSessionState(documentID: document.id, kind: document.kind)
         update(&session)
         sessions[document.id] = session
-        persistWorkspaceContext()
+        schedulePersistWorkspaceContext()
     }
 
     func session(for document: LeafspanDocument) -> LeafspanDocumentSessionState {
-        ensureSession(for: document)
-        return sessions[document.id]!
+        sessions[document.id]
+            ?? LeafspanDocumentSessionState(documentID: document.id, kind: document.kind)
     }
 
     private func ensureSession(for document: LeafspanDocument) {
@@ -211,7 +218,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
 
         if previous != sessions {
-            persistWorkspaceContext()
+            schedulePersistWorkspaceContext()
         }
     }
 
@@ -236,6 +243,15 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         guard documentPath.hasPrefix(prefix) else { return nil }
         return String(documentPath.dropFirst(prefix.count))
+    }
+
+    private func schedulePersistWorkspaceContext() {
+        persistTask?.cancel()
+        persistTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            self.persistWorkspaceContext()
+        }
     }
 
     private func persistWorkspaceContext() {

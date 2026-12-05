@@ -46,6 +46,21 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
         }
     }
 
+    private struct Palette {
+        let canvas: Color
+        let sidebarCanvas: Color
+        let surface: Color
+        let codeBackground: Color
+        let ink: Color
+        let secondaryInk: Color
+        let mutedInk: Color
+        let accent: Color
+        let hairline: Color
+        let selectionFill: Color
+        let quoteBar: Color
+        let mindMapBranchPalette: [Color]
+    }
+
     private static func hexColor(_ hex: String) -> UIColor {
         let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var value: UInt64 = 0
@@ -57,131 +72,143 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     }
 
     private static func pair(_ lightHex: String, _ darkHex: String) -> Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? hexColor(darkHex) : hexColor(lightHex)
+        let light = hexColor(lightHex)
+        let dark = hexColor(darkHex)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? dark : light
         })
     }
 
-    var canvas: Color {
-        switch self {
-        case .system: Color(uiColor: .systemBackground)
-        case .paper: Self.pair("#FFFEFD", "#1B1D20")
-        case .warm: Self.pair("#F8F2E6", "#221D17")
-        case .midnight: Self.pair("#F6F8FA", "#1C2024")
-        case .graphite: Self.pair("#F5F6F4", "#202123")
-        case .nord: Self.pair("#ECEFF4", "#2E3440")
-        case .catppuccin: Self.pair("#EFF1F5", "#1E1E2E")
-        case .tokyoNight: Self.pair("#F0F2F8", "#1A1B26")
-        case .obsidian: Self.pair("#FAFAFC", "#141418")
-        case .solarized: Self.pair("#FDF6E3", "#002B36")
-        }
+    private static func makePalette(
+        canvas: Color,
+        sidebarCanvas: Color,
+        surface: Color,
+        codeBackground: Color,
+        ink: Color,
+        accent: Color
+    ) -> Palette {
+        Palette(
+            canvas: canvas,
+            sidebarCanvas: sidebarCanvas,
+            surface: surface,
+            codeBackground: codeBackground,
+            ink: ink,
+            secondaryInk: ink.opacity(0.62),
+            mutedInk: ink.opacity(0.42),
+            accent: accent,
+            hairline: ink.opacity(0.09),
+            selectionFill: accent.opacity(0.12),
+            quoteBar: accent.opacity(0.65),
+            mindMapBranchPalette: [
+                accent,
+                pair("#2E7D63", "#64C5A3"),
+                pair("#A85B2A", "#E39B66"),
+                pair("#6853A6", "#A994EA"),
+                pair("#B14B5C", "#E88B9A"),
+                pair("#3A748A", "#7ABFD6"),
+            ]
+        )
     }
 
-    var sidebarCanvas: Color {
-        switch self {
-        case .system: Color(uiColor: .secondarySystemBackground)
-        case .paper: Self.pair("#F6F6F4", "#151719")
-        case .warm: Self.pair("#F1E9D9", "#1B1712")
-        case .midnight: Self.pair("#EDF2F6", "#161A1E")
-        case .graphite: Self.pair("#ECEDE9", "#191A1C")
-        case .nord: Self.pair("#E3E8F0", "#262B36")
-        case .catppuccin: Self.pair("#E6E9EF", "#181825")
-        case .tokyoNight: Self.pair("#E6E9F2", "#14151E")
-        case .obsidian: Self.pair("#F2F2F6", "#0F0F13")
-        case .solarized: Self.pair("#F5EDD6", "#00222B")
-        }
+    private static let palettes: [IPadThemePreset: Palette] = [
+        .system: makePalette(
+            canvas: Color(uiColor: .systemBackground),
+            sidebarCanvas: Color(uiColor: .secondarySystemBackground),
+            surface: Color(uiColor: .secondarySystemBackground),
+            codeBackground: Color(uiColor: .tertiarySystemBackground),
+            ink: .primary,
+            accent: .accentColor
+        ),
+        .paper: makePalette(
+            canvas: pair("#FFFEFD", "#1B1D20"),
+            sidebarCanvas: pair("#F6F6F4", "#151719"),
+            surface: pair("#F5F5F2", "#23262A"),
+            codeBackground: pair("#F2F4F6", "#25292E"),
+            ink: pair("#232933", "#E8EBF0"),
+            accent: pair("#2E5C94", "#78B3F5")
+        ),
+        .warm: makePalette(
+            canvas: pair("#F8F2E6", "#221D17"),
+            sidebarCanvas: pair("#F1E9D9", "#1B1712"),
+            surface: pair("#EFE7D6", "#2B241C"),
+            codeBackground: pair("#EBE2D3", "#30281F"),
+            ink: pair("#3F372E", "#EDE0C9"),
+            accent: pair("#8C5123", "#DF9E58")
+        ),
+        .midnight: makePalette(
+            canvas: pair("#F6F8FA", "#1C2024"),
+            sidebarCanvas: pair("#EDF2F6", "#161A1E"),
+            surface: pair("#EBF0F5", "#242930"),
+            codeBackground: pair("#E6EBF0", "#262C34"),
+            ink: pair("#1E2A34", "#E0E6E8"),
+            accent: pair("#1A6B8F", "#78BAD1")
+        ),
+        .graphite: makePalette(
+            canvas: pair("#F5F6F4", "#202123"),
+            sidebarCanvas: pair("#ECEDE9", "#191A1C"),
+            surface: pair("#EAECE7", "#282A2D"),
+            codeBackground: pair("#E6E8E3", "#2A2C2F"),
+            ink: pair("#242724", "#E9EAE6"),
+            accent: pair("#7D5417", "#EBB863")
+        ),
+        .nord: makePalette(
+            canvas: pair("#ECEFF4", "#2E3440"),
+            sidebarCanvas: pair("#E3E8F0", "#262B36"),
+            surface: pair("#E2E7F0", "#353C4A"),
+            codeBackground: pair("#E5E9F0", "#3B4252"),
+            ink: pair("#2E3440", "#ECEFF4"),
+            accent: pair("#5E81AC", "#88C0D0")
+        ),
+        .catppuccin: makePalette(
+            canvas: pair("#EFF1F5", "#1E1E2E"),
+            sidebarCanvas: pair("#E6E9EF", "#181825"),
+            surface: pair("#E5E8F0", "#262637"),
+            codeBackground: pair("#E6E9EF", "#262637"),
+            ink: pair("#4C4F69", "#CDD6F4"),
+            accent: pair("#1E66F5", "#89B4FA")
+        ),
+        .tokyoNight: makePalette(
+            canvas: pair("#F0F2F8", "#1A1B26"),
+            sidebarCanvas: pair("#E6E9F2", "#14151E"),
+            surface: pair("#E4E8F3", "#232638"),
+            codeBackground: pair("#E4E8F3", "#24283B"),
+            ink: pair("#24283B", "#C0CAF5"),
+            accent: pair("#2E7DE9", "#7AA2F7")
+        ),
+        .obsidian: makePalette(
+            canvas: pair("#FAFAFC", "#141418"),
+            sidebarCanvas: pair("#F2F2F6", "#0F0F13"),
+            surface: pair("#F0F0F5", "#1D1D24"),
+            codeBackground: pair("#F0F0F5", "#1E1E24"),
+            ink: pair("#1E1E24", "#E6E6EE"),
+            accent: pair("#6C47FF", "#A78BFA")
+        ),
+        .solarized: makePalette(
+            canvas: pair("#FDF6E3", "#002B36"),
+            sidebarCanvas: pair("#F5EDD6", "#00222B"),
+            surface: pair("#F3EBD3", "#073642"),
+            codeBackground: pair("#EEE8D5", "#073642"),
+            ink: pair("#334950", "#C8D4D4"),
+            accent: pair("#268BD2", "#2AA198")
+        ),
+    ]
+
+    private var palette: Palette {
+        Self.palettes[self] ?? Self.palettes[.paper]!
     }
 
-    var surface: Color {
-        switch self {
-        case .system: Color(uiColor: .secondarySystemBackground)
-        case .paper: Self.pair("#F5F5F2", "#23262A")
-        case .warm: Self.pair("#EFE7D6", "#2B241C")
-        case .midnight: Self.pair("#EBF0F5", "#242930")
-        case .graphite: Self.pair("#EAECE7", "#282A2D")
-        case .nord: Self.pair("#E2E7F0", "#353C4A")
-        case .catppuccin: Self.pair("#E5E8F0", "#262637")
-        case .tokyoNight: Self.pair("#E4E8F3", "#232638")
-        case .obsidian: Self.pair("#F0F0F5", "#1D1D24")
-        case .solarized: Self.pair("#F3EBD3", "#073642")
-        }
-    }
-
-    var codeBackground: Color {
-        switch self {
-        case .system: Color(uiColor: .tertiarySystemBackground)
-        case .paper: Self.pair("#F2F4F6", "#25292E")
-        case .warm: Self.pair("#EBE2D3", "#30281F")
-        case .midnight: Self.pair("#E6EBF0", "#262C34")
-        case .graphite: Self.pair("#E6E8E3", "#2A2C2F")
-        case .nord: Self.pair("#E5E9F0", "#3B4252")
-        case .catppuccin: Self.pair("#E6E9EF", "#262637")
-        case .tokyoNight: Self.pair("#E4E8F3", "#24283B")
-        case .obsidian: Self.pair("#F0F0F5", "#1E1E24")
-        case .solarized: Self.pair("#EEE8D5", "#073642")
-        }
-    }
-
-    var ink: Color {
-        switch self {
-        case .system: .primary
-        case .paper: Self.pair("#232933", "#E8EBF0")
-        case .warm: Self.pair("#3F372E", "#EDE0C9")
-        case .midnight: Self.pair("#1E2A34", "#E0E6E8")
-        case .graphite: Self.pair("#242724", "#E9EAE6")
-        case .nord: Self.pair("#2E3440", "#ECEFF4")
-        case .catppuccin: Self.pair("#4C4F69", "#CDD6F4")
-        case .tokyoNight: Self.pair("#24283B", "#C0CAF5")
-        case .obsidian: Self.pair("#1E1E24", "#E6E6EE")
-        case .solarized: Self.pair("#334950", "#C8D4D4")
-        }
-    }
-
-    var secondaryInk: Color {
-        ink.opacity(0.62)
-    }
-
-    var mutedInk: Color {
-        ink.opacity(0.42)
-    }
-
-    var accent: Color {
-        switch self {
-        case .system: .accentColor
-        case .paper: Self.pair("#2E5C94", "#78B3F5")
-        case .warm: Self.pair("#8C5123", "#DF9E58")
-        case .midnight: Self.pair("#1A6B8F", "#78BAD1")
-        case .graphite: Self.pair("#7D5417", "#EBB863")
-        case .nord: Self.pair("#5E81AC", "#88C0D0")
-        case .catppuccin: Self.pair("#1E66F5", "#89B4FA")
-        case .tokyoNight: Self.pair("#2E7DE9", "#7AA2F7")
-        case .obsidian: Self.pair("#6C47FF", "#A78BFA")
-        case .solarized: Self.pair("#268BD2", "#2AA198")
-        }
-    }
-
-    var hairline: Color {
-        ink.opacity(0.10)
-    }
-
-    var selectionFill: Color {
-        accent.opacity(0.13)
-    }
-
-    var quoteBar: Color {
-        accent.opacity(0.65)
-    }
-
-    var mindMapBranchPalette: [Color] {
-        [
-            accent,
-            Self.pair("#2E7D63", "#64C5A3"),
-            Self.pair("#A85B2A", "#E39B66"),
-            Self.pair("#6853A6", "#A994EA"),
-            Self.pair("#B14B5C", "#E88B9A"),
-            Self.pair("#3A748A", "#7ABFD6"),
-        ]
-    }
+    var canvas: Color { palette.canvas }
+    var sidebarCanvas: Color { palette.sidebarCanvas }
+    var surface: Color { palette.surface }
+    var codeBackground: Color { palette.codeBackground }
+    var ink: Color { palette.ink }
+    var secondaryInk: Color { palette.secondaryInk }
+    var mutedInk: Color { palette.mutedInk }
+    var accent: Color { palette.accent }
+    var hairline: Color { palette.hairline }
+    var selectionFill: Color { palette.selectionFill }
+    var quoteBar: Color { palette.quoteBar }
+    var mindMapBranchPalette: [Color] { palette.mindMapBranchPalette }
 }
 
 enum IPadReadingFontStyle: String, CaseIterable, Identifiable {

@@ -18,6 +18,15 @@ public struct SecurityScopedWorkspaceAccess: LeafspanWorkspaceAccessing {
 }
 
 public enum LeafspanWorkspaceScanner {
+    private static let ignoredDirectoryNames: Set<String> = [
+        "node_modules",
+        ".build",
+        "DerivedData",
+        "__pycache__",
+        ".Trash",
+        "Pods"
+    ]
+
     public static func scan(root: URL, recursive: Bool = true) throws -> [LeafspanDocument] {
         let keys: Set<URLResourceKey> = [
             .isDirectoryKey,
@@ -31,8 +40,10 @@ public enum LeafspanWorkspaceScanner {
             options: [.skipsHiddenFiles]
         )
 
-        return try urls.compactMap { url in
-            let values = try url.resourceValues(forKeys: keys)
+        return urls.compactMap { url -> LeafspanDocument? in
+            guard let values = try? url.resourceValues(forKeys: keys) else {
+                return nil
+            }
             if values.isHidden == true || values.isSymbolicLink == true {
                 return nil
             }
@@ -42,7 +53,10 @@ public enum LeafspanWorkspaceScanner {
                 if packageKind == .mindMap || packageKind == .handwritten {
                     return LeafspanDocument(url: url, kind: packageKind)
                 }
-                let children = recursive ? try scan(root: url, recursive: true) : []
+                if ignoredDirectoryNames.contains(url.lastPathComponent) {
+                    return nil
+                }
+                let children = recursive ? ((try? scan(root: url, recursive: true)) ?? []) : []
                 return LeafspanDocument(url: url, kind: .folder, children: children)
             }
 
