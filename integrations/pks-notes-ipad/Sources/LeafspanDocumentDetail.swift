@@ -665,11 +665,19 @@ private struct MarkdownFilePreview: View {
     }
 
     private func save() {
-        do {
-            document = try LeafspanMarkdownFileIO.save(document)
-            saveFailed = false
-        } catch {
-            saveFailed = true
+        let snapshot = document
+        Task {
+            do {
+                let saved = try await Task.detached(priority: .utility) {
+                    try LeafspanMarkdownFileIO.save(snapshot)
+                }.value
+                if document.revision == snapshot.revision {
+                    document = saved
+                }
+                saveFailed = false
+            } catch {
+                saveFailed = true
+            }
         }
     }
 }
@@ -747,17 +755,23 @@ private struct ExternalMindMapImportView: View {
             selectionRequest = nil
 
             do {
-                switch sourceFormat {
-                case .opml:
-                    let data = try Data(contentsOf: url)
-                    markdown = try LeafspanOPMLMindMapImport.markdown(from: data)
-                case .xmind:
-                    markdown = try LeafspanXMindImport.markdown(from: url)
-                case .mindNode:
-                    markdown = try LeafspanMindNodeImport.markdown(from: url)
-                case .unsupported:
-                    return
-                }
+                let targetURL = url
+                let format = sourceFormat
+                let parsedMarkdown = try await Task.detached(priority: .userInitiated) { () -> String in
+                    switch format {
+                    case .opml:
+                        let data = try Data(contentsOf: targetURL)
+                        return try LeafspanOPMLMindMapImport.markdown(from: data)
+                    case .xmind:
+                        return try LeafspanXMindImport.markdown(from: targetURL)
+                    case .mindNode:
+                        return try LeafspanMindNodeImport.markdown(from: targetURL)
+                    case .unsupported:
+                        return ""
+                    }
+                }.value
+                guard !Task.isCancelled else { return }
+                markdown = parsedMarkdown
                 isLoaded = true
             } catch {
                 markdown = ""

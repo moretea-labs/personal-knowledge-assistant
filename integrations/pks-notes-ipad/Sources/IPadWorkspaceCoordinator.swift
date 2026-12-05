@@ -26,7 +26,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     private let access = SecurityScopedWorkspaceAccess()
     private var accessingURL: URL?
-    private var searchEntries: [LeafspanSearchEntry] = []
+    private(set) var searchEntries: [LeafspanSearchEntry] = []
     private var scanTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?

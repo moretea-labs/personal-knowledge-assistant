@@ -234,6 +234,8 @@ private struct IPadDocumentInfoView: View {
     @State private var backlinks: [LeafspanDocument] = []
     @State private var isLoadingBacklinks = true
     @State private var copiedPath = false
+    @State private var sizeText = "—"
+    @State private var modifiedText = "—"
 
     private var relativePath: String {
         guard let workspaceRoot else { return document.url.lastPathComponent }
@@ -243,15 +245,6 @@ private struct IPadDocumentInfoView: View {
             return String(docPath.dropFirst(rootPath.count + 1))
         }
         return document.url.lastPathComponent
-    }
-
-    private var fileMetadata: (sizeText: String, modifiedText: String) {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: document.url.path)
-        let bytes = (attrs?[.size] as? Int64) ?? 0
-        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        let modified = (attrs?[.modificationDate] as? Date)
-            .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
-        return (sizeText, modified)
     }
 
     var body: some View {
@@ -280,9 +273,9 @@ private struct IPadDocumentInfoView: View {
                 }
 
                 VStack(spacing: 0) {
-                    infoRow(label: String(localized: "Size"), value: fileMetadata.sizeText)
+                    infoRow(label: String(localized: "Size"), value: sizeText)
                     Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
-                    infoRow(label: String(localized: "Modified"), value: fileMetadata.modifiedText)
+                    infoRow(label: String(localized: "Modified"), value: modifiedText)
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -366,6 +359,17 @@ private struct IPadDocumentInfoView: View {
         .background(appearance.theme.canvas)
         .task(id: document.id) {
             isLoadingBacklinks = true
+            let path = document.url.path
+            let meta = await Task.detached(priority: .utility) { () -> (String, String) in
+                let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+                let bytes = (attrs?[.size] as? Int64) ?? 0
+                let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                let modified = (attrs?[.modificationDate] as? Date)
+                    .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
+                return (size, modified)
+            }.value
+            sizeText = meta.0
+            modifiedText = meta.1
             backlinks = await workspace.backlinks(for: document)
             isLoadingBacklinks = false
         }

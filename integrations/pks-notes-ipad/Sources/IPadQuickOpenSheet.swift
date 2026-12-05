@@ -204,7 +204,7 @@ struct IPadQuickOpenSheet: View {
             isSearching = false
             return
         }
-        let entries = LeafspanSearchEntry.entries(from: workspace.documents)
+        let entries = workspace.searchEntries
         isSearching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(90))
