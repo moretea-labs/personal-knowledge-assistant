@@ -50,6 +50,10 @@ struct IPadHandwrittenNoteView: View {
     @State private var isExporting = false
     @State private var showsPagesPopover = false
     @State private var confirmsClearPage = false
+    @State private var selectedNodeID: String?
+    @State private var connectingFromNodeID: String?
+    @State private var editingNode: LeafspanCanvasNode?
+    @State private var editingNodeTitle = "" 
 
     private var store: LeafspanInkPackageStore {
         LeafspanInkPackageStore(rootURL: url)
@@ -71,6 +75,21 @@ struct IPadHandwrittenNoteView: View {
             ("Crimson", LeafspanInkColor(red: 0.76, green: 0.25, blue: 0.25), Color(red: 0.76, green: 0.25, blue: 0.25)),
             ("Violet", LeafspanInkColor(red: 0.44, green: 0.32, blue: 0.72), Color(red: 0.44, green: 0.32, blue: 0.72)),
         ]
+    }
+
+    private var currentPageID: LeafspanInkPageID {
+        if let desc = descriptor, desc.pages.indices.contains(currentPageIndex) {
+            return desc.pages[currentPageIndex].id
+        }
+        return LeafspanInkPageID(rawValue: "page-1")
+    }
+
+    private var activePageNodes: [LeafspanCanvasNode] {
+        (descriptor?.nodes ?? []).filter { $0.pageID == currentPageID }
+    }
+
+    private var activePageConnectors: [LeafspanCanvasConnector] {
+        (descriptor?.connectors ?? []).filter { $0.pageID == currentPageID }
     }
 
     private var activePageCount: Int {
@@ -125,6 +144,8 @@ struct IPadHandwrittenNoteView: View {
                     isInfiniteCanvas: true
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                diagramOverlay
             } else {
                 // GoodNotes-style exact paper aspect ratio sheet on a quiet studio desk
                 ZStack {
@@ -136,6 +157,7 @@ struct IPadHandwrittenNoteView: View {
                         canvasSize: activeCanvasSize,
                         isInfiniteCanvas: false
                     )
+                    diagramOverlay
                 }
                 .aspectRatio(activePaperAspectRatio, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -186,6 +208,22 @@ struct IPadHandwrittenNoteView: View {
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
         }
+        .alert(
+            String(localized: "Edit Shape"),
+            isPresented: Binding(
+                get: { editingNode != nil },
+                set: { if !$0 { editingNode = nil } }
+            )
+        ) {
+            TextField(String(localized: "Label"), text: $editingNodeTitle)
+            Button(String(localized: "Cancel"), role: .cancel) { editingNode = nil }
+            Button(String(localized: "Save")) {
+                if let node = editingNode {
+                    renameNode(node.id, to: editingNodeTitle)
+                }
+                editingNode = nil
+            }
+        }
     }
 
     private var topToolDock: some View {
@@ -195,6 +233,28 @@ struct IPadHandwrittenNoteView: View {
                 toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
                 toolButton(.eraser, symbol: "eraser", label: String(localized: "Eraser"))
                 toolButton(.lasso, symbol: "lasso", label: String(localized: "Lasso"))
+
+                Menu {
+                    Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {
+                        Label(String(localized: "Process"), systemImage: "rectangle")
+                    }
+                    Button { addFlowchartNode(shape: .rounded, defaultTitle: String(localized: "Start / End")) } label: {
+                        Label(String(localized: "Start / End"), systemImage: "capsule")
+                    }
+                    Button { addFlowchartNode(shape: .diamond, defaultTitle: String(localized: "Decision")) } label: {
+                        Label(String(localized: "Decision"), systemImage: "diamond")
+                    }
+                    Button { addFlowchartNode(shape: .sticky, defaultTitle: String(localized: "Sticky Note")) } label: {
+                        Label(String(localized: "Sticky Note"), systemImage: "note.text")
+                    }
+                } label: {
+                    Image(systemName: "square.on.circle")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(String(localized: "Shapes"))
 
                 if inkState.tool.kind == .pen || inkState.tool.kind == .highlighter {
                     dividerBar
@@ -502,6 +562,104 @@ struct IPadHandwrittenNoteView: View {
         let targetStore = store
         Task {
             try? await targetStore.saveDocument(current)
+        }
+    }
+
+    private var diagramOverlay: some View {
+        IPadCanvasDiagramOverlay(
+            nodes: activePageNodes,
+            connectors: activePageConnectors,
+            selectedNodeID: $selectedNodeID,
+            connectingFromNodeID: $connectingFromNodeID,
+            onMoveNode: { id, pt in moveNode(id, to: pt) },
+            onSelectNode: { id in handleNodeTap(id) },
+            onStartConnect: { id in
+                connectingFromNodeID = (connectingFromNodeID == id) ? nil : id
+            },
+            onEditNode: { node in
+                editingNodeTitle = node.title
+                editingNode = node
+            },
+            onDeleteNode: { id in deleteNode(id) }
+        )
+    }
+
+    private func addFlowchartNode(shape: LeafspanCanvasNodeShape, defaultTitle: String) {
+        guard var current = descriptor else { return }
+        let existingCount = activePageNodes.count
+        let baseX = 240.0 + Double((existingCount % 3) * 190)
+        let baseY = 220.0 + Double((existingCount / 3) * 110)
+        let width: Double = shape == .diamond ? 150 : 164
+        let height: Double = shape == .diamond ? 96 : (shape == .sticky ? 110 : 60)
+        let node = LeafspanCanvasNode(
+            pageID: currentPageID,
+            shape: shape,
+            title: defaultTitle,
+            x: baseX,
+            y: baseY,
+            width: width,
+            height: height
+        )
+        current.nodes.append(node)
+        descriptor = current
+        selectedNodeID = node.id
+        persistDescriptor(current)
+    }
+
+    private func handleNodeTap(_ id: String) {
+        if let sourceID = connectingFromNodeID, sourceID != id {
+            guard var current = descriptor else { return }
+            let exists = current.connectors.contains {
+                $0.pageID == currentPageID && $0.fromNodeID == sourceID && $0.toNodeID == id
+            }
+            if !exists {
+                current.connectors.append(
+                    LeafspanCanvasConnector(pageID: currentPageID, fromNodeID: sourceID, toNodeID: id)
+                )
+                descriptor = current
+                persistDescriptor(current)
+            }
+            connectingFromNodeID = nil
+            selectedNodeID = id
+        } else {
+            selectedNodeID = (selectedNodeID == id) ? nil : id
+            connectingFromNodeID = nil
+        }
+    }
+
+    private func moveNode(_ id: String, to point: CGPoint) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        current.nodes[idx].x = max(60, Double(point.x))
+        current.nodes[idx].y = max(60, Double(point.y))
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func renameNode(_ id: String, to newTitle: String) {
+        let cleaned = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        current.nodes[idx].title = cleaned
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func deleteNode(_ id: String) {
+        guard var current = descriptor else { return }
+        current.nodes.removeAll { $0.id == id }
+        current.connectors.removeAll { $0.fromNodeID == id || $0.toNodeID == id }
+        descriptor = current
+        if selectedNodeID == id { selectedNodeID = nil }
+        if connectingFromNodeID == id { connectingFromNodeID = nil }
+        persistDescriptor(current)
+    }
+
+    private func persistDescriptor(_ updated: LeafspanInkDocumentDescriptor) {
+        let targetStore = store
+        Task {
+            try? await targetStore.saveDocument(updated)
         }
     }
 

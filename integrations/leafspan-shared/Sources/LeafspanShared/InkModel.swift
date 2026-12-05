@@ -213,6 +213,66 @@ public enum LeafspanInkPaperPreset: String, Codable, CaseIterable, Hashable, Sen
     }
 }
 
+public enum LeafspanCanvasNodeShape: String, Codable, CaseIterable, Hashable, Sendable {
+    case rectangle
+    case rounded
+    case diamond
+    case sticky
+}
+
+public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var pageID: LeafspanInkPageID
+    public var shape: LeafspanCanvasNodeShape
+    public var title: String
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(
+        id: String = UUID().uuidString,
+        pageID: LeafspanInkPageID,
+        shape: LeafspanCanvasNodeShape = .rectangle,
+        title: String,
+        x: Double,
+        y: Double,
+        width: Double = 160,
+        height: Double = 64
+    ) {
+        self.id = id
+        self.pageID = pageID
+        self.shape = shape
+        self.title = title
+        self.x = x
+        self.y = y
+        self.width = max(80, width)
+        self.height = max(44, height)
+    }
+}
+
+public struct LeafspanCanvasConnector: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var pageID: LeafspanInkPageID
+    public var fromNodeID: String
+    public var toNodeID: String
+    public var label: String?
+
+    public init(
+        id: String = UUID().uuidString,
+        pageID: LeafspanInkPageID,
+        fromNodeID: String,
+        toNodeID: String,
+        label: String? = nil
+    ) {
+        self.id = id
+        self.pageID = pageID
+        self.fromNodeID = fromNodeID
+        self.toNodeID = toNodeID
+        self.label = label
+    }
+}
+
 public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
 
@@ -222,6 +282,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public var orientation: LeafspanInkPageOrientation
     public var pages: [LeafspanInkPageDescriptor]
     public var layers: [LeafspanInkLayerDescriptor]
+    public var nodes: [LeafspanCanvasNode]
+    public var connectors: [LeafspanCanvasConnector]
 
     public init(
         schemaVersion: Int = currentSchemaVersion,
@@ -229,7 +291,9 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         paperPreset: LeafspanInkPaperPreset = .a4,
         orientation: LeafspanInkPageOrientation = .portrait,
         pages: [LeafspanInkPageDescriptor],
-        layers: [LeafspanInkLayerDescriptor]
+        layers: [LeafspanInkLayerDescriptor],
+        nodes: [LeafspanCanvasNode] = [],
+        connectors: [LeafspanCanvasConnector] = []
     ) {
         self.schemaVersion = schemaVersion
         self.canvasMode = canvasMode
@@ -237,6 +301,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         self.orientation = orientation
         self.pages = pages
         self.layers = layers
+        self.nodes = nodes
+        self.connectors = connectors
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -246,6 +312,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         case orientation
         case pages
         case layers
+        case nodes
+        case connectors
     }
 
     public init(from decoder: Decoder) throws {
@@ -256,6 +324,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         orientation = try container.decodeIfPresent(LeafspanInkPageOrientation.self, forKey: .orientation) ?? .portrait
         pages = try container.decode([LeafspanInkPageDescriptor].self, forKey: .pages)
         layers = try container.decode([LeafspanInkLayerDescriptor].self, forKey: .layers)
+        nodes = try container.decodeIfPresent([LeafspanCanvasNode].self, forKey: .nodes) ?? []
+        connectors = try container.decodeIfPresent([LeafspanCanvasConnector].self, forKey: .connectors) ?? []
     }
 }
 

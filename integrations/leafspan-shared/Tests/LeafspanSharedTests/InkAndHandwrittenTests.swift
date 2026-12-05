@@ -134,4 +134,30 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(legacy.paperPreset, .a4)
         XCTAssertEqual(legacy.orientation, .portrait)
     }
+
+    func testFlowchartNodesAndConnectorsRoundTrip() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let n1 = LeafspanCanvasNode(id: "n1", pageID: pageID, shape: .rounded, title: "Start", x: 120, y: 100)
+        let n2 = LeafspanCanvasNode(id: "n2", pageID: pageID, shape: .diamond, title: "Valid?", x: 120, y: 260)
+        let c1 = LeafspanCanvasConnector(id: "c1", pageID: pageID, fromNodeID: "n1", toNodeID: "n2", label: "next")
+
+        let descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkPaperPreset.infinite.canvasSize())
+                )
+            ],
+            layers: [],
+            nodes: [n1, n2],
+            connectors: [c1]
+        )
+
+        let data = try JSONEncoder().encode(descriptor)
+        let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+        XCTAssertEqual(decoded.nodes, [n1, n2])
+        XCTAssertEqual(decoded.connectors, [c1])
+    }
 }
