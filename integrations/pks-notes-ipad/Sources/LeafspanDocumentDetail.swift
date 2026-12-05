@@ -88,6 +88,7 @@ private struct MarkdownFilePreview: View {
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var isEditing = false
     @State private var showsMindMap = false
+    @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var loadFailed = false
     @State private var saveFailed = false
 
@@ -113,15 +114,20 @@ private struct MarkdownFilePreview: View {
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, LeafspanDesignMetrics.regularHorizontalPadding)
                 .accessibilityLabel(String(localized: "Markdown Editor"))
+            } else if let expandedRichBlock {
+                IPadRichBlockExpandedView(
+                    block: expandedRichBlock,
+                    onClose: {
+                        self.expandedRichBlock = nil
+                    }
+                )
             } else {
-                ScrollView {
-                    Text(renderedMarkdown)
-                        .textSelection(.enabled)
-                        .font(.body)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .top)
-                    .padding(LeafspanDesignMetrics.regularHorizontalPadding)
-                }
+                IPadMarkdownReader(
+                    markdown: document.draft,
+                    onExpand: {
+                        expandedRichBlock = $0
+                    }
+                )
             }
         }
         .overlay {
@@ -142,6 +148,7 @@ private struct MarkdownFilePreview: View {
                 saveFailed = false
                 isEditing = false
                 showsMindMap = false
+                expandedRichBlock = nil
             } catch {
                 document = LeafspanMarkdownDocumentState()
                 loadFailed = true
@@ -150,6 +157,7 @@ private struct MarkdownFilePreview: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
+                    expandedRichBlock = nil
                     if showsMindMap {
                         showsMindMap = false
                         isEditing = true
@@ -171,6 +179,7 @@ private struct MarkdownFilePreview: View {
                 .disabled(loadFailed)
 
                 Button {
+                    expandedRichBlock = nil
                     showsMindMap.toggle()
                     if showsMindMap {
                         isEditing = false
@@ -244,13 +253,6 @@ private struct MarkdownFilePreview: View {
         case .deleteBranch:
             return String(localized: "Delete Mind Map Branch")
         }
-    }
-
-    private var renderedMarkdown: AttributedString {
-        (try? AttributedString(
-            markdown: document.draft,
-            options: .init(interpretedSyntax: .full)
-        )) ?? AttributedString(document.draft)
     }
 
     private func save() {

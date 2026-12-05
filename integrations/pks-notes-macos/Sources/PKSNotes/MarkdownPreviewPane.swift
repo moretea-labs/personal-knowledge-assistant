@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import MarkdownUI
+import LeafspanShared
 
 /// A leading H1 is the document title. Its source remains an ordinary Markdown line.
 enum MarkdownDocumentTitle {

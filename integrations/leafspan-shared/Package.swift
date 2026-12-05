@@ -11,6 +11,9 @@ let package = Package(
         .library(name: "LeafspanShared", targets: ["LeafspanShared"])
     ],
     targets: [
-        .target(name: "LeafspanShared")
+        .target(
+            name: "LeafspanShared",
+            resources: [.copy("Resources/RichRender")]
+        )
     ]
 )

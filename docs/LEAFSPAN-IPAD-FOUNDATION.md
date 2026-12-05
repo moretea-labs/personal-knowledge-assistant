@@ -128,6 +128,26 @@ Editing controls appear only after node selection: child, sibling and rename are
 
 Action availability is cached when selection or Markdown changes rather than recomputed during pan/pinch frames. The touch rendering hot path therefore reads state only and does not repeatedly parse Markdown.
 
+## Shared rich blocks, diagrams and export
+
+Rich Markdown blocks are now a Shared concern rather than a Mac-only renderer detail.
+
+`LeafspanRichBlockKind` is the single language classifier for Mermaid and display-math fences. `LeafspanMarkdownRichBlockParser` splits a Markdown document into native Markdown segments and rich blocks without converting the entire document into WebKit content. Unknown fenced code remains ordinary Markdown.
+
+`LeafspanRichRenderHTML` owns the offline Mermaid/KaTeX HTML contract, render palette and embedded-versus-interactive behavior. The Mermaid configuration is shared across platforms, including step connectors, restrained node/border styling, transparent edge labels and `htmlLabels: false` so exported SVG keeps native text rather than losing labels through HTML foreign objects.
+
+The Mermaid/KaTeX JavaScript, stylesheet and fonts live once in the `LeafspanShared` resource bundle. Platform targets must not keep separate copies or separate renderer configuration.
+
+Platform hosts own only WebKit presentation and platform actions:
+- macOS and iPad both load the same Shared HTML and offline resource bundle;
+- iPad keeps normal Markdown in native SwiftUI and mounts WebKit only for rich blocks;
+- an expanded diagram replaces only the document content region, not the entire application window;
+- clipboard/share/save UI remains platform-specific.
+
+PNG export snapshots the SVG bounds from the already-painted WebKit view. It intentionally does not ask another graphics engine to redraw Mermaid, so exported text, glyph shaping, line styles and colors match the visible diagram. SVG export reads the already-rendered SVG and uses `LeafspanDiagramExport` to add a self-contained background/style wrapper while preserving native SVG text.
+
+The compact diagram action surface uses an ellipsis menu without a second dropdown affordance. Source/diagram switching, copy-as-code, rendered-image copy and PNG/SVG export are contextual actions; zoom, fit and actual-size controls belong to the expanded content-area view.
+
 ## Migration order
 
 1. Workspace and document model.

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import WebKit
+import LeafspanShared
 
 /// Preprocesses Markdown for Read-mode rendering:
 /// 1. Converts block-level `$$...$$` display math into fenced ```leafspan-math``` blocks
@@ -278,38 +279,7 @@ enum MarkdownMathPreprocessor {
     }
 }
 
-enum LeafspanRichBlockKind: Equatable {
-    case mermaid
-    case math
-
-    static func detect(language: String?) -> Self? {
-        let lang = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        switch lang {
-        case "mermaid":
-            return .mermaid
-        case "leafspan-math", "math", "latex", "tex", "katex":
-            return .math
-        default:
-            return nil
-        }
-    }
-}
-
-enum LeafspanRichRenderAssets {
-    static var directoryURL: URL? {
-        if let mainRes = Bundle.main.resourceURL?.appendingPathComponent("RichRender", isDirectory: true),
-           FileManager.default.fileExists(atPath: mainRes.appendingPathComponent("katex.min.js").path) {
-            return mainRes
-        }
-        #if SWIFT_PACKAGE
-        if let modRes = Bundle.module.resourceURL?.appendingPathComponent("RichRender", isDirectory: true),
-           FileManager.default.fileExists(atPath: modRes.appendingPathComponent("katex.min.js").path) {
-            return modRes
-        }
-        #endif
-        return nil
-    }
-}
+typealias LeafspanRichBlockKind = LeafspanShared.LeafspanRichBlockKind
 
 /// Offline, transparent, auto-sizing WKWebView renderer for Mermaid diagrams and KaTeX block formulas.
 struct LeafspanRichWebBlockView: View {
@@ -324,7 +294,8 @@ struct LeafspanRichWebBlockView: View {
         let inkHex = Self.hexString(from: theme.ink, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#E6E8EC" : "#22262C")
         let accentHex = Self.hexString(from: theme.chromeAccent, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#7AA2F7" : "#2E7DE9")
         let bgHex = Self.hexString(from: theme.codeBackground, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#22252C" : "#F3F5F7")
-        let renderKey = "\(kind)-\(colorScheme == .dark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(source.hashValue)"
+        let canvasHex = Self.hexString(from: theme.canvas, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#111318" : "#FFFFFF")
+        let renderKey = "\(kind)-\(colorScheme == .dark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(canvasHex)-\(source.hashValue)"
 
         RichWebBlockRepresentable(
             kind: kind,
@@ -333,6 +304,7 @@ struct LeafspanRichWebBlockView: View {
             inkHex: inkHex,
             accentHex: accentHex,
             bgHex: bgHex,
+            canvasHex: canvasHex,
             renderKey: renderKey,
             renderedHeight: $renderedHeight
         )
@@ -362,6 +334,7 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
     let inkHex: String
     let accentHex: String
     let bgHex: String
+    let canvasHex: String
     let renderKey: String
     @Binding var renderedHeight: CGFloat
 
@@ -432,154 +405,18 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
         webView.loadHTMLString(html, baseURL: assetsDir)
     }
 
-    private func jsonEscaped(_ string: String) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: [string]),
-              let raw = String(data: data, encoding: .utf8),
-              raw.count >= 2 else {
-            return "\"\""
-        }
-        return String(raw.dropFirst().dropLast())
-    }
-
     private func buildHTML() -> String {
-        let escapedSource = jsonEscaped(source)
-        switch kind {
-        case .math:
-            return """
-            <!doctype html>
-            <html>
-            <head>
-            <meta charset="utf-8">
-            <link rel="stylesheet" href="katex.min.css">
-            <script src="katex.min.js"></script>
-            <style>
-              html, body {
-                margin: 0; padding: 0;
-                background: transparent;
-                color: \(inkHex);
-                overflow-x: auto; overflow-y: hidden;
-                font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-              }
-              #root {
-                padding: 14px 18px;
-                display: flex;
-                justify-content: center;
-                align-items: center;
-                min-height: 28px;
-              }
-              .katex-display { margin: 0 !important; }
-              .katex { font-size: 1.18em; color: \(inkHex); }
-              .err {
-                font-family: ui-monospace, SFMono-Regular, monospace;
-                font-size: 12px;
-                color: #E05A5A;
-                white-space: pre-wrap;
-              }
-            </style>
-            </head>
-            <body>
-            <div id="root"></div>
-            <script>
-              const expr = \(escapedSource);
-              const root = document.getElementById('root');
-              try {
-                katex.render(expr, root, { displayMode: true, throwOnError: false, strict: false });
-              } catch (e) {
-                root.innerHTML = '<div class="err">' + String(e) + '</div>';
-              }
-              function report() {
-                const h = Math.ceil(document.getElementById('root').getBoundingClientRect().height);
-                window.webkit.messageHandlers.leafspanHeight.postMessage(h);
-              }
-              report();
-              if (document.fonts && document.fonts.ready) {
-                document.fonts.ready.then(report);
-              }
-              setTimeout(report, 120);
-            </script>
-            </body>
-            </html>
-            """
-        case .mermaid:
-            let nodeBg = isDark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.035)"
-            let border = isDark ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.18)"
-            return """
-            <!doctype html>
-            <html>
-            <head>
-            <meta charset="utf-8">
-            <script src="mermaid.min.js"></script>
-            <style>
-              html, body {
-                margin: 0; padding: 0;
-                background: transparent;
-                color: \(inkHex);
-                overflow-x: auto; overflow-y: hidden;
-                font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-              }
-              #root {
-                padding: 16px 14px;
-                display: flex;
-                justify-content: center;
-              }
-              #root svg {
-                max-width: 100%;
-                height: auto;
-              }
-              .err {
-                font-family: ui-monospace, SFMono-Regular, monospace;
-                font-size: 12px;
-                color: #E05A5A;
-                white-space: pre-wrap;
-                width: 100%;
-              }
-            </style>
-            </head>
-            <body>
-            <div id="root"></div>
-            <script>
-              const src = \(escapedSource);
-              const root = document.getElementById('root');
-              mermaid.initialize({
-                startOnLoad: false,
-                securityLevel: 'strict',
-                theme: 'base',
-                themeVariables: {
-                  darkMode: \(isDark ? "true" : "false"),
-                  background: 'transparent',
-                  primaryColor: '\(nodeBg)',
-                  primaryTextColor: '\(inkHex)',
-                  primaryBorderColor: '\(accentHex)',
-                  lineColor: '\(inkHex)',
-                  secondaryColor: '\(bgHex)',
-                  tertiaryColor: '\(nodeBg)',
-                  textColor: '\(inkHex)',
-                  mainBkg: '\(nodeBg)',
-                  nodeBorder: '\(border)',
-                  clusterBkg: 'transparent',
-                  clusterBorder: '\(border)',
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
-                  fontSize: '13px'
-                }
-              });
-              function report() {
-                const h = Math.ceil(document.getElementById('root').getBoundingClientRect().height);
-                window.webkit.messageHandlers.leafspanHeight.postMessage(h);
-              }
-              (async () => {
-                try {
-                  const { svg } = await mermaid.render('leafspan-mmd-' + Math.floor(Math.random() * 1e9), src);
-                  root.innerHTML = svg;
-                } catch (e) {
-                  root.innerHTML = '<div class="err">' + String(e) + '</div>';
-                }
-                report();
-                setTimeout(report, 120);
-              })();
-            </script>
-            </body>
-            </html>
-            """
-        }
+        LeafspanRichRenderHTML.document(
+            kind: kind,
+            source: source,
+            palette: .init(
+                isDark: isDark,
+                inkHex: inkHex,
+                accentHex: accentHex,
+                backgroundHex: bgHex,
+                canvasHex: canvasHex
+            ),
+            interactionMode: .embedded
+        )
     }
 }
