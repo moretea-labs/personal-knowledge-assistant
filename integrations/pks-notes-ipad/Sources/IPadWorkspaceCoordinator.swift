@@ -319,8 +319,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func createNewNote(title: String = "") -> LeafspanDocument? {
-        guard let root = creationDirectory() else { return nil }
+    func createNewNote(title: String = "", inDirectory customDir: URL? = nil) -> LeafspanDocument? {
+        guard let root = customDir ?? creationDirectory() else { return nil }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let baseName = cleaned.isEmpty ? String(localized: "Untitled Note") : cleaned
         let safeBase = baseName
@@ -496,8 +496,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func createNewMindMap(title: String) -> LeafspanDocument? {
-        guard let dir = creationDirectory() else { return nil }
+    func createNewMindMap(title: String, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
+        guard let dir = customDir ?? creationDirectory() else { return nil }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
         let safeBase = cleaned
@@ -523,8 +523,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func importDocument(from sourceURL: URL) -> LeafspanDocument? {
-        guard let dir = creationDirectory() else { return nil }
+    func importDocument(from sourceURL: URL, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
+        guard let dir = customDir ?? creationDirectory() else { return nil }
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
 

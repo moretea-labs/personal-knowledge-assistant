@@ -57,15 +57,18 @@ struct LeafspanIPadRootView: View {
                             workspace.selectedDocument = doc
                         }
                     },
-                    onCreateNote: {
+                    onCreateNote: { parentURL in
+                        newFolderParentURL = parentURL
                         newNoteTitle = ""
                         isCreatingNote = true
                     },
-                    onCreateHandwritten: {
+                    onCreateHandwritten: { parentURL in
+                        newFolderParentURL = parentURL
                         newHandwrittenTitle = ""
                         isCreatingHandwritten = true
                     },
-                    onCreateMindMap: {
+                    onCreateMindMap: { parentURL in
+                        newFolderParentURL = parentURL
                         newMindMapTitle = ""
                         isCreatingMindMap = true
                     },
@@ -73,6 +76,10 @@ struct LeafspanIPadRootView: View {
                         newFolderParentURL = parentURL
                         newFolderTitle = ""
                         isCreatingFolder = true
+                    },
+                    onImportFile: { parentURL in
+                        newFolderParentURL = parentURL
+                        platform.requestDocumentImporter()
                     },
                     onRenameDocument: { doc in
                         renameDocumentTitle = doc.name
@@ -126,7 +133,7 @@ struct LeafspanIPadRootView: View {
                     switch result {
                     case .success(let urls):
                         if let url = urls.first {
-                            workspace.importDocument(from: url)
+                            workspace.importDocument(from: url, inDirectory: newFolderParentURL)
                         }
                     case .failure(let error):
                         workspace.errorMessage = error.localizedDescription
@@ -165,7 +172,7 @@ struct LeafspanIPadRootView: View {
             Button(String(localized: "Create")) {
                 let title = newNoteTitle
                 newNoteTitle = ""
-                if let created = workspace.createNewNote(title: title) {
+                if let created = workspace.createNewNote(title: title, inDirectory: newFolderParentURL) {
                     foundation.updateSession(document: created) { $0.presentationMode = .edit }
                 }
             }
@@ -190,7 +197,7 @@ struct LeafspanIPadRootView: View {
             Button(String(localized: "Create")) {
                 let title = newMindMapTitle
                 newMindMapTitle = ""
-                if let created = workspace.createNewMindMap(title: title) {
+                if let created = workspace.createNewMindMap(title: title, inDirectory: newFolderParentURL) {
                     foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
                 }
             }
@@ -206,7 +213,8 @@ struct LeafspanIPadRootView: View {
                             title: title,
                             canvasMode: mode,
                             paperPreset: preset,
-                            orientation: orientation
+                            orientation: orientation,
+                            inDirectory: newFolderParentURL
                         )
                     }
                 },

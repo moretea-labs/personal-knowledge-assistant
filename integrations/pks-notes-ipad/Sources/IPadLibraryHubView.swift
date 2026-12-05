@@ -57,10 +57,11 @@ struct IPadLibraryHubView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let onOpenDocument: (LeafspanDocument) -> Void
-    let onCreateNote: () -> Void
-    let onCreateHandwritten: () -> Void
-    let onCreateMindMap: () -> Void
+    let onCreateNote: (URL?) -> Void
+    let onCreateHandwritten: (URL?) -> Void
+    let onCreateMindMap: (URL?) -> Void
     let onCreateFolder: (URL?) -> Void
+    let onImportFile: (URL?) -> Void
     let onRenameDocument: (LeafspanDocument) -> Void
     let onDeleteDocument: (LeafspanDocument) -> Void
 
@@ -422,20 +423,20 @@ struct IPadLibraryHubView: View {
             .accessibilityLabel(displayMode == .grid ? String(localized: "List") : String(localized: "Grid"))
 
             Menu {
-                Button(action: onCreateNote) {
+                Button { onCreateNote(currentFolder?.url) } label: {
                     Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
                 }
-                Button(action: onCreateHandwritten) {
+                Button { onCreateHandwritten(currentFolder?.url) } label: {
                     Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
                 }
-                Button(action: onCreateMindMap) {
+                Button { onCreateMindMap(currentFolder?.url) } label: {
                     Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
                 }
                 Button { onCreateFolder(currentFolder?.url) } label: {
                     Label(String(localized: "New Folder"), systemImage: "folder.badge.plus")
                 }
                 Divider()
-                Button { platform.requestDocumentImporter() } label: {
+                Button { onImportFile(currentFolder?.url) } label: {
                     Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
                 }
             } label: {
@@ -701,7 +702,7 @@ struct IPadLibraryHubView: View {
             Image(systemName: selectedSection.symbolName).font(.system(size: 34, weight: .light)).foregroundStyle(appearance.theme.mutedInk)
             Text(String(localized: "This folder is empty.")).font(.headline.weight(.medium)).foregroundStyle(appearance.theme.secondaryInk)
             HStack(spacing: 10) {
-                Button(action: onCreateNote) { Label(String(localized: "New Note"), systemImage: "plus") }.buttonStyle(.borderedProminent)
+                Button { onCreateNote(currentFolder?.url) } label: { Label(String(localized: "New Note"), systemImage: "plus") }.buttonStyle(.borderedProminent)
                 Button { platform.requestWorkspacePicker() } label: { Label(String(localized: "Switch Workspace…"), systemImage: "folder") }.buttonStyle(.bordered)
             }
             Spacer()
