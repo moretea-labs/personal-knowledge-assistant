@@ -48,6 +48,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var saveTask: Task<Void, Never>?
     @State private var statusMessage: String?
     @State private var isExporting = false
+    @State private var showsPagesPopover = false
+    @State private var confirmsClearPage = false
 
     private var store: LeafspanInkPackageStore {
         LeafspanInkPackageStore(rootURL: url)
@@ -112,6 +114,16 @@ struct IPadHandwrittenNoteView: View {
         }
         .onChange(of: paperTemplate) { _, newValue in
             UserDefaults.standard.set(newValue.rawValue, forKey: paperPreferenceKey)
+        }
+        .confirmationDialog(
+            String(localized: "Clear Page"),
+            isPresented: $confirmsClearPage,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Clear Page"), role: .destructive) {
+                clearCurrentPage()
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
         }
     }
 
@@ -235,10 +247,25 @@ struct IPadHandwrittenNoteView: View {
                 .buttonStyle(.plain)
                 .disabled(currentPageIndex <= 0)
 
-                Text("\(currentPageIndex + 1) / \(activePageCount)")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                Button {
+                    showsPagesPopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("\(currentPageIndex + 1) / \(activePageCount)")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                    }
                     .foregroundStyle(appearance.theme.ink)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
+                    .frame(height: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showsPagesPopover) {
+                    pagesPopover
+                }
 
                 Button {
                     currentPageIndex = min(activePageCount - 1, currentPageIndex + 1)
@@ -286,17 +313,34 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .accessibilityLabel(String(localized: "Paper"))
 
-                Button {
-                    Task { await exportCurrentPagePNG() }
+                Menu {
+                    Button {
+                        Task { await exportCurrentPagePNG() }
+                    } label: {
+                        Label(String(localized: "Export PNG"), systemImage: "photo")
+                    }
+
+                    Button {
+                        Task { await exportDocumentPDF() }
+                    } label: {
+                        Label(String(localized: "Export PDF"), systemImage: "doc.richtext")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        confirmsClearPage = true
+                    } label: {
+                        Label(String(localized: "Clear Page"), systemImage: "eraser.line.dashed")
+                    }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(appearance.theme.ink)
                         .frame(width: 36, height: 36)
                 }
-                .buttonStyle(.plain)
                 .disabled(isExporting)
-                .accessibilityLabel(String(localized: "Export PNG"))
+                .accessibilityLabel(String(localized: "Share"))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -514,4 +558,154 @@ struct IPadHandwrittenNoteView: View {
             statusMessage = error.localizedDescription
         }
     }
+
+    private var pagesPopover: some View {
+        NavigationStack {
+            List {
+                ForEach(0..<activePageCount, id: \.self) { index in
+                    HStack(spacing: 12) {
+                        Button {
+                            currentPageIndex = index
+                            showsPagesPopover = false
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: index == currentPageIndex ? "doc.fill" : "doc")
+                                    .foregroundStyle(index == currentPageIndex ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                Text(String(format: String(localized: "Page %d"), index + 1))
+                                    .font(.subheadline.weight(index == currentPageIndex ? .semibold : .regular))
+                                    .foregroundStyle(appearance.theme.ink)
+                                Spacer()
+                                if index == currentPageIndex {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.accent)
+                                }
+                            }
+                            .frame(minHeight: 40)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if activePageCount > 1 {
+                            Button(role: .destructive) {
+                                deletePage(at: index)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                                    .foregroundStyle(.red.opacity(0.8))
+                                    .frame(width: 32, height: 32)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Delete Page"))
+                        }
+                    }
+                    .listRowBackground(appearance.theme.canvas)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Pages"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        addNewPage()
+                        showsPagesPopover = false
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+        }
+        .frame(width: 270, height: 320)
+    }
+
+    private func clearCurrentPage() {
+        inkState.replaceDrawingPayload(Data())
+        scheduleSave(payload: Data())
+    }
+
+    private func deletePage(at index: Int) {
+        guard var current = descriptor, current.pages.count > 1,
+              index >= 0, index < current.pages.count else { return }
+        let removedPage = current.pages.remove(at: index)
+        let removedLayers = current.layers.filter { $0.pageID == removedPage.id }
+        current.layers.removeAll { $0.pageID == removedPage.id }
+        descriptor = current
+
+        let packageStore = store
+        let snapshot = current
+        Task {
+            for layer in removedLayers {
+                try? await packageStore.deletePayload(for: layer)
+            }
+            try? await packageStore.saveDocument(snapshot)
+        }
+
+        let nextIndex = min(currentPageIndex, current.pages.count - 1)
+        if nextIndex == currentPageIndex {
+            Task { await loadPagePayload(at: nextIndex) }
+        } else {
+            currentPageIndex = nextIndex
+        }
+    }
+
+    private func exportDocumentPDF() async {
+        guard let descriptor, !descriptor.pages.isEmpty else { return }
+        isExporting = true
+        defer { isExporting = false }
+
+        // Ensure current page edits are captured
+        let currentPayload = inkState.drawingPayload
+        let currentIdx = currentPageIndex
+        let renderer = IPadPencilKitInkPreviewRenderer()
+        let packageStore = store
+
+        var renderedImages: [(CGSize, UIImage)] = []
+        for (idx, page) in descriptor.pages.enumerated() {
+            let payload: Data
+            if idx == currentIdx {
+                payload = currentPayload
+            } else if let layer = descriptor.layers.first(where: { $0.pageID == page.id }) {
+                payload = (try? await packageStore.loadPayload(for: layer)) ?? Data()
+            } else {
+                payload = Data()
+            }
+            let size = CGSize(
+                width: page.coordinateSpace.canvasSize.width,
+                height: page.coordinateSpace.canvasSize.height
+            )
+            if let pngData = try? await renderer.render(
+                payload: payload,
+                format: .pencilKitDrawingV1,
+                page: page,
+                output: .png
+            ), let image = UIImage(data: pngData) {
+                renderedImages.append((size, image))
+            } else {
+                renderedImages.append((size, UIImage()))
+            }
+        }
+
+        let pdfData = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 1024, height: 1366)).pdfData { ctx in
+            for (size, image) in renderedImages {
+                let pageRect = CGRect(origin: .zero, size: size)
+                ctx.beginPage(withBounds: pageRect, pageInfo: [:])
+                UIColor.white.setFill()
+                ctx.fill(pageRect)
+                image.draw(in: pageRect)
+            }
+        }
+
+        do {
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).pdf")
+            try pdfData.write(to: tempURL, options: .atomic)
+            platform.share(url: tempURL)
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
 }

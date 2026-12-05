@@ -182,3 +182,8 @@
 "Lasso" = "套索";
 "Draw with Finger" = "手指书写";
 "Add Page" = "新增一页";
+"Pages" = "页面";
+"Page %d" = "第 %d 页";
+"Clear Page" = "清空当前页";
+"Delete Page" = "删除此页";
+"Export PDF" = "导出 PDF";
