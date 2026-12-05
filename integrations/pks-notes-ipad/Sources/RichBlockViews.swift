@@ -8,53 +8,6 @@ struct IPadExpandedRichBlock: Equatable {
     let source: String
 }
 
-struct IPadMarkdownReader: View {
-    let markdown: String
-    let onExpand: (IPadExpandedRichBlock) -> Void
-
-    private var segments: [LeafspanMarkdownRenderSegment] {
-        LeafspanMarkdownRichBlockParser.segments(in: markdown)
-    }
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                ForEach(segments) { segment in
-                    switch segment {
-                    case .markdown(_, let source):
-                        Text(renderedMarkdown(source))
-                            .textSelection(.enabled)
-                            .font(.body)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    case .rich(let block):
-                        IPadRichBlockSurface(
-                            block: block,
-                            onExpand: {
-                                onExpand(
-                                    .init(
-                                        kind: block.kind,
-                                        source: block.source
-                                    )
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-            .frame(maxWidth: 900, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .top)
-            .padding(LeafspanDesignMetrics.regularHorizontalPadding)
-        }
-    }
-
-    private func renderedMarkdown(_ source: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: source,
-            options: .init(interpretedSyntax: .full)
-        )) ?? AttributedString(source)
-    }
-}
-
 struct IPadRichBlockSurface: View {
     let block: LeafspanMarkdownRichBlock
     let onExpand: () -> Void

@@ -10,8 +10,9 @@ struct IPadDocumentHost: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
+
     @State private var showsAppearancePopover = false
-    @State private var showsInfoPopover = false
+    @State private var showsInfoSheet = false
     @State private var isChoosingCompanion = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
 
@@ -73,6 +74,12 @@ struct IPadDocumentHost: View {
                 )
             }
         }
+        .background(appearance.theme.canvas)
+        .navigationTitle(document?.name ?? "Leafspan")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: document?.id) {
+            foundation.activatePrimary(document)
+        }
         .sheet(isPresented: $isChoosingCompanion) {
             IPadCompanionDocumentPicker(
                 documents: eligibleCompanionDocuments,
@@ -83,11 +90,32 @@ struct IPadDocumentHost: View {
             )
             .environmentObject(appearance)
         }
-        .background(appearance.theme.canvas)
-        .navigationTitle(document?.name ?? "Leafspan")
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: document?.id) {
-            foundation.activatePrimary(document)
+        .sheet(isPresented: $showsInfoSheet) {
+            if let document {
+                NavigationStack {
+                    IPadDocumentInfoView(
+                        document: document,
+                        workspaceRoot: workspaceRoot,
+                        onSelectBacklink: { target in
+                            showsInfoSheet = false
+                            workspace.selectedDocument = target
+                        }
+                    )
+                    .navigationTitle(String(localized: "Document Info"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(String(localized: "Close")) {
+                                showsInfoSheet = false
+                            }
+                        }
+                    }
+                }
+                .environmentObject(workspace)
+                .environmentObject(appearance)
+                .environmentObject(platform)
+                .presentationDetents([.medium, .large])
+            }
         }
         .toolbar {
             if document != nil, !foundation.isSplit {
@@ -106,7 +134,7 @@ struct IPadDocumentHost: View {
                                 ? "sidebar.left"
                                 : "arrow.up.left.and.arrow.down.right"
                         )
-                        .frame(width: 44, height: 44)
+                        .frame(width: 40, height: 40)
                     }
                     .accessibilityLabel(
                         foundation.isContentFocused
@@ -117,50 +145,6 @@ struct IPadDocumentHost: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if let document, document.kind != .pdf, !eligibleCompanionDocuments.isEmpty {
-                    Menu {
-                        Button {
-                            isChoosingCompanion = true
-                        } label: {
-                            Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
-                        }
-                        if foundation.isSplit {
-                            Button(role: .destructive) {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                    foundation.activateCompanion(nil)
-                                }
-                            } label: {
-                                Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: foundation.isSplit ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                    }
-                    .accessibilityLabel(String(localized: "Companion View"))
-                }
-
-                if let document {
-                    Button {
-                        showsInfoPopover.toggle()
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .accessibilityLabel(String(localized: "Document Info"))
-                    .popover(isPresented: $showsInfoPopover) {
-                        IPadDocumentInfoPopover(
-                            document: document,
-                            workspaceRoot: workspaceRoot,
-                            onSelectBacklink: { target in
-                                showsInfoPopover = false
-                                workspace.selectedDocument = target
-                            }
-                        )
-                        .environmentObject(workspace)
-                        .environmentObject(appearance)
-                        .environmentObject(platform)
-                    }
-                }
-
                 Button {
                     showsAppearancePopover.toggle()
                 } label: {
@@ -170,6 +154,43 @@ struct IPadDocumentHost: View {
                 .popover(isPresented: $showsAppearancePopover) {
                     IPadAppearancePopover()
                         .environmentObject(appearance)
+                }
+
+                if let document {
+                    Menu {
+                        if document.kind != .pdf, !eligibleCompanionDocuments.isEmpty {
+                            Button {
+                                isChoosingCompanion = true
+                            } label: {
+                                Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
+                            }
+                            if foundation.isSplit {
+                                Button(role: .destructive) {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                        foundation.activateCompanion(nil)
+                                    }
+                                } label: {
+                                    Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
+                                }
+                            }
+                            Divider()
+                        }
+
+                        Button {
+                            showsInfoSheet = true
+                        } label: {
+                            Label(String(localized: "Document Info"), systemImage: "info.circle")
+                        }
+
+                        Button {
+                            platform.share(url: document.url)
+                        } label: {
+                            Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel(String(localized: "Document"))
                 }
             }
         }
@@ -191,7 +212,7 @@ struct IPadDocumentHost: View {
     }
 }
 
-private struct IPadDocumentInfoPopover: View {
+private struct IPadDocumentInfoView: View {
     let document: LeafspanDocument
     let workspaceRoot: URL?
     let onSelectBacklink: (LeafspanDocument) -> Void
@@ -258,33 +279,22 @@ private struct IPadDocumentInfoPopover: View {
                         .fill(appearance.theme.surface)
                 )
 
-                HStack(spacing: 10) {
-                    Button {
-                        platform.copyText(relativePath)
-                        copiedPath = true
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .seconds(1.2))
-                            copiedPath = false
-                        }
-                    } label: {
-                        Label(
-                            copiedPath ? String(localized: "Copied") : String(localized: "Copy Path"),
-                            systemImage: copiedPath ? "checkmark" : "doc.on.doc"
-                        )
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 38)
+                Button {
+                    platform.copyText(relativePath)
+                    copiedPath = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.2))
+                        copiedPath = false
                     }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        platform.share(url: document.url)
-                    } label: {
-                        Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
-                            .font(.subheadline.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                    }
-                    .buttonStyle(.bordered)
+                } label: {
+                    Label(
+                        copiedPath ? String(localized: "Copied") : String(localized: "Copy Path"),
+                        systemImage: copiedPath ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 40)
                 }
+                .buttonStyle(.bordered)
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -341,9 +351,8 @@ private struct IPadDocumentInfoPopover: View {
                     }
                 }
             }
-            .padding(18)
+            .padding(20)
         }
-        .frame(width: 320, height: 420)
         .background(appearance.theme.canvas)
         .task(id: document.id) {
             isLoadingBacklinks = true
@@ -366,7 +375,6 @@ private struct IPadDocumentInfoPopover: View {
         .padding(.vertical, 10)
     }
 }
-
 
 private struct IPadCompanionDocumentPicker: View {
     let documents: [LeafspanDocument]

@@ -281,8 +281,8 @@ private struct MarkdownFilePreview: View {
                     modeSegmentedPill(compact: false)
                 }
 
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if mode != .mindMap, !headings.isEmpty {
+                if mode != .mindMap, !headings.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             showsOutlinePopover.toggle()
                         } label: {
@@ -292,27 +292,6 @@ private struct MarkdownFilePreview: View {
                         .popover(isPresented: $showsOutlinePopover) {
                             outlinePopover
                         }
-                    }
-
-                    if document.isDirty {
-                        Button {
-                            save()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(appearance.theme.accent)
-                                    .frame(width: 6, height: 6)
-                                Text(String(localized: "Save"))
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(appearance.theme.selectionFill)
-                            )
-                        }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -341,7 +320,7 @@ private struct MarkdownFilePreview: View {
     }
 
     private func modeSegmentedPill(compact: Bool) -> some View {
-        let modes: [IPadMarkdownMode] = compact ? [.read, .edit, .mindMap] : IPadMarkdownMode.allCases
+        let modes: [IPadMarkdownMode] = [.read, .edit, .mindMap]
         return HStack(spacing: 2) {
             ForEach(modes, id: \.self) { candidate in
                 let isSelected = candidate == mode

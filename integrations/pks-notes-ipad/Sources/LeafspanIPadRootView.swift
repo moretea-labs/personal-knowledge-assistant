@@ -1,22 +1,11 @@
 private enum IPadSidebarFilter: String, CaseIterable, Identifiable {
-    case all, recent, favorites, notes, pdfs, mindMaps
+    case all, recent, favorites
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: String(localized: "All")
         case .recent: String(localized: "Recent")
         case .favorites: String(localized: "Favorites")
-        case .notes: String(localized: "Notes")
-        case .pdfs: String(localized: "PDFs")
-        case .mindMaps: String(localized: "Mind Maps")
-        }
-    }
-    func matches(_ kind: LeafspanDocumentKind) -> Bool {
-        switch self {
-        case .all, .recent, .favorites: return true
-        case .notes: return kind == .markdown
-        case .pdfs: return kind == .pdf
-        case .mindMaps: return kind == .mindMap
         }
     }
 }
@@ -287,7 +276,7 @@ struct LeafspanIPadRootView: View {
                 sidebarSearchField
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
-                    .padding(.bottom, hasMultipleDocumentTypes ? 6 : 10)
+                    .padding(.bottom, 8)
 
                 if !isSearchActive {
                     sidebarFilterStrip
@@ -309,13 +298,6 @@ struct LeafspanIPadRootView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if workspace.root != nil {
-                    Button {
-                        platform.requestQuickOpen()
-                    } label: {
-                        Image(systemName: "command")
-                    }
-                    .accessibilityLabel(String(localized: "Quick Open"))
-
                     Menu {
                         Button {
                             newNoteTitle = ""
@@ -353,6 +335,12 @@ struct LeafspanIPadRootView: View {
 
                 Menu {
                     if workspace.root != nil {
+                        Button {
+                            platform.requestQuickOpen()
+                        } label: {
+                            Label(String(localized: "Quick Open"), systemImage: "magnifyingglass")
+                        }
+
                         Button {
                             workspace.refresh()
                         } label: {
@@ -423,26 +411,6 @@ struct LeafspanIPadRootView: View {
     }
 
 
-    private var hasMultipleDocumentTypes: Bool {
-        let stats = workspace.workspaceStats
-        let present = [stats.notes > 0, stats.pdfs > 0, stats.mindMaps > 0].filter { $0 }.count
-        return present >= 2
-    }
-
-    private var availableSidebarFilters: [IPadSidebarFilter] {
-        let stats = workspace.workspaceStats
-        var filters: [IPadSidebarFilter] = [.all, .recent]
-        if !workspace.favoriteDocuments.isEmpty {
-            filters.append(.favorites)
-        }
-        if hasMultipleDocumentTypes {
-            if stats.notes > 0 { filters.append(.notes) }
-            if stats.pdfs > 0 { filters.append(.pdfs) }
-            if stats.mindMaps > 0 { filters.append(.mindMaps) }
-        }
-        return filters
-    }
-
     private var filteredDocuments: [LeafspanDocument] {
         switch sidebarFilter {
         case .all:
@@ -451,40 +419,17 @@ struct LeafspanIPadRootView: View {
             return workspace.recentDocuments
         case .favorites:
             return workspace.favoriteDocuments
-        case .notes, .pdfs, .mindMaps:
-            return workspace.flattenedOpenableDocuments.filter { sidebarFilter.matches($0.kind) }
         }
     }
 
     private var sidebarFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(availableSidebarFilters) { filter in
-                    let active = sidebarFilter == filter
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            sidebarFilter = filter
-                        }
-                    } label: {
-                        Text(filter.title)
-                            .font(.caption.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? appearance.theme.ink : appearance.theme.secondaryInk)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(active ? appearance.theme.selectionFill : appearance.theme.canvas.opacity(0.6))
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(active ? appearance.theme.accent.opacity(0.4) : appearance.theme.hairline, lineWidth: 0.75)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
+        Picker(String(localized: "Workspace"), selection: $sidebarFilter) {
+            ForEach(IPadSidebarFilter.allCases) { filter in
+                Text(filter.title).tag(filter)
             }
-            .padding(.horizontal, 14)
         }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 14)
     }
 
     private var sidebarNoWorkspace: some View {
@@ -534,7 +479,7 @@ struct LeafspanIPadRootView: View {
                 }
             }
         }
-        .listStyle(.sidebar)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(appearance.theme.sidebarCanvas)
     }
