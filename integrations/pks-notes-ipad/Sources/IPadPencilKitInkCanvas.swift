@@ -84,9 +84,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         canvas.isOpaque = false
         canvas.alwaysBounceVertical = false
         canvas.alwaysBounceHorizontal = false
-        canvas.minimumZoomScale = 0.35
+        canvas.minimumZoomScale = 0.25
         canvas.maximumZoomScale = 5
         canvas.bouncesZoom = true
+        canvas.showsVerticalScrollIndicator = false
+        canvas.showsHorizontalScrollIndicator = false
         context.coordinator.canvas = canvas
         configure(canvas, coordinator: context.coordinator)
         host.bindUndoManager(canvas.undoManager)
@@ -121,8 +123,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         _ canvas: PKCanvasView,
         coordinator: Coordinator
     ) {
-        let width = max(1, canvasSize.width)
-        let height = max(1, canvasSize.height)
+        let width = isInfiniteCanvas ? max(2400, canvasSize.width) : max(canvas.bounds.width, canvasSize.width)
+        let height = isInfiniteCanvas ? max(2400, canvasSize.height) : max(canvas.bounds.height, canvasSize.height)
         canvas.contentSize = CGSize(width: width, height: height)
         canvas.alwaysBounceVertical = isInfiniteCanvas
         canvas.alwaysBounceHorizontal = isInfiniteCanvas

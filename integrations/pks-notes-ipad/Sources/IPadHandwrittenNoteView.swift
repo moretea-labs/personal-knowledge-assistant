@@ -36,9 +36,17 @@ struct IPadHandwrittenNoteView: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @Environment(\.colorScheme) private var colorScheme
 
+    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
+    @State private var hidesToolDocks = false
     @StateObject private var inkState = IPadInkHostState(
         tool: .defaultPen,
-        inputPolicy: .inkDefault
+        inputPolicy: LeafspanInputPolicy(
+            pencilTool: .pen,
+            fingerNavigates: true,
+            fingerDraws: true,
+            keyboardEditsText: false,
+            trackpadSelects: true
+        )
     )
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var currentPageIndex = 0
@@ -131,60 +139,66 @@ struct IPadHandwrittenNoteView: View {
 
     var body: some View {
         ZStack {
-            (isInfiniteCanvas ? appearance.theme.canvas : appearance.theme.sidebarCanvas)
+            appearance.theme.canvas
                 .ignoresSafeArea()
 
-            if isInfiniteCanvas {
-                paperBackdrop
-                    .allowsHitTesting(false)
+            paperBackdrop
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
 
-                IPadPencilKitInkCanvas(
-                    host: inkState,
-                    canvasSize: activeCanvasSize,
-                    isInfiniteCanvas: true
-                )
+            IPadPencilKitInkCanvas(
+                host: inkState,
+                canvasSize: activeCanvasSize,
+                isInfiniteCanvas: isInfiniteCanvas
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(edges: .bottom)
+
+            diagramOverlay
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                diagramOverlay
-            } else {
-                // GoodNotes-style exact paper aspect ratio sheet on a quiet studio desk
-                ZStack {
-                    appearance.theme.canvas
-                    paperBackdrop
-                        .allowsHitTesting(false)
-                    IPadPencilKitInkCanvas(
-                        host: inkState,
-                        canvasSize: activeCanvasSize,
-                        isInfiniteCanvas: false
-                    )
-                    diagramOverlay
+            if hidesToolDocks {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                hidesToolDocks = false
+                            }
+                        } label: {
+                            IPadFloatingGlassPill(cornerRadius: 16) {
+                                Image(systemName: "pencil.tip.crop.circle")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .frame(width: 40, height: 40)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 10)
+                        .padding(.trailing, 14)
+                    }
+                    Spacer()
                 }
-                .aspectRatio(activePaperAspectRatio, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                )
-                .shadow(color: Color.black.opacity(0.08), radius: 18, y: 6)
-                .padding(.horizontal, 24)
-                .padding(.top, 76)
-                .padding(.bottom, 84)
-            }
+            } else {
+                VStack {
+                    topToolDock
+                        .padding(.top, 8)
+                        .padding(.horizontal, 14)
 
-            VStack {
-                topToolDock
-                    .padding(.top, 12)
-                    .padding(.horizontal, 16)
+                    Spacer()
 
-                Spacer()
-
-                bottomPageDock
-                    .padding(.bottom, 18)
-                    .padding(.horizontal, 16)
+                    bottomPageDock
+                        .padding(.bottom, 12)
+                        .padding(.horizontal, 14)
+                }
             }
         }
         .task(id: url) {
+            inkState.inputPolicy.fingerDraws = fingerDrawsPreference
             await loadPackage()
+        }
+        .onChange(of: inkState.inputPolicy.fingerDraws) { _, newValue in
+            fingerDrawsPreference = newValue
         }
         .onChange(of: currentPageIndex) { _, newIndex in
             Task {
@@ -348,6 +362,21 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!inkState.canRedo)
+
+                dividerBar
+
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        hidesToolDocks = true
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 34, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Hide Toolbars"))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -457,8 +486,19 @@ struct IPadHandwrittenNoteView: View {
                         }
                     }
 
+                    Divider()
+                    Button {
+                        toggleCanvasMode()
+                    } label: {
+                        Label(
+                            isInfiniteCanvas
+                                ? String(localized: "Switch to Paged Notebook")
+                                : String(localized: "Switch to Infinite Canvas"),
+                            systemImage: isInfiniteCanvas ? "doc.on.doc" : "infinity"
+                        )
+                    }
+
                     if !isInfiniteCanvas {
-                        Divider()
                         Menu(String(localized: "Paper Size")) {
                             ForEach(LeafspanInkPaperPreset.pagedPresets, id: \.self) { preset in
                                 Button {
@@ -541,6 +581,32 @@ struct IPadHandwrittenNoteView: View {
         case .b5: return "B5"
         case .widescreen16x9: return "16:9"
         case .infinite: return String(localized: "Infinite")
+        }
+    }
+
+    private func toggleCanvasMode() {
+        guard var current = descriptor else { return }
+        if current.canvasMode == .infinite {
+            current.canvasMode = .paged
+            if current.paperPreset == .infinite {
+                current.paperPreset = .a4
+            }
+            let size = current.paperPreset.canvasSize(orientation: current.orientation)
+            current.pages = current.pages.map {
+                LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: size))
+            }
+        } else {
+            current.canvasMode = .infinite
+            current.paperPreset = .infinite
+            let size = LeafspanInkPaperPreset.infinite.canvasSize()
+            current.pages = current.pages.map {
+                LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: size))
+            }
+        }
+        descriptor = current
+        persistDescriptor(current)
+        if current.canvasMode == .infinite {
+            inkState.centerViewport()
         }
     }
 
