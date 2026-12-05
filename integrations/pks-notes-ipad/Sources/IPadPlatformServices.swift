@@ -4,10 +4,15 @@ import UIKit
 @MainActor
 final class IPadPlatformServices: ObservableObject {
     @Published var isWorkspacePickerPresented = false
+    @Published var isQuickOpenPresented = false
     @Published var shareRequest: IPadShareRequest?
 
     func requestWorkspacePicker() {
         isWorkspacePickerPresented = true
+    }
+
+    func requestQuickOpen() {
+        isQuickOpenPresented = true
     }
 
     func copyText(_ value: String) {
@@ -50,6 +55,7 @@ struct IPadDocumentCommandActions {
     let canSave: Bool
     let save: () -> Void
     let toggleEditing: () -> Void
+    let toggleSplit: () -> Void
     let toggleMindMap: () -> Void
 }
 
@@ -75,6 +81,11 @@ struct LeafspanIPadCommands: Commands {
                 platform.requestWorkspacePicker()
             }
             .keyboardShortcut("o", modifiers: .command)
+
+            Button(String(localized: "Quick Open")) {
+                platform.requestQuickOpen()
+            }
+            .keyboardShortcut("k", modifiers: .command)
         }
 
         CommandGroup(replacing: .saveItem) {
@@ -90,6 +101,12 @@ struct LeafspanIPadCommands: Commands {
                 documentCommands?.toggleEditing()
             }
             .keyboardShortcut(.return, modifiers: .command)
+            .disabled(documentCommands == nil)
+
+            Button(String(localized: "Split / Read")) {
+                documentCommands?.toggleSplit()
+            }
+            .keyboardShortcut("\\", modifiers: .command)
             .disabled(documentCommands == nil)
 
             Button(String(localized: "Mind Map / Read")) {

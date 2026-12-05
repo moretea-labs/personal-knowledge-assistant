@@ -1,0 +1,244 @@
+import LeafspanShared
+import SwiftUI
+
+struct IPadQuickOpenSheet: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var query = ""
+    @State private var results: [LeafspanSearchHit] = []
+    @State private var isSearching = false
+    @State private var searchTask: Task<Void, Never>?
+    @FocusState private var isQueryFocused: Bool
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(appearance.theme.accent)
+
+                    TextField(String(localized: "Jump to note, PDF, or mind map…"), text: $query)
+                        .font(.body)
+                        .foregroundStyle(appearance.theme.ink)
+                        .focused($isQueryFocused)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .submitLabel(.go)
+                        .onSubmit {
+                            openTopMatch()
+                        }
+
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .background(appearance.theme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+
+                Rectangle()
+                    .fill(appearance.theme.hairline)
+                    .frame(height: 0.5)
+
+                if trimmedQuery.isEmpty {
+                    recentDocumentsList
+                } else if isSearching && results.isEmpty {
+                    VStack {
+                        Spacer()
+                        ProgressView()
+                        Spacer()
+                    }
+                } else if results.isEmpty {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                        Text(String(localized: "No Results"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                        Spacer()
+                    }
+                } else {
+                    searchHitsList
+                }
+            }
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Quick Open"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Close")) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .onAppear {
+            isQueryFocused = true
+        }
+        .onChange(of: query) { _, newValue in
+            runSearch(newValue)
+        }
+        .onDisappear {
+            searchTask?.cancel()
+        }
+    }
+
+    private var recentDocumentsList: some View {
+        let items = Array(workspace.flattenedOpenableDocuments.prefix(16))
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                if !items.isEmpty {
+                    Text(String(localized: "Documents"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
+                        .padding(.bottom, 2)
+                }
+                ForEach(items) { doc in
+                    Button {
+                        workspace.selectedDocument = doc
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: doc.kind.iPadSymbolName)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                                .frame(width: 24)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(doc.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(appearance.theme.ink)
+                                    .lineLimit(1)
+                                Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                                    .font(.caption2)
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(workspace.selectedDocument?.id == doc.id ? appearance.theme.selectionFill : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 20)
+        }
+    }
+
+    private var searchHitsList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(results) { hit in
+                    Button {
+                        workspace.openSearchHit(hit)
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(highlighted(hit.title))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                                .lineLimit(1)
+                            if !hit.sourceLocation.isEmpty {
+                                Text(hit.sourceLocation)
+                                    .font(.caption2)
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                                    .lineLimit(1)
+                            }
+                            if let snippet = hit.snippet, !snippet.isEmpty {
+                                Text(highlighted(snippet))
+                                    .font(.caption)
+                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(appearance.theme.surface.opacity(0.55))
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func runSearch(_ raw: String) {
+        searchTask?.cancel()
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let root = workspace.root else {
+            results = []
+            isSearching = false
+            return
+        }
+        let entries = LeafspanSearchEntry.entries(from: workspace.documents)
+        isSearching = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated) {
+                LeafspanWorkspaceSearch.search(entries: entries, root: root, query: cleaned)
+            }.value
+            guard !Task.isCancelled else { return }
+            results = result.hits
+            isSearching = false
+        }
+    }
+
+    private func openTopMatch() {
+        if let first = results.first {
+            workspace.openSearchHit(first)
+            dismiss()
+        } else if trimmedQuery.isEmpty, let first = workspace.flattenedOpenableDocuments.first {
+            workspace.selectedDocument = first
+            dismiss()
+        }
+    }
+
+    private func highlighted(_ source: String) -> AttributedString {
+        let pieces = LeafspanMatchHighlighter.pieces(in: source, query: trimmedQuery)
+        var out = AttributedString()
+        for piece in pieces {
+            var part = AttributedString(piece.text)
+            if piece.matched {
+                part.backgroundColor = appearance.theme.accent.opacity(0.22)
+                part.foregroundColor = appearance.theme.ink
+            }
+            out.append(part)
+        }
+        return out
+    }
+}

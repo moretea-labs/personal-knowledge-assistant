@@ -204,10 +204,33 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private func inlineAttributed(_ source: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: source,
+        let normalized = Self.expandWikiLinks(in: source)
+        return (try? AttributedString(
+            markdown: normalized,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )) ?? AttributedString(source)
+    }
+
+    private static func expandWikiLinks(in source: String) -> String {
+        guard source.contains("[[") else { return source }
+        guard let regex = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)(?:\\|([^\\]]+))?\\]\\]") else {
+            return source
+        }
+        let ns = source as NSString
+        let matches = regex.matches(in: source, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return source }
+        var result = source
+        for match in matches.reversed() {
+            let target = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let alias = match.range(at: 2).location != NSNotFound
+                ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                : target
+            guard !target.isEmpty,
+                  let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed),
+                  let swiftRange = Range(match.range, in: result) else { continue }
+            result.replaceSubrange(swiftRange, with: "[\(alias)](leafspan-wikilink://\(encoded))")
+        }
+        return result
     }
 }
 

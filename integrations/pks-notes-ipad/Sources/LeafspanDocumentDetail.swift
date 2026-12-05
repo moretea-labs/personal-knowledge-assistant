@@ -84,6 +84,7 @@ private final class IPadMindMapUndoTarget: NSObject, ObservableObject {
 
 private enum IPadMarkdownMode: CaseIterable, Equatable {
     case read
+    case split
     case edit
     case mindMap
 
@@ -102,7 +103,7 @@ private enum IPadMarkdownMode: CaseIterable, Equatable {
         switch self {
         case .read:
             .read
-        case .edit:
+        case .split, .edit:
             .edit
         case .mindMap:
             .mindMap
@@ -113,6 +114,8 @@ private enum IPadMarkdownMode: CaseIterable, Equatable {
         switch self {
         case .read:
             String(localized: "Read")
+        case .split:
+            String(localized: "Split")
         case .edit:
             String(localized: "Edit")
         case .mindMap:
@@ -124,6 +127,8 @@ private enum IPadMarkdownMode: CaseIterable, Equatable {
         switch self {
         case .read:
             "book"
+        case .split:
+            "rectangle.split.2x1"
         case .edit:
             "square.and.pencil"
         case .mindMap:
@@ -147,6 +152,7 @@ private struct MarkdownFilePreview: View {
 
     @Environment(\.undoManager) private var undoManager
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
@@ -158,6 +164,7 @@ private struct MarkdownFilePreview: View {
     @State private var loadedURL: URL?
     @State private var showsOutlinePopover = false
     @State private var scrollToHeadingID: Int?
+    @State private var splitActivePane: IPadCompanionPane = .primary
 
     private var headings: [LeafspanMarkdownHeading] {
         LeafspanMarkdownParser.headings(in: document.draft)
@@ -174,6 +181,17 @@ private struct MarkdownFilePreview: View {
                     selectionRequest: $mindMapSelectionRequest,
                     onCommit: commitMindMapTransaction
                 )
+            } else if mode == .split {
+                IPadCompanionHost(
+                    activePane: $splitActivePane,
+                    primaryTitle: String(localized: "Edit"),
+                    companionTitle: String(localized: "Read"),
+                    splitThreshold: 760
+                ) {
+                    editorSurface
+                } companion: {
+                    readerSurface
+                }
             } else if mode == .edit {
                 editorSurface
             } else if let expandedRichBlock {
@@ -184,27 +202,7 @@ private struct MarkdownFilePreview: View {
                     }
                 )
             } else {
-                IPadEditorialMarkdownReader(
-                    markdown: document.draft,
-                    scrollToHeadingID: $scrollToHeadingID,
-                    onToggleTaskOccurrence: { index in
-                        if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
-                            document.updateDraft(updated)
-                        }
-                    },
-                    onExpand: {
-                        expandedRichBlock = $0
-                    }
-                )
-                .environment(
-                    \.openURL,
-                    OpenURLAction { link in
-                        if onOpenLink?(link) == true {
-                            return .handled
-                        }
-                        return .systemAction
-                    }
-                )
+                readerSurface
             }
         }
         .background(appearance.theme.canvas)
@@ -341,8 +339,9 @@ private struct MarkdownFilePreview: View {
     }
 
     private func modeSegmentedPill(compact: Bool) -> some View {
-        HStack(spacing: 2) {
-            ForEach(IPadMarkdownMode.allCases, id: \.self) { candidate in
+        let modes: [IPadMarkdownMode] = compact ? [.read, .edit, .mindMap] : IPadMarkdownMode.allCases
+        return HStack(spacing: 2) {
+            ForEach(modes, id: \.self) { candidate in
                 let isSelected = candidate == mode
                 Button {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
@@ -508,11 +507,63 @@ private struct MarkdownFilePreview: View {
         .frame(width: 300, height: 380)
     }
 
+    private var readerSurface: some View {
+        IPadEditorialMarkdownReader(
+            markdown: document.draft,
+            scrollToHeadingID: $scrollToHeadingID,
+            onToggleTaskOccurrence: { index in
+                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
+                    document.updateDraft(updated)
+                }
+            },
+            onExpand: {
+                expandedRichBlock = $0
+            }
+        )
+        .environment(
+            \.openURL,
+            OpenURLAction { link in
+                if onOpenLink?(link) == true {
+                    return .handled
+                }
+                if openInternalNoteLink(link) {
+                    return .handled
+                }
+                return .systemAction
+            }
+        )
+    }
+
+    private func openInternalNoteLink(_ link: URL) -> Bool {
+        if link.scheme == "leafspan-wikilink" {
+            let raw = (link.host ?? link.path).removingPercentEncoding ?? ""
+            let targetName = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            guard !targetName.isEmpty else { return false }
+            if let match = workspace.flattenedOpenableDocuments.first(where: {
+                $0.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+                    || $0.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+            }) {
+                workspace.selectedDocument = match
+                return true
+            }
+            return false
+        }
+        if link.isFileURL || link.scheme == nil {
+            let candidate = url.deletingLastPathComponent().appendingPathComponent(link.path).standardizedFileURL
+            if let match = workspace.document(at: candidate) {
+                workspace.selectedDocument = match
+                return true
+            }
+        }
+        return false
+    }
+
     private var documentCommandActions: IPadDocumentCommandActions {
         .init(
             canSave: document.isDirty && !loadFailed,
             save: save,
             toggleEditing: toggleEditingMode,
+            toggleSplit: toggleSplitMode,
             toggleMindMap: toggleMindMapMode
         )
     }
@@ -526,6 +577,10 @@ private struct MarkdownFilePreview: View {
 
     private func toggleEditingMode() {
         setMode(mode == .edit ? .read : .edit)
+    }
+
+    private func toggleSplitMode() {
+        setMode(mode == .split ? .read : .split)
     }
 
     private func toggleMindMapMode() {
