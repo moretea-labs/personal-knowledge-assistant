@@ -121,6 +121,7 @@ private struct MarkdownFilePreview: View {
     let url: URL
     var presentation: IPadMarkdownPresentation = .document
     var insertionRequest: Binding<String?>? = nil
+    var onOpenLink: ((URL) -> Bool)? = nil
 
     @Environment(\.undoManager) private var undoManager
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
@@ -167,6 +168,15 @@ private struct MarkdownFilePreview: View {
                     markdown: document.draft,
                     onExpand: {
                         expandedRichBlock = $0
+                    }
+                )
+                .environment(
+                    \.openURL,
+                    OpenURLAction { link in
+                        if onOpenLink?(link) == true {
+                            return .handled
+                        }
+                        return .systemAction
                     }
                 )
             }
@@ -495,7 +505,8 @@ private struct PDFFilePreview: View {
                             MarkdownFilePreview(
                                 url: studyNoteURL,
                                 presentation: .studyNote,
-                                insertionRequest: $pendingPageReference
+                                insertionRequest: $pendingPageReference,
+                                onOpenLink: openStudyNoteLink
                             )
                             .id(studyNoteURL)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -504,7 +515,8 @@ private struct PDFFilePreview: View {
                         MarkdownFilePreview(
                             url: studyNoteURL,
                             presentation: .studyNote,
-                            insertionRequest: $pendingPageReference
+                            insertionRequest: $pendingPageReference,
+                            onOpenLink: openStudyNoteLink
                         )
                         .id(studyNoteURL)
                     } else {
@@ -689,6 +701,54 @@ private struct PDFFilePreview: View {
         )
         showsStudyNote = true
         studyPane = .note
+    }
+
+    private func openStudyNoteLink(_ link: URL) -> Bool {
+        guard let workspaceRoot,
+              let target = LeafspanPDFNavigationTarget(url: link),
+              let linkedPDF = resolveWorkspaceLink(link, root: workspaceRoot),
+              sameFile(linkedPDF, url)
+        else {
+            return false
+        }
+
+        let pageCount = document?.pageCount ?? target.page
+        currentPage = min(max(1, target.page), max(1, pageCount))
+        studyPane = .pdf
+        return true
+    }
+
+    private func resolveWorkspaceLink(_ link: URL, root: URL) -> URL? {
+        let rawPath = link.path.removingPercentEncoding ?? link.path
+        let relativePath = rawPath.hasPrefix("/")
+            ? String(rawPath.dropFirst())
+            : rawPath
+        guard !relativePath.isEmpty else { return nil }
+
+        let canonicalRoot = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let candidate = canonicalRoot
+            .appendingPathComponent(relativePath)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+
+        let rootPrefix = canonicalRoot.path.hasSuffix("/")
+            ? canonicalRoot.path
+            : canonicalRoot.path + "/"
+        guard candidate.path.hasPrefix(rootPrefix) else { return nil }
+        return candidate
+    }
+
+    private func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
+        ==
+        rhs.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
     }
 
     private func insertCurrentPageReference() {
