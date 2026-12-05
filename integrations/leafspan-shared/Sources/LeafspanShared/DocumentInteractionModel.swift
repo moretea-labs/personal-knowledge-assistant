@@ -167,6 +167,8 @@ public extension LeafspanDocumentKind {
             [.read, .zoom, .export]
         case .mindMap:
             [.read, .edit, .zoom, .objectSelection, .export]
+        case .handwritten:
+            [.read, .edit, .ink, .objectSelection, .zoom, .companion, .export]
         case .folder, .other:
             []
         }
@@ -176,6 +178,8 @@ public extension LeafspanDocumentKind {
         switch self {
         case .markdown, .pdf, .image, .mindMap, .folder, .other:
             .read
+        case .handwritten:
+            .write
         }
     }
 }

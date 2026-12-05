@@ -478,6 +478,12 @@ extension LeafspanDocumentKind {
                     ? UIColor(red: 0.44, green: 0.78, blue: 0.66, alpha: 1)
                     : UIColor(red: 0.16, green: 0.52, blue: 0.41, alpha: 1)
             })
+        case .handwritten:
+            return Color(uiColor: UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.72, green: 0.58, blue: 0.94, alpha: 1)
+                    : UIColor(red: 0.44, green: 0.28, blue: 0.74, alpha: 1)
+            })
         case .image:
             return Color(uiColor: UIColor { traits in
                 traits.userInterfaceStyle == .dark
@@ -496,6 +502,7 @@ extension LeafspanDocumentKind {
         case .pdf: "doc.richtext"
         case .image: "photo"
         case .mindMap: "point.3.connected.trianglepath.dotted"
+        case .handwritten: "pencil.and.scribble"
         case .other: "doc"
         }
     }

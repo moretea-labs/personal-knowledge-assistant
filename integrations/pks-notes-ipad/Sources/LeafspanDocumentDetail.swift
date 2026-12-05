@@ -30,6 +30,8 @@ struct LeafspanDocumentDetail: View {
                     LocalImagePreview(url: document.url)
                 case .mindMap:
                     ExternalMindMapImportView(url: document.url)
+                case .handwritten:
+                    IPadHandwrittenNoteView(url: document.url)
                 case .folder, .other:
                     ContentUnavailableView(
                         String(localized: "Select a Document"),

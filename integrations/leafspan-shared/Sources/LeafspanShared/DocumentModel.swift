@@ -7,6 +7,7 @@ public enum LeafspanDocumentKind: String, Codable, Hashable, Sendable {
     case pdf
     case image
     case mindMap
+    case handwritten
     case other
 
     public init(url: URL, isDirectory: Bool = false) {
@@ -29,6 +30,8 @@ public enum LeafspanDocumentKind: String, Codable, Hashable, Sendable {
             self = .pdf
         case "mindnode", "xmind", "opml":
             self = .mindMap
+        case "leafnote":
+            self = .handwritten
         default:
             self = .other
         }
@@ -36,7 +39,7 @@ public enum LeafspanDocumentKind: String, Codable, Hashable, Sendable {
 
     public var opensInsideLeafspan: Bool {
         switch self {
-        case .markdown, .pdf, .image, .mindMap:
+        case .markdown, .pdf, .image, .mindMap, .handwritten:
             true
         case .folder, .other:
             false
@@ -58,6 +61,6 @@ public struct LeafspanDocument: Identifiable, Hashable, Sendable {
     public var id: String { url.standardizedFileURL.path }
 
     public var name: String {
-        kind == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+        (kind == .markdown || kind == .handwritten) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
     }
 }

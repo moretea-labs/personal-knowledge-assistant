@@ -123,6 +123,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             case .pdf: pdfs += 1
             case .mindMap: mindMaps += 1
             case .image: images += 1
+            case .handwritten: notes += 1
             case .folder, .other: break
             }
         }
@@ -385,6 +386,49 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             try FileManager.default.copyItem(at: sourceURL, to: destination)
             refresh()
             selectDocument(at: destination)
+            return selectedDocument
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+
+    @discardableResult
+    func createNewHandwrittenNote(title: String) async -> LeafspanDocument? {
+        guard let dir = creationDirectory() else { return nil }
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = cleaned.isEmpty ? String(localized: "Handwritten Note") : cleaned
+        let safeBase = baseName
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        var candidate = dir.appendingPathComponent("\(safeBase).leafnote")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = dir.appendingPathComponent("\(safeBase) \(suffix).leafnote")
+            suffix += 1
+        }
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    )
+                )
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                    pageID: pageID
+                )
+            ]
+        )
+        do {
+            try await LeafspanInkPackageStore(rootURL: candidate).saveDocument(descriptor)
+            refresh()
+            selectDocument(at: candidate)
             return selectedDocument
         } catch {
             errorMessage = error.localizedDescription

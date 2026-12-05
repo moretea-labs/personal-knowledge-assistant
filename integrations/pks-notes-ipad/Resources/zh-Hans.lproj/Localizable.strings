@@ -170,3 +170,15 @@
 "Topic 1" = "主题 1";
 "Topic 2" = "主题 2";
 "This file type cannot be opened in Leafspan." = "Leafspan 暂不支持打开此文件类型。";
+"New Handwritten Note" = "新建手写笔记";
+"Handwritten Note" = "手写笔记";
+"Dot Grid" = "点阵纸";
+"Lined" = "横线纸";
+"Grid" = "方格纸";
+"Blank" = "空白纸";
+"Pen" = "钢笔";
+"Highlighter" = "荧光笔";
+"Eraser" = "橡皮擦";
+"Lasso" = "套索";
+"Draw with Finger" = "手指书写";
+"Add Page" = "新增一页";

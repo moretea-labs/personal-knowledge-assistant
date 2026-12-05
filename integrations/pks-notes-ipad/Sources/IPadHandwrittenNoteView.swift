@@ -1,0 +1,500 @@
+import LeafspanShared
+import SwiftUI
+import UIKit
+
+private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
+    case dotGrid
+    case lined
+    case grid
+    case blank
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dotGrid: String(localized: "Dot Grid")
+        case .lined: String(localized: "Lined")
+        case .grid: String(localized: "Grid")
+        case .blank: String(localized: "Blank")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .dotGrid: "circle.grid.3x3"
+        case .lined: "line.3.horizontal"
+        case .grid: "squareshape.split.3x3"
+        case .blank: "rectangle"
+        }
+    }
+}
+
+struct IPadHandwrittenNoteView: View {
+    let url: URL
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var platform: IPadPlatformServices
+    @Environment(\.colorScheme) private var colorScheme
+
+    @StateObject private var inkState = IPadInkHostState(
+        tool: .defaultPen,
+        inputPolicy: .inkDefault
+    )
+    @State private var descriptor: LeafspanInkDocumentDescriptor?
+    @State private var currentPageIndex = 0
+    @State private var paperTemplate: IPadPaperTemplate = .dotGrid
+    @State private var selectedSwatchIndex = 0
+    @State private var strokeWidthTier = 1
+    @State private var saveTask: Task<Void, Never>?
+    @State private var statusMessage: String?
+    @State private var isExporting = false
+
+    private var store: LeafspanInkPackageStore {
+        LeafspanInkPackageStore(rootURL: url)
+    }
+
+    private var inkSwatches: [(name: String, color: LeafspanInkColor, display: Color)] {
+        let primaryInk: LeafspanInkColor = colorScheme == .dark
+            ? LeafspanInkColor(red: 0.92, green: 0.93, blue: 0.95)
+            : LeafspanInkColor(red: 0.14, green: 0.16, blue: 0.20)
+        return [
+            ("Ink", primaryInk, Color(red: primaryInk.red, green: primaryInk.green, blue: primaryInk.blue)),
+            ("Blue", LeafspanInkColor(red: 0.18, green: 0.36, blue: 0.58), Color(red: 0.18, green: 0.36, blue: 0.58)),
+            ("Emerald", LeafspanInkColor(red: 0.16, green: 0.52, blue: 0.41), Color(red: 0.16, green: 0.52, blue: 0.41)),
+            ("Amber", LeafspanInkColor(red: 0.78, green: 0.44, blue: 0.16), Color(red: 0.78, green: 0.44, blue: 0.16)),
+            ("Crimson", LeafspanInkColor(red: 0.76, green: 0.25, blue: 0.25), Color(red: 0.76, green: 0.25, blue: 0.25)),
+            ("Violet", LeafspanInkColor(red: 0.44, green: 0.32, blue: 0.72), Color(red: 0.44, green: 0.32, blue: 0.72)),
+        ]
+    }
+
+    private var activePageCount: Int {
+        max(1, descriptor?.pages.count ?? 1)
+    }
+
+    var body: some View {
+        ZStack {
+            appearance.theme.canvas
+                .ignoresSafeArea()
+
+            paperBackdrop
+                .allowsHitTesting(false)
+
+            IPadPencilKitInkCanvas(host: inkState, canvasSize: CGSize(width: 1024, height: 1366))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack {
+                topToolDock
+                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
+
+                Spacer()
+
+                bottomPageDock
+                    .padding(.bottom, 18)
+                    .padding(.horizontal, 16)
+            }
+        }
+        .task(id: url) {
+            await loadPackage()
+        }
+        .onChange(of: currentPageIndex) { _, newIndex in
+            Task {
+                await loadPagePayload(at: newIndex)
+            }
+        }
+        .onDisappear {
+            saveTask?.cancel()
+            flushCurrentPageSync()
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Picker(String(localized: "Paper"), selection: $paperTemplate) {
+                        ForEach(IPadPaperTemplate.allCases) { template in
+                            Label(template.title, systemImage: template.symbolName)
+                                .tag(template)
+                        }
+                    }
+
+                    Divider()
+
+                    Button {
+                        Task { await exportCurrentPagePNG() }
+                    } label: {
+                        Label(String(localized: "Export PNG"), systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(isExporting)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+    }
+
+    private var topToolDock: some View {
+        IPadFloatingGlassPill(cornerRadius: 20) {
+            HStack(spacing: 4) {
+                toolButton(.pen, symbol: "pencil.tip", label: String(localized: "Pen"))
+                toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
+                toolButton(.eraser, symbol: "eraser", label: String(localized: "Eraser"))
+                toolButton(.lasso, symbol: "lasso", label: String(localized: "Lasso"))
+
+                if inkState.tool.kind == .pen || inkState.tool.kind == .highlighter {
+                    dividerBar
+
+                    HStack(spacing: 7) {
+                        ForEach(Array(inkSwatches.enumerated()), id: \.offset) { idx, swatch in
+                            Button {
+                                selectedSwatchIndex = idx
+                                applyToolSettings()
+                            } label: {
+                                Circle()
+                                    .fill(swatch.display)
+                                    .frame(width: 20, height: 20)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(appearance.theme.canvas, lineWidth: selectedSwatchIndex == idx ? 2 : 0)
+                                    )
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(appearance.theme.accent, lineWidth: selectedSwatchIndex == idx ? 1.8 : 0)
+                                            .padding(-2.5)
+                                    )
+                                    .frame(width: 28, height: 36)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+
+                    dividerBar
+
+                    HStack(spacing: 2) {
+                        ForEach(0..<3, id: \.self) { tier in
+                            let diameter: CGFloat = tier == 0 ? 5 : (tier == 1 ? 8 : 12)
+                            Button {
+                                strokeWidthTier = tier
+                                applyToolSettings()
+                            } label: {
+                                Circle()
+                                    .fill(strokeWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                    .frame(width: diameter, height: diameter)
+                                    .frame(width: 30, height: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                dividerBar
+
+                Button {
+                    inkState.inputPolicy.fingerDraws.toggle()
+                } label: {
+                    Image(systemName: inkState.inputPolicy.fingerDraws ? "hand.draw.fill" : "hand.draw")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(inkState.inputPolicy.fingerDraws ? appearance.theme.accent : appearance.theme.secondaryInk)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Draw with Finger"))
+
+                dividerBar
+
+                Button {
+                    inkState.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(inkState.canUndo ? appearance.theme.ink : appearance.theme.mutedInk)
+                        .frame(width: 36, height: 38)
+                }
+                .buttonStyle(.plain)
+                .disabled(!inkState.canUndo)
+
+                Button {
+                    inkState.redo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(inkState.canRedo ? appearance.theme.ink : appearance.theme.mutedInk)
+                        .frame(width: 36, height: 38)
+                }
+                .buttonStyle(.plain)
+                .disabled(!inkState.canRedo)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var bottomPageDock: some View {
+        IPadFloatingGlassPill(cornerRadius: 18) {
+            HStack(spacing: 4) {
+                Button {
+                    currentPageIndex = max(0, currentPageIndex - 1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .disabled(currentPageIndex <= 0)
+
+                Text("\(currentPageIndex + 1) / \(activePageCount)")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(appearance.theme.ink)
+                    .padding(.horizontal, 6)
+
+                Button {
+                    currentPageIndex = min(activePageCount - 1, currentPageIndex + 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(currentPageIndex + 1 < activePageCount ? appearance.theme.ink : appearance.theme.mutedInk)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .disabled(currentPageIndex + 1 >= activePageCount)
+
+                dividerBar
+
+                Button {
+                    addNewPage()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(String(localized: "Add Page"))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(appearance.theme.accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var dividerBar: some View {
+        Rectangle()
+            .fill(appearance.theme.hairline)
+            .frame(width: 1, height: 20)
+            .padding(.horizontal, 3)
+    }
+
+    private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
+        let selected = inkState.tool.kind == kind
+        return Button {
+            inkState.tool.kind = kind
+            applyToolSettings()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(selected ? appearance.theme.accent : appearance.theme.ink)
+                .frame(width: 38, height: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(selected ? appearance.theme.selectionFill : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var paperBackdrop: some View {
+        Canvas { context, size in
+            let color = appearance.theme.hairline.opacity(0.9)
+            switch paperTemplate {
+            case .blank:
+                break
+            case .dotGrid:
+                let step: CGFloat = 28
+                var y: CGFloat = step
+                while y < size.height {
+                    var x: CGFloat = step
+                    while x < size.width {
+                        context.fill(Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)), with: .color(color))
+                        x += step
+                    }
+                    y += step
+                }
+            case .lined:
+                let step: CGFloat = 34
+                var y: CGFloat = 80
+                while y < size.height {
+                    var path = Path()
+                    path.move(to: CGPoint(x: 24, y: y))
+                    path.addLine(to: CGPoint(x: size.width - 24, y: y))
+                    context.stroke(path, with: .color(color), lineWidth: 0.75)
+                    y += step
+                }
+            case .grid:
+                let step: CGFloat = 28
+                var x: CGFloat = step
+                while x < size.width {
+                    var path = Path()
+                    path.move(to: CGPoint(x: x, y: 0))
+                    path.addLine(to: CGPoint(x: x, y: size.height))
+                    context.stroke(path, with: .color(color.opacity(0.75)), lineWidth: 0.6)
+                    x += step
+                }
+                var y: CGFloat = step
+                while y < size.height {
+                    var path = Path()
+                    path.move(to: CGPoint(x: 0, y: y))
+                    path.addLine(to: CGPoint(x: size.width, y: y))
+                    context.stroke(path, with: .color(color.opacity(0.75)), lineWidth: 0.6)
+                    y += step
+                }
+            }
+        }
+    }
+
+    private func applyToolSettings() {
+        let swatch = inkSwatches[min(selectedSwatchIndex, inkSwatches.count - 1)].color
+        let isHighlighter = inkState.tool.kind == .highlighter
+        let width: Double
+        if isHighlighter {
+            width = strokeWidthTier == 0 ? 12 : (strokeWidthTier == 1 ? 18 : 26)
+        } else {
+            width = strokeWidthTier == 0 ? 2.0 : (strokeWidthTier == 1 ? 3.5 : 6.0)
+        }
+        inkState.tool.color = swatch
+        inkState.tool.width = width
+        inkState.tool.opacity = isHighlighter ? 0.42 : 1.0
+    }
+
+    private func loadPackage() async {
+        inkState.onDrawingChange = { payload in
+            scheduleSave(payload: payload)
+        }
+        applyToolSettings()
+
+        let packageStore = store
+        do {
+            if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
+                descriptor = existing
+            } else {
+                let pageID = LeafspanInkPageID(rawValue: "page-1")
+                let initial = LeafspanInkDocumentDescriptor(
+                    pages: [
+                        LeafspanInkPageDescriptor(
+                            id: pageID,
+                            coordinateSpace: LeafspanInkCoordinateSpace(
+                                canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                            )
+                        )
+                    ],
+                    layers: [
+                        LeafspanInkLayerDescriptor(
+                            id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                            pageID: pageID
+                        )
+                    ]
+                )
+                try await packageStore.saveDocument(initial)
+                descriptor = initial
+            }
+            currentPageIndex = 0
+            await loadPagePayload(at: 0)
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    private func layerForPage(at index: Int) -> LeafspanInkLayerDescriptor? {
+        guard let descriptor, index >= 0, index < descriptor.pages.count else { return nil }
+        let pageID = descriptor.pages[index].id
+        return descriptor.layers.first { $0.pageID == pageID }
+    }
+
+    private func loadPagePayload(at index: Int) async {
+        guard let layer = layerForPage(at: index) else {
+            inkState.replaceDrawingPayload(Data())
+            return
+        }
+        let payload = (try? await store.loadPayload(for: layer)) ?? Data()
+        inkState.replaceDrawingPayload(payload)
+    }
+
+    private func addNewPage() {
+        flushCurrentPageSync()
+        guard var current = descriptor else { return }
+        let nextNumber = current.pages.count + 1
+        let pageID = LeafspanInkPageID(rawValue: "page-\(nextNumber)-\(UUID().uuidString.prefix(6))")
+        let layerID = LeafspanInkLayerID(rawValue: "layer-\(pageID.rawValue)")
+        current.pages.append(
+            LeafspanInkPageDescriptor(
+                id: pageID,
+                coordinateSpace: LeafspanInkCoordinateSpace(
+                    canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                )
+            )
+        )
+        current.layers.append(
+            LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)
+        )
+        let snapshot = current
+        let packageStore = store
+        Task { try? await packageStore.saveDocument(snapshot) }
+        descriptor = current
+        currentPageIndex = current.pages.count - 1
+    }
+
+    private func scheduleSave(payload: Data) {
+        saveTask?.cancel()
+        guard let layer = layerForPage(at: currentPageIndex),
+              let doc = descriptor else { return }
+        let packageStore = store
+        saveTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            try? await packageStore.savePayload(payload, for: layer)
+            try? await packageStore.saveDocument(doc)
+        }
+    }
+
+    private func flushCurrentPageSync() {
+        guard let layer = layerForPage(at: currentPageIndex),
+              let doc = descriptor else { return }
+        let payload = inkState.drawingPayload
+        let packageStore = store
+        Task.detached(priority: .utility) {
+            try? await packageStore.savePayload(payload, for: layer)
+            try? await packageStore.saveDocument(doc)
+        }
+    }
+
+    private func exportCurrentPagePNG() async {
+        guard let descriptor, currentPageIndex < descriptor.pages.count else { return }
+        isExporting = true
+        defer { isExporting = false }
+        let page = descriptor.pages[currentPageIndex]
+        let renderer = IPadPencilKitInkPreviewRenderer()
+        do {
+            let data = try await renderer.render(
+                payload: inkState.drawingPayload,
+                format: .pencilKitDrawingV1,
+                page: page,
+                output: .png
+            )
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-p\(currentPageIndex + 1).png")
+            try data.write(to: tempURL, options: .atomic)
+            platform.share(url: tempURL)
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+}

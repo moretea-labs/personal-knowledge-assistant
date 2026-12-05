@@ -37,6 +37,8 @@ struct LeafspanIPadRootView: View {
     @State private var newNoteTitle = ""
     @State private var isCreatingMindMap = false
     @State private var newMindMapTitle = ""
+    @State private var isCreatingHandwritten = false
+    @State private var newHandwrittenTitle = ""
     @State private var showsAppearancePopover = false
     @State private var renamingDocument: LeafspanDocument?
     @State private var renameDocumentTitle = ""
@@ -187,6 +189,20 @@ struct LeafspanIPadRootView: View {
             }
         }
         .alert(
+            String(localized: "New Handwritten Note"),
+            isPresented: $isCreatingHandwritten
+        ) {
+            TextField(String(localized: "Note Title"), text: $newHandwrittenTitle)
+            Button(String(localized: "Cancel"), role: .cancel) {
+                newHandwrittenTitle = ""
+            }
+            Button(String(localized: "Create")) {
+                let title = newHandwrittenTitle
+                newHandwrittenTitle = ""
+                Task { await workspace.createNewHandwrittenNote(title: title) }
+            }
+        }
+        .alert(
             String(localized: "Rename Document"),
             isPresented: Binding(
                 get: { renamingDocument != nil },
@@ -306,6 +322,13 @@ struct LeafspanIPadRootView: View {
                             isCreatingNote = true
                         } label: {
                             Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
+                        }
+
+                        Button {
+                            newHandwrittenTitle = ""
+                            isCreatingHandwritten = true
+                        } label: {
+                            Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
                         }
 
                         Button {

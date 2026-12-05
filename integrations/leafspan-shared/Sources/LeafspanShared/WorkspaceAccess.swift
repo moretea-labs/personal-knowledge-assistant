@@ -39,8 +39,8 @@ public enum LeafspanWorkspaceScanner {
 
             if values.isDirectory == true {
                 let packageKind = LeafspanDocumentKind(url: url)
-                if packageKind == .mindMap {
-                    return LeafspanDocument(url: url, kind: .mindMap)
+                if packageKind == .mindMap || packageKind == .handwritten {
+                    return LeafspanDocument(url: url, kind: packageKind)
                 }
                 let children = recursive ? try scan(root: url, recursive: true) : []
                 return LeafspanDocument(url: url, kind: .folder, children: children)
