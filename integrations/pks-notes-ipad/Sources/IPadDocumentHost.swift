@@ -16,7 +16,6 @@ struct IPadDocumentHost: View {
 
     @State private var showsAppearancePopover = false
     @State private var showsDocumentSwitcher = false
-    @State private var showsInfoSheet = false
     @State private var isChoosingCompanion = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
 
@@ -24,6 +23,14 @@ struct IPadDocumentHost: View {
         guard let companionID = foundation.interaction.companionDocumentID,
               companionID != document?.id else { return nil }
         return workspace.document(withID: companionID)
+    }
+
+    private var inspectedDocument: LeafspanDocument? {
+        if let activeID = foundation.interaction.activeDocumentID,
+           let matched = workspace.document(withID: activeID) {
+            return matched
+        }
+        return document
     }
 
     private var eligibleCompanionDocuments: [LeafspanDocument] {
@@ -112,28 +119,46 @@ struct IPadDocumentHost: View {
             )
             .environmentObject(appearance)
         }
-        .sheet(isPresented: $showsInfoSheet) {
-            if let document {
+        .sheet(
+            isPresented: Binding(
+                get: {
+                    foundation.interaction.inspector == .properties
+                        || foundation.interaction.inspector == .relationships
+                },
+                set: { isPresented in
+                    if !isPresented,
+                       foundation.interaction.inspector == .properties
+                        || foundation.interaction.inspector == .relationships {
+                        foundation.closeInspector()
+                    }
+                }
+            )
+        ) {
+            if let inspected = inspectedDocument {
                 NavigationStack {
                     IPadDocumentInfoView(
-                        document: document,
+                        document: inspected,
                         workspaceRoot: workspaceRoot,
                         onSelectBacklink: { target in
-                            showsInfoSheet = false
+                            foundation.closeInspector()
                             workspace.selectedDocument = target
                         },
-                        onOpenBacklinkInSplit: document.kind != .pdf ? { target in
-                            showsInfoSheet = false
+                        onOpenBacklinkInSplit: inspected.kind != .pdf ? { target in
+                            foundation.closeInspector()
                             foundation.activateCompanion(target)
                             activeCompanionPane = .companion
                         } : nil
                     )
-                    .navigationTitle(String(localized: "Document Info"))
+                    .navigationTitle(
+                        foundation.interaction.inspector == .relationships
+                            ? String(localized: "Backlinks")
+                            : String(localized: "Document Info")
+                    )
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button(String(localized: "Close")) {
-                                showsInfoSheet = false
+                                foundation.closeInspector()
                             }
                         }
                     }
@@ -267,9 +292,15 @@ struct IPadDocumentHost: View {
                         }
 
                         Button {
-                            showsInfoSheet = true
+                            foundation.setInspector(.properties)
                         } label: {
                             Label(String(localized: "Document Info"), systemImage: "info.circle")
+                        }
+
+                        Button {
+                            foundation.setInspector(.relationships)
+                        } label: {
+                            Label(String(localized: "Backlinks"), systemImage: "link")
                         }
 
                         Button {
@@ -347,7 +378,7 @@ struct IPadDocumentHost: View {
 
                 Button {
                     showsDocumentSwitcher = false
-                    showsInfoSheet = true
+                    foundation.setInspector(.properties)
                 } label: {
                     Label(String(localized: "Document Info"), systemImage: "info.circle")
                         .font(.caption.weight(.medium))
