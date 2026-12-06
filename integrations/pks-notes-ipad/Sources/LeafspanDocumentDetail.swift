@@ -1242,6 +1242,7 @@ private struct PDFFilePreview: View {
     @State private var pdfStatusMessage: String?
     @State private var pdfStatusTask: Task<Void, Never>?
     @State private var pdfSaveTask: Task<Void, Never>?
+    @State private var hasPendingPDFSave = false
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
     var body: some View {
@@ -1333,6 +1334,15 @@ private struct PDFFilePreview: View {
         .onDisappear {
             pdfSearchTask?.cancel()
             pdfStatusTask?.cancel()
+            if hasPendingPDFSave, let doc = document {
+                pdfSaveTask?.cancel()
+                hasPendingPDFSave = false
+                let targetURL = url
+                Task.detached(priority: .utility) {
+                    _ = doc.write(to: targetURL)
+                    IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                }
+            }
             onStudyModeChange?(false)
         }
         .sheet(isPresented: $isChoosingStudyNote) {
@@ -2231,10 +2241,12 @@ private struct PDFFilePreview: View {
 
     private func savePDFAnnotations(_ doc: PDFDocument) {
         pdfSaveTask?.cancel()
+        hasPendingPDFSave = true
         let targetURL = url
         pdfSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
+            hasPendingPDFSave = false
             await Task.detached(priority: .utility) {
                 _ = doc.write(to: targetURL)
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)

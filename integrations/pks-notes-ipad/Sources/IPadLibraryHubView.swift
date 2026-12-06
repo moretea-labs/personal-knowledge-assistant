@@ -693,35 +693,54 @@ struct IPadLibraryHubView: View {
 
     private func shelfListRow(_ item: LeafspanDocument) -> some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
-        return Button {
-            if item.kind == .folder {
-                folderStack.append(item)
-            } else if item.kind.opensInsideLeafspan {
-                onOpenDocument(item)
-            }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: item.kind.iPadSymbolName)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(tint)
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.11)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
-                    Text(subtitle(for: item)).font(.caption).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
+        let isFav = item.kind.opensInsideLeafspan && workspace.isFavorite(item)
+        return HStack(spacing: 12) {
+            Button {
+                if item.kind == .folder {
+                    folderStack.append(item)
+                } else if item.kind.opensInsideLeafspan {
+                    onOpenDocument(item)
                 }
-                Spacer(minLength: 8)
-                if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
-                    Image(systemName: "star.fill").font(.system(size: 11.5)).foregroundStyle(appearance.theme.accent)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: item.kind.iPadSymbolName)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(tint)
+                        .frame(width: 34, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.11)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                        Text(subtitle(for: item)).font(.caption).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
                 }
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(appearance.theme.mutedInk.opacity(0.7))
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface.opacity(0.6)))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if item.kind.opensInsideLeafspan {
+                Button {
+                    workspace.toggleFavorite(item)
+                } label: {
+                    Image(systemName: isFav ? "star.fill" : "star")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isFav ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.55))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFav ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"))
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.theme.mutedInk.opacity(0.7))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface.opacity(0.65)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline.opacity(0.6), lineWidth: 0.5))
+        .hoverEffect(.highlight)
         .contextMenu { documentContextMenu(for: item) }
     }
 
