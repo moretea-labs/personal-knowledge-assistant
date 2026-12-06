@@ -896,3 +896,45 @@ test('Indexer.pruneHistoryTables keeps latest corrections and active undo target
     x.svc.db.close();
   }
 });
+
+
+test('PKSService multi-round churn soak keeps host index and storage bounded with zero ghost hits', async () => {
+  const { unlink } = await import('node:fs/promises');
+  const x = await setup();
+  try {
+    for (let round = 0; round < 5; round++) {
+      for (let i = 0; i < 10; i++) {
+        const name = i < 2 ? `round_${round}_doc_${i}.md` : `stable_doc_${i}.md`;
+        await writeFile(
+          join(x.docs, name),
+          `# Doc ${i} Round ${round}\nHostSoakTokenR${round}I${i} ` + 'body '.repeat(80)
+        );
+      }
+      if (round > 0) {
+        for (let i = 0; i < 2; i++) {
+          try { await unlink(join(x.docs, `round_${round - 1}_doc_${i}.md`)); } catch {}
+        }
+      }
+      await x.svc.sync();
+      x.svc.db.maintainStorage(64 * 1024, 16 * 1024);
+    }
+
+    const db = x.svc.db.db;
+    const activeDocs = Number((db.prepare('SELECT COUNT(*) n FROM documents WHERE deleted_at IS NULL').get() as any).n);
+    const activeChunks = Number((db.prepare('SELECT COUNT(*) n FROM chunks').get() as any).n);
+    const activeFts = Number((db.prepare('SELECT COUNT(*) n FROM chunks_fts').get() as any).n);
+    assert.equal(activeDocs, 10);
+    assert.equal(activeChunks, 10);
+    assert.equal(activeFts, 10);
+
+    const ghostHits = await x.svc.search('HostSoakTokenR0I0', { mode: 'fts' });
+    assert.equal(ghostHits.length, 0);
+
+    const m1 = x.svc.db.maintainStorage(64 * 1024, 16 * 1024);
+    const m2 = x.svc.db.maintainStorage(64 * 1024, 16 * 1024);
+    assert.equal(m2.compaction, 'below_threshold');
+    assert.ok(m2.freelistCount <= m1.freelistCount);
+  } finally {
+    x.svc.db.close();
+  }
+});
