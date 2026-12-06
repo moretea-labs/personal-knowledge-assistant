@@ -8,6 +8,7 @@ struct IPadQuickOpenSheet: View {
 
     @State private var query = ""
     @State private var results: [LeafspanSearchHit] = []
+    @State private var visibleLimit = 20
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
     @FocusState private var isQueryFocused: Bool
@@ -155,9 +156,11 @@ struct IPadQuickOpenSheet: View {
     }
 
     private var searchHitsList: some View {
-        ScrollView {
+        let slice = results.prefix(visibleLimit)
+        let prefetchIdx = max(0, slice.count - 4)
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
-                ForEach(results) { hit in
+                ForEach(Array(slice.enumerated()), id: \.element.id) { idx, hit in
                     Button {
                         workspace.openSearchHit(hit)
                         dismiss()
@@ -190,6 +193,11 @@ struct IPadQuickOpenSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .onAppear {
+                        if idx >= prefetchIdx && visibleLimit < results.count {
+                            visibleLimit = min(results.count, visibleLimit + 20)
+                        }
+                    }
                 }
             }
             .padding(14)
@@ -198,22 +206,54 @@ struct IPadQuickOpenSheet: View {
 
     private func runSearch(_ raw: String) {
         searchTask?.cancel()
+        visibleLimit = 20
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, let root = workspace.root else {
             results = []
             isSearching = false
             return
         }
+
+        // Phase 1: Instant filename hits (<1ms, zero disk I/O, works even before background search index finishes).
+        let instantDocs = workspace.flattenedOpenableDocuments
+        let instantHits: [LeafspanSearchHit] = instantDocs.compactMap { doc in
+            guard doc.name.localizedCaseInsensitiveContains(cleaned)
+                    || doc.url.lastPathComponent.localizedCaseInsensitiveContains(cleaned) else {
+                return nil
+            }
+            return LeafspanSearchHit(
+                documentId: doc.id,
+                chunkId: nil,
+                title: doc.name,
+                uri: doc.id,
+                sourceType: "local",
+                snippet: nil,
+                score: 1.0,
+                headingPath: nil
+            )
+        }
+        if !instantHits.isEmpty {
+            results = Array(instantHits.prefix(40))
+        }
+
         let entries = workspace.searchEntries
+        guard !entries.isEmpty else {
+            results = Array(instantHits.prefix(40))
+            isSearching = false
+            return
+        }
+
         isSearching = true
         searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(90))
+            try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             let result = await Task.detached(priority: .userInitiated) {
                 LeafspanWorkspaceSearch.search(entries: entries, root: root, query: cleaned)
             }.value
             guard !Task.isCancelled else { return }
-            results = result.hits
+            if !result.hits.isEmpty || instantHits.isEmpty {
+                results = result.hits
+            }
             isSearching = false
         }
     }

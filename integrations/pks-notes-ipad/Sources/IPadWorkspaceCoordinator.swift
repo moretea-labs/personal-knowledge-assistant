@@ -489,11 +489,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func document(at url: URL) -> LeafspanDocument? {
-        let path = url.standardizedFileURL.path
-        if let hit = documentsByPath[path] {
+        document(withID: url.standardizedFileURL.path)
+    }
+
+    func document(withID id: String) -> LeafspanDocument? {
+        if let hit = documentsByPath[id] {
             return hit
         }
-        return findDocument(path: path, in: documents)
+        return findDocument(path: id, in: documents)
     }
 
 

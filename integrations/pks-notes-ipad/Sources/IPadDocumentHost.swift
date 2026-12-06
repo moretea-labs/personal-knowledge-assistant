@@ -21,7 +21,7 @@ struct IPadDocumentHost: View {
     private var companionDocument: LeafspanDocument? {
         guard let companionID = foundation.interaction.companionDocumentID,
               companionID != document?.id else { return nil }
-        return workspace.flattenedOpenableDocuments.first { $0.id == companionID }
+        return workspace.document(withID: companionID)
     }
 
     private var eligibleCompanionDocuments: [LeafspanDocument] {
@@ -478,53 +478,114 @@ private struct IPadDocumentInfoView: View {
 }
 
 private struct IPadCompanionDocumentPicker: View {
+    enum KindFilter: String, CaseIterable, Identifiable {
+        case all, notes, handwritten, pdfs
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: String(localized: "All Files")
+            case .notes: String(localized: "Notes")
+            case .handwritten: String(localized: "Handwritten")
+            case .pdfs: String(localized: "PDFs")
+            }
+        }
+    }
+
     let documents: [LeafspanDocument]
     let onSelect: (LeafspanDocument) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var query = ""
+    @State private var selectedKind: KindFilter = .all
+    @State private var visibleLimit = 30
 
     private var filtered: [LeafspanDocument] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return documents }
-        return documents.filter {
-            $0.name.localizedCaseInsensitiveContains(q)
-                || $0.url.lastPathComponent.localizedCaseInsensitiveContains(q)
+        return documents.filter { doc in
+            switch selectedKind {
+            case .all: break
+            case .notes: guard doc.kind == .markdown else { return false }
+            case .handwritten: guard doc.kind == .handwritten else { return false }
+            case .pdfs: guard doc.kind == .pdf else { return false }
+            }
+            if q.isEmpty { return true }
+            return doc.name.localizedCaseInsensitiveContains(q)
+                || doc.url.lastPathComponent.localizedCaseInsensitiveContains(q)
         }
     }
 
     var body: some View {
+        let allMatches = filtered
+        let slice = allMatches.prefix(visibleLimit)
+        let prefetchIdx = max(0, slice.count - 5)
         NavigationStack {
-            List(filtered) { doc in
-                Button {
-                    onSelect(doc)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: doc.kind.iPadSymbolName)
-                            .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
-                            .frame(width: 22)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(doc.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(appearance.theme.ink)
-                            Text(doc.url.deletingLastPathComponent().lastPathComponent)
-                                .font(.caption2)
-                                .foregroundStyle(appearance.theme.mutedInk)
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(KindFilter.allCases) { kind in
+                            let isSelected = selectedKind == kind
+                            Button {
+                                selectedKind = kind
+                                visibleLimit = 30
+                            } label: {
+                                Text(kind.title)
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.white : appearance.theme.secondaryInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(isSelected ? appearance.theme.accent : appearance.theme.surface)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
-                .buttonStyle(.plain)
-                .listRowBackground(appearance.theme.canvas)
+
+                List {
+                    ForEach(Array(slice.enumerated()), id: \.element.id) { idx, doc in
+                        Button {
+                            onSelect(doc)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: doc.kind.iPadSymbolName)
+                                    .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(doc.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(appearance.theme.ink)
+                                    Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                                        .font(.caption2)
+                                        .foregroundStyle(appearance.theme.mutedInk)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(appearance.theme.canvas)
+                        .onAppear {
+                            if idx >= prefetchIdx && visibleLimit < allMatches.count {
+                                visibleLimit = min(allMatches.count, visibleLimit + 30)
+                            }
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
             }
-            .scrollContentBackground(.hidden)
             .background(appearance.theme.canvas)
             .navigationTitle(String(localized: "Choose Companion"))
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query)
+            .onChange(of: query) { _, _ in
+                visibleLimit = 30
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Cancel")) { dismiss() }
