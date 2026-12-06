@@ -282,3 +282,5 @@
 "Copied image to clipboard" = "已复制页面图片";
 "Copied Mermaid flowchart" = "已复制 Mermaid 流程图代码";
 "Create Sketch" = "新建流程图";
+"Load More" = "加载更多";
+"Showing %lld of %lld" = "已显示 %lld / %lld 项";

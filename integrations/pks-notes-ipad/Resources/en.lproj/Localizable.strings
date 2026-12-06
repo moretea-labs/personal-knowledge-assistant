@@ -282,3 +282,5 @@
 "Copied image to clipboard" = "Copied image to clipboard";
 "Copied Mermaid flowchart" = "Copied Mermaid flowchart";
 "Create Sketch" = "Create Sketch";
+"Load More" = "Load More";
+"Showing %lld of %lld" = "Showing %lld of %lld";

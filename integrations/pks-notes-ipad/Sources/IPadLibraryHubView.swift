@@ -68,6 +68,8 @@ struct IPadLibraryHubView: View {
     @State private var selectedSection: IPadLibrarySection = .all
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
+    @State private var cachedDisplayedItems: [LeafspanDocument] = []
+    @State private var visibleLimit: Int = 24
     @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
     @AppStorage("leafspan.ipad.librarySortOrder") private var sortOrderRaw = IPadLibrarySortOrder.name.rawValue
 
@@ -77,6 +79,9 @@ struct IPadLibraryHubView: View {
 
     private var displayMode: IPadLibraryDisplayMode {
         IPadLibraryDisplayMode(rawValue: displayModeRaw) ?? .grid
+    }
+    private var initialBatchSize: Int {
+        displayMode == .grid ? 24 : 30
     }
     private var isSearchActive: Bool {
         !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -88,30 +93,73 @@ struct IPadLibraryHubView: View {
         return folderStack.last
     }
 
-    private var displayedItems: [LeafspanDocument] {
-        let base: [LeafspanDocument]
+    private var listCacheKey: String {
+        let folderKey = currentFolder?.url.standardizedFileURL.path ?? ""
+        return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(folderKey)|\(sortOrderRaw)"
+    }
+
+    private var navigationScopeKey: String {
+        let folderKey = currentFolder?.url.standardizedFileURL.path ?? ""
+        return "\(selectedSection.rawValue)|\(folderKey)|\(sortOrderRaw)|\(displayModeRaw)"
+    }
+
+    private var visibleItems: ArraySlice<LeafspanDocument> {
+        cachedDisplayedItems.prefix(visibleLimit)
+    }
+
+    private var hasMoreItems: Bool {
+        visibleLimit < cachedDisplayedItems.count
+    }
+
+    private func baseItemsForCurrentScope() -> [LeafspanDocument] {
         if let folder = currentFolder {
-            base = workspace.document(at: folder.url)?.children ?? folder.children
-        } else {
-            switch selectedSection {
-            case .all: base = workspace.documents
-            case .recent: return workspace.recentDocuments
-            case .favorites: base = workspace.favoriteDocuments
-            case .notes: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .markdown }
-            case .handwritten: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten }
-            case .pdfs: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .pdf }
-            case .mindMaps: base = workspace.flattenedOpenableDocuments.filter { $0.kind == .mindMap }
-            }
+            return workspace.document(at: folder.url)?.children ?? folder.children
         }
-        switch sortOrder {
+        switch selectedSection {
+        case .all: return workspace.documents
+        case .recent: return workspace.recentDocuments
+        case .favorites: return workspace.favoriteDocuments
+        case .notes: return workspace.markdownDocuments
+        case .handwritten: return workspace.handwrittenDocuments
+        case .pdfs: return workspace.pdfDocuments
+        case .mindMaps: return workspace.mindMapDocuments
+        }
+    }
+
+    private func recomputeDisplayedItems() async {
+        let base = baseItemsForCurrentScope()
+        if selectedSection == .recent || sortOrder == .name {
+            cachedDisplayedItems = base
+            return
+        }
+        let order = sortOrder
+        let mtimes = workspace.modificationDates
+        if base.count <= 80 {
+            cachedDisplayedItems = Self.sortDocuments(base, by: order, modificationDates: mtimes)
+            return
+        }
+        let sorted = await Task.detached(priority: .userInitiated) {
+            Self.sortDocuments(base, by: order, modificationDates: mtimes)
+        }.value
+        if !Task.isCancelled {
+            cachedDisplayedItems = sorted
+        }
+    }
+
+    private nonisolated static func sortDocuments(
+        _ base: [LeafspanDocument],
+        by order: IPadLibrarySortOrder,
+        modificationDates: [String: Date]
+    ) -> [LeafspanDocument] {
+        switch order {
         case .name:
             return base
         case .type:
             return base.sorted { lhs, rhs in
                 if lhs.kind == .folder, rhs.kind != .folder { return true }
                 if lhs.kind != .folder, rhs.kind == .folder { return false }
-                let lTag = kindBadgeLabel(for: lhs.kind)
-                let rTag = kindBadgeLabel(for: rhs.kind)
+                let lTag = Self.staticKindBadgeLabel(for: lhs.kind)
+                let rTag = Self.staticKindBadgeLabel(for: rhs.kind)
                 if lTag != rTag { return lTag < rTag }
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
@@ -119,12 +167,17 @@ struct IPadLibraryHubView: View {
             return base.sorted { lhs, rhs in
                 if lhs.kind == .folder, rhs.kind != .folder { return true }
                 if lhs.kind != .folder, rhs.kind == .folder { return false }
-                let lDate = workspace.modificationDates[lhs.url.standardizedFileURL.path] ?? .distantPast
-                let rDate = workspace.modificationDates[rhs.url.standardizedFileURL.path] ?? .distantPast
+                let lDate = modificationDates[lhs.url.standardizedFileURL.path] ?? .distantPast
+                let rDate = modificationDates[rhs.url.standardizedFileURL.path] ?? .distantPast
                 if lDate != rDate { return lDate > rDate }
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
         }
+    }
+
+    private func loadNextBatchIfNeeded() {
+        guard visibleLimit < cachedDisplayedItems.count else { return }
+        visibleLimit = min(cachedDisplayedItems.count, visibleLimit + initialBatchSize)
     }
 
     private let gridColumns = [
@@ -148,6 +201,10 @@ struct IPadLibraryHubView: View {
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
             selectedSection = .all
+            visibleLimit = initialBatchSize
+        }
+        .task(id: listCacheKey) {
+            await recomputeDisplayedItems()
         }
     }
 
@@ -253,11 +310,9 @@ struct IPadLibraryHubView: View {
                 let isSelected = selectedSection == section && !isSearchActive
                 let count = countForSection(section)
                 Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        if isSearchActive { workspace.updateSearch("") }
-                        selectedSection = section
-                        folderStack = []
-                    }
+                    if isSearchActive { workspace.updateSearch("") }
+                    selectedSection = section
+                    folderStack = []
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: section.symbolName)
@@ -308,31 +363,57 @@ struct IPadLibraryHubView: View {
 
             if isSearchActive {
                 searchResultsShelf
-            } else if workspace.isLoadingWorkspace && displayedItems.isEmpty {
+            } else if workspace.isLoadingWorkspace && cachedDisplayedItems.isEmpty {
                 VStack { Spacer(); ProgressView().controlSize(.regular); Spacer() }
                     .frame(maxWidth: .infinity)
-            } else if displayedItems.isEmpty {
+            } else if cachedDisplayedItems.isEmpty {
                 emptyShelfView
             } else {
-                ScrollView {
-                    if displayMode == .grid {
-                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
-                            ForEach(displayedItems) { item in
-                                shelfCard(item)
+                let slice = visibleItems
+                let prefetchIndex = max(0, slice.count - 6)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        Color.clear.frame(height: 0).id("shelf-top-anchor")
+                        if displayMode == .grid {
+                            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 20) {
+                                ForEach(Array(slice.enumerated()), id: \.element.id) { idx, item in
+                                    shelfCard(item)
+                                        .onAppear {
+                                            if idx >= prefetchIndex {
+                                                loadNextBatchIfNeeded()
+                                            }
+                                        }
+                                }
                             }
-                        }
-                        .padding(.horizontal, 26)
-                        .padding(.top, 22)
-                        .padding(.bottom, 40)
-                    } else {
-                        LazyVStack(spacing: 5) {
-                            ForEach(displayedItems) { item in
-                                shelfListRow(item)
+                            .padding(.horizontal, 26)
+                            .padding(.top, 22)
+                            .padding(.bottom, hasMoreItems ? 14 : 40)
+                        } else {
+                            LazyVStack(spacing: 5) {
+                                ForEach(Array(slice.enumerated()), id: \.element.id) { idx, item in
+                                    shelfListRow(item)
+                                        .onAppear {
+                                            if idx >= prefetchIndex {
+                                                loadNextBatchIfNeeded()
+                                            }
+                                        }
+                                }
                             }
+                            .padding(.horizontal, 22)
+                            .padding(.top, 14)
+                            .padding(.bottom, hasMoreItems ? 14 : 40)
                         }
-                        .padding(.horizontal, 22)
-                        .padding(.top, 14)
-                        .padding(.bottom, 40)
+
+                        if hasMoreItems {
+                            paginationFooter
+                                .onAppear {
+                                    loadNextBatchIfNeeded()
+                                }
+                        }
+                    }
+                    .onChange(of: navigationScopeKey) { _, _ in
+                        visibleLimit = initialBatchSize
+                        proxy.scrollTo("shelf-top-anchor", anchor: .top)
                     }
                 }
             }
@@ -464,7 +545,7 @@ struct IPadLibraryHubView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { folderStack = [] }
+                    folderStack = []
                 } label: {
                     Text(String(localized: "All Files"))
                         .font(.system(size: 20, weight: .semibold, design: appearance.fontStyle.fontDesign))
@@ -478,9 +559,7 @@ struct IPadLibraryHubView: View {
                         .foregroundStyle(appearance.theme.mutedInk)
                     let isLast = idx == folderStack.count - 1
                     Button {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                            folderStack = Array(folderStack.prefix(idx + 1))
-                        }
+                        folderStack = Array(folderStack.prefix(idx + 1))
                     } label: {
                         Text(folder.name)
                             .font(.system(size: 20, weight: isLast ? .bold : .semibold, design: appearance.fontStyle.fontDesign))
@@ -519,7 +598,7 @@ struct IPadLibraryHubView: View {
     private func shelfCard(_ item: LeafspanDocument) -> some View {
         Button {
             if item.kind == .folder {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { folderStack.append(item) }
+                folderStack.append(item)
             } else if item.kind.opensInsideLeafspan {
                 onOpenDocument(item)
             }
@@ -549,80 +628,47 @@ struct IPadLibraryHubView: View {
         .contextMenu { documentContextMenu(for: item) }
     }
 
-    @ViewBuilder
-    private func cardCover(for item: LeafspanDocument) -> some View {
-        let tint = item.kind.iPadTint(theme: appearance.theme)
-        ZStack(alignment: .topTrailing) {
-            if item.kind == .folder {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(appearance.theme.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                    VStack(spacing: 10) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 40, weight: .regular))
-                            .foregroundStyle(tint.opacity(0.85))
-                        Text("\(item.children.count) \(String(localized: "Items"))")
-                            .font(.caption2.weight(.medium).monospacedDigit())
-                            .foregroundStyle(appearance.theme.secondaryInk)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(Capsule(style: .continuous).fill(appearance.theme.canvas.opacity(0.85)))
-                    }
-                }
-                .aspectRatio(0.84, contentMode: .fit)
-            } else {
-                ZStack(alignment: .bottomLeading) {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(appearance.theme.surface)
-                        .shadow(color: Color.black.opacity(0.045), radius: 8, y: 3)
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+    private var paginationFooter: some View {
+        HStack(spacing: 12) {
+            Text(
+                String(
+                    format: String(localized: "Showing %lld of %lld"),
+                    Int64(min(visibleLimit, cachedDisplayedItems.count)),
+                    Int64(cachedDisplayedItems.count)
+                )
+            )
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(appearance.theme.mutedInk)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Image(systemName: item.kind.iPadSymbolName)
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(tint)
-                                .frame(width: 36, height: 36)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.12)))
-                            Spacer()
-                        }
-                        Spacer(minLength: 4)
-                        VStack(alignment: .leading, spacing: 6) {
-                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.12)).frame(height: 5)
-                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.08)).frame(width: 96, height: 5)
-                            RoundedRectangle(cornerRadius: 2).fill(appearance.theme.ink.opacity(0.06)).frame(width: 68, height: 5)
-                        }
-                        Spacer(minLength: 6)
-                        Text(kindBadgeLabel(for: item.kind))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .tracking(0.5)
-                            .foregroundStyle(tint)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule(style: .continuous).fill(tint.opacity(0.12)))
-                    }
-                    .padding(14)
-                }
-                .aspectRatio(0.84, contentMode: .fit)
-            }
-
-            if item.kind.opensInsideLeafspan, workspace.isFavorite(item) {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 11, weight: .semibold))
+            Button {
+                loadNextBatchIfNeeded()
+            } label: {
+                Text(String(localized: "Load More"))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(appearance.theme.accent)
-                    .padding(7)
-                    .background(Circle().fill(appearance.theme.canvas.opacity(0.92)))
-                    .padding(10)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(appearance.theme.surface)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                    )
             }
+            .buttonStyle(.plain)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .padding(.bottom, 26)
     }
 
     private func shelfListRow(_ item: LeafspanDocument) -> some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
         return Button {
             if item.kind == .folder {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { folderStack.append(item) }
+                folderStack.append(item)
             } else if item.kind.opensInsideLeafspan {
                 onOpenDocument(item)
             }
@@ -764,6 +810,10 @@ struct IPadLibraryHubView: View {
     }
 
     private func kindBadgeLabel(for kind: LeafspanDocumentKind) -> String {
+        Self.staticKindBadgeLabel(for: kind)
+    }
+
+    private nonisolated static func staticKindBadgeLabel(for kind: LeafspanDocumentKind) -> String {
         switch kind {
         case .markdown: "MD"
         case .pdf: "PDF"
@@ -786,6 +836,23 @@ private struct IPadShelfCardCover: View {
     @State private var thumbnail: UIImage?
     @State private var excerpt: String?
     @State private var refreshRevision = 0
+
+    init(item: LeafspanDocument, isFavorite: Bool, badgeLabel: String) {
+        self.item = item
+        self.isFavorite = isFavorite
+        self.badgeLabel = badgeLabel
+        switch item.kind {
+        case .pdf, .image, .handwritten:
+            _thumbnail = State(initialValue: IPadShelfThumbnailCache.shared.cachedImage(for: item.url))
+            _excerpt = State(initialValue: nil)
+        case .markdown:
+            _thumbnail = State(initialValue: nil)
+            _excerpt = State(initialValue: IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url))
+        case .mindMap, .folder, .other:
+            _thumbnail = State(initialValue: nil)
+            _excerpt = State(initialValue: nil)
+        }
+    }
 
     var body: some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
@@ -815,7 +882,7 @@ private struct IPadShelfCardCover: View {
             switch item.kind {
             case .pdf, .image, .handwritten:
                 if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: item.url) {
-                    thumbnail = cached
+                    if thumbnail !== cached { thumbnail = cached }
                 } else {
                     let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: item)
                     if !Task.isCancelled {
@@ -824,7 +891,7 @@ private struct IPadShelfCardCover: View {
                 }
             case .markdown:
                 if let cached = IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url) {
-                    excerpt = cached
+                    if excerpt != cached { excerpt = cached }
                 } else {
                     let loaded = await IPadShelfThumbnailCache.shared.loadMarkdownExcerpt(for: item.url)
                     if !Task.isCancelled {

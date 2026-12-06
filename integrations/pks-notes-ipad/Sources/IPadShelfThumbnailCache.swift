@@ -16,20 +16,85 @@ extension Notification.Name {
     static let leafspanThumbnailDidInvalidate = Notification.Name("leafspan.ipad.thumbnailDidInvalidate")
 }
 
+/// Cancellation-aware bounded concurrency limiter so fast scrolling never
+/// floods CPU/I/O with dozens of simultaneous PDF/image/ink renders.
+private actor IPadThumbnailConcurrencyGate {
+    private let maxConcurrent: Int
+    private var activeCount = 0
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+
+    init(maxConcurrent: Int) {
+        self.maxConcurrent = max(1, maxConcurrent)
+    }
+
+    func acquire() async -> Bool {
+        if Task.isCancelled { return false }
+        if activeCount < maxConcurrent {
+            activeCount += 1
+            return true
+        }
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else if activeCount < maxConcurrent {
+                    activeCount += 1
+                    continuation.resume(returning: true)
+                } else {
+                    waiters.append((waiterID, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: waiterID) }
+        }
+    }
+
+    func release() {
+        while !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.continuation.resume(returning: true)
+            return
+        }
+        activeCount = max(0, activeCount - 1)
+    }
+
+    private func cancelWaiter(id: UUID) {
+        if let idx = waiters.firstIndex(where: { $0.id == id }) {
+            let waiter = waiters.remove(at: idx)
+            waiter.continuation.resume(returning: false)
+        }
+    }
+}
+
 final class IPadShelfThumbnailCache: @unchecked Sendable {
     static let shared = IPadShelfThumbnailCache()
 
     private let imageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 100
-        cache.totalCostLimit = 28 * 1024 * 1024
+        cache.countLimit = 180
+        cache.totalCostLimit = 40 * 1024 * 1024
         return cache
     }()
 
     private let excerptCache: NSCache<NSString, NSString> = {
         let cache = NSCache<NSString, NSString>()
-        cache.countLimit = 200
+        cache.countLimit = 300
         return cache
+    }()
+
+    private let renderGate = IPadThumbnailConcurrencyGate(maxConcurrent: 3)
+    private let excerptGate = IPadThumbnailConcurrencyGate(maxConcurrent: 4)
+    private let diskTrimLock = NSLock()
+    private var didScheduleDiskTrim = false
+
+    private lazy var diskCacheDirectory: URL? = {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = caches.appendingPathComponent("LeafspanThumbnails", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }()
 
     func cachedImage(for url: URL) -> UIImage? {
@@ -44,6 +109,17 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         let key = cacheKey(for: url)
         imageCache.removeObject(forKey: key)
         excerptCache.removeObject(forKey: key)
+        let prefix = Self.fnv1aHex(url.standardizedFileURL.path) + "_"
+        if let dir = diskCacheDirectory {
+            Task.detached(priority: .background) {
+                let fm = FileManager.default
+                if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                    for file in entries where file.lastPathComponent.hasPrefix(prefix) {
+                        try? fm.removeItem(at: file)
+                    }
+                }
+            }
+        }
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .leafspanThumbnailDidInvalidate,
@@ -57,15 +133,41 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         if let existing = imageCache.object(forKey: key) {
             return existing
         }
+        guard !Task.isCancelled else { return nil }
 
         let url = document.url
         let kind = document.kind
+        let diskDir = diskCacheDirectory
+
+        // Fast-path: check persistent disk thumbnail cache before acquiring heavy render slot.
+        if let diskDir,
+           let diskImage = await Task.detached(priority: .userInitiated, operation: {
+               Self.loadDiskThumbnail(for: url, in: diskDir)
+           }).value {
+            let cost = Int(diskImage.size.width * diskImage.size.height * diskImage.scale * 4)
+            imageCache.setObject(diskImage, forKey: key, cost: max(1, cost))
+            return diskImage
+        }
+
+        guard !Task.isCancelled else { return nil }
+        guard await renderGate.acquire() else { return nil }
+        defer {
+            Task { await renderGate.release() }
+        }
+
+        // Re-check memory cache after waiting in queue (another card may have populated it).
+        if let existing = imageCache.object(forKey: key) {
+            return existing
+        }
+        guard !Task.isCancelled else { return nil }
+
         let generated: UIImage? = await Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil }
             switch kind {
             case .pdf:
                 return Self.renderPDFThumbnail(url: url)
             case .image:
-                return IPadCoordinatedFileReader.loadDownsampledImage(from: url, maxPixelSize: 360)
+                return IPadCoordinatedFileReader.loadDownsampledImage(from: url, maxPixelSize: 320)
             case .handwritten:
                 return await Self.renderHandwrittenThumbnail(url: url)
             case .markdown, .mindMap, .folder, .other:
@@ -76,6 +178,12 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         if let generated {
             let cost = Int(generated.size.width * generated.size.height * generated.scale * 4)
             imageCache.setObject(generated, forKey: key, cost: max(1, cost))
+            if let diskDir {
+                scheduleDiskTrimIfNeeded(in: diskDir)
+                Task.detached(priority: .background) {
+                    Self.saveDiskThumbnail(generated, for: url, in: diskDir)
+                }
+            }
         }
         return generated
     }
@@ -85,9 +193,19 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         if let existing = excerptCache.object(forKey: key) {
             return existing as String
         }
+        guard !Task.isCancelled else { return nil }
+        guard await excerptGate.acquire() else { return nil }
+        defer {
+            Task { await excerptGate.release() }
+        }
+        if let existing = excerptCache.object(forKey: key) {
+            return existing as String
+        }
+        guard !Task.isCancelled else { return nil }
 
         let extracted: String? = await Task.detached(priority: .utility) {
-            Self.readMarkdownExcerpt(url: url)
+            guard !Task.isCancelled else { return nil }
+            return Self.readMarkdownExcerpt(url: url)
         }.value
 
         if let extracted {
@@ -100,12 +218,70 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         url.standardizedFileURL.path as NSString
     }
 
+    private func scheduleDiskTrimIfNeeded(in directory: URL) {
+        diskTrimLock.lock()
+        let shouldRun = !didScheduleDiskTrim
+        if shouldRun { didScheduleDiskTrim = true }
+        diskTrimLock.unlock()
+        guard shouldRun else { return }
+        Task.detached(priority: .background) {
+            let fm = FileManager.default
+            guard let files = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ), files.count > 450 else { return }
+            let sorted = files.sorted { lhs, rhs in
+                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return lDate < rDate
+            }
+            for stale in sorted.prefix(files.count - 300) {
+                try? fm.removeItem(at: stale)
+            }
+        }
+    }
+
+    private nonisolated static func diskCacheURL(for url: URL, in directory: URL) -> URL? {
+        let path = url.standardizedFileURL.path
+        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        let stamp = Int64(mtime.rounded())
+        return directory.appendingPathComponent("\(fnv1aHex(path))_\(stamp).jpg")
+    }
+
+    private nonisolated static func loadDiskThumbnail(for url: URL, in directory: URL) -> UIImage? {
+        guard let cacheURL = diskCacheURL(for: url, in: directory),
+              FileManager.default.fileExists(atPath: cacheURL.path),
+              let data = try? Data(contentsOf: cacheURL, options: [.mappedIfSafe]),
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        return image
+    }
+
+    private nonisolated static func saveDiskThumbnail(_ image: UIImage, for url: URL, in directory: URL) {
+        guard let cacheURL = diskCacheURL(for: url, in: directory),
+              let jpeg = image.jpegData(compressionQuality: 0.78) else {
+            return
+        }
+        try? jpeg.write(to: cacheURL, options: [.atomic])
+    }
+
+    private nonisolated static func fnv1aHex(_ string: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return String(hash, radix: 16)
+    }
+
     private nonisolated static func renderPDFThumbnail(url: URL) -> UIImage? {
         guard let pdf = IPadCoordinatedFileReader.loadPDF(from: url),
               let page = pdf.page(at: 0) else {
             return nil
         }
-        return page.thumbnail(of: CGSize(width: 280, height: 340), for: .cropBox)
+        return page.thumbnail(of: CGSize(width: 240, height: 290), for: .cropBox)
     }
 
     private nonisolated static func renderHandwrittenThumbnail(url: URL) async -> UIImage? {
