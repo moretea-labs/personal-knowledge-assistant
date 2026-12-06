@@ -166,6 +166,7 @@ actor EmbeddedPKSCore {
     }
 
     private let handle: OpaquePointer
+    nonisolated let databaseFileURL: URL
     private let databaseDirectoryURL: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -175,6 +176,7 @@ actor EmbeddedPKSCore {
             throw EmbeddedPKSCoreError.openFailed
         }
         handle = opened
+        databaseFileURL = databaseURL
         databaseDirectoryURL = databaseURL.deletingLastPathComponent()
     }
 
@@ -326,6 +328,7 @@ actor EmbeddedPKSCore {
 #else
 actor EmbeddedPKSCore {
     static let isAvailable = false
+    nonisolated let databaseFileURL: URL = FileManager.default.temporaryDirectory
 
     init(databaseURL: URL) throws {
         throw EmbeddedPKSCoreError.unavailable

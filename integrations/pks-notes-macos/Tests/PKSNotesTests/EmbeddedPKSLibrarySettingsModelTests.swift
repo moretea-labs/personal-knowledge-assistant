@@ -179,5 +179,32 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         let afterHits = try await core.search("Removable library", source: source.id)
         XCTAssertTrue(afterHits.isEmpty)
     }
+
+    @MainActor
+    func testOptimizeIndexStorageUpdatesDiagnosticsAndPurgeResult() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-Optimize-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "# Notes\nDiagnostics check.".write(
+            to: root.appendingPathComponent("Diag.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-Library-Settings-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(registry: registry, core: core)
+        _ = await model.add(folder: root, excludingWorkspace: nil)
+
+        await model.optimizeIndexStorage()
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertGreaterThan(model.indexDatabaseBytes, 0)
+        XCTAssertNotNil(model.lastMaintenanceReport)
+        XCTAssertNotNil(model.lastExpiredPurgeResult)
+    }
     #endif
 }

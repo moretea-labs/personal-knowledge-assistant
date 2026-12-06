@@ -10,6 +10,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var isRefreshingAll = false
     @Published private(set) var lastMaintenanceReport: EmbeddedPKSStorageMaintenance?
     @Published private(set) var lastExpiredPurgeResult: EmbeddedPKSExpiredIndexPurgeResult?
+    @Published private(set) var indexDatabaseBytes: UInt64 = 0
 
     static let expiredPurgeCooldown: TimeInterval = 24 * 60 * 60
 
@@ -186,6 +187,64 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 ? "无法移除资料库文件夹"
                 : "Unable to remove library folder."
         }
+    }
+
+    func refreshDiagnostics() async {
+        updateIndexDatabaseBytes()
+        guard let core = try? ensureCore(),
+              let report = try? await core.maintainStorage() else {
+            return
+        }
+        lastMaintenanceReport = report
+        updateIndexDatabaseBytes()
+    }
+
+    func optimizeIndexStorage() async {
+        guard !isRefreshingAll, workingSourceID == nil else { return }
+        isRefreshingAll = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isRefreshingAll = false }
+        do {
+            let core = try ensureCore()
+            let purge = try await core.purgeExpiredIndexData(retentionDays: 30)
+            let maintenance = try await core.maintainStorage()
+            lastExpiredPurgeResult = purge
+            lastExpiredPurgeAt = Date()
+            lastMaintenanceReport = maintenance
+            updateIndexDatabaseBytes()
+            let sizeText = ByteCountFormatter.string(
+                fromByteCount: Int64(min(indexDatabaseBytes, UInt64(Int64.max))),
+                countStyle: .file
+            )
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "索引优化完成（派生索引 \(sizeText)）"
+                : "Index optimized (derived index \(sizeText))."
+        } catch {
+            statusIsError = true
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "索引优化失败"
+                : "Unable to optimize index."
+        }
+    }
+
+    private func updateIndexDatabaseBytes() {
+        let dbURL = core?.databaseFileURL ?? (try? EmbeddedPKSCore.defaultDatabaseURL())
+        guard let dbURL else { return }
+        let fm = FileManager.default
+        let candidates = [
+            dbURL.path,
+            dbURL.path + "-wal",
+            dbURL.path + "-shm",
+        ]
+        var total: UInt64 = 0
+        for path in candidates {
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let size = attrs[.size] as? NSNumber {
+                total = total.addingReportingOverflow(size.uint64Value).partialValue
+            }
+        }
+        indexDatabaseBytes = total
     }
 
     private func ensureCore() throws -> EmbeddedPKSCore {

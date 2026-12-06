@@ -1588,9 +1588,22 @@ struct GlobalSearchSettingsView: View {
                         Task { await librarySettings.refreshAll() }
                     }
                     .disabled(librarySettings.sources.isEmpty || librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil)
+                    Button(chinese ? "优化索引" : "Optimize Index") {
+                        Task { await librarySettings.optimizeIndexStorage() }
+                    }
+                    .disabled(librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil)
                     if librarySettings.isRefreshingAll {
                         ProgressView().controlSize(.small)
                     }
+                }
+                if librarySettings.indexDatabaseBytes > 0 {
+                    let sizeText = ByteCountFormatter.string(
+                        fromByteCount: Int64(min(librarySettings.indexDatabaseBytes, UInt64(Int64.max))),
+                        countStyle: .file
+                    )
+                    Text(chinese ? "离线派生索引占用：\(sizeText)" : "Offline derived index: \(sizeText)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
                 if let status = librarySettings.statusMessage {
                     Text(status)
@@ -1636,6 +1649,7 @@ struct GlobalSearchSettingsView: View {
         .padding(.top, 12)
         .onAppear { controller.configure() }
         .task { await librarySettings.reload() }
+        .task { await librarySettings.refreshDiagnostics() }
         .onDisappear { stopRecording() }
         .onChange(of: enabled) { _, newValue in
             if !newValue { stopRecording() }
