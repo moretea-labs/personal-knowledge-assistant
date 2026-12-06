@@ -210,6 +210,13 @@ struct IPadLibraryHubView: View {
         .onChange(of: workspace.searchQuery) { _, _ in
             searchVisibleLimit = 20
         }
+        .onChange(of: workspace.libraryRevision) { _, _ in
+            guard !folderStack.isEmpty else { return }
+            let reconciled = folderStack.compactMap { workspace.document(withID: $0.id) }
+            if reconciled != folderStack {
+                folderStack = reconciled
+            }
+        }
     }
 
     private var categoryRail: some View {

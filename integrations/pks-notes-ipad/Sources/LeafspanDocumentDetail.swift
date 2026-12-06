@@ -1241,6 +1241,7 @@ private struct PDFFilePreview: View {
     @State private var pdfUndoStack: [IPadPDFAnnotationUndoEntry] = []
     @State private var pdfStatusMessage: String?
     @State private var pdfStatusTask: Task<Void, Never>?
+    @State private var pdfSaveTask: Task<Void, Never>?
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
     var body: some View {
@@ -2229,10 +2230,15 @@ private struct PDFFilePreview: View {
     }
 
     private func savePDFAnnotations(_ doc: PDFDocument) {
+        pdfSaveTask?.cancel()
         let targetURL = url
-        Task.detached(priority: .utility) {
-            _ = doc.write(to: targetURL)
-            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+        pdfSaveTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) {
+                _ = doc.write(to: targetURL)
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            }.value
         }
     }
 }
