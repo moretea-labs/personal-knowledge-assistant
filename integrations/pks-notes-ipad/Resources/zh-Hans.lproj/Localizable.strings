@@ -339,3 +339,8 @@
 "Moved %d items" = "已移动 %d 项";
 "Added %d to Favorites" = "已将 %d 项加入收藏";
 "Removed %d from Favorites" = "已将 %d 项移出收藏";
+"Quote to Note" = "引用到笔记";
+"Inserted quote into Study Note" = "已将引用与页码链接插入学习笔记";
+"Copied quote with page link" = "已复制引用与双向页码链接";
+"Inserted highlights into Study Note" = "已将全部高亮插入学习笔记";
+"Copied highlights with page links" = "已复制全部高亮与页码链接";

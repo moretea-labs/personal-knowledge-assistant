@@ -339,3 +339,8 @@
 "Moved %d items" = "Moved %d items";
 "Added %d to Favorites" = "Added %d to Favorites";
 "Removed %d from Favorites" = "Removed %d from Favorites";
+"Quote to Note" = "Quote to Note";
+"Inserted quote into Study Note" = "Inserted quote into Study Note";
+"Copied quote with page link" = "Copied quote with page link";
+"Inserted highlights into Study Note" = "Inserted highlights into Study Note";
+"Copied highlights with page links" = "Copied highlights with page links";

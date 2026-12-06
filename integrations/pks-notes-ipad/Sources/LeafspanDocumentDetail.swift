@@ -2067,6 +2067,18 @@ private struct PDFFilePreview: View {
                                     }
                                     .buttonStyle(.plain)
 
+                                    Button {
+                                        sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber)
+                                        showsPDFHighlights = false
+                                    } label: {
+                                        Image(systemName: "quote.bubble")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(appearance.theme.accent)
+                                            .frame(width: 30, height: 30)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Quote to Note"))
+
                                     Button(role: .destructive) {
                                         item.page.removeAnnotation(item.annotation)
                                         pdfUndoStack.append(.removed([(item.page, item.annotation)]))
@@ -2124,8 +2136,33 @@ private struct PDFFilePreview: View {
         let combined = lines.joined(separator: "\n\n")
         if showsStudyNote, let noteURL = studyNoteURL, noteURL.pathExtension.lowercased() != "leafnote" {
             pendingPageReference = combined
+            showPDFStatus(String(localized: "Inserted highlights into Study Note"))
         } else {
             platform.copyText(combined)
+            showPDFStatus(String(localized: "Copied highlights with page links"))
+        }
+    }
+
+    private func sendPDFQuoteToNote(excerpt: String, pageNumber: Int) {
+        let ref: String
+        if let workspaceRoot {
+            ref = LeafspanPDFPageReference.markdown(for: url, page: pageNumber, root: workspaceRoot) ?? "p.\(pageNumber)"
+        } else {
+            ref = "p.\(pageNumber)"
+        }
+        let cleaned = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let block = cleaned.isEmpty ? ref : "> \(cleaned)\n\(ref)"
+        if let noteURL = studyNoteURL, noteURL.pathExtension.lowercased() != "leafnote" {
+            if !showsStudyNote {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    setStudyNoteVisible(true)
+                }
+            }
+            pendingPageReference = block
+            showPDFStatus(String(localized: "Inserted quote into Study Note"))
+        } else {
+            platform.copyText(block)
+            showPDFStatus(String(localized: "Copied quote with page link"))
         }
     }
 
@@ -2155,6 +2192,20 @@ private struct PDFFilePreview: View {
             }
             Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
             if !active.excerpt.isEmpty {
+                Button {
+                    let pageNumber = max(1, doc.index(for: active.page) + 1)
+                    sendPDFQuoteToNote(excerpt: active.excerpt, pageNumber: pageNumber)
+                } label: {
+                    Label(String(localized: "Quote"), systemImage: "quote.bubble")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Quote to Note"))
+
                 Button {
                     platform.copyText(active.excerpt)
                     showPDFStatus(String(localized: "Copied highlight"))
