@@ -399,3 +399,10 @@
 "Handwriting OCR" = "手写识别";
 "Indexed" = "已索引";
 "Create “%@”" = "新建笔记“%@”";
+"Cancel" = "取消";
+"Expand All" = "展开全部";
+"Handwritten Note Title" = "手写笔记标题";
+"New Handwritten" = "新建手写笔记";
+"PDF" = "PDF";
+"Unable to Open PDF" = "无法打开 PDF";
+"Undo" = "撤销";
