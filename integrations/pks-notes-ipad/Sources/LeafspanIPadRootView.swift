@@ -215,7 +215,7 @@ struct LeafspanIPadRootView: View {
         .sheet(isPresented: $isCreatingHandwritten) {
             IPadNewHandwrittenSheet(
                 initialTitle: newHandwrittenTitle,
-                onCreate: { title, mode, preset, orientation in
+                onCreate: { title, mode, preset, orientation, starter in
                     isCreatingHandwritten = false
                     newHandwrittenTitle = ""
                     Task {
@@ -224,6 +224,7 @@ struct LeafspanIPadRootView: View {
                             canvasMode: mode,
                             paperPreset: preset,
                             orientation: orientation,
+                            starterTemplate: starter,
                             inDirectory: newFolderParentURL
                         )
                     }
@@ -372,7 +373,7 @@ private struct IPadWelcomeStudioView: View {
 
 private struct IPadNewHandwrittenSheet: View {
     let initialTitle: String
-    let onCreate: (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation) -> Void
+    let onCreate: (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, IPadWorkspaceCoordinator.HandwrittenStarterTemplate) -> Void
     let onCancel: () -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -380,10 +381,11 @@ private struct IPadNewHandwrittenSheet: View {
     @State private var canvasMode: LeafspanInkCanvasMode = .paged
     @State private var paperPreset: LeafspanInkPaperPreset = .a4
     @State private var orientation: LeafspanInkPageOrientation = .portrait
+    @State private var starterTemplate: IPadWorkspaceCoordinator.HandwrittenStarterTemplate = .blank
 
     init(
         initialTitle: String,
-        onCreate: @escaping (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation) -> Void,
+        onCreate: @escaping (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, IPadWorkspaceCoordinator.HandwrittenStarterTemplate) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.initialTitle = initialTitle
@@ -405,6 +407,15 @@ private struct IPadNewHandwrittenSheet: View {
                             .tag(LeafspanInkCanvasMode.paged)
                         Label(String(localized: "Infinite Canvas"), systemImage: "infinity")
                             .tag(LeafspanInkCanvasMode.infinite)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(String(localized: "Starter Template")) {
+                    Picker(String(localized: "Starter Template"), selection: $starterTemplate) {
+                        ForEach(IPadWorkspaceCoordinator.HandwrittenStarterTemplate.allCases) { tpl in
+                            Text(tpl.title).tag(tpl)
+                        }
                     }
                     .pickerStyle(.segmented)
                 }
@@ -435,7 +446,7 @@ private struct IPadNewHandwrittenSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Create")) {
-                        onCreate(title, canvasMode, paperPreset, orientation)
+                        onCreate(title, canvasMode, paperPreset, orientation, starterTemplate)
                     }
                     .fontWeight(.semibold)
                 }

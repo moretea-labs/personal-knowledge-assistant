@@ -460,6 +460,15 @@ struct IPadHandwrittenNoteView: View {
                     Button { addFlowchartNode(shape: .sticky, defaultTitle: String(localized: "Sticky Note")) } label: {
                         Label(String(localized: "Sticky Note"), systemImage: "note.text")
                     }
+                    if activePageNodes.count >= 2 {
+                        Divider()
+                        Button { autoArrangeDiagramVertically() } label: {
+                            Label(String(localized: "Auto-Arrange Flowchart"), systemImage: "rectangle.3.group")
+                        }
+                        Button { alignDiagramCenterX() } label: {
+                            Label(String(localized: "Align Center Column"), systemImage: "align.horizontal.center")
+                        }
+                    }
                 } label: {
                     Image(systemName: "square.on.circle")
                         .font(.system(size: 14.5, weight: .medium))
@@ -976,6 +985,88 @@ struct IPadHandwrittenNoteView: View {
             selectedNodeID = nil
             persistDescriptor(current)
         }
+    }
+
+    private func autoArrangeDiagramVertically() {
+        guard var current = descriptor else { return }
+        let pageNodes = current.nodes.filter { $0.pageID == currentPageID }
+        guard pageNodes.count >= 2 else { return }
+        pushDiagramUndoSnapshot(from: current)
+
+        let pageConns = current.connectors.filter { $0.pageID == currentPageID }
+        var incomingCount: [String: Int] = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, 0) })
+        var outgoing: [String: [String]] = [:]
+        for c in pageConns {
+            if incomingCount[c.toNodeID] != nil && incomingCount[c.fromNodeID] != nil {
+                incomingCount[c.toNodeID, default: 0] += 1
+                outgoing[c.fromNodeID, default: []].append(c.toNodeID)
+            }
+        }
+
+        let sortedByY = pageNodes.sorted { $0.y < $1.y }
+        var levelOf: [String: Int] = [:]
+        var queue = sortedByY.filter { (incomingCount[$0.id] ?? 0) == 0 }.map(\.id)
+        if queue.isEmpty, let first = sortedByY.first { queue = [first.id] }
+        for id in queue { levelOf[id] = 0 }
+
+        var head = 0
+        while head < queue.count {
+            let cur = queue[head]
+            head += 1
+            let nextLevel = (levelOf[cur] ?? 0) + 1
+            for child in outgoing[cur] ?? [] {
+                if levelOf[child] == nil {
+                    levelOf[child] = nextLevel
+                    queue.append(child)
+                }
+            }
+        }
+        var maxLevel = levelOf.values.max() ?? 0
+        for node in sortedByY where levelOf[node.id] == nil {
+            maxLevel += 1
+            levelOf[node.id] = maxLevel
+        }
+
+        var rows: [[LeafspanCanvasNode]] = Array(repeating: [], count: maxLevel + 1)
+        for node in pageNodes.sorted(by: { $0.x < $1.x }) {
+            rows[levelOf[node.id] ?? 0].append(node)
+        }
+
+        let centerX = isInfiniteCanvas ? (pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count)) : Double(activeCanvasSize.width) / 2
+        var cursorY = isInfiniteCanvas ? max(180.0, (pageNodes.map(\.y).min() ?? 240.0)) : 160.0
+        let hGap = 44.0
+        let vGap = 64.0
+
+        for row in rows where !row.isEmpty {
+            let totalW = row.map(\.width).reduce(0, +) + hGap * Double(max(0, row.count - 1))
+            let maxH = row.map(\.height).max() ?? 60.0
+            var x = centerX - totalW / 2
+            for node in row {
+                let targetX = max(node.width / 2 + 16, x + node.width / 2)
+                let targetY = cursorY + maxH / 2
+                if let idx = current.nodes.firstIndex(where: { $0.id == node.id }) {
+                    current.nodes[idx].x = targetX
+                    current.nodes[idx].y = targetY
+                }
+                x += node.width + hGap
+            }
+            cursorY += maxH + vGap
+        }
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func alignDiagramCenterX() {
+        guard var current = descriptor else { return }
+        let pageNodes = current.nodes.filter { $0.pageID == currentPageID }
+        guard pageNodes.count >= 2 else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let avgX = pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count)
+        for idx in current.nodes.indices where current.nodes[idx].pageID == currentPageID {
+            current.nodes[idx].x = max(current.nodes[idx].width / 2 + 16, avgX)
+        }
+        descriptor = current
+        persistDescriptor(current)
     }
 
     private func addFlowchartNode(shape: LeafspanCanvasNodeShape, defaultTitle: String) {

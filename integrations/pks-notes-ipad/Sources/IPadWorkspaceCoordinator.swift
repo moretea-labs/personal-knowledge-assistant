@@ -637,12 +637,31 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
 
+    enum HandwrittenStarterTemplate: String, CaseIterable, Identifiable {
+        case blank
+        case flowchart
+        case architecture
+        case cornell
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .blank: String(localized: "Blank")
+            case .flowchart: String(localized: "Flowchart")
+            case .architecture: String(localized: "Architecture")
+            case .cornell: String(localized: "Cornell Notes")
+            }
+        }
+    }
+
     @discardableResult
     func createNewHandwrittenNote(
         title: String,
         canvasMode: LeafspanInkCanvasMode = .paged,
         paperPreset: LeafspanInkPaperPreset = .a4,
         orientation: LeafspanInkPageOrientation = .portrait,
+        starterTemplate: HandwrittenStarterTemplate = .blank,
         inDirectory customDir: URL? = nil,
         selectImmediately: Bool = true
     ) async -> LeafspanDocument? {
@@ -661,6 +680,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let effectivePreset: LeafspanInkPaperPreset = canvasMode == .infinite ? .infinite : paperPreset
         let canvasSize = effectivePreset.canvasSize(orientation: orientation)
         let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let starter = Self.starterDiagram(for: starterTemplate, pageID: pageID, canvasSize: canvasSize)
         let descriptor = LeafspanInkDocumentDescriptor(
             canvasMode: canvasMode,
             paperPreset: effectivePreset,
@@ -676,7 +696,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     id: LeafspanInkLayerID(rawValue: "layer-page-1"),
                     pageID: pageID
                 )
-            ]
+            ],
+            nodes: starter.nodes,
+            connectors: starter.connectors
         )
         do {
             try await LeafspanInkPackageStore(rootURL: candidate).saveDocument(descriptor)
@@ -691,6 +713,50 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return nil
+        }
+    }
+
+    private static func starterDiagram(
+        for template: HandwrittenStarterTemplate,
+        pageID: LeafspanInkPageID,
+        canvasSize: LeafspanInkCanvasSize
+    ) -> (nodes: [LeafspanCanvasNode], connectors: [LeafspanCanvasConnector]) {
+        let cx = canvasSize.width / 2
+        let topY = canvasSize.height > 2000 ? (canvasSize.height / 2 - 220) : 180.0
+        switch template {
+        case .blank:
+            return ([], [])
+        case .flowchart:
+            let n1 = LeafspanCanvasNode(pageID: pageID, shape: .rounded, title: String(localized: "Start"), x: cx, y: topY, width: 148, height: 54, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
+            let n2 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: String(localized: "Process"), x: cx, y: topY + 125, width: 176, height: 60, fillColorHex: "#EBF3FE", strokeColorHex: "#2E5C94")
+            let n3 = LeafspanCanvasNode(pageID: pageID, shape: .diamond, title: String(localized: "Decision"), x: cx, y: topY + 265, width: 164, height: 100, fillColorHex: "#FEF4DC", strokeColorHex: "#B86B22")
+            let n4 = LeafspanCanvasNode(pageID: pageID, shape: .rounded, title: String(localized: "Done"), x: cx - 140, y: topY + 415, width: 144, height: 54, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
+            let n5 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: String(localized: "Retry"), x: cx + 140, y: topY + 415, width: 144, height: 54, fillColorHex: "#FCEAEA", strokeColorHex: "#C23B4B")
+            let conns = [
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n1.id, toNodeID: n2.id, style: .curved),
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n2.id, toNodeID: n3.id, style: .curved),
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n3.id, toNodeID: n4.id, label: String(localized: "Yes"), style: .curved),
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n3.id, toNodeID: n5.id, label: String(localized: "No"), style: .dashed),
+            ]
+            return ([n1, n2, n3, n4, n5], conns)
+        case .architecture:
+            let n1 = LeafspanCanvasNode(pageID: pageID, shape: .rounded, title: "Client App", x: cx, y: topY, width: 168, height: 56, fillColorHex: "#EBF3FE", strokeColorHex: "#2E5C94")
+            let n2 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: "API Gateway", x: cx, y: topY + 130, width: 184, height: 60, fillColorHex: "#F2ECFE", strokeColorHex: "#6853A6")
+            let n3 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: "Core Service", x: cx - 125, y: topY + 265, width: 168, height: 60, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
+            let n4 = LeafspanCanvasNode(pageID: pageID, shape: .ellipse, title: "Database", x: cx + 125, y: topY + 265, width: 152, height: 68, fillColorHex: "#FEF4DC", strokeColorHex: "#B86B22")
+            let conns = [
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n1.id, toNodeID: n2.id, style: .curved),
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n2.id, toNodeID: n3.id, style: .curved),
+                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n3.id, toNodeID: n4.id, style: .straight),
+            ]
+            return ([n1, n2, n3, n4], conns)
+        case .cornell:
+            let leftX = max(140, cx - 220)
+            let rightX = cx + 110
+            let n1 = LeafspanCanvasNode(pageID: pageID, shape: .text, title: String(localized: "Cues & Questions"), x: leftX, y: topY, width: 180, height: 48, fillColorHex: "#FEF4DC", strokeColorHex: nil)
+            let n2 = LeafspanCanvasNode(pageID: pageID, shape: .text, title: String(localized: "Notes"), x: rightX, y: topY, width: 220, height: 48, fillColorHex: "#EBF3FE", strokeColorHex: nil)
+            let n3 = LeafspanCanvasNode(pageID: pageID, shape: .sticky, title: String(localized: "Summary"), x: cx, y: topY + 520, width: 320, height: 110, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
+            return ([n1, n2, n3], [])
         }
     }
 

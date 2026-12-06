@@ -267,3 +267,14 @@
 "Stroke" = "整笔擦";
 "Precision" = "局部擦";
 "Canvas Minimap" = "画布缩略导航";
+"Starter Template" = "初始模板";
+"Flowchart" = "流程图";
+"Architecture" = "架构图";
+"Cornell Notes" = "康奈尔笔记";
+"Start" = "开始";
+"Done" = "完成";
+"Retry" = "重试";
+"Cues & Questions" = "线索与提问";
+"Summary" = "总结";
+"Auto-Arrange Flowchart" = "一键纵向整理";
+"Align Center Column" = "水平居中对齐";
