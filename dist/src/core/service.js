@@ -16,6 +16,7 @@ export class PKSService {
     lastExpiredPurgeAt = 0;
     lastMaintenanceReport = null;
     lastExpiredPurgeResult = null;
+    lastHistoryPruneResult = null;
     db;
     embeddings;
     indexer;
@@ -44,6 +45,7 @@ export class PKSService {
     catch { } if (Date.now() - this.lastExpiredPurgeAt >= 24 * 60 * 60 * 1000) {
         try {
             this.lastExpiredPurgeResult = await this.indexer.purgeExpiredIndexData(30);
+            this.lastHistoryPruneResult = await this.indexer.pruneHistoryTables(30);
             this.lastExpiredPurgeAt = Date.now();
         }
         catch { }

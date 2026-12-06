@@ -861,3 +861,38 @@ test('KnowledgeDB.maintainStorage vacuums fragmented freelist pages above thresh
     x.svc.db.close();
   }
 });
+
+
+test('Indexer.pruneHistoryTables keeps latest corrections and active undo targets while trimming expired history', async () => {
+  const x = await setup();
+  try {
+    const db = x.svc.db.db;
+    db.exec(`
+      INSERT INTO corrections (id, target_id, field, old_value, new_value, reason, created_at)
+      VALUES
+        ('c1', 'doc1', 'search_aliases', '[]', '["a"]', 'old', datetime('now', '-60 days')),
+        ('c2', 'doc1', 'search_aliases', '["a"]', '["a","b"]', 'latest', datetime('now', '-1 day'));
+      INSERT INTO mutations (id, actor, action, source, uri, before_json, after_json, timestamp, reason, reversible, undone_at)
+      VALUES
+        ('m_undone_old', 'user', 'update', 'managed', 'fixture:a.md', '{"content":"v0"}', '{"content":"v1"}', datetime('now', '-45 days'), 'r', 1, datetime('now', '-44 days')),
+        ('m_superseded_old', 'user', 'update', 'managed', 'fixture:a.md', '{"content":"v1"}', '{"content":"v2"}', datetime('now', '-40 days'), 'r', 1, NULL),
+        ('m_active_old', 'user', 'update', 'managed', 'fixture:a.md', '{"content":"v2"}', '{"content":"v3"}', datetime('now', '-35 days'), 'r', 1, NULL),
+        ('m_recent_undone', 'user', 'update', 'managed', 'fixture:b.md', '{"content":"b0"}', '{"content":"b1"}', datetime('now', '-2 days'), 'r', 1, datetime('now', '-1 day'));
+    `);
+
+    const res = await x.svc.indexer.pruneHistoryTables(30);
+    assert.equal(res.prunedCorrections, 1);
+    assert.equal(res.trimmedMutations, 2);
+
+    const corr = db.prepare('SELECT id FROM corrections').all() as any[];
+    assert.deepEqual(corr.map(r => r.id), ['c2']);
+
+    const row = (id: string) => db.prepare('SELECT before_json, after_json FROM mutations WHERE id=?').get(id) as any;
+    assert.equal(row('m_undone_old').before_json, null);
+    assert.equal(row('m_superseded_old').before_json, null);
+    assert.equal(row('m_active_old').before_json, '{"content":"v2"}');
+    assert.equal(row('m_recent_undone').before_json, '{"content":"b0"}');
+  } finally {
+    x.svc.db.close();
+  }
+});

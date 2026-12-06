@@ -36,6 +36,32 @@ export class Indexer{
    return{purgedDocuments,purgedChunks,purgedSyncStates};
   }catch(error){this.db.db.exec('ROLLBACK');throw error;}
  }
+ async pruneHistoryTables(retentionDays = 30){
+  const days=Math.max(1,Math.floor(retentionDays));
+  await this.db.beginWrite();
+  try{
+   const prunedCorrections=Number(this.db.db.prepare(`
+    DELETE FROM corrections
+    WHERE rowid NOT IN (
+      SELECT MAX(rowid) FROM corrections GROUP BY target_id, field
+    )
+   `).run().changes||0);
+   const trimmedMutations=Number(this.db.db.prepare(`
+    UPDATE mutations
+    SET before_json = NULL, after_json = NULL
+    WHERE (before_json IS NOT NULL OR after_json IS NOT NULL)
+      AND julianday(timestamp) < julianday('now') - ?
+      AND (
+        undone_at IS NOT NULL
+        OR rowid NOT IN (
+          SELECT MAX(rowid) FROM mutations WHERE undone_at IS NULL GROUP BY uri
+        )
+      )
+   `).run(days).changes||0);
+   this.db.db.exec('COMMIT');
+   return{prunedCorrections,trimmedMutations};
+  }catch(error){this.db.db.exec('ROLLBACK');throw error;}
+ }
  async syncAll(){const stats:any={sources:0,scanned:0,indexed:0,skipped:0,errors:[]};const roots=this.cfg.sourceRoots.filter(x=>x.enabled!==false);for(const s of roots){stats.sources++;const nestedExcludes=roots.filter(x=>x.id!==s.id&&resolve(x.root).startsWith(resolve(s.root)+'/')).map(x=>x.root);const configuredExcludes=(s.exclude||[]).map((x:string)=>resolve(s.root,x));const excludes=[...nestedExcludes,...configuredExcludes];const r=await this.syncRoot(s.id,s.type,s.name,s.root,excludes);stats.scanned+=r.scanned;stats.indexed+=r.indexed;stats.skipped+=r.skipped;stats.errors.push(...r.errors);}if(this.cfg.notion?.enabled){const r=this.cfg.notion.auth==='notion_snapshot'&&this.cfg.notion.snapshotPath?await this.syncNotionSnapshot(this.cfg.notion.snapshotPath):this.cfg.notion.token?await this.syncNotion():null;if(r){stats.sources++;stats.scanned+=r.scanned;stats.indexed+=r.indexed;stats.skipped+=r.skipped;stats.errors.push(...r.errors);}}return stats;}
  refreshPathTags(documentId:string,path:string){
     const row=this.db.db.prepare('SELECT tags_json FROM documents WHERE id=?').get(documentId) as any;
