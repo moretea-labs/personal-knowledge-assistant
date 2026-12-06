@@ -36,6 +36,7 @@ struct IPadCanvasDiagramOverlay: View {
     let onDeleteNode: (String) -> Void
     let onDeleteConnector: (String) -> Void
     let onDisconnectNode: (String) -> Void
+    let onAddConnectedStep: (LeafspanCanvasNode) -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var dragOffsets: [String: CGSize] = [:]
@@ -478,6 +479,10 @@ struct IPadCanvasDiagramOverlay: View {
                 .padding(.horizontal, 2)
 
                 Menu {
+                    Button { onAddConnectedStep(node) } label: {
+                        Label(String(localized: "Add Connected Step"), systemImage: "arrow.down.right.circle")
+                    }
+                    Divider()
                     Button { onStartConnect(node.id, .curved) } label: {
                         Label(String(localized: "Curved Arrow"), systemImage: "arrow.up.right")
                     }

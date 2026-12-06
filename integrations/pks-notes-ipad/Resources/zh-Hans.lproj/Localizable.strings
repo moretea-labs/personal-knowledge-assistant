@@ -255,3 +255,5 @@
 "Select Shapes" = "选择图元";
 "Tap target shape to connect · Tap canvas to cancel" = "点击目标节点完成连线 · 点空白处取消";
 "Duplicate Page" = "复制此页";
+"Add Connected Step" = "新增下级节点";
+"Next Step" = "下一步";

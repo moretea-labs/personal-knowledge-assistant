@@ -65,6 +65,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingNode: LeafspanCanvasNode?
     @State private var editingNodeTitle = ""
+    @State private var editingNodeShape: LeafspanCanvasNodeShape = .rectangle
     private struct DiagramSnapshot {
         let nodes: [LeafspanCanvasNode]
         let connectors: [LeafspanCanvasConnector]
@@ -295,7 +296,17 @@ struct IPadHandwrittenNoteView: View {
         }
         .sheet(item: $editingNode) { node in
             NavigationStack {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            shapeChoicePill(.rectangle, symbol: "rectangle", label: String(localized: "Process"))
+                            shapeChoicePill(.rounded, symbol: "capsule", label: String(localized: "Start / End"))
+                            shapeChoicePill(.diamond, symbol: "diamond", label: String(localized: "Decision"))
+                            shapeChoicePill(.ellipse, symbol: "oval", label: String(localized: "Ellipse"))
+                            shapeChoicePill(.text, symbol: "textformat", label: String(localized: "Text Box"))
+                            shapeChoicePill(.sticky, symbol: "note.text", label: String(localized: "Sticky Note"))
+                        }
+                    }
                     TextEditor(text: $editingNodeTitle)
                         .font(.body)
                         .foregroundStyle(appearance.theme.ink)
@@ -318,7 +329,7 @@ struct IPadHandwrittenNoteView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(String(localized: "Save")) {
-                            renameNode(node.id, to: editingNodeTitle)
+                            updateNode(node.id, title: editingNodeTitle, shape: editingNodeShape)
                             editingNode = nil
                         }
                         .fontWeight(.semibold)
@@ -779,11 +790,13 @@ struct IPadHandwrittenNoteView: View {
             },
             onEditNode: { node in
                 editingNodeTitle = node.title
+                editingNodeShape = node.shape
                 editingNode = node
             },
             onDeleteNode: { id in deleteNode(id) },
             onDeleteConnector: { id in deleteConnector(id) },
-            onDisconnectNode: { id in disconnectNode(id) }
+            onDisconnectNode: { id in disconnectNode(id) },
+            onAddConnectedStep: { source in addConnectedStep(from: source) }
         )
     }
 
@@ -878,10 +891,14 @@ struct IPadHandwrittenNoteView: View {
         pushDiagramUndoSnapshot(from: current)
         let existingCount = activePageNodes.count
         let safeZoom = max(0.25, Double(inkState.zoomScale))
-        let viewOriginX = Double(inkState.contentOffset.x) / safeZoom
-        let viewOriginY = Double(inkState.contentOffset.y) / safeZoom
-        let baseX = viewOriginX + 260.0 + Double((existingCount % 3) * 180)
-        let baseY = viewOriginY + 220.0 + Double(((existingCount / 3) % 4) * 105)
+        let viewOriginX = max(0, Double(inkState.contentOffset.x)) / safeZoom
+        let viewOriginY = max(0, Double(inkState.contentOffset.y)) / safeZoom
+        let rawX = viewOriginX + 200.0 + Double((existingCount % 3) * 175)
+        let rawY = viewOriginY + 190.0 + Double(((existingCount / 3) % 4) * 105)
+        let maxX = isInfiniteCanvas ? 4500.0 : max(140.0, Double(activeCanvasSize.width) - 110.0)
+        let maxY = isInfiniteCanvas ? 3300.0 : max(140.0, Double(activeCanvasSize.height) - 90.0)
+        let baseX = min(maxX, max(110.0, rawX))
+        let baseY = min(maxY, max(110.0, rawY))
         let width: Double = shape == .diamond ? 150 : 164
         let height: Double = shape == .diamond ? 96 : (shape == .sticky ? 110 : 60)
         let node = LeafspanCanvasNode(
@@ -974,14 +991,71 @@ struct IPadHandwrittenNoteView: View {
         persistDescriptor(current)
     }
 
-    private func renameNode(_ id: String, to newTitle: String) {
+    private func shapeChoicePill(_ shape: LeafspanCanvasNodeShape, symbol: String, label: String) -> some View {
+        let active = editingNodeShape == shape
+        return Button {
+            editingNodeShape = shape
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(label)
+                    .font(.caption.weight(active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? appearance.theme.accent : appearance.theme.secondaryInk)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(active ? appearance.theme.selectionFill : appearance.theme.surface)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func addConnectedStep(from source: LeafspanCanvasNode) {
+        guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let nextWidth: Double = 164
+        let nextHeight: Double = 60
+        let maxY = isInfiniteCanvas ? 3300.0 : max(140.0, Double(activeCanvasSize.height) - 60.0)
+        var targetX = source.x
+        var targetY = source.y + source.height / 2 + nextHeight / 2 + 56
+        if targetY > maxY {
+            targetY = source.y
+            targetX = source.x + source.width / 2 + nextWidth / 2 + 64
+        }
+        let nextNode = LeafspanCanvasNode(
+            pageID: source.pageID,
+            shape: .rectangle,
+            title: String(localized: "Next Step"),
+            x: targetX,
+            y: targetY,
+            width: nextWidth,
+            height: nextHeight,
+            fillColorHex: source.fillColorHex,
+            strokeColorHex: source.strokeColorHex
+        )
+        current.nodes.append(nextNode)
+        current.connectors.append(
+            LeafspanCanvasConnector(pageID: source.pageID, fromNodeID: source.id, toNodeID: nextNode.id, style: .curved)
+        )
+        descriptor = current
+        isShapeSelectMode = true
+        selectedNodeID = nextNode.id
+        connectingFromNodeID = nil
+        persistDescriptor(current)
+    }
+
+    private func updateNode(_ id: String, title newTitle: String, shape newShape: LeafspanCanvasNodeShape) {
         let cleaned = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
               var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
         pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].title = cleaned
-        let shape = current.nodes[idx].shape
+        current.nodes[idx].shape = newShape
+        let shape = newShape
         let padX: CGFloat = shape == .diamond ? 56 : 32
         let padY: CGFloat = shape == .diamond ? 36 : 24
         let maxInnerWidth: CGFloat = shape == .diamond ? 240 : 300
