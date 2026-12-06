@@ -14,6 +14,7 @@ struct IPadDocumentHost: View {
     @FocusedValue(\.leafspanDocumentCommands) private var documentCommands
 
     @State private var showsAppearancePopover = false
+    @State private var showsDocumentSwitcher = false
     @State private var showsInfoSheet = false
     @State private var isChoosingCompanion = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
@@ -169,6 +170,42 @@ struct IPadDocumentHost: View {
                 }
             }
 
+            if let document {
+                ToolbarItem(placement: .principal) {
+                    Button {
+                        showsDocumentSwitcher.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: document.kind.iPadSymbolName)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
+                            Text(document.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: 260)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(appearance.theme.surface.opacity(0.92))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showsDocumentSwitcher, arrowEdge: .top) {
+                        documentSwitcherPopover(current: document)
+                    }
+                }
+            }
+
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     showsAppearancePopover.toggle()
@@ -230,6 +267,144 @@ struct IPadDocumentHost: View {
         }
     }
 
+
+    private func documentSwitcherPopover(current: LeafspanDocument) -> some View {
+        let openList = workspace.openTabs
+        let openIDs = Set(openList.map(\.id))
+        let recentOnly = workspace.recentDocuments.filter { !openIDs.contains($0.id) }.prefix(8)
+        let canSetCompanion = current.kind != .pdf
+
+        return VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if !openList.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(String(localized: "Open Documents"))
+                                .font(.caption2.weight(.semibold))
+                                .textCase(.uppercase)
+                                .tracking(0.5)
+                                .foregroundStyle(appearance.theme.mutedInk)
+                                .padding(.horizontal, 10)
+                            ForEach(openList) { doc in
+                                switcherRow(doc: doc, current: current, canSetCompanion: canSetCompanion)
+                            }
+                        }
+                    }
+
+                    if !recentOnly.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(String(localized: "Recent Documents"))
+                                .font(.caption2.weight(.semibold))
+                                .textCase(.uppercase)
+                                .tracking(0.5)
+                                .foregroundStyle(appearance.theme.mutedInk)
+                                .padding(.horizontal, 10)
+                            ForEach(Array(recentOnly)) { doc in
+                                switcherRow(doc: doc, current: current, canSetCompanion: canSetCompanion)
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+            }
+
+            Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+            HStack(spacing: 10) {
+                Button {
+                    showsDocumentSwitcher = false
+                    platform.requestQuickOpen()
+                } label: {
+                    Label(String(localized: "Quick Open"), systemImage: "magnifyingglass")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.surface))
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    showsDocumentSwitcher = false
+                    showsInfoSheet = true
+                } label: {
+                    Label(String(localized: "Document Info"), systemImage: "info.circle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .frame(width: 320, height: 390)
+        .background(appearance.theme.canvas)
+    }
+
+    private func switcherRow(doc: LeafspanDocument, current: LeafspanDocument, canSetCompanion: Bool) -> some View {
+        let isPrimary = doc.id == current.id
+        let isCompanion = foundation.interaction.companionDocumentID == doc.id && foundation.isSplit
+        return HStack(spacing: 8) {
+            Button {
+                showsDocumentSwitcher = false
+                if !isPrimary {
+                    workspace.selectedDocument = doc
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: doc.kind.iPadSymbolName)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(doc.name)
+                            .font(.subheadline.weight(isPrimary ? .semibold : .regular))
+                            .foregroundStyle(appearance.theme.ink)
+                            .lineLimit(1)
+                        Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                            .font(.caption2)
+                            .foregroundStyle(appearance.theme.mutedInk)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if isPrimary {
+                        Image(systemName: "checkmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(appearance.theme.accent)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if canSetCompanion && !isPrimary {
+                Button {
+                    showsDocumentSwitcher = false
+                    foundation.activateCompanion(doc)
+                    activeCompanionPane = .companion
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isCompanion ? appearance.theme.accent : appearance.theme.secondaryInk)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isCompanion ? appearance.theme.selectionFill : appearance.theme.surface)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Set as Companion"))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isPrimary ? appearance.theme.selectionFill : Color.clear)
+        )
+    }
 
     private var openTabsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {

@@ -286,3 +286,6 @@
 "Showing %lld of %lld" = "已显示 %lld / %lld 项";
 "Copy Markdown Embed" = "复制 Markdown 嵌入链接";
 "Copied Markdown Embed" = "已复制 Markdown 嵌入链接";
+"Open Documents" = "已打开文档";
+"Recent Documents" = "最近访问";
+"Set as Companion" = "设为伴随对照文档";
