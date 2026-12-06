@@ -3,6 +3,7 @@ import SwiftUI
 
 struct IPadQuickOpenSheet: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.dismiss) private var dismiss
 
@@ -67,7 +68,7 @@ struct IPadQuickOpenSheet: View {
                         Spacer()
                     }
                 } else if results.isEmpty {
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         Spacer()
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 28, weight: .light))
@@ -75,6 +76,23 @@ struct IPadQuickOpenSheet: View {
                         Text(String(localized: "No Results"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
+                        if workspace.root != nil {
+                            Button {
+                                _ = workspace.createNewNote(title: trimmedQuery)
+                                dismiss()
+                            } label: {
+                                Label(
+                                    String(format: String(localized: "Create “%@”"), trimmedQuery),
+                                    systemImage: "doc.badge.plus"
+                                )
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Spacer()
                     }
                 } else {
@@ -89,6 +107,7 @@ struct IPadQuickOpenSheet: View {
                     Button(String(localized: "Close")) {
                         dismiss()
                     }
+                    .keyboardShortcut(.cancelAction)
                 }
             }
         }
@@ -116,38 +135,56 @@ struct IPadQuickOpenSheet: View {
                         .padding(.bottom, 2)
                 }
                 ForEach(items) { doc in
-                    Button {
-                        workspace.selectedDocument = doc
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: doc.kind.iPadSymbolName)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
-                                .frame(width: 24)
+                    HStack(spacing: 8) {
+                        Button {
+                            workspace.selectedDocument = doc
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: doc.kind.iPadSymbolName)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                                    .frame(width: 24)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(doc.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(appearance.theme.ink)
-                                    .lineLimit(1)
-                                Text(doc.url.deletingLastPathComponent().lastPathComponent)
-                                    .font(.caption2)
-                                    .foregroundStyle(appearance.theme.mutedInk)
-                                    .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(doc.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(appearance.theme.ink)
+                                        .lineLimit(1)
+                                    Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                                        .font(.caption2)
+                                        .foregroundStyle(appearance.theme.mutedInk)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: 0)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(workspace.selectedDocument?.id == doc.id ? appearance.theme.selectionFill : Color.clear)
-                        )
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+
+                        if workspace.selectedDocument != nil, workspace.selectedDocument?.id != doc.id {
+                            Button {
+                                foundation.activateCompanion(doc)
+                                dismiss()
+                            } label: {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Open in Split View"))
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(workspace.selectedDocument?.id == doc.id ? appearance.theme.selectionFill : Color.clear)
+                    )
+                    .hoverEffect(.highlight)
                 }
             }
             .padding(.horizontal, 14)
@@ -161,38 +198,60 @@ struct IPadQuickOpenSheet: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { idx, hit in
-                    Button {
-                        workspace.openSearchHit(hit)
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(highlighted(hit.title))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appearance.theme.ink)
-                                .lineLimit(1)
-                            if !hit.sourceLocation.isEmpty {
-                                Text(hit.sourceLocation)
-                                    .font(.caption2)
-                                    .foregroundStyle(appearance.theme.mutedInk)
+                    let resolvedDoc = workspace.document(withID: hit.uri)
+                    HStack(spacing: 8) {
+                        Button {
+                            workspace.openSearchHit(hit)
+                            dismiss()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(highlighted(hit.title))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.ink)
                                     .lineLimit(1)
+                                if !hit.sourceLocation.isEmpty {
+                                    Text(hit.sourceLocation)
+                                        .font(.caption2)
+                                        .foregroundStyle(appearance.theme.mutedInk)
+                                        .lineLimit(1)
+                                }
+                                if let snippet = hit.snippet, !snippet.isEmpty {
+                                    Text(highlighted(snippet))
+                                        .font(.caption)
+                                        .foregroundStyle(appearance.theme.secondaryInk)
+                                        .lineLimit(2)
+                                }
                             }
-                            if let snippet = hit.snippet, !snippet.isEmpty {
-                                Text(highlighted(snippet))
-                                    .font(.caption)
-                                    .foregroundStyle(appearance.theme.secondaryInk)
-                                    .lineLimit(2)
-                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(appearance.theme.surface.opacity(0.55))
-                        )
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+
+                        if let resolvedDoc,
+                           workspace.selectedDocument != nil,
+                           workspace.selectedDocument?.id != resolvedDoc.id {
+                            Button {
+                                foundation.activateCompanion(resolvedDoc)
+                                dismiss()
+                            } label: {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Open in Split View"))
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(appearance.theme.surface.opacity(0.55))
+                    )
+                    .hoverEffect(.highlight)
                     .onAppear {
                         if idx >= prefetchIdx && visibleLimit < results.count {
                             visibleLimit = min(results.count, visibleLimit + 20)

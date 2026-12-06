@@ -398,3 +398,4 @@
 "Canvas" = "画布模式";
 "Handwriting OCR" = "手写识别";
 "Indexed" = "已索引";
+"Create “%@”" = "新建笔记“%@”";
