@@ -180,6 +180,8 @@ private struct MarkdownFilePreview: View {
     @State private var scrollToHeadingID: Int?
     @State private var splitActivePane: IPadCompanionPane = .primary
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
+    @State private var showsAssetPicker = false
+    @State private var editorSelectionBox: Any?
 
     private var headings: [LeafspanMarkdownHeading] {
         cachedHeadings
@@ -436,14 +438,26 @@ private struct MarkdownFilePreview: View {
         .disabled(loadFailed)
     }
 
+    @ViewBuilder
+    private var markdownTextEditorView: some View {
+        let draftBinding = Binding(
+            get: { document.draft },
+            set: { document.updateDraft($0) }
+        )
+        if #available(iOS 18.0, *) {
+            let selectionBinding = Binding<TextSelection?>(
+                get: { editorSelectionBox as? TextSelection },
+                set: { editorSelectionBox = $0 }
+            )
+            TextEditor(text: draftBinding, selection: selectionBinding)
+        } else {
+            TextEditor(text: draftBinding)
+        }
+    }
+
     private var editorSurface: some View {
         ZStack(alignment: .bottom) {
-            TextEditor(
-                text: Binding(
-                    get: { document.draft },
-                    set: { document.updateDraft($0) }
-                )
-            )
+            markdownTextEditorView
             .font(appearance.bodyFont())
             .foregroundStyle(appearance.theme.ink)
             .lineSpacing(appearance.readingScale.lineSpacing - 1)
@@ -473,6 +487,8 @@ private struct MarkdownFilePreview: View {
                             Button { appendMarkdownSnippet("`code`") } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
                             Button { appendMarkdownSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
                             Button { insertLinkedSketch() } label: { Image(systemName: "pencil.and.scribble") }
+                            Button { showsAssetPicker = true } label: { Image(systemName: "photo.on.rectangle.angled") }
+                                .accessibilityLabel(String(localized: "Insert Existing Sketch / Image"))
                         }
                         .foregroundStyle(appearance.theme.ink)
                     }
@@ -489,6 +505,14 @@ private struct MarkdownFilePreview: View {
             editorQuickInsertBar
                 .padding(.bottom, 16)
                 .padding(.horizontal, 16)
+        }
+        .sheet(isPresented: $showsAssetPicker) {
+            IPadMarkdownAssetPickerSheet(
+                documents: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten || $0.kind == .image },
+                onSelect: { chosen, openInSplit in
+                    insertExistingAsset(chosen, openInSplit: openInSplit)
+                }
+            )
         }
     }
 
@@ -546,6 +570,12 @@ private struct MarkdownFilePreview: View {
                             insertLinkedSketch(template: .blank)
                         } label: {
                             Label(String(localized: "Blank"), systemImage: "pencil.and.scribble")
+                        }
+                        Divider()
+                        Button {
+                            showsAssetPicker = true
+                        } label: {
+                            Label(String(localized: "Insert Existing Sketch / Image…"), systemImage: "photo.on.rectangle.angled")
                         }
                     } label: {
                         Image(systemName: "pencil.and.scribble")
@@ -623,10 +653,58 @@ private struct MarkdownFilePreview: View {
     private func appendMarkdownSnippet(_ snippet: String) {
         let current = document.draft
         pushMarkdownUndoSnapshot(current)
+        if #available(iOS 18.0, *),
+           let selection = editorSelectionBox as? TextSelection,
+           case .selection(let range) = selection.indices,
+           range.lowerBound >= current.startIndex,
+           range.upperBound <= current.endIndex {
+            var updated = current
+            var adjustedSnippet = snippet
+            if adjustedSnippet.hasPrefix("\n") {
+                if range.lowerBound == current.startIndex {
+                    adjustedSnippet = String(adjustedSnippet.dropFirst())
+                } else if current[current.index(before: range.lowerBound)] == "\n" {
+                    adjustedSnippet = String(adjustedSnippet.dropFirst())
+                }
+            }
+            let prefixOffset = current.distance(from: current.startIndex, to: range.lowerBound)
+            updated.replaceSubrange(range, with: adjustedSnippet)
+            document.updateDraft(updated)
+            let newOffset = min(updated.count, prefixOffset + adjustedSnippet.count)
+            let newIndex = updated.index(updated.startIndex, offsetBy: newOffset)
+            editorSelectionBox = TextSelection(insertionPoint: newIndex)
+            return
+        }
         if snippet.hasPrefix("\n") && (current.isEmpty || current.hasSuffix("\n")) {
             document.updateDraft(current + String(snippet.dropFirst()))
         } else {
             document.updateDraft(current + snippet)
+        }
+    }
+
+    private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {
+        if asset.kind == .handwritten {
+            let embed = "\n![[\(asset.url.lastPathComponent)]]\n"
+            appendMarkdownSnippet(embed)
+            if openInSplit {
+                foundation.activateCompanion(asset)
+            }
+        } else {
+            let baseDir = url.deletingLastPathComponent().standardizedFileURL.path
+            let assetPath = asset.url.standardizedFileURL.path
+            let relPath: String
+            let prefix = baseDir.hasSuffix("/") ? baseDir : baseDir + "/"
+            if assetPath.hasPrefix(prefix) {
+                relPath = String(assetPath.dropFirst(prefix.count))
+            } else {
+                relPath = asset.url.lastPathComponent
+            }
+            let encoded = relPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? relPath
+            let embed = "\n![\(asset.name)](\(encoded))\n"
+            appendMarkdownSnippet(embed)
+            if openInSplit {
+                foundation.activateCompanion(asset)
+            }
         }
     }
 
@@ -1518,6 +1596,136 @@ private struct IPadImageInkCanvas: UIViewRepresentable {
                 self.drawing.wrappedValue = updated
             }
         }
+    }
+}
+
+private struct IPadMarkdownAssetPickerSheet: View {
+    let documents: [LeafspanDocument]
+    let onSelect: (LeafspanDocument, Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var search = ""
+    @State private var filter = 0 // 0: All, 1: Sketches, 2: Images
+    @State private var visibleLimit = 30
+
+    private var filtered: [LeafspanDocument] {
+        let byKind: [LeafspanDocument]
+        switch filter {
+        case 1: byKind = documents.filter { $0.kind == .handwritten }
+        case 2: byKind = documents.filter { $0.kind == .image }
+        default: byKind = documents
+        }
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return byKind }
+        return byKind.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    filterChip(title: String(localized: "All"), index: 0)
+                    filterChip(title: String(localized: "Handwritten"), index: 1)
+                    filterChip(title: String(localized: "Images"), index: 2)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if filtered.isEmpty {
+                    ContentUnavailableView(
+                        String(localized: "No Sketches or Images"),
+                        systemImage: "photo.on.rectangle.angled"
+                    )
+                } else {
+                    List {
+                        ForEach(Array(filtered.prefix(visibleLimit))) { item in
+                            HStack(spacing: 10) {
+                                Button {
+                                    onSelect(item, item.kind == .handwritten)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.kind.iPadSymbolName)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(item.kind.iPadTint(theme: appearance.theme))
+                                            .frame(width: 28, height: 28)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .fill(item.kind.iPadTint(theme: appearance.theme).opacity(0.12))
+                                            )
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(appearance.theme.ink)
+                                                .lineLimit(1)
+                                            Text(item.url.lastPathComponent)
+                                                .font(.caption2)
+                                                .foregroundStyle(appearance.theme.mutedInk)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    onSelect(item, false)
+                                    dismiss()
+                                } label: {
+                                    Text(String(localized: "Insert"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().fill(appearance.theme.selectionFill))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        if filtered.count > visibleLimit {
+                            Button {
+                                visibleLimit += 30
+                            } label: {
+                                Text(String(format: String(localized: "Load More (%d remaining)"), filtered.count - visibleLimit))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle(String(localized: "Insert Existing Sketch / Image"))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: String(localized: "Filter sketches or images"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func filterChip(title: String, index: Int) -> some View {
+        Button {
+            filter = index
+            visibleLimit = 30
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(filter == index ? appearance.theme.accent : appearance.theme.secondaryInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(filter == index ? appearance.theme.selectionFill : appearance.theme.surface)
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -385,3 +385,10 @@
 "Open in Split View" = "在分屏中打开";
 "Close Other Tabs" = "关闭其他标签页";
 "Close All Tabs" = "关闭全部标签页";
+"Insert Existing Sketch / Image" = "插入已有手写/图片";
+"Insert Existing Sketch / Image…" = "插入已有手写 / 图片…";
+"No Sketches or Images" = "暂无可插入的手写或图片";
+"Filter sketches or images" = "搜索手写笔记或图片";
+"Insert" = "仅插入";
+"Images" = "图片";
+"Load More (%d remaining)" = "加载更多（剩余 %d 项）";
