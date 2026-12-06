@@ -1091,9 +1091,9 @@ private struct IPadInlineLeafnoteCard: View {
                             let parentDir = sourceURL?.deletingLastPathComponent()
                             if let created = await workspace.createNewHandwrittenNote(
                                 title: baseTitle,
-                                canvasMode: .paged,
-                                paperPreset: .a4,
-                                orientation: .portrait,
+                                canvasMode: .infinite,
+                                paperPreset: .infinite,
+                                orientation: .landscape,
                                 starterTemplate: .flowchart,
                                 inDirectory: parentDir,
                                 selectImmediately: onSplit == nil
@@ -1160,6 +1160,26 @@ private struct IPadInlineLeafnoteCard: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
         )
+        .hoverEffect(.highlight)
+        .contextMenu {
+            if let doc = resolvedDocument {
+                if let onSplit {
+                    Button { onSplit(doc) } label: {
+                        Label(String(localized: "Split Edit"), systemImage: "rectangle.split.2x1")
+                    }
+                }
+                if let onOpen {
+                    Button { onOpen(doc) } label: {
+                        Label(String(localized: "Open"), systemImage: "arrow.up.right.square")
+                    }
+                }
+                Button {
+                    UIPasteboard.general.string = "![[\(doc.url.lastPathComponent)]]"
+                } label: {
+                    Label(String(localized: "Copy Markdown Embed"), systemImage: "link")
+                }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanThumbnailDidInvalidate)) { note in
             if let path = note.object as? String,
                path == resolvedDocument?.url.standardizedFileURL.path {
