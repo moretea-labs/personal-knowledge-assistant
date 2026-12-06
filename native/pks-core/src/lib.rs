@@ -86,9 +86,60 @@ struct SemanticCache {
     candidates: Vec<SemanticCandidate>,
 }
 
+// Bounded single-view cache for the Han-script literal substring fallback in
+// fts() below. At large corpus scale (220k+ chunks) that fallback is a full
+// chunks.text scan (instr(c.text,?)>0); without a cache, repeated identical
+// short-Chinese-term queries re-ran that scan every time (including "warm"
+// repeats through the persistent native handle used by the long-running PKS
+// server process). Same revision-invalidation discipline as SemanticCache:
+// SQLite remains canonical, this is purely a derived, rebuildable view.
+#[derive(Debug, Clone)]
+struct LiteralCandidate {
+    hit: SearchResult,
+    text: String,
+    source_id: String,
+}
+
+#[derive(Debug)]
+struct LiteralCache {
+    revision: (i64, i64),
+    key: String,
+    candidates: Vec<LiteralCandidate>,
+}
+
+// Bounded single-view cache for the metadata() catalog scan used by every
+// auto-mode search. At real corpus scale (7,500+ documents) this is a full
+// documents-table + corrections-table (aliases) read on every single call,
+// including repeated identical queries through the persistent native handle
+// used by the long-running PKS server process. Same revision-invalidation
+// discipline as SemanticCache/LiteralCache: cached rows are unfiltered (the
+// existing per-row source/type/date/pdf/needle filtering below still runs
+// fresh every call against the cached rows), so correctness is unchanged.
+#[derive(Debug, Clone)]
+struct CatalogRow {
+    id: String,
+    title: String,
+    uri: String,
+    source_id: String,
+    source_type: String,
+    document_type: Option<String>,
+    modified_at: Option<String>,
+    index_status: Option<String>,
+    tags_json: Option<String>,
+}
+
+#[derive(Debug)]
+struct CatalogCache {
+    revision: (i64, i64),
+    rows: Vec<CatalogRow>,
+    aliases: std::collections::HashMap<String, Vec<String>>,
+}
+
 pub struct PksHandle {
     db: Connection,
     semantic_cache: RefCell<Option<SemanticCache>>,
+    literal_cache: RefCell<Option<LiteralCache>>,
+    catalog_cache: RefCell<Option<CatalogCache>>,
 }
 
 impl PksHandle {
@@ -96,6 +147,8 @@ impl PksHandle {
         Self {
             db,
             semantic_cache: RefCell::new(None),
+            literal_cache: RefCell::new(None),
+            catalog_cache: RefCell::new(None),
         }
     }
 
@@ -160,40 +213,62 @@ impl PksHandle {
             return Ok(Vec::new());
         }
 
-        let mut aliases = std::collections::HashMap::<String, Vec<String>>::new();
-        let mut alias_stmt = self.db.prepare("SELECT target_id,new_value FROM corrections WHERE field='search_aliases' ORDER BY rowid DESC")?;
-        for row in
-            alias_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        {
-            let (document_id, encoded) = row?;
-            if aliases.contains_key(&document_id) {
-                continue;
+        let catalog_revision = self.semantic_revision()?;
+        let cached = {
+            let cache = self.catalog_cache.borrow();
+            cache
+                .as_ref()
+                .filter(|cache| cache.revision == catalog_revision)
+                .map(|cache| (cache.rows.clone(), cache.aliases.clone()))
+        };
+        let (catalog_rows, aliases) = if let Some(cached) = cached {
+            cached
+        } else {
+            let mut aliases = std::collections::HashMap::<String, Vec<String>>::new();
+            let mut alias_stmt = self.db.prepare("SELECT target_id,new_value FROM corrections WHERE field='search_aliases' ORDER BY rowid DESC")?;
+            for row in
+                alias_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            {
+                let (document_id, encoded) = row?;
+                if aliases.contains_key(&document_id) {
+                    continue;
+                }
+                let values = serde_json::from_str::<Vec<String>>(&encoded)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|value| normalize(&value))
+                    .collect();
+                aliases.insert(document_id, values);
             }
-            let values = serde_json::from_str::<Vec<String>>(&encoded)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|value| normalize(&value))
-                .collect();
-            aliases.insert(document_id, values);
-        }
 
-        let mut stmt = self.db.prepare("SELECT id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json FROM documents WHERE deleted_at IS NULL ORDER BY title COLLATE NOCASE")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, Option<String>>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-                r.get::<_, Option<String>>(8)?,
-            ))
-        })?;
+            let mut stmt = self.db.prepare("SELECT id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json FROM documents WHERE deleted_at IS NULL ORDER BY title COLLATE NOCASE")?;
+            let rows = stmt.query_map([], |r| {
+                Ok(CatalogRow {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    uri: r.get(2)?,
+                    source_id: r.get(3)?,
+                    source_type: r.get(4)?,
+                    document_type: r.get(5)?,
+                    modified_at: r.get(6)?,
+                    index_status: r.get(7)?,
+                    tags_json: r.get(8)?,
+                })
+            })?;
+            let mut catalog_rows = Vec::new();
+            for row in rows {
+                catalog_rows.push(row?);
+            }
+            *self.catalog_cache.borrow_mut() = Some(CatalogCache {
+                revision: catalog_revision,
+                rows: catalog_rows.clone(),
+                aliases: aliases.clone(),
+            });
+            (catalog_rows, aliases)
+        };
         let mut out = Vec::new();
-        for row in rows {
-            let (
+        for row in catalog_rows {
+            let CatalogRow {
                 id,
                 title,
                 uri,
@@ -203,7 +278,7 @@ impl PksHandle {
                 modified_at,
                 index_status,
                 tags_json,
-            ) = row?;
+            } = row;
             if !matches_filters(
                 req,
                 &source_id,
@@ -335,26 +410,49 @@ impl PksHandle {
             .filter(|part| part.chars().count() >= 2)
             .collect::<Vec<_>>();
         if found.len() < limit && !phrases.is_empty() {
-            let predicate = vec!["instr(c.text,?)>0"; phrases.len()].join(" AND ");
-            let sql = format!(
-                "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status FROM chunks c JOIN documents d ON d.id=c.document_id WHERE {predicate} AND d.deleted_at IS NULL ORDER BY d.modified_at DESC LIMIT ?"
-            );
-            let mut args = phrases
-                .iter()
-                .map(|phrase| rusqlite::types::Value::Text((*phrase).to_string()))
-                .collect::<Vec<_>>();
-            args.push(rusqlite::types::Value::Integer(candidate_limit as i64));
-            let mut fallback = self.db.prepare(&sql)?;
-            let rows = fallback.query_map(rusqlite::params_from_iter(args), fts_sql_row)?;
-            for row in rows {
-                let (hit, text, source_id) = row?;
+            let literal_key = format!("{}\x1f{}", phrases.join("\x1e"), candidate_limit);
+            let literal_revision = self.semantic_revision()?;
+            let cached = {
+                let cache = self.literal_cache.borrow();
+                cache
+                    .as_ref()
+                    .filter(|cache| cache.key == literal_key && cache.revision == literal_revision)
+                    .map(|cache| cache.candidates.clone())
+            };
+            let candidates = if let Some(candidates) = cached {
+                candidates
+            } else {
+                let predicate = vec!["instr(c.text,?)>0"; phrases.len()].join(" AND ");
+                let sql = format!(
+                    "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status FROM chunks c JOIN documents d ON d.id=c.document_id WHERE {predicate} AND d.deleted_at IS NULL ORDER BY d.modified_at DESC LIMIT ?"
+                );
+                let mut args = phrases
+                    .iter()
+                    .map(|phrase| rusqlite::types::Value::Text((*phrase).to_string()))
+                    .collect::<Vec<_>>();
+                args.push(rusqlite::types::Value::Integer(candidate_limit as i64));
+                let mut fallback = self.db.prepare(&sql)?;
+                let rows = fallback.query_map(rusqlite::params_from_iter(args), fts_sql_row)?;
+                let mut candidates = Vec::new();
+                for row in rows {
+                    let (hit, text, source_id) = row?;
+                    candidates.push(LiteralCandidate { hit, text, source_id });
+                }
+                *self.literal_cache.borrow_mut() = Some(LiteralCache {
+                    revision: literal_revision,
+                    key: literal_key,
+                    candidates: candidates.clone(),
+                });
+                candidates
+            };
+            for candidate in candidates {
                 add_fts_evidence(
                     req,
-                    &source_id,
+                    &candidate.source_id,
                     &terms,
                     minimum,
-                    hit,
-                    &text,
+                    candidate.hit,
+                    &candidate.text,
                     "literal_substring",
                     &mut seen,
                     &mut found,

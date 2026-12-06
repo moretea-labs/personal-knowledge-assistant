@@ -63,6 +63,11 @@ mkdir -p "$build_root/scripts" "$build_root/native"
 cp "$ROOT/package.json" "$ROOT/package-lock.json" "$ROOT/tsconfig.json" "$build_root/"
 cp -R "$ROOT/src" "$build_root/src"
 if [[ -d "$ROOT/forge-adapter" ]]; then cp -R "$ROOT/forge-adapter" "$build_root/forge-adapter"; fi
+# npm run build unconditionally copies tests/fixtures/*.json into dist/tests/fixtures;
+# the isolated build root never had a tests/ directory, so that cp step always
+# failed here (build never completed via this installer until this fix).
+mkdir -p "$build_root/tests/fixtures"
+cp "$ROOT/tests/fixtures/"*.json "$build_root/tests/fixtures/"
 /usr/bin/rsync -a --exclude target "$ROOT/native/pks-core/" "$build_root/native/pks-core/"
 cp "$ROOT/scripts/build-native-node.sh" "$build_root/scripts/build-native-node.sh"
 cp "$ROOT/scripts/forge-provider.mjs" "$build_root/scripts/forge-provider.mjs"
