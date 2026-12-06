@@ -254,7 +254,24 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: inkState.inputPolicy.fingerDraws) { _, newValue in
             fingerDrawsPreference = newValue
         }
-        .onChange(of: currentPageIndex) { _, newIndex in
+        .onChange(of: currentPageIndex) { oldIndex, newIndex in
+            saveTask?.cancel()
+            if let oldLayer = layerForPage(at: oldIndex), let doc = descriptor {
+                let payload = inkState.drawingPayload
+                let packageStore = store
+                let targetURL = url
+                Task.detached(priority: .utility) {
+                    try? await packageStore.savePayload(payload, for: oldLayer)
+                    try? await packageStore.saveDocument(doc)
+                    await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
+                }
+            }
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            diagramUndoStack.removeAll()
+            diagramRedoStack.removeAll()
+            editUndoOrder.removeAll()
+            editRedoOrder.removeAll()
             Task {
                 await loadPagePayload(at: newIndex)
             }
@@ -374,11 +391,7 @@ struct IPadHandwrittenNoteView: View {
                         ForEach(Array(inkSwatches.enumerated()), id: \.offset) { idx, swatch in
                             Button {
                                 selectedSwatchIndex = idx
-                                if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
-           let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
-            paperTemplate = savedTemplate
-        }
-        applyToolSettings()
+                                applyToolSettings()
                             } label: {
                                 Circle()
                                     .fill(swatch.display)
@@ -1246,6 +1259,10 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func loadPackage() async {
+        if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
+           let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
+            paperTemplate = savedTemplate
+        }
         diagramUndoStack.removeAll()
         diagramRedoStack.removeAll()
         editUndoOrder.removeAll()
@@ -1340,11 +1357,13 @@ struct IPadHandwrittenNoteView: View {
         guard let layer = layerForPage(at: currentPageIndex),
               let doc = descriptor else { return }
         let packageStore = store
+        let targetURL = url
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
             try? await packageStore.savePayload(payload, for: layer)
             try? await packageStore.saveDocument(doc)
+            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
         }
     }
 
@@ -1353,9 +1372,11 @@ struct IPadHandwrittenNoteView: View {
               let doc = descriptor else { return }
         let payload = inkState.drawingPayload
         let packageStore = store
+        let targetURL = url
         Task.detached(priority: .utility) {
             try? await packageStore.savePayload(payload, for: layer)
             try? await packageStore.saveDocument(doc)
+            await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
         }
     }
 
@@ -1582,31 +1603,95 @@ struct IPadHandwrittenNoteView: View {
                     inkImage.draw(in: CGRect(origin: .zero, size: size))
                 }
 
+                func uiColorFromHex(_ hex: String?) -> UIColor? {
+                    guard let hex, !hex.isEmpty else { return nil }
+                    let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                    var val: UInt64 = 0
+                    guard Scanner(string: cleaned).scanHexInt64(&val) else { return nil }
+                    return UIColor(
+                        red: CGFloat((val >> 16) & 0xFF) / 255.0,
+                        green: CGFloat((val >> 8) & 0xFF) / 255.0,
+                        blue: CGFloat(val & 0xFF) / 255.0,
+                        alpha: 1.0
+                    )
+                }
+
+                func exportAnchor(for node: LeafspanCanvasNode, toward target: CGPoint) -> CGPoint {
+                    let cx = CGFloat(node.x)
+                    let cy = CGFloat(node.y)
+                    let dx = target.x - cx
+                    let dy = target.y - cy
+                    let halfW = max(1, CGFloat(node.width) / 2) + 4
+                    let halfH = max(1, CGFloat(node.height) / 2) + 4
+                    if abs(dx) < 0.001 && abs(dy) < 0.001 { return CGPoint(x: cx, y: cy) }
+                    let t: CGFloat
+                    switch node.shape {
+                    case .diamond:
+                        let d = abs(dx) / halfW + abs(dy) / halfH
+                        t = d > 0.0001 ? 1.0 / d : 1.0
+                    case .ellipse:
+                        let nx = dx / halfW
+                        let ny = dy / halfH
+                        let d = sqrt(nx * nx + ny * ny)
+                        t = d > 0.0001 ? 1.0 / d : 1.0
+                    case .rectangle, .rounded, .sticky, .text:
+                        let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
+                        let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
+                        t = min(tx, ty)
+                    }
+                    return CGPoint(x: cx + dx * t, y: cy + dy * t)
+                }
+
                 let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
                 let accent = UIColor.systemBlue
 
-                // Connectors
-                ctx.cgContext.setStrokeColor(accent.withAlphaComponent(0.85).cgColor)
-                ctx.cgContext.setLineWidth(2.0)
+                accent.withAlphaComponent(0.85).setStroke()
                 for conn in connectors {
                     guard let from = nodesByID[conn.fromNodeID],
                           let to = nodesByID[conn.toNodeID] else { continue }
-                    let p1 = CGPoint(x: from.x, y: from.y)
-                    let p2 = CGPoint(x: to.x, y: to.y)
-                    let midY = (p1.y + p2.y) / 2
+                    let c1 = CGPoint(x: from.x, y: from.y)
+                    let c2 = CGPoint(x: to.x, y: to.y)
+                    let start = exportAnchor(for: from, toward: c2)
+                    let end = exportAnchor(for: to, toward: c1)
                     let path = UIBezierPath()
-                    path.move(to: p1)
-                    path.addCurve(to: p2, controlPoint1: CGPoint(x: p1.x, y: midY), controlPoint2: CGPoint(x: p2.x, y: midY))
+                    path.move(to: start)
+                    let tipAngle: CGFloat
+                    switch conn.style {
+                    case .straight, .dashed:
+                        path.addLine(to: end)
+                        tipAngle = atan2(end.y - start.y, end.x - start.x)
+                    case .curved:
+                        let midY = (start.y + end.y) / 2
+                        let ctrl2 = CGPoint(x: end.x, y: midY)
+                        path.addCurve(to: end, controlPoint1: CGPoint(x: start.x, y: midY), controlPoint2: ctrl2)
+                        let dx = end.x - ctrl2.x
+                        let dy = end.y - ctrl2.y
+                        tipAngle = (abs(dx) < 0.5 && abs(dy) < 0.5) ? atan2(end.y - start.y, end.x - start.x) : atan2(dy, dx)
+                    }
                     path.lineWidth = 2.0
+                    path.lineCapStyle = .round
+                    if conn.style == .dashed {
+                        let pattern: [CGFloat] = [7, 5]
+                        path.setLineDash(pattern, count: 2, phase: 0)
+                    }
                     path.stroke()
+
+                    let arrowLen: CGFloat = 10.5
+                    let head = UIBezierPath()
+                    head.move(to: end)
+                    head.addLine(to: CGPoint(x: end.x - arrowLen * cos(tipAngle - .pi / 6), y: end.y - arrowLen * sin(tipAngle - .pi / 6)))
+                    head.move(to: end)
+                    head.addLine(to: CGPoint(x: end.x - arrowLen * cos(tipAngle + .pi / 6), y: end.y - arrowLen * sin(tipAngle + .pi / 6)))
+                    head.lineWidth = 2.0
+                    head.lineCapStyle = .round
+                    head.stroke()
                 }
 
-                // Flowchart nodes + centered text
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .center
                 let textAttrs: [NSAttributedString.Key: Any] = [
                     .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
-                    .foregroundColor: UIColor.label,
+                    .foregroundColor: UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0),
                     .paragraphStyle: paragraph,
                 ]
 
@@ -1617,14 +1702,16 @@ struct IPadHandwrittenNoteView: View {
                         width: node.width,
                         height: node.height
                     )
+                    let customFill = uiColorFromHex(node.fillColorHex)
+                    let customStroke = uiColorFromHex(node.strokeColorHex)
                     let path: UIBezierPath
                     switch node.shape {
                     case .rectangle:
                         path = UIBezierPath(roundedRect: rect, cornerRadius: 10)
-                        UIColor.white.setFill()
+                        (customFill ?? UIColor.white).setFill()
                     case .rounded:
                         path = UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2)
-                        accent.withAlphaComponent(0.12).setFill()
+                        (customFill ?? accent.withAlphaComponent(0.12)).setFill()
                     case .diamond:
                         path = UIBezierPath()
                         path.move(to: CGPoint(x: rect.midX, y: rect.minY))
@@ -1632,21 +1719,23 @@ struct IPadHandwrittenNoteView: View {
                         path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
                         path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
                         path.close()
-                        UIColor.secondarySystemBackground.setFill()
+                        (customFill ?? UIColor.secondarySystemBackground).setFill()
                     case .ellipse:
                         path = UIBezierPath(ovalIn: rect)
-                        UIColor.white.setFill()
+                        (customFill ?? UIColor.white).setFill()
                     case .text:
                         path = UIBezierPath(roundedRect: rect, cornerRadius: 6)
-                        UIColor.clear.setFill()
+                        (customFill?.withAlphaComponent(0.6) ?? UIColor.clear).setFill()
                     case .sticky:
                         path = UIBezierPath(roundedRect: rect, cornerRadius: 12)
-                        UIColor.systemYellow.withAlphaComponent(0.22).setFill()
+                        (customFill ?? UIColor.systemYellow.withAlphaComponent(0.22)).setFill()
                     }
                     path.fill()
-                    accent.withAlphaComponent(0.6).setStroke()
-                    path.lineWidth = 1.5
-                    path.stroke()
+                    if node.shape != .text || customStroke != nil {
+                        (customStroke ?? accent.withAlphaComponent(0.6)).setStroke()
+                        path.lineWidth = 1.5
+                        path.stroke()
+                    }
 
                     let padX: CGFloat = node.shape == .diamond ? 24 : 12
                     let innerWidth = max(40, rect.width - padX * 2)
