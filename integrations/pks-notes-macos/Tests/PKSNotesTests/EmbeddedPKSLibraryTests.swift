@@ -367,5 +367,40 @@ final class EmbeddedPKSLibraryTests: XCTestCase {
         let hits2 = try await core.search("External update")
         XCTAssertEqual(hits2.count, 1)
     }
+
+    func testIndexerFastPathSkipsUnchangedFilesAndReindexesModifiedFiles() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-FastPath-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let fileA = root.appendingPathComponent("A.md")
+        let fileB = root.appendingPathComponent("B.md")
+        try "# A\nInitial alpha".write(to: fileA, atomically: true, encoding: .utf8)
+        try "# B\nInitial beta".write(to: fileB, atomically: true, encoding: .utf8)
+
+        let suite = "Leafspan-FastPath-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+
+        let first = try await indexer.refresh(source)
+        XCTAssertEqual(first.scannedFiles, 2)
+        XCTAssertEqual(first.skippedUnchangedFiles, 0)
+
+        let second = try await indexer.refresh(source)
+        XCTAssertEqual(second.scannedFiles, 2)
+        XCTAssertEqual(second.skippedUnchangedFiles, 2)
+
+        try "# A\nUpdated fastpath token".write(to: fileA, atomically: true, encoding: .utf8)
+        let third = try await indexer.refresh(source)
+        XCTAssertEqual(third.scannedFiles, 2)
+        XCTAssertEqual(third.skippedUnchangedFiles, 1)
+        let hits = try await core.search("Updated fastpath token", source: source.id)
+        XCTAssertEqual(hits.count, 1)
+    }
 #endif
 }

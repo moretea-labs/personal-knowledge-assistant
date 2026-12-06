@@ -150,6 +150,7 @@ struct EmbeddedPKSLibraryIndexSummary: Equatable, Sendable {
     let metadataOnlyFiles: Int
     let deferredFiles: Int
     let deletedDocuments: Int
+    let skippedUnchangedFiles: Int
     let maintenance: EmbeddedPKSStorageMaintenance?
 
     init(
@@ -158,6 +159,7 @@ struct EmbeddedPKSLibraryIndexSummary: Equatable, Sendable {
         metadataOnlyFiles: Int,
         deferredFiles: Int,
         deletedDocuments: Int,
+        skippedUnchangedFiles: Int = 0,
         maintenance: EmbeddedPKSStorageMaintenance? = nil
     ) {
         self.scannedFiles = scannedFiles
@@ -165,11 +167,18 @@ struct EmbeddedPKSLibraryIndexSummary: Equatable, Sendable {
         self.metadataOnlyFiles = metadataOnlyFiles
         self.deferredFiles = deferredFiles
         self.deletedDocuments = deletedDocuments
+        self.skippedUnchangedFiles = skippedUnchangedFiles
         self.maintenance = maintenance
     }
 }
 
 actor EmbeddedPKSLibraryIndexer {
+    private struct FileStamp: Equatable {
+        let modifiedTimeInterval: TimeInterval?
+        let fileSize: Int
+        let contentAvailable: Bool
+    }
+
     static let maximumTextBytes = 8 * 1024 * 1024
     static let contentExtensions: Set<String> = ["md", "markdown", "txt"]
     static let metadataOnlyExtensions: Set<String> = ["pdf"]
@@ -177,6 +186,7 @@ actor EmbeddedPKSLibraryIndexer {
     private let core: EmbeddedPKSCore
     private let fileManager: FileManager
     private let isDataless: @Sendable (URL) -> Bool
+    private var lastKnownStampsBySource: [String: [String: FileStamp]] = [:]
 
     init(
         core: EmbeddedPKSCore,
@@ -225,11 +235,15 @@ actor EmbeddedPKSLibraryIndexer {
         // Constrain all indexed files to the granted root, including symlink targets.
         let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let previousStamps = lastKnownStampsBySource[source.id] ?? [:]
+        var nextStamps: [String: FileStamp] = [:]
+        nextStamps.reserveCapacity(fileURLs.count)
         var seen: [String] = []
         var scanned = 0
         var contentIndexed = 0
         var metadataOnly = 0
         var deferred = 0
+        var skippedUnchanged = 0
         let formatter = ISO8601DateFormatter()
 
         for fileURL in fileURLs {
@@ -253,6 +267,17 @@ actor EmbeddedPKSLibraryIndexer {
                 continue
             }
             let byteCount = values.fileSize ?? 0
+            let modInterval = values.contentModificationDate?.timeIntervalSince1970
+            if let prev = previousStamps[canonical.path],
+               prev.fileSize == byteCount,
+               prev.modifiedTimeInterval == modInterval {
+                nextStamps[canonical.path] = prev
+                seen.append(canonical.path)
+                scanned += 1
+                skippedUnchanged += 1
+                if prev.contentAvailable { contentIndexed += 1 } else { metadataOnly += 1 }
+                continue
+            }
             var text: String?
             if Self.contentExtensions.contains(ext),
                byteCount <= Self.maximumTextBytes {
@@ -287,6 +312,11 @@ actor EmbeddedPKSLibraryIndexer {
                 documentType: documentType,
                 indexStatus: contentAvailable ? "indexed" : "metadata_only"
             ))
+            nextStamps[canonical.path] = FileStamp(
+                modifiedTimeInterval: modInterval,
+                fileSize: byteCount,
+                contentAvailable: contentAvailable
+            )
             seen.append(canonical.path)
             scanned += 1
             if contentAvailable { contentIndexed += 1 } else { metadataOnly += 1 }
@@ -294,12 +324,14 @@ actor EmbeddedPKSLibraryIndexer {
 
         try Task.checkCancellation()
         let report = try await core.finalizeWithReport(sourceId: source.id, seenURIs: seen)
+        lastKnownStampsBySource[source.id] = nextStamps
         return EmbeddedPKSLibraryIndexSummary(
             scannedFiles: scanned,
             indexedContentFiles: contentIndexed,
             metadataOnlyFiles: metadataOnly,
             deferredFiles: deferred,
             deletedDocuments: report.deleted,
+            skippedUnchangedFiles: skippedUnchanged,
             maintenance: report.maintenance
         )
     }
@@ -407,6 +439,7 @@ actor EmbeddedPKSLibraryReconciler {
         var metadata = 0
         var deferred = 0
         var deleted = 0
+        var skippedUnchanged = 0
         var lastMaintenance: EmbeddedPKSStorageMaintenance?
 
         for source in sources {
@@ -421,6 +454,7 @@ actor EmbeddedPKSLibraryReconciler {
                 metadata += summary.metadataOnlyFiles
                 deferred += summary.deferredFiles
                 deleted += summary.deletedDocuments
+                skippedUnchanged += summary.skippedUnchangedFiles
                 if let maintenance = summary.maintenance {
                     lastMaintenance = maintenance
                 }
@@ -441,6 +475,7 @@ actor EmbeddedPKSLibraryReconciler {
             metadataOnlyFiles: metadata,
             deferredFiles: deferred,
             deletedDocuments: deleted,
+            skippedUnchangedFiles: skippedUnchanged,
             maintenance: lastMaintenance
         )
     }
