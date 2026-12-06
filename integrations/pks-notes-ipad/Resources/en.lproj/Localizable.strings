@@ -325,3 +325,17 @@
 "Reverse" = "Reverse";
 "Arrow direction reversed" = "Arrow direction reversed";
 "Arrow deleted" = "Arrow deleted";
+"Select" = "Select";
+"Select Items" = "Select Items";
+"%d selected" = "%d selected";
+"Select All" = "Select All";
+"Deselect All" = "Deselect All";
+"Favorite" = "Favorite";
+"Unfavorite" = "Unfavorite";
+"Move" = "Move";
+"Delete Selected Items?" = "Delete Selected Items?";
+"This will permanently delete %d selected items from your workspace." = "This will permanently delete %d selected items from your workspace.";
+"Deleted %d items" = "Deleted %d items";
+"Moved %d items" = "Moved %d items";
+"Added %d to Favorites" = "Added %d to Favorites";
+"Removed %d from Favorites" = "Removed %d from Favorites";

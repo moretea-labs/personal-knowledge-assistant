@@ -325,3 +325,17 @@
 "Reverse" = "反转方向";
 "Arrow direction reversed" = "已反转箭头方向";
 "Arrow deleted" = "已删除箭头";
+"Select" = "选择";
+"Select Items" = "多选管理";
+"%d selected" = "已选 %d 项";
+"Select All" = "全选";
+"Deselect All" = "取消全选";
+"Favorite" = "收藏";
+"Unfavorite" = "取消收藏";
+"Move" = "移动";
+"Delete Selected Items?" = "删除所选项目？";
+"This will permanently delete %d selected items from your workspace." = "这将从工作区永久删除已选的 %d 个项目。";
+"Deleted %d items" = "已删除 %d 项";
+"Moved %d items" = "已移动 %d 项";
+"Added %d to Favorites" = "已将 %d 项加入收藏";
+"Removed %d from Favorites" = "已将 %d 项移出收藏";

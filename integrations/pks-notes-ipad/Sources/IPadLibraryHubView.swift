@@ -71,6 +71,10 @@ struct IPadLibraryHubView: View {
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
     @State private var searchVisibleLimit: Int = 20
+    @State private var isSelecting = false
+    @State private var selectedDocumentIDs: Set<String> = []
+    @State private var showsBatchDeleteAlert = false
+    @State private var shelfToastMessage: String?
     @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
     @AppStorage("leafspan.ipad.librarySortOrder") private var sortOrderRaw = IPadLibrarySortOrder.name.rawValue
 
@@ -110,6 +114,49 @@ struct IPadLibraryHubView: View {
 
     private var hasMoreItems: Bool {
         visibleLimit < cachedDisplayedItems.count
+    }
+
+    private var selectedDocuments: [LeafspanDocument] {
+        guard !selectedDocumentIDs.isEmpty else { return [] }
+        return cachedDisplayedItems.filter { selectedDocumentIDs.contains($0.id) }
+    }
+
+    private var selectedOpenableDocuments: [LeafspanDocument] {
+        selectedDocuments.filter { $0.kind.opensInsideLeafspan }
+    }
+
+    private var allSelectedAreFavorites: Bool {
+        let openable = selectedOpenableDocuments
+        return !openable.isEmpty && openable.allSatisfy { workspace.isFavorite($0) }
+    }
+
+    private func toggleSelection(for item: LeafspanDocument) {
+        if selectedDocumentIDs.contains(item.id) {
+            selectedDocumentIDs.remove(item.id)
+        } else {
+            selectedDocumentIDs.insert(item.id)
+        }
+    }
+
+    private func exitSelectionMode() {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isSelecting = false
+            selectedDocumentIDs.removeAll()
+        }
+    }
+
+    private func showShelfToast(_ message: String) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            shelfToastMessage = message
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.2))
+            if shelfToastMessage == message {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    shelfToastMessage = nil
+                }
+            }
+        }
     }
 
     private func baseItemsForCurrentScope() -> [LeafspanDocument] {
@@ -203,19 +250,44 @@ struct IPadLibraryHubView: View {
             folderStack = []
             selectedSection = .all
             visibleLimit = initialBatchSize
+            exitSelectionMode()
         }
         .task(id: listCacheKey) {
             await recomputeDisplayedItems()
         }
         .onChange(of: workspace.searchQuery) { _, _ in
             searchVisibleLimit = 20
+            if isSelecting { exitSelectionMode() }
         }
         .onChange(of: workspace.libraryRevision) { _, _ in
+            if !selectedDocumentIDs.isEmpty {
+                let validIDs = Set(cachedDisplayedItems.map(\.id))
+                selectedDocumentIDs.formIntersection(validIDs)
+            }
             guard !folderStack.isEmpty else { return }
             let reconciled = folderStack.compactMap { workspace.document(withID: $0.id) }
             if reconciled != folderStack {
                 folderStack = reconciled
             }
+        }
+        .alert(
+            String(localized: "Delete Selected Items?"),
+            isPresented: $showsBatchDeleteAlert
+        ) {
+            Button(String(localized: "Cancel"), role: .cancel) {}
+            Button(String(localized: "Delete"), role: .destructive) {
+                let targets = selectedDocuments
+                for item in targets {
+                    workspace.deleteDocument(item)
+                }
+                let count = targets.count
+                exitSelectionMode()
+                if count > 0 {
+                    showShelfToast(String(format: String(localized: "Deleted %d items"), count))
+                }
+            }
+        } message: {
+            Text(String(format: String(localized: "This will permanently delete %d selected items from your workspace."), selectedDocumentIDs.count))
         }
     }
 
@@ -427,10 +499,31 @@ struct IPadLibraryHubView: View {
                     }
                     .onChange(of: navigationScopeKey) { _, _ in
                         visibleLimit = initialBatchSize
+                        if isSelecting { exitSelectionMode() }
                         proxy.scrollTo("shelf-top-anchor", anchor: .top)
                     }
                 }
             }
+        }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 10) {
+                if let shelfToastMessage {
+                    IPadFloatingGlassPill(cornerRadius: 16) {
+                        Text(shelfToastMessage)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if isSelecting && !isSearchActive {
+                    batchActionBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .padding(.bottom, 18)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -529,6 +622,38 @@ struct IPadLibraryHubView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(displayMode == .grid ? String(localized: "List") : String(localized: "Grid"))
 
+            if !isSearchActive && !cachedDisplayedItems.isEmpty {
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        if isSelecting {
+                            isSelecting = false
+                            selectedDocumentIDs.removeAll()
+                        } else {
+                            isSelecting = true
+                        }
+                    }
+                } label: {
+                    if isSelecting {
+                        Text(String(localized: "Done"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                            .padding(.horizontal, 14)
+                            .frame(height: 36)
+                            .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
+                            .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.35), lineWidth: 0.75))
+                    } else {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(appearance.theme.ink)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(appearance.theme.surface))
+                            .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSelecting ? String(localized: "Done") : String(localized: "Select"))
+            }
+
             Menu {
                 Button { onCreateNote(currentFolder?.url) } label: {
                     Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
@@ -622,8 +747,11 @@ struct IPadLibraryHubView: View {
     }
 
     private func shelfCard(_ item: LeafspanDocument) -> some View {
-        Button {
-            if item.kind == .folder {
+        let isSelected = isSelecting && selectedDocumentIDs.contains(item.id)
+        return Button {
+            if isSelecting {
+                toggleSelection(for: item)
+            } else if item.kind == .folder {
                 folderStack.append(item)
             } else if item.kind.opensInsideLeafspan {
                 onOpenDocument(item)
@@ -634,6 +762,19 @@ struct IPadLibraryHubView: View {
                     item: item,
                     isFavorite: item.kind.opensInsideLeafspan && workspace.isFavorite(item),
                     badgeLabel: kindBadgeLabel(for: item.kind)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                            .background(Circle().fill(appearance.theme.canvas.opacity(0.92)).padding(2))
+                            .padding(8)
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(appearance.theme.accent, lineWidth: isSelected ? 2.2 : 0)
                 )
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.name)
@@ -694,15 +835,23 @@ struct IPadLibraryHubView: View {
     private func shelfListRow(_ item: LeafspanDocument) -> some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
         let isFav = item.kind.opensInsideLeafspan && workspace.isFavorite(item)
+        let isSelected = isSelecting && selectedDocumentIDs.contains(item.id)
         return HStack(spacing: 12) {
             Button {
-                if item.kind == .folder {
+                if isSelecting {
+                    toggleSelection(for: item)
+                } else if item.kind == .folder {
                     folderStack.append(item)
                 } else if item.kind.opensInsideLeafspan {
                     onOpenDocument(item)
                 }
             } label: {
                 HStack(spacing: 12) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                    }
                     Image(systemName: item.kind.iPadSymbolName)
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(tint)
@@ -738,8 +887,8 @@ struct IPadLibraryHubView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface.opacity(0.65)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline.opacity(0.6), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : appearance.theme.surface.opacity(0.65)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isSelected ? appearance.theme.accent.opacity(0.55) : appearance.theme.hairline.opacity(0.6), lineWidth: isSelected ? 1.2 : 0.5))
         .hoverEffect(.highlight)
         .contextMenu { documentContextMenu(for: item) }
     }
@@ -918,8 +1067,149 @@ struct IPadLibraryHubView: View {
         .padding(32)
     }
 
+    private var batchActionBar: some View {
+        let count = selectedDocumentIDs.count
+        let allSelected = !cachedDisplayedItems.isEmpty && count == cachedDisplayedItems.count
+        let movableDocs = selectedOpenableDocuments
+        return IPadFloatingGlassPill(cornerRadius: 20) {
+            HStack(spacing: 10) {
+                Text(String(format: String(localized: "%d selected"), count))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(appearance.theme.ink)
+                    .padding(.leading, 6)
+
+                Button {
+                    if allSelected {
+                        selectedDocumentIDs.removeAll()
+                    } else {
+                        selectedDocumentIDs = Set(cachedDisplayedItems.map(\.id))
+                    }
+                } label: {
+                    Text(allSelected ? String(localized: "Deselect All") : String(localized: "Select All"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.theme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(appearance.theme.selectionFill))
+                }
+                .buttonStyle(.plain)
+
+                Rectangle()
+                    .fill(appearance.theme.hairline)
+                    .frame(width: 0.75, height: 18)
+
+                Button {
+                    let targets = selectedOpenableDocuments
+                    guard !targets.isEmpty else { return }
+                    let shouldUnfavorite = allSelectedAreFavorites
+                    for doc in targets {
+                        if shouldUnfavorite == workspace.isFavorite(doc) {
+                            workspace.toggleFavorite(doc)
+                        }
+                    }
+                    showShelfToast(
+                        shouldUnfavorite
+                            ? String(format: String(localized: "Removed %d from Favorites"), targets.count)
+                            : String(format: String(localized: "Added %d to Favorites"), targets.count)
+                    )
+                } label: {
+                    Label(
+                        allSelectedAreFavorites ? String(localized: "Unfavorite") : String(localized: "Favorite"),
+                        systemImage: allSelectedAreFavorites ? "star.slash" : "star"
+                    )
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(movableDocs.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .disabled(movableDocs.isEmpty)
+
+                if let rootURL = workspace.root {
+                    let excludedFolderIDs = selectedDocumentIDs
+                    let destinationFolders = workspace.allFolders.filter { !excludedFolderIDs.contains($0.id) }
+                    Menu {
+                        Button {
+                            for doc in movableDocs {
+                                workspace.moveDocument(doc, toFolder: rootURL)
+                            }
+                            let moved = movableDocs.count
+                            exitSelectionMode()
+                            if moved > 0 {
+                                showShelfToast(String(format: String(localized: "Moved %d items"), moved))
+                            }
+                        } label: {
+                            Label(String(localized: "Workspace Root"), systemImage: "house")
+                        }
+                        ForEach(destinationFolders) { folder in
+                            Button {
+                                for doc in movableDocs {
+                                    workspace.moveDocument(doc, toFolder: folder.url)
+                                }
+                                let moved = movableDocs.count
+                                exitSelectionMode()
+                                if moved > 0 {
+                                    showShelfToast(String(format: String(localized: "Moved %d items"), moved))
+                                }
+                            } label: {
+                                Label(folder.name, systemImage: "folder")
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Move"), systemImage: "folder")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(movableDocs.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                    }
+                    .disabled(movableDocs.isEmpty)
+                }
+
+                Button(role: .destructive) {
+                    showsBatchDeleteAlert = true
+                } label: {
+                    Label(String(localized: "Delete"), systemImage: "trash")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(count == 0 ? appearance.theme.mutedInk : Color.red)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .disabled(count == 0)
+
+                Rectangle()
+                    .fill(appearance.theme.hairline)
+                    .frame(width: 0.75, height: 18)
+
+                Button {
+                    exitSelectionMode()
+                } label: {
+                    Text(String(localized: "Cancel"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+    }
+
     @ViewBuilder
     private func documentContextMenu(for item: LeafspanDocument) -> some View {
+        if !isSearchActive {
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    isSelecting = true
+                    selectedDocumentIDs.insert(item.id)
+                }
+            } label: {
+                Label(String(localized: "Select Items"), systemImage: "checkmark.circle")
+            }
+            Divider()
+        }
         if item.kind.opensInsideLeafspan {
             Button { workspace.toggleFavorite(item) } label: {
                 Label(workspace.isFavorite(item) ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"),
