@@ -394,10 +394,67 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
+    var allFolders: [LeafspanDocument] {
+        var result: [LeafspanDocument] = []
+        func collect(_ items: [LeafspanDocument]) {
+            for item in items where item.kind == .folder {
+                result.append(item)
+                collect(item.children)
+            }
+        }
+        collect(documents)
+        return result
+    }
+
+    func duplicateDocument(_ document: LeafspanDocument) {
+        guard document.kind != .folder else { return }
+        let directory = document.url.deletingLastPathComponent()
+        let baseName = document.url.deletingPathExtension().lastPathComponent
+        let ext = document.url.pathExtension
+        var candidateIndex = 1
+        var destination: URL
+        repeat {
+            let suffix = candidateIndex == 1 ? " Copy" : " Copy \(candidateIndex)"
+            let fileName = ext.isEmpty ? "\(baseName)\(suffix)" : "\(baseName)\(suffix).\(ext)"
+            destination = directory.appendingPathComponent(fileName)
+            candidateIndex += 1
+        } while FileManager.default.fileExists(atPath: destination.path)
+
+        do {
+            try FileManager.default.copyItem(at: document.url, to: destination)
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func moveDocument(_ document: LeafspanDocument, toFolder destinationFolder: URL) {
+        let destination = destinationFolder.appendingPathComponent(document.url.lastPathComponent)
+        let srcStd = document.url.standardizedFileURL
+        let dstStd = destination.standardizedFileURL
+        guard srcStd != dstStd else { return }
+        if document.kind == .folder, dstStd.path.hasPrefix(srcStd.path + "/") {
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: document.url, to: destination)
+            let wasSelected = selectedDocument?.id == document.id
+            openTabs.removeAll { $0.id == document.id }
+            IPadShelfThumbnailCache.shared.invalidate(url: document.url)
+            refresh()
+            if wasSelected {
+                selectDocument(at: destination)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func deleteDocument(_ document: LeafspanDocument) {
         do {
             let wasSelected = selectedDocument?.id == document.id
             try FileManager.default.removeItem(at: document.url)
+            openTabs.removeAll { $0.id == document.id }
             if wasSelected {
                 selectedDocument = nil
             }

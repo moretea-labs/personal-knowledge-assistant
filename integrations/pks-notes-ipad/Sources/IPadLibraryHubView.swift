@@ -718,7 +718,38 @@ struct IPadLibraryHubView: View {
             }
             Divider()
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
+            Button { workspace.duplicateDocument(item) } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
+            if let rootURL = workspace.root {
+                let currentParent = item.url.deletingLastPathComponent().standardizedFileURL
+                let folders = workspace.allFolders.filter {
+                    $0.url.standardizedFileURL != currentParent
+                }
+                if rootURL.standardizedFileURL != currentParent || !folders.isEmpty {
+                    Menu {
+                        if rootURL.standardizedFileURL != currentParent {
+                            Button {
+                                workspace.moveDocument(item, toFolder: rootURL)
+                            } label: {
+                                Label(String(localized: "Workspace Root"), systemImage: "house")
+                            }
+                        }
+                        ForEach(folders) { folder in
+                            Button {
+                                workspace.moveDocument(item, toFolder: folder.url)
+                            } label: {
+                                Label(folder.name, systemImage: "folder")
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Move to Folder"), systemImage: "folder")
+                    }
+                }
+            }
             Button { platform.share(url: item.url) } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
+            Divider()
+            Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
+        } else if item.kind == .folder {
+            Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
         }

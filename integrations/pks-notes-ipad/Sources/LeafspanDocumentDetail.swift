@@ -1111,13 +1111,18 @@ private struct PDFFilePreview: View {
                 ) {
                     pdfSurface
                 } companion: {
-                    MarkdownFilePreview(
-                        url: studyNoteURL,
-                        presentation: .studyNote,
-                        insertionRequest: $pendingPageReference,
-                        onOpenLink: openStudyNoteLink
-                    )
-                    .id(studyNoteURL)
+                    if studyNoteURL.pathExtension.lowercased() == "leafnote" {
+                        IPadHandwrittenNoteView(url: studyNoteURL)
+                            .id(studyNoteURL)
+                    } else {
+                        MarkdownFilePreview(
+                            url: studyNoteURL,
+                            presentation: .studyNote,
+                            insertionRequest: $pendingPageReference,
+                            onOpenLink: openStudyNoteLink
+                        )
+                        .id(studyNoteURL)
+                    }
                 }
             } else {
                 pdfSurface
@@ -1364,6 +1369,11 @@ private struct PDFFilePreview: View {
                             } label: {
                                 Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
                             }
+                            Button {
+                                createHandwrittenStudyNote()
+                            } label: {
+                                Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
+                            }
                             if studyNoteURL != nil, pageReference != nil {
                                 Divider()
                                 Button {
@@ -1514,6 +1524,45 @@ private struct PDFFilePreview: View {
             studyNoteError = nil
         } catch {
             studyNoteError = error.localizedDescription
+        }
+    }
+
+    private func createHandwrittenStudyNote() {
+        let directory = url.deletingLastPathComponent()
+        let title = url.deletingPathExtension().lastPathComponent
+        let noteURL = directory.appendingPathComponent(title + " - Notes.leafnote")
+        Task {
+            do {
+                if !FileManager.default.fileExists(atPath: noteURL.path) {
+                    let pageID = LeafspanInkPageID(rawValue: "page-1")
+                    let descriptor = LeafspanInkDocumentDescriptor(
+                        canvasMode: .paged,
+                        paperPreset: .a4,
+                        orientation: .portrait,
+                        pages: [
+                            LeafspanInkPageDescriptor(
+                                id: pageID,
+                                coordinateSpace: LeafspanInkCoordinateSpace(
+                                    canvasSize: LeafspanInkPaperPreset.a4.canvasSize(orientation: .portrait)
+                                )
+                            )
+                        ],
+                        layers: [
+                            LeafspanInkLayerDescriptor(
+                                id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                                pageID: pageID
+                            )
+                        ]
+                    )
+                    let packageStore = LeafspanInkPackageStore(rootURL: noteURL)
+                    try await packageStore.saveDocument(descriptor)
+                }
+                workspace.refresh()
+                chooseStudyNote(noteURL)
+                studyNoteError = nil
+            } catch {
+                studyNoteError = error.localizedDescription
+            }
         }
     }
 
