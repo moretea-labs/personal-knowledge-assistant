@@ -51,6 +51,14 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             result[document.id] = document
         }
 
+        if !documents.isEmpty {
+            let validPaths = Set(knownDocuments.values.map { $0.url.standardizedFileURL.path })
+            _ = LeafspanWorkspacePreferenceCleanup.pruneStaleStudyNoteKeys(
+                workspaceRoot: root,
+                validDocumentPaths: validPaths
+            )
+        }
+
         guard let pendingRestoration else {
             pruneUnavailableSessions()
             return nil
