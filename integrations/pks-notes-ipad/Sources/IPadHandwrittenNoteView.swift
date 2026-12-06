@@ -809,6 +809,14 @@ struct IPadHandwrittenNoteView: View {
                         }
                     }
 
+                    Button {
+                        let embed = "![[\(url.lastPathComponent)]]"
+                        platform.copyText(embed)
+                        showTransientStatus(String(localized: "Copied Markdown Embed"))
+                    } label: {
+                        Label(String(localized: "Copy Markdown Embed"), systemImage: "link")
+                    }
+
                     Divider()
 
                     Button(role: .destructive) {

@@ -284,3 +284,5 @@
 "Create Sketch" = "新建流程图";
 "Load More" = "加载更多";
 "Showing %lld of %lld" = "已显示 %lld / %lld 项";
+"Copy Markdown Embed" = "复制 Markdown 嵌入链接";
+"Copied Markdown Embed" = "已复制 Markdown 嵌入链接";
