@@ -170,6 +170,7 @@ private struct MarkdownFilePreview: View {
     @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var autosaveTask: Task<Void, Never>?
+    @State private var saveInFlightTask: Task<Void, Never>?
     @State private var isLoadingDocument = false
     @State private var loadFailed = false
     @State private var loadErrorDetail: String?
@@ -944,11 +945,15 @@ private struct MarkdownFilePreview: View {
 
     private func save() {
         let snapshot = document
-        Task {
+        let targetURL = url
+        let previousSave = saveInFlightTask
+        saveInFlightTask = Task { @MainActor in
+            await previousSave?.value
             do {
                 let saved = try await Task.detached(priority: .utility) {
                     try LeafspanMarkdownFileIO.save(snapshot)
                 }.value
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
                 if document.revision == snapshot.revision {
                     document = saved
                 }
@@ -1814,6 +1819,7 @@ private struct PDFFilePreview: View {
     @State private var pagePersistTask: Task<Void, Never>?
     @State private var pdfSearchTask: Task<Void, Never>?
     @State private var loadFailed = false
+    @State private var pdfReloadToken = 0
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
     @State private var showsPDFOutline = false
@@ -1906,7 +1912,7 @@ private struct PDFFilePreview: View {
                 pdfSurface
             }
         }
-        .task(id: url) {
+        .task(id: "\(url.standardizedFileURL.path)#\(pdfReloadToken)") {
             document = nil
             loadFailed = false
             currentPage = 1
@@ -2414,10 +2420,19 @@ private struct PDFFilePreview: View {
                 .padding(.bottom, 18)
             }
         } else if loadFailed {
-            ContentUnavailableView(
-                String(localized: "Unable to Open Document"),
-                systemImage: "exclamationmark.triangle"
-            )
+            ContentUnavailableView {
+                Label(
+                    String(localized: "Unable to Open Document"),
+                    systemImage: "exclamationmark.triangle"
+                )
+            } description: {
+                EmptyView()
+            } actions: {
+                Button(String(localized: "Refresh")) {
+                    pdfReloadToken &+= 1
+                }
+                .buttonStyle(.borderedProminent)
+            }
         } else {
             ProgressView().controlSize(.large)
         }
@@ -3389,10 +3404,12 @@ private struct PDFFilePreview: View {
         hasPendingPDFSave = false
         let targetURL = url
         Task.detached(priority: .utility) {
-            let ok = doc.write(to: targetURL)
-            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-            if !ok {
+            let ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
+            if ok {
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            } else {
                 await MainActor.run {
+                    self.hasPendingPDFSave = true
                     self.pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.")
                 }
             }
@@ -3407,15 +3424,35 @@ private struct PDFFilePreview: View {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             hasPendingPDFSave = false
-            let ok = await Task.detached(priority: .utility) {
-                let wrote = doc.write(to: targetURL)
+            let ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
+            if ok {
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                return wrote
-            }.value
-            if !ok {
+            } else {
+                hasPendingPDFSave = true
                 pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.")
             }
         }
+    }
+}
+
+private actor IPadPDFWriteCoordinator {
+    static let shared = IPadPDFWriteCoordinator()
+
+    func write(_ doc: PDFDocument, to targetURL: URL) -> Bool {
+        let fm = FileManager.default
+        let dir = targetURL.deletingLastPathComponent()
+        let tempURL = dir.appendingPathComponent(".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp")
+        if doc.write(to: tempURL) {
+            do {
+                _ = try fm.replaceItemAt(targetURL, withItemAt: tempURL)
+                return true
+            } catch {
+                try? fm.removeItem(at: tempURL)
+            }
+        } else {
+            try? fm.removeItem(at: tempURL)
+        }
+        return doc.write(to: targetURL)
     }
 }
 
