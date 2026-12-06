@@ -7,6 +7,12 @@ export class SearchEngine {
     // One rebuildable, bounded catalog projection; SQLite + corrections remain
     // authoritative. Invalidate on local writes and other-connection commits.
     catalogCache = null;
+    // Bounded single-view cache for the Han-script literal substring fallback below.
+    // At large corpus scale (220k+ chunks) this fallback is a full chunks.text scan;
+    // without a cache, repeated identical short-Chinese-term queries re-ran that scan
+    // every time (including "warm" repeats). Same revision-invalidation discipline
+    // as semanticCache/catalogCache: SQLite remains canonical.
+    literalCache = null;
     constructor(db, embeddings) {
         this.db = db;
         this.embeddings = embeddings;
@@ -245,10 +251,19 @@ export class SearchEngine {
             const literal = query.trim().normalize('NFKC');
             if (ranked.length < limit && /^[\p{Script=Han}]{2,8}$/u.test(literal)) {
                 const seen = new Set(rows.map(r => r.chunk_id));
-                const extra = this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
-          FROM chunks c JOIN documents d ON d.id=c.document_id
-          WHERE instr(c.text,?)>0 AND ${w.sql} ORDER BY d.modified_at DESC LIMIT ?`)
-                    .all(literal, ...w.args, limit);
+                const literalKey = JSON.stringify([literal, w.sql, w.args, limit]);
+                const literalLocalRevision = this.db.db.prepare('SELECT total_changes() n').get().n;
+                const literalExternalRevision = this.db.db.prepare('PRAGMA data_version').get().data_version;
+                const literalRevision = literalLocalRevision + ':' + literalExternalRevision;
+                let extra = this.literalCache?.key === literalKey && this.literalCache.revision === literalRevision
+                    ? this.literalCache.rows : null;
+                if (!extra) {
+                    extra = this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
+            FROM chunks c JOIN documents d ON d.id=c.document_id
+            WHERE instr(c.text,?)>0 AND ${w.sql} ORDER BY d.modified_at DESC LIMIT ?`)
+                        .all(literal, ...w.args, limit);
+                    this.literalCache = { key: literalKey, revision: literalRevision, rows: extra };
+                }
                 for (const r of extra) {
                     if (seen.has(r.chunk_id))
                         continue;
