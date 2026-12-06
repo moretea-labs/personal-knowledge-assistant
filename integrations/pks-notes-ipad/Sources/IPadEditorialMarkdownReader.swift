@@ -46,7 +46,9 @@ struct IPadEditorialMarkdownReader: View {
                     items.append(.rich(block))
                 }
             }
-            for item in items {
+            // Screen-first: pre-warm inline AttributedStrings for the first 60 blocks (~2-3 screens)
+            // so opening huge Markdown documents responds immediately.
+            for item in items.prefix(60) {
                 if case .block(let b) = item {
                     switch b.kind {
                     case .heading(_, let t, _), .paragraph(let t), .blockquote(let t), .callout(_, let t), .listItem(_, let t, _, _, _):
@@ -64,14 +66,43 @@ struct IPadEditorialMarkdownReader: View {
         }
     }
 
+    private final class PreparedBox: NSObject {
+        let content: PreparedContent
+        init(_ content: PreparedContent) { self.content = content }
+    }
+
+    private static let preparedCache: NSCache<NSString, PreparedBox> = {
+        let c = NSCache<NSString, PreparedBox>()
+        c.countLimit = 12
+        return c
+    }()
+
+    private static func preparedCacheKey(for markdown: String) -> NSString {
+        var hash: UInt64 = 14695981039346656037
+        for byte in markdown.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return "\(markdown.utf8.count):\(String(hash, radix: 16))" as NSString
+    }
+
     @State private var prepared: PreparedContent?
 
     private var activePrepared: PreparedContent? {
+        if let prepared, prepared.source == markdown {
+            return prepared
+        }
+        let key = Self.preparedCacheKey(for: markdown)
+        if let cached = Self.preparedCache.object(forKey: key), cached.content.source == markdown {
+            return cached.content
+        }
         if let prepared {
             return prepared
         }
         if markdown.count <= 8_000 {
-            return PreparedContent.build(from: markdown)
+            let built = PreparedContent.build(from: markdown)
+            Self.preparedCache.setObject(PreparedBox(built), forKey: key)
+            return built
         }
         return nil
     }
@@ -130,6 +161,11 @@ struct IPadEditorialMarkdownReader: View {
             .task(id: markdown) {
                 let snapshot = markdown
                 if prepared?.source == snapshot { return }
+                let key = Self.preparedCacheKey(for: snapshot)
+                if let cached = Self.preparedCache.object(forKey: key), cached.content.source == snapshot {
+                    prepared = cached.content
+                    return
+                }
                 if prepared != nil {
                     try? await Task.sleep(for: .milliseconds(90))
                     guard !Task.isCancelled else { return }
@@ -138,6 +174,7 @@ struct IPadEditorialMarkdownReader: View {
                     PreparedContent.build(from: snapshot)
                 }.value
                 guard !Task.isCancelled else { return }
+                Self.preparedCache.setObject(PreparedBox(built), forKey: key)
                 prepared = built
             }
             .onChange(of: scrollToHeadingID?.wrappedValue) { _, targetID in
