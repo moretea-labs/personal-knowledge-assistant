@@ -162,7 +162,7 @@ struct IPadQuickOpenSheet: View {
                         }
                         .buttonStyle(.plain)
 
-                        if workspace.selectedDocument != nil, workspace.selectedDocument?.id != doc.id {
+                        if let selected = workspace.selectedDocument, selected.kind != .pdf, selected.id != doc.id {
                             Button {
                                 foundation.activateCompanion(doc)
                                 dismiss()
@@ -228,8 +228,9 @@ struct IPadQuickOpenSheet: View {
                         .buttonStyle(.plain)
 
                         if let resolvedDoc,
-                           workspace.selectedDocument != nil,
-                           workspace.selectedDocument?.id != resolvedDoc.id {
+                           let selected = workspace.selectedDocument,
+                           selected.kind != .pdf,
+                           selected.id != resolvedDoc.id {
                             Button {
                                 foundation.activateCompanion(resolvedDoc)
                                 dismiss()

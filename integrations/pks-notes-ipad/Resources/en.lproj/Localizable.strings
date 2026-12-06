@@ -411,3 +411,6 @@
 "Saved to search index" = "Saved to search index";
 "Recognized & indexed handwriting" = "Recognized & indexed handwriting";
 "Created linked Markdown note" = "Created linked Markdown note";
+
+"Failed to create linked Markdown note" = "Failed to create linked Markdown note";
+"Failed to save annotated image" = "Failed to save annotated image";

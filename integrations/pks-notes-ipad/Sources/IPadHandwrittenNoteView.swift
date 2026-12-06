@@ -62,6 +62,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var selectedSwatchIndex = 0
     @State private var strokeWidthTier = 1
     @State private var saveTask: Task<Void, Never>?
+    @State private var pageLoadTask: Task<Void, Never>?
     @State private var statusMessage: String?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
@@ -358,14 +359,21 @@ struct IPadHandwrittenNoteView: View {
         }
         .onChange(of: currentPageIndex) { oldIndex, newIndex in
             saveTask?.cancel()
+            pageLoadTask?.cancel()
             if let oldLayer = layerForPage(at: oldIndex), let doc = descriptor {
                 let payload = inkState.drawingPayload
                 let packageStore = store
                 let targetURL = url
                 Task.detached(priority: .utility) {
-                    try? await packageStore.savePayload(payload, for: oldLayer)
-                    try? await packageStore.saveDocument(doc)
-                    await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
+                    do {
+                        try await packageStore.savePayload(payload, for: oldLayer)
+                        try await packageStore.saveDocument(doc)
+                        await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
+                    } catch {
+                        await MainActor.run {
+                            self.showTransientStatus(error.localizedDescription)
+                        }
+                    }
                 }
             }
             selectedNodeID = nil
@@ -374,12 +382,13 @@ struct IPadHandwrittenNoteView: View {
             diagramRedoStack.removeAll()
             editUndoOrder.removeAll()
             editRedoOrder.removeAll()
-            Task {
+            pageLoadTask = Task {
                 await loadPagePayload(at: newIndex)
             }
         }
         .onDisappear {
             saveTask?.cancel()
+            pageLoadTask?.cancel()
             flushCurrentPageSync()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -1929,16 +1938,20 @@ struct IPadHandwrittenNoteView: View {
 
     private func loadPagePayload(at index: Int) async {
         guard let layer = layerForPage(at: index) else {
+            guard !Task.isCancelled, currentPageIndex == index else { return }
             inkState.replaceDrawingPayload(Data())
             return
         }
         let payload = (try? await store.loadPayload(for: layer)) ?? Data()
+        guard !Task.isCancelled, currentPageIndex == index else { return }
         inkState.replaceDrawingPayload(payload)
     }
 
     private func addNewPage() {
-        flushCurrentPageSync()
+        saveTask?.cancel()
         guard var current = descriptor else { return }
+        let previousLayer = layerForPage(at: currentPageIndex)
+        let previousPayload = inkState.drawingPayload
         let nextNumber = current.pages.count + 1
         let pageID = LeafspanInkPageID(rawValue: "page-\(nextNumber)-\(UUID().uuidString.prefix(6))")
         let layerID = LeafspanInkLayerID(rawValue: "layer-\(pageID.rawValue)")
@@ -1956,9 +1969,22 @@ struct IPadHandwrittenNoteView: View {
         )
         let snapshot = current
         let packageStore = store
-        Task { try? await packageStore.saveDocument(snapshot) }
+        let targetURL = url
         descriptor = current
         currentPageIndex = current.pages.count - 1
+        Task {
+            do {
+                if let previousLayer {
+                    try await packageStore.savePayload(previousPayload, for: previousLayer)
+                }
+                try await packageStore.saveDocument(snapshot)
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            } catch {
+                await MainActor.run {
+                    showTransientStatus(error.localizedDescription)
+                }
+            }
+        }
     }
 
     private func scheduleSave(payload: Data) {
@@ -2069,11 +2095,18 @@ struct IPadHandwrittenNoteView: View {
         let baseName = url.deletingPathExtension().lastPathComponent
         let noteTitle = baseName + " Notes"
         let folder = url.deletingLastPathComponent()
-        if let created = workspace.createNewNote(title: noteTitle, inDirectory: folder) {
-            let markdown = "# \(baseName)\n\n![[\(url.lastPathComponent)]]\n\n\(cleaned)\n"
-            try? markdown.write(to: created.url, atomically: true, encoding: .utf8)
+        guard let created = workspace.createNewNote(title: noteTitle, inDirectory: folder) else {
+            showTransientStatus(String(localized: "Failed to create linked Markdown note"))
+            return
+        }
+        let markdown = "# \(baseName)\n\n![[\(url.lastPathComponent)]]\n\n\(cleaned)\n"
+        do {
+            try markdown.write(to: created.url, atomically: true, encoding: .utf8)
+            IPadShelfThumbnailCache.shared.invalidate(url: created.url)
             foundation.activateCompanion(created)
             showTransientStatus(String(localized: "Created linked Markdown note"))
+        } catch {
+            showTransientStatus(error.localizedDescription)
         }
     }
 
@@ -2289,30 +2322,43 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func duplicatePage(at index: Int) {
-        flushCurrentPageSync()
-        guard var current = descriptor,
-              let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &current) else { return }
+        saveTask?.cancel()
+        guard var current = descriptor else { return }
+        let previousLayer = layerForPage(at: currentPageIndex)
+        let previousPayload = inkState.drawingPayload
+        guard let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &current) else { return }
 
-        let currentInk = (index == currentPageIndex) ? inkState.drawingPayload : nil
+        let currentInk = (index == currentPageIndex) ? previousPayload : nil
         let snapshot = current
         let packageStore = store
+        let targetURL = url
         descriptor = current
         showsPagesPopover = false
 
         Task {
-            let payloadToCopy: Data
-            if let currentInk {
-                payloadToCopy = currentInk
-            } else if let sourceLayer = result.sourceLayer {
-                payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
-            } else {
-                payloadToCopy = Data()
+            do {
+                if let previousLayer {
+                    try await packageStore.savePayload(previousPayload, for: previousLayer)
+                }
+                let payloadToCopy: Data
+                if let currentInk {
+                    payloadToCopy = currentInk
+                } else if let sourceLayer = result.sourceLayer {
+                    payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
+                } else {
+                    payloadToCopy = Data()
+                }
+                if !payloadToCopy.isEmpty {
+                    try await packageStore.savePayload(payloadToCopy, for: result.newLayer)
+                }
+                try await packageStore.saveDocument(snapshot)
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                currentPageIndex = result.insertIndex
+            } catch {
+                await MainActor.run {
+                    showTransientStatus(error.localizedDescription)
+                }
             }
-            if !payloadToCopy.isEmpty {
-                try? await packageStore.savePayload(payloadToCopy, for: result.newLayer)
-            }
-            try? await packageStore.saveDocument(snapshot)
-            currentPageIndex = result.insertIndex
         }
     }
 

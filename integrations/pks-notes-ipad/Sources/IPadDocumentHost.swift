@@ -122,10 +122,11 @@ struct IPadDocumentHost: View {
                             showsInfoSheet = false
                             workspace.selectedDocument = target
                         },
-                        onOpenBacklinkInSplit: { target in
+                        onOpenBacklinkInSplit: document.kind != .pdf ? { target in
                             showsInfoSheet = false
                             foundation.activateCompanion(target)
-                        }
+                            activeCompanionPane = .companion
+                        } : nil
                     )
                     .navigationTitle(String(localized: "Document Info"))
                     .navigationBarTitleDisplayMode(.inline)
@@ -466,6 +467,9 @@ struct IPadDocumentHost: View {
 
             Button {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    if foundation.interaction.companionDocumentID == tab.id {
+                        foundation.activateCompanion(nil)
+                    }
                     workspace.closeTab(tab)
                 }
             } label: {
@@ -490,15 +494,19 @@ struct IPadDocumentHost: View {
         )
         .hoverEffect(.highlight)
         .contextMenu {
-            if tab.id != document?.id {
+            if tab.id != document?.id, document?.kind != .pdf {
                 Button {
                     foundation.activateCompanion(tab)
+                    activeCompanionPane = .companion
                 } label: {
                     Label(String(localized: "Open in Split View"), systemImage: "rectangle.split.2x1")
                 }
             }
             Button {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    if foundation.interaction.companionDocumentID == tab.id {
+                        foundation.activateCompanion(nil)
+                    }
                     workspace.closeTab(tab)
                 }
             } label: {
@@ -508,6 +516,9 @@ struct IPadDocumentHost: View {
                 Button {
                     let others = workspace.openTabs.filter { $0.id != tab.id }
                     withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        if let compID = foundation.interaction.companionDocumentID, compID != tab.id {
+                            foundation.activateCompanion(nil)
+                        }
                         workspace.selectedDocument = tab
                         for other in others {
                             workspace.closeTab(other)
@@ -521,6 +532,7 @@ struct IPadDocumentHost: View {
             Button(role: .destructive) {
                 let allTabs = workspace.openTabs
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    foundation.activateCompanion(nil)
                     for item in allTabs {
                         workspace.closeTab(item)
                     }

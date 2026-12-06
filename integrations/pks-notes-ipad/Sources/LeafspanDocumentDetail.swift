@@ -1494,7 +1494,12 @@ private struct LocalImagePreview: View {
         }
         Task.detached(priority: .userInitiated) {
             let baseImage = UIImage(contentsOfFile: targetURL.path) ?? fallbackImage
-            guard let baseImage else { return }
+            guard let baseImage else {
+                await MainActor.run {
+                    showToast(String(localized: "Failed to save annotated image"))
+                }
+                return
+            }
             let targetSize = baseImage.size
             let format = UIGraphicsImageRendererFormat()
             format.scale = baseImage.scale
@@ -1512,17 +1517,28 @@ private struct LocalImagePreview: View {
             let data: Data? = (ext == "jpg" || ext == "jpeg")
                 ? rendered.jpegData(compressionQuality: 0.92)
                 : rendered.pngData()
-            guard let data else { return }
-            try? data.write(to: targetURL, options: .atomic)
-            await MainActor.run {
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                loadedImage = rendered
-                drawing = PKDrawing()
-                drawingHistory.removeAll()
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                    isAnnotating = false
+            guard let data else {
+                await MainActor.run {
+                    showToast(String(localized: "Failed to save annotated image"))
                 }
-                showToast(String(localized: "Saved annotated image"))
+                return
+            }
+            do {
+                try data.write(to: targetURL, options: .atomic)
+                await MainActor.run {
+                    IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                    loadedImage = rendered
+                    drawing = PKDrawing()
+                    drawingHistory.removeAll()
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                        isAnnotating = false
+                    }
+                    showToast(String(localized: "Saved annotated image"))
+                }
+            } catch {
+                await MainActor.run {
+                    showToast(error.localizedDescription)
+                }
             }
         }
     }
