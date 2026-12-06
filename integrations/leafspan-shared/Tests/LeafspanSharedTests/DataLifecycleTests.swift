@@ -27,4 +27,35 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: LeafspanWorkspacePreferenceCleanup.studyNotePrefix + deletedPDF))
         XCTAssertEqual(defaults.string(forKey: LeafspanWorkspacePreferenceCleanup.studyNotePrefix + otherVaultPDF), "OtherNote.md")
     }
+
+    func testAttachmentAuditorDetectsOrphanedAttachmentsWithoutDeletingOriginals() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachAudit-\(UUID().uuidString)", isDirectory: true)
+        let sub = root.appendingPathComponent("sub", isDirectory: true)
+        let attachDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try fm.createDirectory(at: attachDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let usedRel = attachDir.appendingPathComponent("used.png")
+        let usedWiki = attachDir.appendingPathComponent("wiki.jpg")
+        let orphan = attachDir.appendingPathComponent("orphan.png")
+        try Data([1, 2, 3]).write(to: usedRel)
+        try Data([4, 5, 6, 7]).write(to: usedWiki)
+        try Data([8, 9, 10, 11, 12]).write(to: orphan)
+
+        try "# Note\n![Used](../attachments/used.png)\n![[wiki.jpg]]".write(
+            to: sub.appendingPathComponent("Note.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedNotes, 1)
+        XCTAssertEqual(report.scannedAttachments, 3)
+        XCTAssertEqual(report.orphanedAttachments.count, 1)
+        XCTAssertEqual(report.orphanedAttachments.first?.url.lastPathComponent, "orphan.png")
+        XCTAssertEqual(report.reclaimableBytes, 5)
+        XCTAssertTrue(fm.fileExists(atPath: orphan.path))
+    }
 }
