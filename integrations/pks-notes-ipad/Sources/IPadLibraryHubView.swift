@@ -802,17 +802,94 @@ struct IPadLibraryHubView: View {
         }
     }
 
+    private var emptyShelfTitle: String {
+        if currentFolder != nil {
+            return String(localized: "This folder is empty.")
+        }
+        switch selectedSection {
+        case .all, .notes: return String(localized: "This folder is empty.")
+        case .recent: return String(localized: "No Recent Documents")
+        case .favorites: return String(localized: "No Favorites Yet")
+        case .handwritten: return String(localized: "No Handwritten Notes Yet")
+        case .pdfs: return String(localized: "No PDFs Yet")
+        case .mindMaps: return String(localized: "No Mind Maps Yet")
+        }
+    }
+
+    private var emptyShelfSubtitle: String? {
+        guard currentFolder == nil else { return nil }
+        switch selectedSection {
+        case .favorites: return String(localized: "Long-press any document to add it to Favorites.")
+        case .handwritten: return String(localized: "Create a sketch, flowchart, or Apple Pencil notebook.")
+        case .pdfs: return String(localized: "Import PDFs to read, highlight, and study side by side.")
+        default: return nil
+        }
+    }
+
     private var emptyShelfView: some View {
         VStack(spacing: 16) {
             Spacer()
-            Image(systemName: selectedSection.symbolName).font(.system(size: 34, weight: .light)).foregroundStyle(appearance.theme.mutedInk)
-            Text(String(localized: "This folder is empty.")).font(.headline.weight(.medium)).foregroundStyle(appearance.theme.secondaryInk)
-            HStack(spacing: 10) {
-                Button { onCreateNote(currentFolder?.url) } label: { Label(String(localized: "New Note"), systemImage: "plus") }.buttonStyle(.borderedProminent)
-                Button { platform.requestWorkspacePicker() } label: { Label(String(localized: "Switch Workspace…"), systemImage: "folder") }.buttonStyle(.bordered)
+            ZStack {
+                Circle()
+                    .fill(appearance.theme.surface)
+                    .frame(width: 76, height: 76)
+                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                Image(systemName: selectedSection.symbolName)
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(appearance.theme.accent.opacity(0.85))
             }
+
+            VStack(spacing: 6) {
+                Text(emptyShelfTitle)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                if let sub = emptyShelfSubtitle {
+                    Text(sub)
+                        .font(.subheadline)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                }
+            }
+
+            HStack(spacing: 10) {
+                switch selectedSection {
+                case .handwritten:
+                    Button { onCreateHandwritten(currentFolder?.url) } label: {
+                        Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .pdfs:
+                    Button { onImportFile(currentFolder?.url) } label: {
+                        Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .mindMaps:
+                    Button { onCreateMindMap(currentFolder?.url) } label: {
+                        Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .favorites:
+                    Button { selectedSection = .all } label: {
+                        Label(String(localized: "All Files"), systemImage: "square.grid.2x2")
+                    }
+                    .buttonStyle(.bordered)
+                case .all, .recent, .notes:
+                    Button { onCreateNote(currentFolder?.url) } label: {
+                        Label(String(localized: "New Note"), systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button { onCreateHandwritten(currentFolder?.url) } label: {
+                        Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.top, 4)
             Spacer()
-        }.frame(maxWidth: .infinity).padding(32)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(32)
     }
 
     @ViewBuilder

@@ -289,3 +289,11 @@
 "Open Documents" = "已打开文档";
 "Recent Documents" = "最近访问";
 "Set as Companion" = "设为伴随对照文档";
+"No Recent Documents" = "暂无最近访问";
+"No Favorites Yet" = "暂无收藏文档";
+"No Handwritten Notes Yet" = "暂无手写笔记";
+"No PDFs Yet" = "暂无 PDF 文档";
+"No Mind Maps Yet" = "暂无思维导图";
+"Long-press any document to add it to Favorites." = "长按任意文档卡片即可加入收藏。";
+"Create a sketch, flowchart, or Apple Pencil notebook." = "新建一页手绘流程图或 Apple Pencil 手写笔记。";
+"Import PDFs to read, highlight, and study side by side." = "导入 PDF 文档，支持高亮批注与分屏对照学习。";
