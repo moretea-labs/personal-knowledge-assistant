@@ -276,3 +276,112 @@ fn recover_corrupt_embedded_database_quarantines_corrupt_file_and_is_idempotent(
 
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn embedded_churn_soak_keeps_index_and_storage_bounded() {
+    let root = std::env::temp_dir().join(format!("pks-churn-soak-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let db_path = root.join("knowledge.db");
+    let docs_root = root.join("vault").display().to_string();
+    let mut core = PksHandle::open_embedded(&db_path).unwrap();
+
+    for round in 0..10 {
+        let mut seen = Vec::with_capacity(15);
+        for i in 0..15 {
+            let uri = format!("{docs_root}/round_{}_doc_{i}.md", if i < 2 { round } else { 0 });
+            let body = format!(
+                "# Doc {i} Round {round}\nUniqueTokenR{round}I{i} {}",
+                "payload ".repeat(120)
+            );
+            core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+                contract_version: Some(1),
+                source_id: "soak_src".into(),
+                source_type: "local".into(),
+                source_name: Some("Soak".into()),
+                root_uri: Some(docs_root.clone()),
+                uri: uri.clone(),
+                title: format!("Doc {i}"),
+                text: Some(body),
+                created_at: None,
+                modified_at: None,
+                document_type: Some("note".into()),
+                tags: vec![],
+                index_status: Some("indexed".into()),
+            })
+            .unwrap();
+            seen.push(uri);
+        }
+        let fin = core
+            .finalize_embedded_source(&pks_core::FinalizeSourceRequest {
+                contract_version: Some(1),
+                source_id: "soak_src".into(),
+                seen_uris: seen,
+            })
+            .unwrap();
+        if round > 0 {
+            assert_eq!(fin.deleted, 2);
+        }
+        let _ = core
+            .maintain_embedded_storage_with_options(64 * 1024, 16 * 1024, Some(1024 * 1024 * 1024))
+            .unwrap();
+    }
+
+    let conn = Connection::open(&db_path).unwrap();
+    let active_docs: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM documents WHERE source_id='soak_src' AND deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(active_docs, 15);
+
+    let active_chunks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+        .unwrap();
+    let active_fts: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunks_fts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(active_chunks, 15);
+    assert_eq!(active_fts, 15);
+
+    let ghost_fts: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM chunks_fts WHERE chunks_fts MATCH 'UniqueTokenR0I0'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ghost_fts, 0);
+
+    let m1 = core
+        .maintain_embedded_storage_with_options(64 * 1024, 16 * 1024, Some(1024 * 1024 * 1024))
+        .unwrap();
+    let m2 = core
+        .maintain_embedded_storage_with_options(64 * 1024, 16 * 1024, Some(1024 * 1024 * 1024))
+        .unwrap();
+    assert_eq!(m2.compaction, "below_threshold");
+    assert!(m2.freelist_count <= m1.freelist_count);
+
+    let purged = core
+        .purge_embedded_source(&pks_core::PurgeSourceRequest {
+            contract_version: Some(1),
+            source_id: "soak_src".into(),
+        })
+        .unwrap();
+    assert!(purged.purged_documents >= 15);
+
+    let remaining_chunks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+        .unwrap();
+    let remaining_fts: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunks_fts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_chunks, 0);
+    assert_eq!(remaining_fts, 0);
+
+    drop(conn);
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}
