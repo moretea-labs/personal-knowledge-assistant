@@ -316,3 +316,12 @@
 "Tap target shape to connect" = "Tap target shape to connect";
 "Shape Select Mode" = "Shape Select Mode";
 "Swap Panes" = "Swap Panes";
+"Finger drawing enabled" = "Finger drawing enabled";
+"Apple Pencil only · Finger scrolls" = "Apple Pencil only · Finger scrolls";
+"Stroke eraser · Removes whole strokes" = "Stroke eraser · Removes whole strokes";
+"Precision eraser · Erases by pixel" = "Precision eraser · Erases by pixel";
+"Toolbars hidden · Tap top-right to restore" = "Toolbars hidden · Tap top-right to restore";
+"Clear Label" = "Clear Label";
+"Reverse" = "Reverse";
+"Arrow direction reversed" = "Arrow direction reversed";
+"Arrow deleted" = "Arrow deleted";

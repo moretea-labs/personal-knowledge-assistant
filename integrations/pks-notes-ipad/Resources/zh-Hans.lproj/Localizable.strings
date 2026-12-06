@@ -316,3 +316,12 @@
 "Tap target shape to connect" = "轻点目标图形以连接箭头";
 "Shape Select Mode" = "图形编辑模式";
 "Swap Panes" = "交换左右分屏";
+"Finger drawing enabled" = "已开启手指书写";
+"Apple Pencil only · Finger scrolls" = "仅 Apple Pencil 书写 · 手指用于滚动";
+"Stroke eraser · Removes whole strokes" = "笔画橡皮 · 整笔擦除";
+"Precision eraser · Erases by pixel" = "精确橡皮 · 按像素擦除";
+"Toolbars hidden · Tap top-right to restore" = "工具栏已隐藏 · 点右上角恢复";
+"Clear Label" = "清除标签";
+"Reverse" = "反转方向";
+"Arrow direction reversed" = "已反转箭头方向";
+"Arrow deleted" = "已删除箭头";

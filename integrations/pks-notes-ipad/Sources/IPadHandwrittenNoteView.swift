@@ -215,6 +215,17 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                     }
+                    if let statusMessage {
+                        IPadFloatingGlassPill(cornerRadius: 14) {
+                            Text(statusMessage)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(appearance.theme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                    }
                     Spacer()
                 }
             } else {
@@ -423,10 +434,23 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    TextField(String(localized: "Condition or label (e.g. Yes / No)"), text: $editingConnectorLabel)
-                        .textFieldStyle(.plain)
-                        .padding(12)
-                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    HStack(spacing: 8) {
+                        TextField(String(localized: "Condition or label (e.g. Yes / No)"), text: $editingConnectorLabel)
+                            .textFieldStyle(.plain)
+                        if !editingConnectorLabel.isEmpty {
+                            Button {
+                                editingConnectorLabel = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Clear Label"))
+                        }
+                    }
+                    .padding(12)
+                    .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     HStack(spacing: 8) {
                         ForEach([String(localized: "Yes"), String(localized: "No")], id: \.self) { preset in
@@ -440,10 +464,23 @@ struct IPadHandwrittenNoteView: View {
                             .foregroundStyle(appearance.theme.ink)
                             .buttonStyle(.plain)
                         }
+                        Button {
+                            reverseConnector(conn.id)
+                            showTransientStatus(String(localized: "Arrow direction reversed"))
+                        } label: {
+                            Label(String(localized: "Reverse"), systemImage: "arrow.left.arrow.right")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(appearance.theme.surface, in: Capsule())
+                                .foregroundStyle(appearance.theme.ink)
+                        }
+                        .buttonStyle(.plain)
                         Spacer()
                         Button(role: .destructive) {
                             deleteConnector(conn.id)
                             editingConnector = nil
+                            showTransientStatus(String(localized: "Arrow deleted"))
                         } label: {
                             Label(String(localized: "Delete Arrow"), systemImage: "trash")
                                 .font(.caption.weight(.medium))
@@ -541,9 +578,11 @@ struct IPadHandwrittenNoteView: View {
                     HStack(spacing: 3) {
                         eraserModeChip(title: String(localized: "Stroke"), active: !inkState.usesPixelEraser) {
                             inkState.usesPixelEraser = false
+                            showTransientStatus(String(localized: "Stroke eraser · Removes whole strokes"))
                         }
                         eraserModeChip(title: String(localized: "Precision"), active: inkState.usesPixelEraser) {
                             inkState.usesPixelEraser = true
+                            showTransientStatus(String(localized: "Precision eraser · Erases by pixel"))
                         }
                     }
                     .padding(.horizontal, 2)
@@ -601,6 +640,11 @@ struct IPadHandwrittenNoteView: View {
 
                 Button {
                     inkState.inputPolicy.fingerDraws.toggle()
+                    showTransientStatus(
+                        inkState.inputPolicy.fingerDraws
+                            ? String(localized: "Finger drawing enabled")
+                            : String(localized: "Apple Pencil only · Finger scrolls")
+                    )
                 } label: {
                     Image(systemName: inkState.inputPolicy.fingerDraws ? "hand.draw.fill" : "hand.draw")
                         .font(.system(size: 14, weight: .semibold))
@@ -644,6 +688,7 @@ struct IPadHandwrittenNoteView: View {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         hidesToolDocks = true
                     }
+                    showTransientStatus(String(localized: "Toolbars hidden · Tap top-right to restore"))
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 13, weight: .medium))
@@ -1356,6 +1401,17 @@ struct IPadHandwrittenNoteView: View {
         let cleaned = label.trimmingCharacters(in: .whitespacesAndNewlines)
         current.connectors[idx].label = cleaned.isEmpty ? nil : cleaned
         current.connectors[idx].style = style
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func reverseConnector(_ id: String) {
+        guard var current = descriptor,
+              let idx = current.connectors.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let originalFrom = current.connectors[idx].fromNodeID
+        current.connectors[idx].fromNodeID = current.connectors[idx].toNodeID
+        current.connectors[idx].toNodeID = originalFrom
         descriptor = current
         persistDescriptor(current)
     }
