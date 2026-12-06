@@ -1,6 +1,22 @@
 import LeafspanShared
 import SwiftUI
 
+struct IPadCanvasNodeSwatch: Identifiable {
+    let id: String
+    let fillHex: String?
+    let strokeHex: String?
+    let previewColor: Color
+
+    static let palette: [IPadCanvasNodeSwatch] = [
+        .init(id: "default", fillHex: nil, strokeHex: nil, previewColor: Color(uiColor: .systemGray3)),
+        .init(id: "blue", fillHex: "#EBF3FE", strokeHex: "#2E5C94", previewColor: Color(red: 0.18, green: 0.36, blue: 0.58)),
+        .init(id: "emerald", fillHex: "#E8F7EE", strokeHex: "#2E7D63", previewColor: Color(red: 0.18, green: 0.49, blue: 0.39)),
+        .init(id: "amber", fillHex: "#FEF4DC", strokeHex: "#B86B22", previewColor: Color(red: 0.72, green: 0.42, blue: 0.13)),
+        .init(id: "rose", fillHex: "#FCEAEA", strokeHex: "#C23B4B", previewColor: Color(red: 0.76, green: 0.23, blue: 0.29)),
+        .init(id: "violet", fillHex: "#F2ECFE", strokeHex: "#6853A6", previewColor: Color(red: 0.41, green: 0.33, blue: 0.65)),
+    ]
+}
+
 struct IPadCanvasDiagramOverlay: View {
     let nodes: [LeafspanCanvasNode]
     let connectors: [LeafspanCanvasConnector]
@@ -10,56 +26,74 @@ struct IPadCanvasDiagramOverlay: View {
     @Binding var selectedNodeID: String?
     @Binding var connectingFromNodeID: String?
     let onMoveNode: (String, CGPoint) -> Void
+    let onResizeNode: (String, CGSize) -> Void
+    let onStyleNode: (String, String?, String?) -> Void
+    let onDuplicateNode: (LeafspanCanvasNode) -> Void
     let onSelectNode: (String) -> Void
-    let onStartConnect: (String) -> Void
+    let onStartConnect: (String, LeafspanCanvasConnectorStyle) -> Void
     let onEditNode: (LeafspanCanvasNode) -> Void
     let onDeleteNode: (String) -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var dragOffsets: [String: CGSize] = [:]
+    @State private var resizeDeltas: [String: CGSize] = [:]
 
     var body: some View {
         ZStack {
-            // Vector connector arrows
+            // Edge-snapped vector connector arrows
             Canvas { context, _ in
                 let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
                 for connector in connectors {
                     guard let from = nodesByID[connector.fromNodeID],
                           let to = nodesByID[connector.toNodeID] else { continue }
-                    let p1 = effectiveCenter(for: from)
-                    let p2 = effectiveCenter(for: to)
+                    let c1 = effectiveCenter(for: from)
+                    let c2 = effectiveCenter(for: to)
+                    let s1 = effectiveSize(for: from)
+                    let s2 = effectiveSize(for: to)
+
+                    let start = edgeAnchor(center: c1, size: s1, toward: c2)
+                    let end = edgeAnchor(center: c2, size: s2, toward: c1)
 
                     var path = Path()
-                    path.move(to: p1)
-                    let midY = (p1.y + p2.y) / 2
-                    path.addCurve(
-                        to: p2,
-                        control1: CGPoint(x: p1.x, y: midY),
-                        control2: CGPoint(x: p2.x, y: midY)
-                    )
+                    path.move(to: start)
+                    let tipAngle: CGFloat
+                    switch connector.style {
+                    case .straight, .dashed:
+                        path.addLine(to: end)
+                        tipAngle = atan2(end.y - start.y, end.x - start.x)
+                    case .curved:
+                        let midY = (start.y + end.y) / 2
+                        let ctrl1 = CGPoint(x: start.x, y: midY)
+                        let ctrl2 = CGPoint(x: end.x, y: midY)
+                        path.addCurve(to: end, control1: ctrl1, control2: ctrl2)
+                        let dx = end.x - ctrl2.x
+                        let dy = end.y - ctrl2.y
+                        tipAngle = (abs(dx) < 0.5 && abs(dy) < 0.5)
+                            ? atan2(end.y - start.y, end.x - start.x)
+                            : atan2(dy, dx)
+                    }
+
+                    let strokeStyle: StrokeStyle = connector.style == .dashed
+                        ? StrokeStyle(lineWidth: 2, lineCap: .round, dash: [7, 5])
+                        : StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+
                     context.stroke(
                         path,
-                        with: .color(appearance.theme.accent.opacity(0.8)),
-                        style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                        with: .color(appearance.theme.accent.opacity(0.85)),
+                        style: strokeStyle
                     )
 
-                    // Arrowhead at target edge midpoint
-                    let angle = atan2(p2.y - midY, p2.x - p1.x)
-                    let arrowLen: CGFloat = 10 * zoomScale
-                    let tip = CGPoint(
-                        x: p2.x - cos(angle) * min(CGFloat(to.width), CGFloat(to.height)) * zoomScale * 0.42,
-                        y: p2.y - sin(angle) * min(CGFloat(to.width), CGFloat(to.height)) * zoomScale * 0.42
-                    )
+                    let arrowLen: CGFloat = max(8, 10.5 * zoomScale)
                     var head = Path()
-                    head.move(to: tip)
+                    head.move(to: end)
                     head.addLine(to: CGPoint(
-                        x: tip.x - arrowLen * cos(angle - .pi / 6),
-                        y: tip.y - arrowLen * sin(angle - .pi / 6)
+                        x: end.x - arrowLen * cos(tipAngle - .pi / 6),
+                        y: end.y - arrowLen * sin(tipAngle - .pi / 6)
                     ))
-                    head.move(to: tip)
+                    head.move(to: end)
                     head.addLine(to: CGPoint(
-                        x: tip.x - arrowLen * cos(angle + .pi / 6),
-                        y: tip.y - arrowLen * sin(angle + .pi / 6)
+                        x: end.x - arrowLen * cos(tipAngle + .pi / 6),
+                        y: end.y - arrowLen * sin(tipAngle + .pi / 6)
                     ))
                     context.stroke(
                         head,
@@ -70,18 +104,23 @@ struct IPadCanvasDiagramOverlay: View {
             }
             .allowsHitTesting(false)
 
-            // Interactive draggable flowchart nodes
+            // Interactive draggable & resizable Excalidraw-style nodes
             ForEach(nodes) { node in
                 let isSelected = selectedNodeID == node.id
                 let isConnectSource = connectingFromNodeID == node.id
-
                 let screenPos = effectiveCenter(for: node)
-                nodeView(node, isSelected: isSelected, isConnectSource: isConnectSource)
-                    .scaleEffect(zoomScale)
+                let size = effectiveSize(for: node)
+
+                nodeView(node, size: size, isSelected: isSelected, isConnectSource: isConnectSource)
                     .overlay(alignment: .top) {
                         if isSelected && !isReadOnly {
                             nodeActionBar(for: node)
-                                .offset(y: -(CGFloat(node.height) * zoomScale * 0.5) - 26)
+                                .offset(y: -48)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if isSelected && !isReadOnly {
+                            resizeHandle(for: node)
                         }
                     }
                     .position(x: screenPos.x, y: screenPos.y)
@@ -117,91 +156,206 @@ struct IPadCanvasDiagramOverlay: View {
         )
     }
 
+    private func effectiveSize(for node: LeafspanCanvasNode) -> CGSize {
+        let delta = resizeDeltas[node.id] ?? .zero
+        let w = max(80 * zoomScale, CGFloat(node.width) * zoomScale + delta.width)
+        let h = max(40 * zoomScale, CGFloat(node.height) * zoomScale + delta.height)
+        return CGSize(width: w, height: h)
+    }
+
+    private func edgeAnchor(center: CGPoint, size: CGSize, toward target: CGPoint) -> CGPoint {
+        let dx = target.x - center.x
+        let dy = target.y - center.y
+        let halfW = max(1, size.width / 2) + 4
+        let halfH = max(1, size.height / 2) + 4
+        if abs(dx) < 0.001 && abs(dy) < 0.001 {
+            return center
+        }
+        let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
+        let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
+        let t = min(tx, ty)
+        return CGPoint(x: center.x + dx * t, y: center.y + dy * t)
+    }
+
+    private func colorFromHex(_ hex: String?) -> Color? {
+        guard let hex, !hex.isEmpty else { return nil }
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var value: UInt64 = 0
+        guard Scanner(string: cleaned).scanHexInt64(&value) else { return nil }
+        return Color(
+            red: Double((value >> 16) & 0xFF) / 255.0,
+            green: Double((value >> 8) & 0xFF) / 255.0,
+            blue: Double(value & 0xFF) / 255.0
+        )
+    }
+
     @ViewBuilder
     private func nodeView(
         _ node: LeafspanCanvasNode,
+        size: CGSize,
         isSelected: Bool,
         isConnectSource: Bool
     ) -> some View {
+        let customFill = colorFromHex(node.fillColorHex)
+        let customStroke = colorFromHex(node.strokeColorHex)
         let borderColor = isConnectSource
             ? Color.orange
-            : (isSelected ? appearance.theme.accent : appearance.theme.hairline.opacity(1.5))
-        let borderWidth: CGFloat = (isSelected || isConnectSource) ? 2 : 1
+            : (isSelected ? appearance.theme.accent : (customStroke ?? appearance.theme.hairline.opacity(1.6)))
+        let borderWidth: CGFloat = (isSelected || isConnectSource) ? 2 : 1.2
 
         ZStack {
             switch node.shape {
             case .rectangle:
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(appearance.theme.canvas)
+                RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
+                    .fill(customFill ?? appearance.theme.canvas)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
                             .strokeBorder(borderColor, lineWidth: borderWidth)
                     )
             case .rounded:
                 Capsule(style: .continuous)
-                    .fill(appearance.theme.selectionFill)
+                    .fill(customFill ?? appearance.theme.selectionFill)
                     .overlay(
                         Capsule(style: .continuous)
                             .strokeBorder(borderColor, lineWidth: borderWidth)
                     )
+            case .ellipse:
+                Ellipse()
+                    .fill(customFill ?? appearance.theme.canvas)
+                    .overlay(
+                        Ellipse()
+                            .strokeBorder(borderColor, lineWidth: borderWidth)
+                    )
             case .diamond:
                 IPadDiamondShape()
-                    .fill(appearance.theme.surface)
+                    .fill(customFill ?? appearance.theme.surface)
                     .overlay(
                         IPadDiamondShape()
                             .stroke(borderColor, lineWidth: borderWidth)
                     )
-            case .sticky:
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.yellow.opacity(0.18))
+            case .text:
+                RoundedRectangle(cornerRadius: 8 * zoomScale, style: .continuous)
+                    .fill(customFill?.opacity(0.6) ?? Color.clear)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(isSelected ? appearance.theme.accent : Color.orange.opacity(0.35), lineWidth: borderWidth)
+                        RoundedRectangle(cornerRadius: 8 * zoomScale, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? appearance.theme.accent.opacity(0.8) : Color.clear,
+                                style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])
+                            )
+                    )
+            case .sticky:
+                RoundedRectangle(cornerRadius: 12 * zoomScale, style: .continuous)
+                    .fill(customFill ?? Color.yellow.opacity(0.18))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12 * zoomScale, style: .continuous)
+                            .strokeBorder(isSelected ? appearance.theme.accent : (customStroke ?? Color.orange.opacity(0.35)), lineWidth: borderWidth)
                     )
             }
 
             Text(node.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(appearance.theme.ink)
+                .font(.system(size: max(11, 14.5 * zoomScale), weight: node.shape == .text ? .medium : .semibold))
+                .foregroundStyle(customFill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : appearance.theme.ink)
                 .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, node.shape == .diamond ? 24 : 12)
-                .padding(.vertical, 8)
+                .lineLimit(4)
+                .padding(.horizontal, (node.shape == .diamond ? 24 : 12) * zoomScale)
+                .padding(.vertical, 6 * zoomScale)
         }
-        .frame(width: CGFloat(node.width), height: CGFloat(node.height))
-        .shadow(color: Color.black.opacity(isSelected ? 0.12 : 0.05), radius: isSelected ? 10 : 5, y: 2)
+        .frame(width: size.width, height: size.height)
+        .shadow(
+            color: node.shape == .text ? .clear : Color.black.opacity(isSelected ? 0.12 : 0.05),
+            radius: isSelected ? 10 : 5,
+            y: 2
+        )
+    }
+
+    private func resizeHandle(for node: LeafspanCanvasNode) -> some View {
+        Circle()
+            .fill(appearance.theme.canvas)
+            .frame(width: 16, height: 16)
+            .overlay(Circle().strokeBorder(appearance.theme.accent, lineWidth: 2))
+            .offset(x: 6, y: 6)
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        resizeDeltas[node.id] = value.translation
+                    }
+                    .onEnded { value in
+                        let safeZoom = max(0.2, zoomScale)
+                        let newSize = CGSize(
+                            width: max(80, CGFloat(node.width) + value.translation.width / safeZoom),
+                            height: max(40, CGFloat(node.height) + value.translation.height / safeZoom)
+                        )
+                        resizeDeltas[node.id] = nil
+                        onResizeNode(node.id, newSize)
+                    }
+            )
     }
 
     private func nodeActionBar(for node: LeafspanCanvasNode) -> some View {
         IPadFloatingGlassPill(cornerRadius: 14) {
             HStack(spacing: 4) {
-                Button {
-                    onEditNode(node)
-                } label: {
+                Button { onEditNode(node) } label: {
                     Image(systemName: "pencil")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 32, height: 30)
+                        .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.plain)
 
-                Button {
-                    onStartConnect(node.id)
+                // Excalidraw pastel color swatches
+                HStack(spacing: 5) {
+                    ForEach(IPadCanvasNodeSwatch.palette) { swatch in
+                        let active = node.fillColorHex == swatch.fillHex
+                        Button {
+                            onStyleNode(node.id, swatch.fillHex, swatch.strokeHex)
+                        } label: {
+                            Circle()
+                                .fill(swatch.previewColor)
+                                .frame(width: 14, height: 14)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(appearance.theme.ink, lineWidth: active ? 1.8 : 0)
+                                        .padding(-2)
+                                )
+                                .frame(width: 20, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 2)
+
+                Menu {
+                    Button { onStartConnect(node.id, .curved) } label: {
+                        Label(String(localized: "Curved Arrow"), systemImage: "arrow.up.right")
+                    }
+                    Button { onStartConnect(node.id, .straight) } label: {
+                        Label(String(localized: "Straight Arrow"), systemImage: "arrow.right")
+                    }
+                    Button { onStartConnect(node.id, .dashed) } label: {
+                        Label(String(localized: "Dashed Arrow"), systemImage: "ellipsis")
+                    }
                 } label: {
                     Image(systemName: "arrow.right.circle")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(connectingFromNodeID == node.id ? Color.orange : appearance.theme.accent)
-                        .frame(width: 32, height: 30)
+                        .frame(width: 30, height: 30)
+                } primaryAction: {
+                    onStartConnect(node.id, .curved)
+                }
+
+                Button { onDuplicateNode(node) } label: {
+                    Image(systemName: "plus.square.on.square")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.plain)
 
-                Button {
-                    onDeleteNode(node.id)
-                } label: {
+                Button { onDeleteNode(node.id) } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color.red.opacity(0.85))
-                        .frame(width: 32, height: 30)
+                        .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.plain)
             }

@@ -61,6 +61,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var confirmsClearPage = false
     @State private var selectedNodeID: String?
     @State private var connectingFromNodeID: String?
+    @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingNode: LeafspanCanvasNode?
     @State private var editingNodeTitle = "" 
 
@@ -283,6 +284,12 @@ struct IPadHandwrittenNoteView: View {
                     }
                     Button { addFlowchartNode(shape: .diamond, defaultTitle: String(localized: "Decision")) } label: {
                         Label(String(localized: "Decision"), systemImage: "diamond")
+                    }
+                    Button { addFlowchartNode(shape: .ellipse, defaultTitle: String(localized: "Ellipse")) } label: {
+                        Label(String(localized: "Ellipse"), systemImage: "oval")
+                    }
+                    Button { addFlowchartNode(shape: .text, defaultTitle: String(localized: "Text Box")) } label: {
+                        Label(String(localized: "Text Box"), systemImage: "textformat")
                     }
                     Button { addFlowchartNode(shape: .sticky, defaultTitle: String(localized: "Sticky Note")) } label: {
                         Label(String(localized: "Sticky Note"), systemImage: "note.text")
@@ -667,8 +674,12 @@ struct IPadHandwrittenNoteView: View {
             selectedNodeID: $selectedNodeID,
             connectingFromNodeID: $connectingFromNodeID,
             onMoveNode: { id, pt in moveNode(id, to: pt) },
+            onResizeNode: { id, size in resizeNode(id, to: size) },
+            onStyleNode: { id, fill, stroke in styleNode(id, fillHex: fill, strokeHex: stroke) },
+            onDuplicateNode: { node in duplicateNode(node) },
             onSelectNode: { id in handleNodeTap(id) },
-            onStartConnect: { id in
+            onStartConnect: { id, style in
+                pendingConnectorStyle = style
                 connectingFromNodeID = (connectingFromNodeID == id) ? nil : id
             },
             onEditNode: { node in
@@ -712,7 +723,7 @@ struct IPadHandwrittenNoteView: View {
             }
             if !exists {
                 current.connectors.append(
-                    LeafspanCanvasConnector(pageID: currentPageID, fromNodeID: sourceID, toNodeID: id)
+                    LeafspanCanvasConnector(pageID: currentPageID, fromNodeID: sourceID, toNodeID: id, style: pendingConnectorStyle)
                 )
                 descriptor = current
                 persistDescriptor(current)
@@ -731,6 +742,43 @@ struct IPadHandwrittenNoteView: View {
         current.nodes[idx].x = max(60, Double(point.x))
         current.nodes[idx].y = max(60, Double(point.y))
         descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func resizeNode(_ id: String, to size: CGSize) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        current.nodes[idx].width = max(80, Double(size.width))
+        current.nodes[idx].height = max(40, Double(size.height))
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func styleNode(_ id: String, fillHex: String?, strokeHex: String?) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        current.nodes[idx].fillColorHex = fillHex
+        current.nodes[idx].strokeColorHex = strokeHex
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func duplicateNode(_ source: LeafspanCanvasNode) {
+        guard var current = descriptor else { return }
+        let clone = LeafspanCanvasNode(
+            pageID: source.pageID,
+            shape: source.shape,
+            title: source.title,
+            x: source.x + 36,
+            y: source.y + 36,
+            width: source.width,
+            height: source.height,
+            fillColorHex: source.fillColorHex,
+            strokeColorHex: source.strokeColorHex
+        )
+        current.nodes.append(clone)
+        descriptor = current
+        selectedNodeID = clone.id
         persistDescriptor(current)
     }
 
@@ -1353,6 +1401,12 @@ struct IPadHandwrittenNoteView: View {
                         path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
                         path.close()
                         UIColor.secondarySystemBackground.setFill()
+                    case .ellipse:
+                        path = UIBezierPath(ovalIn: rect)
+                        UIColor.white.setFill()
+                    case .text:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: 6)
+                        UIColor.clear.setFill()
                     case .sticky:
                         path = UIBezierPath(roundedRect: rect, cornerRadius: 12)
                         UIColor.systemYellow.withAlphaComponent(0.22).setFill()

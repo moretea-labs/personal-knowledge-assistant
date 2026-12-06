@@ -217,7 +217,15 @@ public enum LeafspanCanvasNodeShape: String, Codable, CaseIterable, Hashable, Se
     case rectangle
     case rounded
     case diamond
+    case ellipse
+    case text
     case sticky
+}
+
+public enum LeafspanCanvasConnectorStyle: String, Codable, CaseIterable, Hashable, Sendable {
+    case curved
+    case straight
+    case dashed
 }
 
 public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
@@ -229,6 +237,8 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
     public var y: Double
     public var width: Double
     public var height: Double
+    public var fillColorHex: String?
+    public var strokeColorHex: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -238,7 +248,9 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         x: Double,
         y: Double,
         width: Double = 160,
-        height: Double = 64
+        height: Double = 64,
+        fillColorHex: String? = nil,
+        strokeColorHex: String? = nil
     ) {
         self.id = id
         self.pageID = pageID
@@ -247,7 +259,27 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         self.x = x
         self.y = y
         self.width = max(80, width)
-        self.height = max(44, height)
+        self.height = max(40, height)
+        self.fillColorHex = fillColorHex
+        self.strokeColorHex = strokeColorHex
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, pageID, shape, title, x, y, width, height, fillColorHex, strokeColorHex
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        pageID = try c.decode(LeafspanInkPageID.self, forKey: .pageID)
+        shape = try c.decode(LeafspanCanvasNodeShape.self, forKey: .shape)
+        title = try c.decode(String.self, forKey: .title)
+        x = try c.decode(Double.self, forKey: .x)
+        y = try c.decode(Double.self, forKey: .y)
+        width = max(80, try c.decode(Double.self, forKey: .width))
+        height = max(40, try c.decode(Double.self, forKey: .height))
+        fillColorHex = try c.decodeIfPresent(String.self, forKey: .fillColorHex)
+        strokeColorHex = try c.decodeIfPresent(String.self, forKey: .strokeColorHex)
     }
 }
 
@@ -257,19 +289,36 @@ public struct LeafspanCanvasConnector: Identifiable, Codable, Equatable, Sendabl
     public var fromNodeID: String
     public var toNodeID: String
     public var label: String?
+    public var style: LeafspanCanvasConnectorStyle
 
     public init(
         id: String = UUID().uuidString,
         pageID: LeafspanInkPageID,
         fromNodeID: String,
         toNodeID: String,
-        label: String? = nil
+        label: String? = nil,
+        style: LeafspanCanvasConnectorStyle = .curved
     ) {
         self.id = id
         self.pageID = pageID
         self.fromNodeID = fromNodeID
         self.toNodeID = toNodeID
         self.label = label
+        self.style = style
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, pageID, fromNodeID, toNodeID, label, style
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        pageID = try c.decode(LeafspanInkPageID.self, forKey: .pageID)
+        fromNodeID = try c.decode(String.self, forKey: .fromNodeID)
+        toNodeID = try c.decode(String.self, forKey: .toNodeID)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        style = try c.decodeIfPresent(LeafspanCanvasConnectorStyle.self, forKey: .style) ?? .curved
     }
 }
 

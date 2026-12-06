@@ -160,4 +160,45 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(decoded.nodes, [n1, n2])
         XCTAssertEqual(decoded.connectors, [c1])
     }
+
+    func testExcalidrawNodeStylingAndConnectorStylesRoundTrip() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let n1 = LeafspanCanvasNode(
+            id: "e1",
+            pageID: pageID,
+            shape: .ellipse,
+            title: "Concept",
+            x: 200,
+            y: 180,
+            width: 180,
+            height: 80,
+            fillColorHex: "#EBF3FE",
+            strokeColorHex: "#2E5C94"
+        )
+        let n2 = LeafspanCanvasNode(
+            id: "t1",
+            pageID: pageID,
+            shape: .text,
+            title: "Annotation",
+            x: 420,
+            y: 180
+        )
+        let c1 = LeafspanCanvasConnector(
+            id: "c-dash",
+            pageID: pageID,
+            fromNodeID: "e1",
+            toNodeID: "t1",
+            style: .dashed
+        )
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: .init(width: 840, height: 1188)))],
+            layers: [],
+            nodes: [n1, n2],
+            connectors: [c1]
+        )
+        let data = try JSONEncoder().encode(descriptor)
+        let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+        XCTAssertEqual(decoded.nodes, [n1, n2])
+        XCTAssertEqual(decoded.connectors, [c1])
+    }
 }
