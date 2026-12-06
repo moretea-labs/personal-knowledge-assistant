@@ -1142,6 +1142,9 @@ private struct LocalImagePreview: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var loadedImage: UIImage?
     @State private var didFail = false
+    @State private var imageReloadToken = 0
+    @State private var isSavingAnnotation = false
+    @State private var confirmsDiscardAnnotation = false
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @GestureState private var pinchScale: CGFloat = 1
@@ -1252,10 +1255,19 @@ private struct LocalImagePreview: View {
                         }
                     }
             } else if didFail {
-                ContentUnavailableView(
-                    String(localized: "Unable to Open Document"),
-                    systemImage: "exclamationmark.triangle"
-                )
+                ContentUnavailableView {
+                    Label(
+                        String(localized: "Unable to Open Document"),
+                        systemImage: "exclamationmark.triangle"
+                    )
+                } description: {
+                    EmptyView()
+                } actions: {
+                    Button(String(localized: "Refresh")) {
+                        imageReloadToken &+= 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             } else {
                 ProgressView()
                     .controlSize(.regular)
@@ -1347,7 +1359,21 @@ private struct LocalImagePreview: View {
             }
         }
         .clipped()
-        .task(id: url) {
+        .confirmationDialog(
+            String(localized: "Discard Annotations?"),
+            isPresented: $confirmsDiscardAnnotation,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Discard"), role: .destructive) {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                    drawing = PKDrawing()
+                    drawingHistory.removeAll()
+                    isAnnotating = false
+                }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        }
+        .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)") {
             loadedImage = nil
             didFail = false
             scale = 1
@@ -1441,10 +1467,13 @@ private struct LocalImagePreview: View {
                 .accessibilityLabel(String(localized: "Undo"))
 
                 Button {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                        drawing = PKDrawing()
-                        drawingHistory.removeAll()
-                        isAnnotating = false
+                    if drawing.strokes.isEmpty {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                            drawingHistory.removeAll()
+                            isAnnotating = false
+                        }
+                    } else {
+                        confirmsDiscardAnnotation = true
                     }
                 } label: {
                     Text(String(localized: "Cancel"))
@@ -1454,6 +1483,7 @@ private struct LocalImagePreview: View {
                         .padding(.vertical, 5)
                 }
                 .buttonStyle(.plain)
+                .disabled(isSavingAnnotation)
                 .keyboardShortcut(.cancelAction)
 
                 Button {
@@ -1467,7 +1497,7 @@ private struct LocalImagePreview: View {
                         .background(Capsule(style: .continuous).fill(appearance.theme.accent))
                 }
                 .buttonStyle(.plain)
-                .disabled(drawing.strokes.isEmpty)
+                .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -1489,6 +1519,7 @@ private struct LocalImagePreview: View {
     }
 
     private func saveAnnotatedImage() {
+        guard !isSavingAnnotation else { return }
         let targetURL = url
         let currentDrawing = drawing
         let overlaySize = canvasSize
@@ -1497,10 +1528,12 @@ private struct LocalImagePreview: View {
             isAnnotating = false
             return
         }
+        isSavingAnnotation = true
         Task.detached(priority: .userInitiated) {
             let baseImage = UIImage(contentsOfFile: targetURL.path) ?? fallbackImage
             guard let baseImage else {
                 await MainActor.run {
+                    isSavingAnnotation = false
                     showToast(String(localized: "Failed to save annotated image"))
                 }
                 return
@@ -1524,6 +1557,7 @@ private struct LocalImagePreview: View {
                 : rendered.pngData()
             guard let data else {
                 await MainActor.run {
+                    isSavingAnnotation = false
                     showToast(String(localized: "Failed to save annotated image"))
                 }
                 return
@@ -1531,6 +1565,7 @@ private struct LocalImagePreview: View {
             do {
                 try data.write(to: targetURL, options: .atomic)
                 await MainActor.run {
+                    isSavingAnnotation = false
                     IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
                     loadedImage = rendered
                     drawing = PKDrawing()
@@ -1542,6 +1577,7 @@ private struct LocalImagePreview: View {
                 }
             } catch {
                 await MainActor.run {
+                    isSavingAnnotation = false
                     showToast(error.localizedDescription)
                 }
             }

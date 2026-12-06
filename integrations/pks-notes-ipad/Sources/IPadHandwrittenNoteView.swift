@@ -63,6 +63,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var strokeWidthTier = 1
     @State private var saveTask: Task<Void, Never>?
     @State private var pageLoadTask: Task<Void, Never>?
+    @State private var loadErrorMessage: String?
+    @State private var packageReloadToken = 0
     @State private var statusMessage: String?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
@@ -338,12 +340,32 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }
+        .overlay {
+            if descriptor == nil, let loadErrorMessage {
+                ZStack {
+                    appearance.theme.canvas
+                    ContentUnavailableView {
+                        Label(
+                            String(localized: "Unable to Open Document"),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        Text(loadErrorMessage)
+                    } actions: {
+                        Button(String(localized: "Refresh")) {
+                            packageReloadToken &+= 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 handwrittenModePill
             }
         }
-        .task(id: url) {
+        .task(id: "\(url.standardizedFileURL.path)#\(packageReloadToken)") {
             inkState.inputPolicy.fingerDraws = fingerDrawsPreference
             inkState.usesPixelEraser = pixelEraserPreference
             await loadPackage()
@@ -1877,6 +1899,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func loadPackage() async {
+        loadErrorMessage = nil
         if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
            let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
             paperTemplate = savedTemplate
@@ -1926,6 +1949,7 @@ struct IPadHandwrittenNoteView: View {
             currentPageIndex = 0
             await loadPagePayload(at: 0)
         } catch {
+            loadErrorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
         }
     }

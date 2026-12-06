@@ -414,3 +414,6 @@
 
 "Failed to create linked Markdown note" = "Failed to create linked Markdown note";
 "Failed to save annotated image" = "Failed to save annotated image";
+
+"Discard Annotations?" = "Discard Annotations?";
+"Discard" = "Discard";

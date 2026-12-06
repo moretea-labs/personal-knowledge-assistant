@@ -1192,7 +1192,7 @@ private struct IPadInlineLeafnoteCard: View {
                 previewImage = cached
             } else {
                 let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: doc)
-                if !Task.isCancelled, let loaded {
+                if !Task.isCancelled {
                     previewImage = loaded
                 }
             }
