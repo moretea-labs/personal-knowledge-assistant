@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import LeafspanShared
 
 @MainActor
 final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
@@ -11,6 +12,8 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var lastMaintenanceReport: EmbeddedPKSStorageMaintenance?
     @Published private(set) var lastExpiredPurgeResult: EmbeddedPKSExpiredIndexPurgeResult?
     @Published private(set) var indexDatabaseBytes: UInt64 = 0
+    @Published private(set) var lastAttachmentAuditReport: LeafspanAttachmentAuditReport?
+    @Published private(set) var isAuditingAttachments = false
 
     static let expiredPurgeCooldown: TimeInterval = 24 * 60 * 60
 
@@ -226,6 +229,70 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "索引优化失败"
                 : "Unable to optimize index."
+        }
+    }
+
+    func auditOrphanedAttachments() async {
+        guard !isAuditingAttachments else { return }
+        let currentSources = await registry.sources()
+        sources = currentSources
+        var seenRoots: Set<String> = []
+        var uniqueRoots: [URL] = []
+        for source in currentSources {
+            let rootURL = URL(fileURLWithPath: source.lastKnownPath).standardizedFileURL
+            if seenRoots.insert(rootURL.path).inserted {
+                uniqueRoots.append(rootURL)
+            }
+        }
+        guard !uniqueRoots.isEmpty else {
+            lastAttachmentAuditReport = LeafspanAttachmentAuditReport(
+                scannedNotes: 0,
+                scannedAttachments: 0,
+                orphanedAttachments: []
+            )
+            statusIsError = false
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "请先添加至少一个本地资料库文件夹。"
+                : "Add at least one local library folder first."
+            return
+        }
+
+        isAuditingAttachments = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isAuditingAttachments = false }
+
+        let aggregated = await Task.detached(priority: .utility) {
+            var totalNotes = 0
+            var totalAttachments = 0
+            var orphans: [LeafspanOrphanedAttachment] = []
+            for root in uniqueRoots {
+                let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+                totalNotes += report.scannedNotes
+                totalAttachments += report.scannedAttachments
+                orphans.append(contentsOf: report.orphanedAttachments)
+            }
+            return LeafspanAttachmentAuditReport(
+                scannedNotes: totalNotes,
+                scannedAttachments: totalAttachments,
+                orphanedAttachments: orphans
+            )
+        }.value
+
+        lastAttachmentAuditReport = aggregated
+        statusIsError = false
+        if aggregated.orphanedAttachments.isEmpty {
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "已检查 \(aggregated.scannedNotes) 篇笔记与 \(aggregated.scannedAttachments) 个附件，未发现孤立附件。"
+                : "Checked \(aggregated.scannedNotes) notes and \(aggregated.scannedAttachments) attachments: no orphaned files found."
+        } else {
+            let sizeText = ByteCountFormatter.string(
+                fromByteCount: Int64(min(aggregated.reclaimableBytes, UInt64(Int64.max))),
+                countStyle: .file
+            )
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "在 \(aggregated.scannedNotes) 篇笔记中发现 \(aggregated.orphanedAttachments.count) 个孤立附件（约 \(sizeText)，仅只读巡检）。"
+                : "Found \(aggregated.orphanedAttachments.count) orphaned attachments (\(sizeText)) across \(aggregated.scannedNotes) notes (read-only audit)."
         }
     }
 

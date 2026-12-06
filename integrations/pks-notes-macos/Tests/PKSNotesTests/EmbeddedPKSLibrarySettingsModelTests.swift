@@ -206,5 +206,38 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertNotNil(model.lastMaintenanceReport)
         XCTAssertNotNil(model.lastExpiredPurgeResult)
     }
+
+    @MainActor
+    func testAuditOrphanedAttachmentsReportsUnreferencedAssetsReadOnly() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-Audit-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        let assets = root.appendingPathComponent("Assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "![kept](Assets/kept.png)\n".write(
+            to: root.appendingPathComponent("Note.md"), atomically: true, encoding: .utf8
+        )
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: assets.appendingPathComponent("kept.png"))
+        try Data(repeating: 0xAB, count: 64).write(to: assets.appendingPathComponent("orphan.png"))
+
+        let suite = "Leafspan-Library-Settings-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(registry: registry, core: core)
+        _ = await model.add(folder: root, excludingWorkspace: nil)
+
+        await model.auditOrphanedAttachments()
+        XCTAssertFalse(model.statusIsError)
+        let report = try XCTUnwrap(model.lastAttachmentAuditReport)
+        XCTAssertEqual(report.scannedNotes, 1)
+        XCTAssertEqual(report.scannedAttachments, 2)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["Assets/orphan.png"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: assets.appendingPathComponent("orphan.png").path))
+    }
     #endif
 }

@@ -1591,8 +1591,12 @@ struct GlobalSearchSettingsView: View {
                     Button(chinese ? "优化索引" : "Optimize Index") {
                         Task { await librarySettings.optimizeIndexStorage() }
                     }
-                    .disabled(librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil)
-                    if librarySettings.isRefreshingAll {
+                    .disabled(librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil || librarySettings.isAuditingAttachments)
+                    Button(chinese ? "检查孤立附件" : "Check Orphaned Attachments") {
+                        Task { await librarySettings.auditOrphanedAttachments() }
+                    }
+                    .disabled(librarySettings.sources.isEmpty || librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil || librarySettings.isAuditingAttachments)
+                    if librarySettings.isRefreshingAll || librarySettings.isAuditingAttachments {
                         ProgressView().controlSize(.small)
                     }
                 }
@@ -1604,6 +1608,28 @@ struct GlobalSearchSettingsView: View {
                     Text(chinese ? "离线派生索引占用：\(sizeText)" : "Offline derived index: \(sizeText)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+                if let audit = librarySettings.lastAttachmentAuditReport, !audit.orphanedAttachments.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(audit.orphanedAttachments.prefix(5), id: \.url) { item in
+                            let itemSize = ByteCountFormatter.string(
+                                fromByteCount: Int64(min(item.byteSize, UInt64(Int64.max))),
+                                countStyle: .file
+                            )
+                            Text("• \(item.relativePath) (\(itemSize))")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        if audit.orphanedAttachments.count > 5 {
+                            Text(chinese
+                                 ? "另有 \(audit.orphanedAttachments.count - 5) 个未显示…"
+                                 : "and \(audit.orphanedAttachments.count - 5) more…")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if let status = librarySettings.statusMessage {
                     Text(status)
