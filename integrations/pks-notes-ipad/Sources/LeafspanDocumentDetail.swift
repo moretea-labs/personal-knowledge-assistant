@@ -3516,14 +3516,34 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
     private let cache: NSCache<NSString, PDFDocument> = {
         let c = NSCache<NSString, PDFDocument>()
         c.countLimit = 4
+        c.totalCostLimit = 96 * 1024 * 1024
         return c
     }()
     private let lock = NSLock()
     private var keysByPath: [String: Set<NSString>] = [:]
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.evictAll()
+        }
+    }
+
+    func evictAll() {
+        cache.removeAllObjects()
+        lock.lock()
+        keysByPath.removeAll()
+        lock.unlock()
+    }
 
     func load(url: URL) -> PDFDocument? {
         let path = url.standardizedFileURL.path
-        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
         let key = "\(path)#\(Int64(mtime.rounded()))" as NSString
         if let cached = cache.object(forKey: key) {
             return cached
@@ -3531,7 +3551,8 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
         guard let loaded = IPadCoordinatedFileReader.loadPDF(from: url), loaded.pageCount > 0 else {
             return nil
         }
-        cache.setObject(loaded, forKey: key)
+        let estimatedCost = max(1, values?.fileSize ?? (loaded.pageCount * 64 * 1024))
+        cache.setObject(loaded, forKey: key, cost: estimatedCost)
         lock.lock()
         keysByPath[path, default: []].insert(key)
         lock.unlock()

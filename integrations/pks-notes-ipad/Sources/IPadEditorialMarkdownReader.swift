@@ -1,5 +1,6 @@
 import LeafspanShared
 import SwiftUI
+import UIKit
 
 struct IPadEditorialMarkdownReader: View {
     let markdown: String
@@ -74,6 +75,14 @@ struct IPadEditorialMarkdownReader: View {
     private static let preparedCache: NSCache<NSString, PreparedBox> = {
         let c = NSCache<NSString, PreparedBox>()
         c.countLimit = 12
+        c.totalCostLimit = 8 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak c] _ in
+            c?.removeAllObjects()
+        }
         return c
     }()
 
@@ -101,7 +110,7 @@ struct IPadEditorialMarkdownReader: View {
         }
         if markdown.count <= 8_000 {
             let built = PreparedContent.build(from: markdown)
-            Self.preparedCache.setObject(PreparedBox(built), forKey: key)
+            Self.preparedCache.setObject(PreparedBox(built), forKey: key, cost: max(1, markdown.utf8.count * 4))
             return built
         }
         return nil

@@ -2533,10 +2533,26 @@ private final class IPadPageThumbMemoryCache: @unchecked Sendable {
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 48
+        c.totalCostLimit = 32 * 1024 * 1024
         return c
     }()
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.cache.removeAllObjects()
+        }
+    }
+
     func object(forKey key: String) -> UIImage? { cache.object(forKey: key as NSString) }
-    func setObject(_ img: UIImage, forKey key: String) { cache.setObject(img, forKey: key as NSString) }
+    func setObject(_ img: UIImage, forKey key: String) {
+        let pixelCost = Int(img.size.width * img.scale * img.size.height * img.scale * 4)
+        cache.setObject(img, forKey: key as NSString, cost: max(1, pixelCost))
+    }
 }
 
 private struct IPadHandwrittenPageThumb: View {
