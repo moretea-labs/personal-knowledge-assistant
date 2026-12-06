@@ -1557,60 +1557,95 @@ struct IPadHandwrittenNoteView: View {
 
     private var pagesPopover: some View {
         NavigationStack {
-            List {
-                ForEach(0..<activePageCount, id: \.self) { index in
-                    HStack(spacing: 12) {
-                        Button {
-                            currentPageIndex = index
-                            showsPagesPopover = false
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: index == currentPageIndex ? "doc.fill" : "doc")
-                                    .foregroundStyle(index == currentPageIndex ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                Text(String(format: String(localized: "Page %d"), index + 1))
-                                    .font(.subheadline.weight(index == currentPageIndex ? .semibold : .regular))
-                                    .foregroundStyle(appearance.theme.ink)
-                                Spacer()
-                                if index == currentPageIndex {
-                                    Image(systemName: "checkmark")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(appearance.theme.accent)
+            ScrollView {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12),
+                    ],
+                    spacing: 14
+                ) {
+                    ForEach(0..<activePageCount, id: \.self) { index in
+                        if let desc = descriptor, desc.pages.indices.contains(index) {
+                            let page = desc.pages[index]
+                            let isCurrent = index == currentPageIndex
+                            VStack(spacing: 6) {
+                                Button {
+                                    currentPageIndex = index
+                                    showsPagesPopover = false
+                                } label: {
+                                    IPadHandwrittenPageThumb(
+                                        store: store,
+                                        page: page,
+                                        layer: desc.layers.first { $0.pageID == page.id },
+                                        livePayload: isCurrent ? inkState.drawingPayload : nil,
+                                        nodes: desc.nodes.filter { $0.pageID == page.id },
+                                        connectors: desc.connectors.filter { $0.pageID == page.id },
+                                        isCurrent: isCurrent
+                                    )
                                 }
-                            }
-                            .frame(minHeight: 40)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
+                                .buttonStyle(.plain)
 
-                        Button {
-                            duplicatePage(at: index)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .font(.caption)
-                                .foregroundStyle(appearance.theme.secondaryInk)
-                                .frame(width: 30, height: 32)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Duplicate Page"))
+                                HStack(spacing: 4) {
+                                    Text("\(index + 1)")
+                                        .font(.caption.weight(isCurrent ? .bold : .medium).monospacedDigit())
+                                        .foregroundStyle(isCurrent ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                    Spacer()
+                                    if index > 0 {
+                                        Button {
+                                            movePage(from: index, to: index - 1)
+                                        } label: {
+                                            Image(systemName: "arrow.left")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Move Page Earlier"))
+                                    }
+                                    if index + 1 < activePageCount {
+                                        Button {
+                                            movePage(from: index, to: index + 1)
+                                        } label: {
+                                            Image(systemName: "arrow.right")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Move Page Later"))
+                                    }
+                                    Button {
+                                        duplicatePage(at: index)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .foregroundStyle(appearance.theme.secondaryInk)
+                                            .frame(width: 24, height: 24)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Duplicate Page"))
 
-                        if activePageCount > 1 {
-                            Button(role: .destructive) {
-                                deletePage(at: index)
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.caption)
-                                    .foregroundStyle(.red.opacity(0.8))
-                                    .frame(width: 32, height: 32)
+                                    if activePageCount > 1 {
+                                        Button(role: .destructive) {
+                                            deletePage(at: index)
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 10.5, weight: .medium))
+                                                .foregroundStyle(.red.opacity(0.8))
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Delete Page"))
+                                    }
+                                }
+                                .padding(.horizontal, 4)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Delete Page"))
                         }
                     }
-                    .listRowBackground(appearance.theme.canvas)
                 }
+                .padding(14)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .background(appearance.theme.canvas)
             .navigationTitle(String(localized: "Pages"))
             .navigationBarTitleDisplayMode(.inline)
@@ -1625,7 +1660,26 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }
-        .frame(width: 270, height: 320)
+        .frame(width: 360, height: 460)
+    }
+
+    private func movePage(from sourceIndex: Int, to destinationIndex: Int) {
+        guard var current = descriptor,
+              current.pages.indices.contains(sourceIndex),
+              current.pages.indices.contains(destinationIndex),
+              sourceIndex != destinationIndex else { return }
+        flushCurrentPageSync()
+        let moved = current.pages.remove(at: sourceIndex)
+        current.pages.insert(moved, at: destinationIndex)
+        descriptor = current
+        persistDescriptor(current)
+        if currentPageIndex == sourceIndex {
+            currentPageIndex = destinationIndex
+        } else if sourceIndex < currentPageIndex && destinationIndex >= currentPageIndex {
+            currentPageIndex -= 1
+        } else if sourceIndex > currentPageIndex && destinationIndex <= currentPageIndex {
+            currentPageIndex += 1
+        }
     }
 
     private func clearCurrentPage() {
@@ -2001,5 +2055,115 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }.value
+    }
+}
+
+private struct IPadHandwrittenPageThumb: View {
+    let store: LeafspanInkPackageStore
+    let page: LeafspanInkPageDescriptor
+    let layer: LeafspanInkLayerDescriptor?
+    let livePayload: Data?
+    let nodes: [LeafspanCanvasNode]
+    let connectors: [LeafspanCanvasConnector]
+    let isCurrent: Bool
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white)
+
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            } else {
+                Image(systemName: "doc")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(appearance.theme.mutedInk.opacity(0.6))
+            }
+        }
+        .aspectRatio(
+            max(0.55, min(1.8, CGFloat(page.coordinateSpace.canvasSize.width / max(1, page.coordinateSpace.canvasSize.height)))),
+            contentMode: .fit
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: 156)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isCurrent ? appearance.theme.accent : appearance.theme.hairline, lineWidth: isCurrent ? 2.2 : 0.8)
+        )
+        .shadow(color: .black.opacity(isCurrent ? 0.1 : 0.04), radius: isCurrent ? 6 : 3, y: 2)
+        .task(id: "\(page.id.rawValue)-\(nodes.count)-\(connectors.count)") {
+            let payload: Data
+            if let livePayload {
+                payload = livePayload
+            } else if let layer {
+                payload = (try? await store.loadPayload(for: layer)) ?? Data()
+            } else {
+                payload = Data()
+            }
+            let pageCopy = page
+            let nodesCopy = nodes
+            let connsCopy = connectors
+            let rendered: UIImage? = await Task.detached(priority: .utility) {
+                let inkImg: UIImage?
+                if !payload.isEmpty,
+                   let png = try? await IPadPencilKitInkPreviewRenderer().render(
+                       payload: payload,
+                       format: .pencilKitDrawingV1,
+                       page: pageCopy,
+                       output: .png
+                   ) {
+                    inkImg = UIImage(data: png)
+                } else {
+                    inkImg = nil
+                }
+                guard inkImg != nil || !nodesCopy.isEmpty else { return nil }
+                let canvasW = max(320, CGFloat(pageCopy.coordinateSpace.canvasSize.width))
+                let canvasH = max(320, CGFloat(pageCopy.coordinateSpace.canvasSize.height))
+                let targetW: CGFloat = 180
+                let scale = targetW / canvasW
+                let targetSize = CGSize(width: targetW, height: max(110, min(260, canvasH * scale)))
+                let renderer = UIGraphicsImageRenderer(size: targetSize)
+                return renderer.image { ctx in
+                    UIColor.white.setFill()
+                    ctx.fill(CGRect(origin: .zero, size: targetSize))
+                    if let inkImg {
+                        inkImg.draw(in: CGRect(origin: .zero, size: targetSize))
+                    }
+                    let byID = Dictionary(uniqueKeysWithValues: nodesCopy.map { ($0.id, $0) })
+                    UIColor.systemBlue.withAlphaComponent(0.75).setStroke()
+                    for c in connsCopy {
+                        guard let a = byID[c.fromNodeID], let b = byID[c.toNodeID] else { continue }
+                        let path = UIBezierPath()
+                        path.move(to: CGPoint(x: CGFloat(a.x) * scale, y: CGFloat(a.y) * scale))
+                        path.addLine(to: CGPoint(x: CGFloat(b.x) * scale, y: CGFloat(b.y) * scale))
+                        path.lineWidth = 1.0
+                        path.stroke()
+                    }
+                    for n in nodesCopy {
+                        let r = CGRect(
+                            x: (CGFloat(n.x) - CGFloat(n.width) / 2) * scale,
+                            y: (CGFloat(n.y) - CGFloat(n.height) / 2) * scale,
+                            width: max(12, CGFloat(n.width) * scale),
+                            height: max(8, CGFloat(n.height) * scale)
+                        )
+                        let path = UIBezierPath(roundedRect: r, cornerRadius: 3)
+                        (n.shape == .sticky ? UIColor.systemYellow.withAlphaComponent(0.3) : UIColor.secondarySystemBackground).setFill()
+                        path.fill()
+                        UIColor.systemBlue.withAlphaComponent(0.55).setStroke()
+                        path.lineWidth = 0.8
+                        path.stroke()
+                    }
+                }
+            }.value
+            if !Task.isCancelled {
+                image = rendered
+            }
+        }
     }
 }

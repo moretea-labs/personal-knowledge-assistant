@@ -262,3 +262,5 @@
 "Condition or label (e.g. Yes / No)" = "条件或标签（如：是 / 否）";
 "Yes" = "是";
 "No" = "否";
+"Move Page Earlier" = "前移一页";
+"Move Page Later" = "后移一页";
