@@ -2131,9 +2131,10 @@ struct IPadHandwrittenNoteView: View {
             showTransientStatus(String(localized: "Failed to create linked Markdown note"))
             return
         }
-        let markdown = "# \(baseName)\n\n![[\(url.lastPathComponent)]]\n\n\(cleaned)\n"
+        let pageRef = "#page-\(currentPageIndex + 1)"
+        let markdown = "# \(baseName)\n\n![[\(url.lastPathComponent)\(pageRef)]]\n\n\(cleaned)\n"
         do {
-            try markdown.write(to: created.url, atomically: true, encoding: .utf8)
+            _ = try LeafspanSafeFileWriter.writeTextAtomically(markdown, to: created.url, expectedModifiedAt: nil)
             IPadShelfThumbnailCache.shared.invalidate(url: created.url)
             foundation.activateCompanion(created)
             showTransientStatus(String(localized: "Created linked Markdown note"))
