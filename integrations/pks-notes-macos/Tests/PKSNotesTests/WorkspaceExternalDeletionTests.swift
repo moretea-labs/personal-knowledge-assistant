@@ -83,6 +83,15 @@ final class WorkspaceExternalDeletionTests: XCTestCase {
         XCTAssertTrue(model.isDirty)
         XCTAssertEqual(model.draft, movedDraft)
 
+        let movedAsyncSaved = await model.saveAsync()
+        XCTAssertFalse(movedAsyncSaved,
+                       "Production async save must fail closed for an externally moved source.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: movedNote.path),
+                       "Async save must not recreate the externally moved source at its stale path.")
+        XCTAssertEqual(try String(contentsOf: movedOutside, encoding: .utf8), originalMovedContent)
+        XCTAssertTrue(model.isDirty)
+        XCTAssertEqual(model.draft, movedDraft)
+
         let movedRecovery = try XCTUnwrap(model.saveDraftCopy())
         recoveredNotes.append(movedRecovery)
         XCTAssertTrue(WorkspaceFiles.contains(movedRecovery, in: root))
@@ -111,6 +120,14 @@ final class WorkspaceExternalDeletionTests: XCTestCase {
         model.save()
         XCTAssertFalse(FileManager.default.fileExists(atPath: deletedNote.path),
                        "Save must not silently recreate a deleted source file.")
+        XCTAssertTrue(model.isDirty)
+        XCTAssertEqual(model.draft, deletedDraft)
+
+        let deletedAsyncSaved = await model.saveAsync()
+        XCTAssertFalse(deletedAsyncSaved,
+                       "Production async save must fail closed for an externally deleted source.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deletedNote.path),
+                       "Async save must not silently recreate a deleted source file.")
         XCTAssertTrue(model.isDirty)
         XCTAssertEqual(model.draft, deletedDraft)
 

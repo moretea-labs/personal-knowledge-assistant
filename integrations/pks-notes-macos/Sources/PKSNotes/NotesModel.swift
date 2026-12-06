@@ -23,26 +23,37 @@ final class NotesModel: ObservableObject {
     @Published private(set) var globalFileIndexReady = false
     @Published private(set) var globalFileIndexRevision: UInt64 = 0
     @Published private(set) var loadingNote = false
-    @Published private(set) var selected: URL?
-    @Published private(set) var anonymousDraftID: UUID?
+    @Published private(set) var selected: URL? {
+        didSet { publishDocumentContentState() }
+    }
+    @Published private(set) var anonymousDraftID: UUID? {
+        didSet { publishDocumentContentState() }
+    }
     @Published private(set) var anonymousDraftTitleOverride: String?
     @Published private(set) var lastPromotedAnonymousDraftID: UUID?
     @Published private(set) var savedDrafts: [AnonymousDraftSummary] = []
     @Published private(set) var previewPDF: URL?
     @Published private(set) var previewImage: URL?
+    @Published private(set) var previewLeafnote: URL?
     @Published private(set) var previewPDFPage: Int?
     @Published private(set) var previewPDFAnchor: PDFSourceAnchor?
     @Published private(set) var previewPDFNavigationSequence: UInt64 = 0
     @Published private(set) var previewPDFReloadSequence: UInt64 = 0
-    @Published var draft: String = "" {
-        didSet {
+    private var draftStorage = ""
+    var draft: String {
+        get { draftStorage }
+        set {
+            draftStorage = newValue
             draftRevision &+= 1
             bodyRevision &+= 1
             invalidateMarkdownSemanticSnapshot()
             scheduleAutoSave()
+            publishDocumentContentState()
         }
     }
-    @Published private(set) var autoSavePending = false
+    private(set) var autoSavePending = false {
+        didSet { publishDocumentContentState() }
+    }
     /// UI-only ownership marker for the one async file-operation path.
     /// Filesystem state remains authoritative; this prevents overlapping
     /// rename/move/copy mutations while hydration/link preparation is awaiting.
@@ -51,7 +62,9 @@ final class NotesModel: ObservableObject {
     /// Window-local presentation state consumes this; the filesystem stays authoritative.
     @Published private(set) var pathMutation: WorkspacePathMutation?
     @Published private(set) var pathRemoval: WorkspacePathRemoval?
-    @Published private(set) var baseline: String = ""
+    private(set) var baseline: String = "" {
+        didSet { publishDocumentContentState() }
+    }
     @Published private(set) var externalTitle: String?
     @Published private(set) var externalBody: String? {
         didSet { bodyRevision &+= 1 }
@@ -62,10 +75,13 @@ final class NotesModel: ObservableObject {
     @Published private(set) var matchJumpSequence = 0
     @Published private(set) var matchedQuery = ""
     @Published private(set) var markdownAnchorRequest: MarkdownAnchorRequest?
+    let documentContentState = WorkspaceDocumentContentState()
     let searchState = WorkspaceSearchPresentationState()
-    @Published var query = "" {
-        didSet {
-            guard query != oldValue else { return }
+    var query: String {
+        get { searchState.query }
+        set {
+            guard newValue != searchState.query else { return }
+            searchState.query = newValue
             searchTask?.cancel()
             searchTask = nil
             hits = []
@@ -91,14 +107,33 @@ final class NotesModel: ObservableObject {
         get { searchState.searchFailed }
         set { searchState.searchFailed = newValue }
     }
-    @Published private(set) var backlinks: [NoteBacklink] = []
-    @Published private(set) var loadingBacklinks = false
-    @Published private(set) var backlinkSkippedCloudFiles = 0
-    @Published private(set) var relatedHits: [SearchHit] = []
-    @Published private(set) var loadingRelated = false
+    let relationshipState = WorkspaceRelationshipPresentationState()
+    private(set) var backlinks: [NoteBacklink] {
+        get { relationshipState.backlinks }
+        set { relationshipState.backlinks = newValue }
+    }
+    private(set) var loadingBacklinks: Bool {
+        get { relationshipState.loadingBacklinks }
+        set { relationshipState.loadingBacklinks = newValue }
+    }
+    private(set) var backlinkSkippedCloudFiles: Int {
+        get { relationshipState.backlinkSkippedCloudFiles }
+        set { relationshipState.backlinkSkippedCloudFiles = newValue }
+    }
+    private(set) var relatedHits: [SearchHit] {
+        get { relationshipState.relatedHits }
+        set { relationshipState.relatedHits = newValue }
+    }
+    private(set) var loadingRelated: Bool {
+        get { relationshipState.loadingRelated }
+        set { relationshipState.loadingRelated = newValue }
+    }
     @Published private(set) var recentNotes: [URL] = []
     @Published private(set) var favoriteNotes: [URL] = []
-    @Published private(set) var relatedError: String?
+    private(set) var relatedError: String? {
+        get { relationshipState.relatedError }
+        set { relationshipState.relatedError = newValue }
+    }
 
     let navigationHistory = DocumentNavigationHistory()
     var navigationVisits: [DocumentNavigationHistory.Visit] { navigationHistory.visits }
@@ -136,6 +171,15 @@ final class NotesModel: ObservableObject {
     // become content authorities; views can invalidate derived work in O(1).
     private(set) var draftRevision: UInt64 = 0
     private(set) var bodyRevision: UInt64 = 0
+
+    private func publishDocumentContentState() {
+        documentContentState.update(
+            draft: draft,
+            revision: draftRevision,
+            isDirty: isDirty,
+            autoSavePending: autoSavePending
+        )
+    }
 
     private struct CachedNote: Sendable {
         let content: String
@@ -206,6 +250,7 @@ final class NotesModel: ObservableObject {
     var documentIdentity: String {
         transientExternalURL?.path
             ?? selected?.path
+            ?? previewLeafnote?.standardizedFileURL.path
             ?? previewImage?.standardizedFileURL.path
             ?? anonymousDraftID.map { "draft:" + $0.uuidString }
             ?? previewSource?.documentId
@@ -297,12 +342,12 @@ final class NotesModel: ObservableObject {
         if isAnonymousDraft {
             return anonymousDraftTitleOverride ?? "Untitled"
         }
-        return externalTitle ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
+        return externalTitle ?? previewLeafnote?.deletingPathExtension().lastPathComponent ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
             ?? selected?.deletingPathExtension().lastPathComponent ?? previewSource?.title ?? "Leafspan"
     }
     var isDirty: Bool { (selected != nil || isAnonymousDraft) && (draft.utf8.count != baseline.utf8.count || draft != baseline) }
     var title: String {
-        externalTitle ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
+        externalTitle ?? previewLeafnote?.deletingPathExtension().lastPathComponent ?? previewImage?.lastPathComponent ?? previewPDF?.lastPathComponent
             ?? selected?.lastPathComponent
             ?? (isAnonymousDraft
                 ? (anonymousDraftTitleOverride ?? "Untitled")
@@ -802,6 +847,7 @@ final class NotesModel: ObservableObject {
         selected = nil
         previewPDF = nil
         previewImage = nil
+        previewLeafnote = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         markdownAnchorRequest = nil
@@ -1011,7 +1057,8 @@ final class NotesModel: ObservableObject {
             self.pendingExternalPaths.removeAll()
             self.externalRefreshTask = nil
             let indexRevisionBeforeReconcile = self.globalFileIndexRevision
-            self.followExternallyRenamedCleanNote()
+            await self.followExternallyRenamedCleanNote()
+            guard !Task.isCancelled, self.root == observedRoot else { return }
             self.discardMissingLoadedSubtrees()
             self.reloadNavigationPreferences()
             Self.workspaceLogger.info("Reconciled Recent/Favorites after external workspace batch.")
@@ -1048,20 +1095,56 @@ final class NotesModel: ObservableObject {
         }
     }
 
-    private func followExternallyRenamedCleanNote() {
+    private func followExternallyRenamedCleanNote() async {
         guard let oldNote = selected, !loadingNote, !isDirty,
               ["md", "markdown"].contains(oldNote.pathExtension.lowercased()),
-              let savedStamp = savedFileStamp, WorkspaceFiles.fileStamp(oldNote) == nil
+              let savedStamp = savedFileStamp,
+              WorkspaceFiles.fileStamp(oldNote) == nil
         else { return }
-        let matches = (try? FileManager.default.contentsOfDirectory(
-            at: oldNote.deletingLastPathComponent(), includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ))?.filter { url in
-            guard ["md", "markdown"].contains(url.pathExtension.lowercased()),
-                  let stamp = WorkspaceFiles.fileStamp(url) else { return false }
-            return stamp.device == savedStamp.device && stamp.inode == savedStamp.inode
-        } ?? []
-        guard matches.count == 1, let newNote = matches.first else { return }
+
+        let parent = oldNote.deletingLastPathComponent()
+        let worker = Task.detached(priority: .utility) { () -> [URL] in
+            let candidates = (try? FileManager.default.contentsOfDirectory(
+                at: parent,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )) ?? []
+
+            var matches: [URL] = []
+            matches.reserveCapacity(2)
+            for url in candidates {
+                guard !Task.isCancelled else { return [] }
+                guard ["md", "markdown"].contains(url.pathExtension.lowercased()),
+                      let stamp = WorkspaceFiles.fileStamp(url),
+                      stamp.device == savedStamp.device,
+                      stamp.inode == savedStamp.inode else {
+                    continue
+                }
+                matches.append(url.standardizedFileURL)
+                // We only follow a unique inode match. Once ambiguity is known,
+                // scanning the rest of a very large directory cannot change the result.
+                if matches.count > 1 { return matches }
+            }
+            return matches
+        }
+
+        let matches = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+
+        guard !Task.isCancelled,
+              selected?.standardizedFileURL == oldNote.standardizedFileURL,
+              !loadingNote,
+              !isDirty,
+              savedFileStamp == savedStamp,
+              WorkspaceFiles.fileStamp(oldNote) == nil,
+              matches.count == 1,
+              let newNote = matches.first else {
+            return
+        }
+
         applyPathMutation(.init(oldURL: oldNote, newURL: newNote))
         autoSaveTask?.cancel()
         if autoSavePending { autoSavePending = false }
@@ -1534,6 +1617,7 @@ final class NotesModel: ObservableObject {
         selected = nil
         previewPDF = nil
         previewImage = nil
+        previewLeafnote = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         externalTitle = nil
@@ -1699,6 +1783,7 @@ final class NotesModel: ObservableObject {
         selected = target
         previewPDF = nil
         previewImage = nil
+        previewLeafnote = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         externalTitle = nil
@@ -1826,6 +1911,7 @@ final class NotesModel: ObservableObject {
         selected = nil
         previewPDF = nil
         previewImage = nil
+        previewLeafnote = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
         externalTitle = nil
@@ -2176,8 +2262,46 @@ final class NotesModel: ObservableObject {
             if previewImage != nil {
                 previewImage = nil
             }
+            if previewLeafnote != nil {
+                previewLeafnote = nil
+            }
             previewPDF = url
             recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
+        } else if url.pathExtension.lowercased() == "leafnote" {
+            cancelFilePrefetch()
+            if previewLeafnote == url {
+                recordNavigation(url, historyIndex: historyIndex)
+                return
+            }
+            guard confirmLeavingNote(decision: navigationDecision) else { return }
+
+            cancelNoteLoad()
+            previewTask?.cancel()
+            backlinkTask?.cancel()
+            relatedTask?.cancel()
+            selected = nil
+            previewPDF = nil
+            previewPDFPage = nil
+            previewPDFAnchor = nil
+            previewImage = nil
+            previewLeafnote = nil
+            baseline = ""
+            if !draft.isEmpty { draft = "" }
+            savedFileStamp = nil
+            externalTitle = nil
+            externalBody = nil
+            previewSource = nil
+            activeMatch = nil
+            backlinks = []
+            backlinkSkippedCloudFiles = 0
+            loadingBacklinks = false
+            relatedHits = []
+            loadingRelated = false
+            relatedError = nil
+            message = nil
+
+            previewLeafnote = url
+            recordNavigation(url, historyIndex: historyIndex)
         } else if WorkspaceFiles.isSupportedImage(url) {
             cancelFilePrefetch()
             if previewImage == url {
@@ -2195,6 +2319,7 @@ final class NotesModel: ObservableObject {
             previewPDFPage = nil
             previewPDFAnchor = nil
             previewImage = nil
+            previewLeafnote = nil
             baseline = ""
             if !draft.isEmpty { draft = "" }
             savedFileStamp = nil
@@ -2382,6 +2507,7 @@ final class NotesModel: ObservableObject {
         recordNavigation(url, historyIndex: historyIndex)
         selected = url
         previewImage = nil
+        previewLeafnote = nil
         if !preservePDFPreview {
             previewPDF = nil
             previewPDFPage = nil
@@ -3138,6 +3264,84 @@ final class NotesModel: ObservableObject {
 
     }
 
+    /// Structured imports keep their potentially large attachment transaction
+    /// off MainActor. NotesModel still owns validation and publication.
+    @discardableResult
+    func newImportedNoteAsync(
+        named name: String,
+        in parentFolder: URL,
+        initialContent: String,
+        importedImages: [MindNodePackage.ImportedImage] = [],
+        importedPDFs: [MindNodePackage.ImportedPDF] = []
+    ) async -> URL? {
+        guard let root else {
+            message = AppLanguage.current.text("Choose a notes folder before creating a note.")
+            return nil
+        }
+
+        let expectedRoot = root.standardizedFileURL
+        let folder = parentFolder.standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard (folder == expectedRoot || WorkspaceFiles.contains(folder, in: expectedRoot)),
+              FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            message = AppLanguage.current.text("Choose a folder inside the selected directory.")
+            return nil
+        }
+        guard let filename = WorkspaceFiles.safeNewNoteName(name) else {
+            message = AppLanguage.current.text("Enter a simple note name without slashes.")
+            return nil
+        }
+        let url = folder.appendingPathComponent(filename).standardizedFileURL
+        guard WorkspaceFiles.contains(url, in: expectedRoot) else {
+            message = AppLanguage.current.text("Invalid note path.")
+            return nil
+        }
+        guard confirmLeavingNote() else { return nil }
+
+        let outcome = await Task.detached(priority: .userInitiated) {
+            Result {
+                try WorkspaceImportedNoteWriter.write(
+                    noteURL: url,
+                    root: expectedRoot,
+                    initialContent: initialContent,
+                    importedImages: importedImages,
+                    importedPDFs: importedPDFs
+                )
+            }
+        }.value
+
+        guard root.standardizedFileURL == expectedRoot else {
+            // The import belongs to the workspace in which it started. Do not
+            // publish old-workspace filesystem state into a newly-selected vault.
+            return nil
+        }
+
+        switch outcome {
+        case .success(let written):
+            let indexPatched = patchGlobalFileIndex {
+                $0.adding([written.noteURL] + written.attachmentURLs)
+            }
+            scheduleFilesystemMutationRefresh(
+                parentFolders: [folder],
+                globalIndexHandled: indexPatched
+            )
+            loadNote(written.noteURL)
+            message = nil
+            return written.noteURL
+
+        case .failure(let error):
+            if case WorkspaceImportedNoteWriter.Failure.destinationExists = error {
+                message = AppLanguage.current.text(
+                    "Cannot create note. The filename may already exist."
+                )
+            } else {
+                message = AppLanguage.current.text("Cannot create note")
+            }
+            return nil
+        }
+    }
+
     /// Roll back a file created by this process only when it is still exactly
     /// the content we created. This is not a general delete path and never
     /// removes an existing/user-modified note.
@@ -3647,6 +3851,7 @@ final class NotesModel: ObservableObject {
         let affectsCurrent = isInside(selected, item: target)
             || isInside(previewPDF, item: target)
             || isInside(previewImage, item: target)
+            || isInside(previewLeafnote, item: target)
         if affectsCurrent && !confirmLeavingNote(decision: navigationDecision) { return nil }
 
         let indexContainedTarget = targetIsDirectory
@@ -3662,6 +3867,7 @@ final class NotesModel: ObservableObject {
                 selected = nil
                 previewPDF = nil
                 previewImage = nil
+                previewLeafnote = nil
                 draft = ""
                 baseline = ""
                 savedFileStamp = nil
@@ -3726,8 +3932,7 @@ final class NotesModel: ObservableObject {
             || isInside(oldRequested, item: target)
         if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
         if !affected && isDirty {
-            save()
-            guard !isDirty else { return nil }
+            guard await saveAsync(), !isDirty else { return nil }
         }
         guard fileOperationInProgress == nil else {
             message = AppLanguage.current.text("Another file operation is still in progress.")
@@ -3878,8 +4083,7 @@ final class NotesModel: ObservableObject {
 
         let selectedInsideCopy = isInside(selected, item: target)
         if selectedInsideCopy && isDirty {
-            save()
-            guard !isDirty else { return nil }
+            guard await saveAsync(), !isDirty else { return nil }
         }
         guard fileOperationInProgress == nil else {
             message = AppLanguage.current.text("Another file operation is still in progress.")
@@ -4048,8 +4252,7 @@ final class NotesModel: ObservableObject {
             || isInside(oldRequested, item: target)
         if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
         if !affected && isDirty {
-            save()
-            guard !isDirty else { return nil }
+            guard await saveAsync(), !isDirty else { return nil }
         }
         guard fileOperationInProgress == nil else {
             message = AppLanguage.current.text("Another file operation is still in progress.")
@@ -4194,6 +4397,90 @@ final class NotesModel: ObservableObject {
     func openSourceLink(_ url: URL) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    func importClipboardImageAsync() async -> String? {
+        guard let root, let selected else { return nil }
+        let expectedRoot = root.standardizedFileURL
+        let expectedNote = selected.standardizedFileURL
+        let pasteboard = NSPasteboard.general
+        let sourceData: Data?
+        if let png = pasteboard.data(forType: .png) {
+            sourceData = png
+        } else if let tiff = pasteboard.data(forType: .tiff) {
+            sourceData = tiff
+        } else {
+            sourceData = NSImage(pasteboard: pasteboard)?.tiffRepresentation
+        }
+        guard let sourceData else { return nil }
+
+        let stored = await Task.detached(priority: .userInitiated) {
+            WorkspaceFiles.storePNGImageAttachment(
+                sourceData,
+                for: expectedNote,
+                in: expectedRoot,
+                stem: "pasted-image"
+            )
+        }.value
+        return await finalizeAsyncImageImport(
+            stored,
+            expectedRoot: expectedRoot,
+            expectedNote: expectedNote,
+            altText: "Pasted image"
+        )
+    }
+
+    func importImageAsync(from sourceURL: URL) async -> String? {
+        guard let root, let selected, sourceURL.isFileURL else { return nil }
+        let expectedRoot = root.standardizedFileURL
+        let expectedNote = selected.standardizedFileURL
+        let acquiredScope = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if acquiredScope { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+
+        let stored = await Task.detached(priority: .userInitiated) {
+            () -> StoredWorkspaceImageAttachment? in
+            guard let sourceData = try? Data(contentsOf: sourceURL) else { return nil }
+            return WorkspaceFiles.storePNGImageAttachment(
+                sourceData,
+                for: expectedNote,
+                in: expectedRoot,
+                stem: "image"
+            )
+        }.value
+        return await finalizeAsyncImageImport(
+            stored,
+            expectedRoot: expectedRoot,
+            expectedNote: expectedNote,
+            altText: "Image"
+        )
+    }
+
+    private func finalizeAsyncImageImport(
+        _ stored: StoredWorkspaceImageAttachment?,
+        expectedRoot: URL,
+        expectedNote: URL,
+        altText: String
+    ) async -> String? {
+        guard let stored else { return nil }
+        guard root?.standardizedFileURL == expectedRoot,
+              selected?.standardizedFileURL == expectedNote else {
+            let orphan = stored.fileURL
+            await Task.detached(priority: .utility) {
+                try? FileManager.default.removeItem(at: orphan)
+            }.value
+            return nil
+        }
+
+        let parent = expectedNote.deletingLastPathComponent()
+        let attachmentFolder = parent.appendingPathComponent("attachments", isDirectory: true)
+        let indexPatched = patchGlobalFileIndex { $0.adding([stored.fileURL]) }
+        scheduleFilesystemMutationRefresh(
+            parentFolders: [parent, attachmentFolder],
+            globalIndexHandled: indexPatched
+        )
+        return "![\(altText)](\(stored.relativePath))"
     }
 
     func importClipboardImage() -> String? {

@@ -277,13 +277,15 @@ struct IPadLibraryHubView: View {
             Button(String(localized: "Cancel"), role: .cancel) {}
             Button(String(localized: "Delete"), role: .destructive) {
                 let targets = selectedDocuments
+                var deletedCount = 0
                 for item in targets {
-                    workspace.deleteDocument(item)
+                    if workspace.deleteDocument(item) {
+                        deletedCount += 1
+                    }
                 }
-                let count = targets.count
                 exitSelectionMode()
-                if count > 0 {
-                    showShelfToast(String(format: String(localized: "Deleted %d items"), count))
+                if deletedCount > 0 {
+                    showShelfToast(String(format: String(localized: "Deleted %d items"), deletedCount))
                 }
             }
         } message: {
@@ -1130,10 +1132,12 @@ struct IPadLibraryHubView: View {
                     let destinationFolders = workspace.allFolders.filter { !excludedFolderIDs.contains($0.id) }
                     Menu {
                         Button {
+                            var moved = 0
                             for doc in movableDocs {
-                                workspace.moveDocument(doc, toFolder: rootURL)
+                                if workspace.moveDocument(doc, toFolder: rootURL) {
+                                    moved += 1
+                                }
                             }
-                            let moved = movableDocs.count
                             exitSelectionMode()
                             if moved > 0 {
                                 showShelfToast(String(format: String(localized: "Moved %d items"), moved))
@@ -1143,10 +1147,12 @@ struct IPadLibraryHubView: View {
                         }
                         ForEach(destinationFolders) { folder in
                             Button {
+                                var moved = 0
                                 for doc in movableDocs {
-                                    workspace.moveDocument(doc, toFolder: folder.url)
+                                    if workspace.moveDocument(doc, toFolder: folder.url) {
+                                        moved += 1
+                                    }
                                 }
-                                let moved = movableDocs.count
                                 exitSelectionMode()
                                 if moved > 0 {
                                     showShelfToast(String(format: String(localized: "Moved %d items"), moved))
@@ -1250,6 +1256,37 @@ struct IPadLibraryHubView: View {
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
         } else if item.kind == .folder {
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
+            if let rootURL = workspace.root {
+                let currentParent = item.url.deletingLastPathComponent().standardizedFileURL
+                let itemPath = item.url.standardizedFileURL.path
+                let itemPrefix = itemPath.hasSuffix("/") ? itemPath : itemPath + "/"
+                let folders = workspace.allFolders.filter {
+                    let fPath = $0.url.standardizedFileURL.path
+                    return $0.url.standardizedFileURL != currentParent
+                        && fPath != itemPath
+                        && !fPath.hasPrefix(itemPrefix)
+                }
+                if rootURL.standardizedFileURL != currentParent || !folders.isEmpty {
+                    Menu {
+                        if rootURL.standardizedFileURL != currentParent {
+                            Button {
+                                workspace.moveDocument(item, toFolder: rootURL)
+                            } label: {
+                                Label(String(localized: "Workspace Root"), systemImage: "house")
+                            }
+                        }
+                        ForEach(folders) { folder in
+                            Button {
+                                workspace.moveDocument(item, toFolder: folder.url)
+                            } label: {
+                                Label(folder.name, systemImage: "folder")
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Move to Folder"), systemImage: "folder")
+                    }
+                }
+            }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
         }

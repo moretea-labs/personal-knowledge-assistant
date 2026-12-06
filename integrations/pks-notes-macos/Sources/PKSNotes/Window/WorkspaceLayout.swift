@@ -10,6 +10,7 @@ enum WorkspaceSurface: Equatable {
     case transientPDF(URL)
     case transientMarkdown
     case image(URL)
+    case leafnote(URL)
     case pdfOnly(URL)
     case pdfStudy(pdf: URL, note: URL, showingMindMap: Bool)
     case dualMarkdown(primary: URL, secondary: URL)
@@ -66,6 +67,7 @@ enum WorkspaceSurface: Equatable {
         externalBody: String?,
         transientExternalURL: URL?,
         previewImage: URL?,
+        previewLeafnote: URL? = nil,
         previewPDF: URL?,
         showingMindMap: Bool,
         showingMindMapSourcePane: Bool,
@@ -73,11 +75,11 @@ enum WorkspaceSurface: Equatable {
         mode: ReadingMode
     ) -> WorkspaceSurface {
         if loadingNote && selected == nil && !isAnonymousDraft
-            && previewPDF == nil && previewImage == nil && externalBody == nil {
+            && previewPDF == nil && previewImage == nil && previewLeafnote == nil && externalBody == nil {
             return .loading
         }
         if selected == nil && !isAnonymousDraft
-            && previewPDF == nil && previewImage == nil && externalBody == nil
+            && previewPDF == nil && previewImage == nil && previewLeafnote == nil && externalBody == nil
             && transientExternalURL == nil {
             return .welcome
         }
@@ -89,6 +91,9 @@ enum WorkspaceSurface: Equatable {
                 return .transientPDF(transient)
             }
             return .transientMarkdown
+        }
+        if let leafnote = previewLeafnote {
+            return .leafnote(leafnote)
         }
         if let image = previewImage {
             return .image(image)

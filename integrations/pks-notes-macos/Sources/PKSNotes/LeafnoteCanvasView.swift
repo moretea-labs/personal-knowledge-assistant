@@ -1,0 +1,749 @@
+import AppKit
+import LeafspanShared
+import PencilKit
+import SwiftUI
+
+/// Native macOS reader and mouse/keyboard vector whiteboard editor for `.leafnote` packages.
+///
+/// Shares the exact `LeafspanInkDocumentDescriptor` schema with Leafspan iPad so
+/// Apple Pencil sketches and Excalidraw-style vector diagrams stay 100% synced across devices.
+struct LeafnoteCanvasView: View {
+    let url: URL
+
+    @State private var descriptor: LeafspanInkDocumentDescriptor?
+    @State private var currentPageIndex = 0
+    @State private var inkImage: NSImage?
+    @State private var zoomScale: CGFloat = 0.85
+    @State private var isEditingVectors = false
+    @State private var selectedNodeID: String?
+    @State private var connectingFromNodeID: String?
+    @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
+    @State private var dragOffsets: [String: CGSize] = [:]
+    @State private var editingNode: LeafspanCanvasNode?
+    @State private var editingTitle = ""
+    @State private var editingShape: LeafspanCanvasNodeShape = .rectangle
+    @State private var editingFillHex: String?
+    @State private var editingStrokeHex: String?
+    @State private var loadError: String?
+    @State private var statusBanner: String?
+    @State private var undoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
+    @State private var redoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
+
+    private var store: LeafspanInkPackageStore {
+        LeafspanInkPackageStore(rootURL: url)
+    }
+
+    private var activePage: LeafspanInkPageDescriptor? {
+        guard let descriptor, descriptor.pages.indices.contains(currentPageIndex) else { return nil }
+        return descriptor.pages[currentPageIndex]
+    }
+
+    private var activePageID: LeafspanInkPageID {
+        activePage?.id ?? LeafspanInkPageID(rawValue: "page-1")
+    }
+
+    private var canvasSize: CGSize {
+        if let size = activePage?.coordinateSpace.canvasSize {
+            return CGSize(width: max(320, size.width), height: max(320, size.height))
+        }
+        return CGSize(width: 840, height: 1188)
+    }
+
+    private var activeNodes: [LeafspanCanvasNode] {
+        (descriptor?.nodes ?? []).filter { $0.pageID == activePageID }
+    }
+
+    private var activeConnectors: [LeafspanCanvasConnector] {
+        (descriptor?.connectors ?? []).filter { $0.pageID == activePageID }
+    }
+
+    private var pageCount: Int {
+        max(1, descriptor?.pages.count ?? 1)
+    }
+
+    private var modeLabel: String {
+        guard let descriptor else { return "A4" }
+        if descriptor.canvasMode == .infinite {
+            return "Infinite Canvas"
+        }
+        let preset: String = switch descriptor.paperPreset {
+        case .a4: "A4"
+        case .a3: "A3"
+        case .b5: "B5"
+        case .widescreen16x9: "16:9"
+        case .infinite: "Infinite"
+        }
+        return "\(preset) · \(descriptor.orientation == .landscape ? "Landscape" : "Portrait")"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Divider()
+
+            if let loadError {
+                ContentUnavailableView(
+                    "Unable to Open Leafnote",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(loadError)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView([.horizontal, .vertical]) {
+                    ZStack(alignment: .topLeading) {
+                        // Paper / whiteboard sheet
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color(nsColor: .textBackgroundColor))
+                            .shadow(color: .black.opacity(0.08), radius: 14, y: 4)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                            )
+
+                        // PencilKit ink layer rendered natively on macOS
+                        if let inkImage {
+                            Image(nsImage: inkImage)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale)
+                                .allowsHitTesting(false)
+                        }
+
+                        // Vector flowchart connectors
+                        connectorCanvas
+                            .allowsHitTesting(false)
+
+                        // Vector flowchart nodes
+                        ForEach(activeNodes) { node in
+                            nodeLayer(for: node)
+                        }
+                    }
+                    .frame(
+                        width: canvasSize.width * zoomScale,
+                        height: canvasSize.height * zoomScale
+                    )
+                    .padding(36)
+                }
+                .background(Color(nsColor: .underPageBackgroundColor))
+            }
+        }
+        .task(id: url) {
+            await loadPackage()
+        }
+        .onChange(of: currentPageIndex) { _, newIdx in
+            Task { await loadInkForPage(at: newIdx) }
+        }
+        .sheet(item: $editingNode) { node in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Edit Shape")
+                    .font(.headline)
+
+                TextEditor(text: $editingTitle)
+                    .font(.body)
+                    .frame(width: 320, height: 84)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+
+                HStack(spacing: 6) {
+                    ForEach([LeafspanCanvasNodeShape.rectangle, .rounded, .diamond, .ellipse, .sticky, .text], id: \.self) { shape in
+                        let selected = editingShape == shape
+                        Button {
+                            editingShape = shape
+                        } label: {
+                            Text(shape.rawValue.capitalized)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    ForEach(LeafspanDiagramPalette.swatches) { swatch in
+                        let selected = editingFillHex == swatch.fillHex
+                        Button {
+                            editingFillHex = swatch.fillHex
+                            editingStrokeHex = swatch.strokeHex
+                        } label: {
+                            Circle()
+                                .fill(swatch.previewColor)
+                                .frame(width: 22, height: 22)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.2), lineWidth: selected ? 2.5 : 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(swatch.id.capitalized)
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Cancel") { editingNode = nil }
+                    Button("Save") {
+                        updateNode(
+                            node.id,
+                            title: editingTitle,
+                            shape: editingShape,
+                            fillHex: editingFillHex,
+                            strokeHex: editingStrokeHex
+                        )
+                        editingNode = nil
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(20)
+            .onAppear {
+                editingShape = node.shape
+                editingFillHex = node.fillColorHex
+                editingStrokeHex = node.strokeColorHex
+            }
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pencil.and.scribble")
+                .foregroundStyle(Color.accentColor)
+            Text(url.deletingPathExtension().lastPathComponent)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+
+            Text(modeLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+            Spacer()
+
+            if descriptor?.canvasMode != .infinite && pageCount > 1 {
+                HStack(spacing: 4) {
+                    Button { currentPageIndex = max(0, currentPageIndex - 1) } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .disabled(currentPageIndex <= 0)
+                    Text("\(currentPageIndex + 1) / \(pageCount)")
+                        .font(.caption.monospacedDigit())
+                        .frame(minWidth: 42)
+                    Button { currentPageIndex = min(pageCount - 1, currentPageIndex + 1) } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .disabled(currentPageIndex + 1 >= pageCount)
+                }
+                .buttonStyle(.borderless)
+            }
+
+            if isEditingVectors {
+                Menu {
+                    Button("Process Box") { addNode(shape: .rectangle, title: "Process") }
+                    Button("Start / End") { addNode(shape: .rounded, title: "Start") }
+                    Button("Decision") { addNode(shape: .diamond, title: "Decision?") }
+                    Button("Ellipse") { addNode(shape: .ellipse, title: "Concept") }
+                    Button("Text Box") { addNode(shape: .text, title: "Note") }
+                    Button("Sticky Note") { addNode(shape: .sticky, title: "Idea") }
+                } label: {
+                    Label("Add Shape", systemImage: "square.on.circle")
+                        .font(.caption.weight(.medium))
+                }
+                .menuStyle(.borderlessButton)
+            }
+
+            if isEditingVectors {
+                HStack(spacing: 2) {
+                    Button {
+                        performUndo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .disabled(undoStack.isEmpty)
+                    .keyboardShortcut("z", modifiers: .command)
+                    .help("Undo shape edit (⌘Z)")
+
+                    Button {
+                        performRedo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                    }
+                    .disabled(redoStack.isEmpty)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .help("Redo shape edit (⇧⌘Z)")
+                }
+                .buttonStyle(.borderless)
+            }
+
+            if isEditingVectors && activeNodes.count >= 2 {
+                Button {
+                    autoArrangeFlowchart()
+                } label: {
+                    Label("Arrange", systemImage: "rectangle.3.group")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .help("Auto-arrange flowchart nodes into clean layers")
+            }
+
+            if !activeNodes.isEmpty {
+                Button {
+                    copyAsMermaid()
+                } label: {
+                    Label("Mermaid", systemImage: "chevron.left.forwardslash.chevron.right")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .help("Copy flowchart as Mermaid Markdown")
+            }
+
+            Button {
+                let embed = "![[\(url.lastPathComponent)]]"
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(embed, forType: .string)
+                flashStatus("Copied ![[\(url.lastPathComponent)]]")
+            } label: {
+                Label("Embed", systemImage: "link")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.borderless)
+            .help("Copy Markdown embed link (![[...leafnote]])")
+
+            if let statusBanner {
+                Text(statusBanner)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                    .transition(.opacity)
+            }
+
+            Picker("", selection: $isEditingVectors) {
+                Text("Read").tag(false)
+                Text("Edit Shapes").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 156)
+
+            HStack(spacing: 4) {
+                Button { zoomScale = max(0.3, zoomScale - 0.15) } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                Button {
+                    zoomScale = 1.0
+                } label: {
+                    Text("\(Int(round(zoomScale * 100)))%")
+                        .font(.caption.monospacedDigit())
+                        .frame(width: 40)
+                }
+                .keyboardShortcut("0", modifiers: .command)
+                .help("Reset zoom to 100% (⌘0)")
+                Button { zoomScale = min(2.5, zoomScale + 0.15) } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private var connectorCanvas: some View {
+        Canvas { context, _ in
+            let nodesByID = Dictionary(uniqueKeysWithValues: activeNodes.map { ($0.id, $0) })
+            for conn in activeConnectors {
+                guard let from = nodesByID[conn.fromNodeID],
+                      let to = nodesByID[conn.toNodeID] else { continue }
+                let c1 = nodeCenter(from)
+                let c2 = nodeCenter(to)
+                let s1 = CGSize(width: from.width * zoomScale, height: from.height * zoomScale)
+                let s2 = CGSize(width: to.width * zoomScale, height: to.height * zoomScale)
+                let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
+                let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
+                let sketch = LeafspanSketchGeometry.connectorSketch(
+                    from: start,
+                    to: end,
+                    style: conn.style,
+                    seed: conn.id,
+                    roughness: max(0.7, min(1.3, zoomScale)),
+                    arrowLength: max(8, 10 * zoomScale)
+                )
+
+                let style: StrokeStyle = conn.style == .dashed
+                    ? StrokeStyle(lineWidth: 2, lineCap: .round, dash: [7, 5])
+                    : StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                context.stroke(Path(sketch.curve.cgPath()), with: .color(.accentColor.opacity(0.85)), style: style)
+                context.stroke(
+                    Path(sketch.arrowhead.cgPath()),
+                    with: .color(.accentColor),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                )
+                if let label = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                    let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                    let resolved = context.resolve(
+                        Text(label)
+                            .font(LeafspanSketchFont.swiftUIFont(for: conn.effectiveFontFamily, size: max(10, 12 * zoomScale), bold: false))
+                            .foregroundStyle(Color.primary)
+                    )
+                    let textSize = resolved.measure(in: CGSize(width: 180, height: 40))
+                    let pillRect = CGRect(x: mid.x - textSize.width / 2 - 7, y: mid.y - textSize.height / 2 - 3, width: textSize.width + 14, height: textSize.height + 6)
+                    let pillPath = Path(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
+                    context.fill(pillPath, with: .color(Color(nsColor: .windowBackgroundColor)))
+                    context.stroke(pillPath, with: .color(Color.primary.opacity(0.18)), lineWidth: 0.8)
+                    context.draw(resolved, at: mid, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private func nodeLayer(for node: LeafspanCanvasNode) -> some View {
+        let isSelected = selectedNodeID == node.id && isEditingVectors
+        let isSource = connectingFromNodeID == node.id && isEditingVectors
+        let pos = nodeCenter(node)
+        let w = CGFloat(node.width) * zoomScale
+        let h = CGFloat(node.height) * zoomScale
+        let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
+        let stroke = LeafspanDiagramPalette.color(fromHex: node.strokeColorHex)
+        let border: Color = isSource ? .orange : (isSelected ? .accentColor : (stroke ?? Color.primary.opacity(0.24)))
+        let fillStyle = node.effectiveFillStyle
+        let roughness = CGFloat(node.effectiveRoughness)
+
+        return ZStack {
+            let lw: CGFloat = isSelected ? 2.0 : 1.45
+            if node.shape == .text {
+                RoundedRectangle(cornerRadius: 6 * zoomScale)
+                    .fill(fill?.opacity(0.55) ?? .clear)
+                    .overlay(RoundedRectangle(cornerRadius: 6 * zoomScale).strokeBorder(isSelected ? Color.accentColor : .clear, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            } else {
+                let washFill = fill ?? (node.shape == .sticky ? Color.yellow.opacity(0.24) : (node.shape == .rounded ? Color.accentColor.opacity(0.10) : Color(nsColor: .windowBackgroundColor)))
+                Group {
+                    switch node.shape {
+                    case .rectangle, .sticky:
+                        RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .rounded:
+                        Capsule()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .ellipse:
+                        Ellipse()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .diamond:
+                        LeafspanDiamondShape()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .text:
+                        Color.clear
+                    }
+                }
+                if fillStyle == .hachure || fillStyle == .crossHatch {
+                    LeafspanSketchHachureShape(
+                        shape: node.shape,
+                        seed: node.id,
+                        crossHatch: fillStyle == .crossHatch,
+                        roughness: roughness
+                    )
+                    .stroke(
+                        (fill ?? Color.accentColor.opacity(0.25)).opacity(0.68),
+                        style: StrokeStyle(lineWidth: max(1.0, 1.3 * zoomScale), lineCap: .round)
+                    )
+                }
+                let outlineStroke = node.shape == .sticky && stroke == nil && !isSelected && !isSource ? Color.orange.opacity(0.55) : border
+                LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
+                    .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
+                    .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
+            }
+
+            Text(node.title)
+                .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(10, 14 * zoomScale), bold: node.shape != .text))
+                .foregroundStyle(fillStyle == .solid && fill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : Color.primary)
+                .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                .lineLimit(nil)
+                .minimumScaleFactor(0.72)
+                .padding(.horizontal, (node.shape == .diamond ? 22 : 12) * zoomScale)
+                .padding(.vertical, 8 * zoomScale)
+        }
+        .frame(width: w, height: h)
+        .overlay(alignment: .top) {
+            if isSelected {
+                let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
+                HStack(spacing: 6) {
+                    Button {
+                        editingTitle = node.title
+                        editingNode = node
+                    } label: { Image(systemName: "pencil") }
+                    .help("Edit shape")
+                    Button {
+                        addConnectedStep(from: node)
+                    } label: { Image(systemName: "plus.circle") }
+                    .help("Add connected next step")
+                    Button {
+                        connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id
+                    } label: { Image(systemName: "arrow.right.circle") }
+                    .help("Connect arrow to another shape")
+                    if hasAttachedArrows {
+                        Button {
+                            disconnectArrows(for: node.id)
+                        } label: { Image(systemName: "link.badge.minus") }
+                        .help("Disconnect arrows")
+                    }
+                    Button {
+                        deleteNode(node.id)
+                    } label: { Image(systemName: "trash").foregroundStyle(.red) }
+                    .help("Delete shape")
+                }
+                .buttonStyle(.borderless)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.ultraThinMaterial, in: Capsule())
+                .offset(y: -34)
+            }
+        }
+        .position(x: pos.x, y: pos.y)
+        .gesture(
+            DragGesture(minimumDistance: 3)
+                .onChanged { val in
+                    guard isEditingVectors else { return }
+                    dragOffsets[node.id] = val.translation
+                }
+                .onEnded { val in
+                    guard isEditingVectors else { return }
+                    let finalPt = CGPoint(
+                        x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
+                        y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
+                    )
+                    dragOffsets[node.id] = nil
+                    moveNode(node.id, to: finalPt)
+                }
+        )
+        .onTapGesture(count: 2) {
+            guard isEditingVectors else { return }
+            editingTitle = node.title
+            editingNode = node
+        }
+        .onTapGesture {
+            guard isEditingVectors else { return }
+            handleNodeTap(node.id)
+        }
+        .zIndex(isSelected ? 10 : 1)
+    }
+
+    private func nodeCenter(_ node: LeafspanCanvasNode) -> CGPoint {
+        let offset = dragOffsets[node.id] ?? .zero
+        return CGPoint(
+            x: CGFloat(node.x) * zoomScale + offset.width,
+            y: CGFloat(node.y) * zoomScale + offset.height
+        )
+    }
+
+    private func copyAsMermaid() {
+        let nodes = activeNodes
+        guard !nodes.isEmpty else { return }
+        let mermaid = LeafspanDiagramExporter.mermaid(nodes: nodes, connectors: activeConnectors)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(mermaid, forType: .string)
+    }
+
+    // MARK: - Persistence & Loading
+
+    private func loadPackage() async {
+        loadError = nil
+        do {
+            let loaded = try await store.loadDocument()
+            descriptor = loaded
+            currentPageIndex = 0
+            await loadInkForPage(at: 0)
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func loadInkForPage(at index: Int) async {
+        guard let descriptor, descriptor.pages.indices.contains(index) else {
+            inkImage = nil
+            return
+        }
+        let page = descriptor.pages[index]
+        guard let layer = descriptor.layers.first(where: { $0.pageID == page.id }),
+              let payload = try? await store.loadPayload(for: layer),
+              let drawing = try? PKDrawing(data: payload),
+              !drawing.bounds.isEmpty else {
+            inkImage = nil
+            return
+        }
+        let rect = CGRect(
+            x: 0,
+            y: 0,
+            width: max(320, page.coordinateSpace.canvasSize.width),
+            height: max(320, page.coordinateSpace.canvasSize.height)
+        )
+        inkImage = drawing.image(from: rect, scale: 1.5)
+    }
+
+    private func addNode(shape: LeafspanCanvasNodeShape, title: String) {
+        guard var current = descriptor else { return }
+        let count = activeNodes.count
+        let node = LeafspanDiagramMutator.addNode(
+            to: &current,
+            pageID: activePageID,
+            shape: shape,
+            title: title,
+            x: 240 + Double((count % 3) * 190),
+            y: 180 + Double((count / 3) * 110)
+        )
+        descriptor = current
+        selectedNodeID = node.id
+        persist(current)
+    }
+
+    private func handleNodeTap(_ id: String) {
+        if let srcID = connectingFromNodeID, srcID != id {
+            guard var current = descriptor else { return }
+            if LeafspanDiagramMutator.connectNodes(
+                in: &current,
+                pageID: activePageID,
+                from: srcID,
+                to: id,
+                style: pendingConnectorStyle
+            ) != nil {
+                descriptor = current
+                persist(current)
+            }
+            connectingFromNodeID = nil
+            selectedNodeID = id
+        } else {
+            selectedNodeID = (selectedNodeID == id) ? nil : id
+            connectingFromNodeID = nil
+        }
+    }
+
+    private func moveNode(_ id: String, to pt: CGPoint) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot(current)
+        current.nodes[idx].x = max(60, Double(pt.x))
+        current.nodes[idx].y = max(60, Double(pt.y))
+        descriptor = current
+        persist(current)
+    }
+
+    private func updateNode(
+        _ id: String,
+        title: String,
+        shape: LeafspanCanvasNodeShape,
+        fillHex: String?,
+        strokeHex: String?
+    ) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot(current)
+        current.nodes[idx].title = cleaned
+        current.nodes[idx].shape = shape
+        current.nodes[idx].fillColorHex = fillHex
+        current.nodes[idx].strokeColorHex = strokeHex
+        descriptor = current
+        persist(current)
+    }
+
+    private func deleteNode(_ id: String) {
+        guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        LeafspanDiagramMutator.deleteNode(id, in: &current)
+        descriptor = current
+        if selectedNodeID == id { selectedNodeID = nil }
+        persist(current)
+    }
+
+    private func addConnectedStep(from source: LeafspanCanvasNode) {
+        guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        let created = LeafspanDiagramMutator.addConnectedStep(
+            from: source,
+            in: &current,
+            nextTitle: "Next Step",
+            connectorStyle: pendingConnectorStyle,
+            canvasSize: CGSize(width: canvasSize.width, height: canvasSize.height),
+            isInfinite: current.canvasMode == .infinite
+        )
+        descriptor = current
+        selectedNodeID = created.node.id
+        persist(current)
+    }
+
+    private func disconnectArrows(for nodeID: String) {
+        guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        LeafspanDiagramMutator.disconnectNode(nodeID, in: &current)
+        descriptor = current
+        persist(current)
+        flashStatus("Disconnected arrows")
+    }
+
+    private func pushUndoSnapshot(_ current: LeafspanInkDocumentDescriptor) {
+        undoStack.append((current.nodes, current.connectors))
+        if undoStack.count > 40 {
+            undoStack.removeFirst(undoStack.count - 40)
+        }
+        redoStack.removeAll()
+    }
+
+    private func performUndo() {
+        guard var current = descriptor, let previous = undoStack.popLast() else { return }
+        redoStack.append((current.nodes, current.connectors))
+        current.nodes = previous.0
+        current.connectors = previous.1
+        descriptor = current
+        persist(current)
+        flashStatus("Undo")
+    }
+
+    private func performRedo() {
+        guard var current = descriptor, let next = redoStack.popLast() else { return }
+        undoStack.append((current.nodes, current.connectors))
+        current.nodes = next.0
+        current.connectors = next.1
+        descriptor = current
+        persist(current)
+        flashStatus("Redo")
+    }
+
+    private func flashStatus(_ text: String) {
+        statusBanner = text
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if statusBanner == text {
+                statusBanner = nil
+            }
+        }
+    }
+
+    private func autoArrangeFlowchart() {
+        guard let current = descriptor else { return }
+        var draft = current
+        let arranged = LeafspanDiagramLayoutEngine.autoArrangeVertically(
+            in: &draft,
+            pageID: activePageID,
+            canvasSize: CGSize(width: canvasSize.width, height: canvasSize.height),
+            isInfinite: current.canvasMode == .infinite
+        )
+        guard arranged >= 2 else { return }
+        pushUndoSnapshot(current)
+        descriptor = draft
+        persist(draft)
+        flashStatus("Arranged \(arranged) nodes")
+    }
+
+    private func persist(_ updated: LeafspanInkDocumentDescriptor) {
+        let targetStore = store
+        Task {
+            try? await targetStore.saveDocument(updated)
+        }
+    }
+}

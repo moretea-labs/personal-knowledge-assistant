@@ -44,10 +44,22 @@ public enum LeafspanMarkdownParser {
     }
 
     public static func headings(in source: String) -> [LeafspanMarkdownHeading] {
+        headings(in: source, codeLines: nil)
+    }
+
+    public static func headings(
+        in source: String,
+        codeLines suppliedCodeLines: [Bool]?
+    ) -> [LeafspanMarkdownHeading] {
         guard !Task.isCancelled else { return [] }
 
         let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
-        let codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source)
+        let codeLines: [Bool]
+        if let suppliedCodeLines, suppliedCodeLines.count == lines.count {
+            codeLines = suppliedCodeLines
+        } else {
+            codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source)
+        }
         guard codeLines.count == lines.count else { return [] }
 
         var result: [LeafspanMarkdownHeading] = []

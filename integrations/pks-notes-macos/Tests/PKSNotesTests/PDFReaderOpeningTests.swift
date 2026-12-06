@@ -34,6 +34,30 @@ final class PDFReaderOpeningTests: XCTestCase {
         return document
     }
 
+    func testInvalidPDFFailureDoesNotPoisonRetryAfterFileIsRepaired() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Invalid-Retry-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try Data("not a pdf".utf8).write(to: url)
+        let first = await PDFDocumentLoading.load(url)
+        guard case .failure(let failure) = first else {
+            return XCTFail("Corrupt PDF data must not load successfully.")
+        }
+        XCTAssertEqual(failure, .invalidPDF)
+        XCTAssertFalse(failure.message.isEmpty)
+
+        let repaired = try makeDocument()
+        let repairedData = try XCTUnwrap(repaired.dataRepresentation())
+        try repairedData.write(to: url, options: .atomic)
+
+        let second = await PDFDocumentLoading.load(url)
+        guard case .success(let document) = second else {
+            return XCTFail("A repaired PDF must be loadable on retry.")
+        }
+        XCTAssertEqual(document.pageCount, 2)
+    }
+
     func testNewPDFDoesNotForceFirstPageNavigationBeforePresentation() throws {
         let document = try makeDocument()
         let view = NavigationRecordingView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))

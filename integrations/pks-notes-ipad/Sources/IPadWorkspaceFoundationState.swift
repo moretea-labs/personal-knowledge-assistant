@@ -136,6 +136,55 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             ?? LeafspanDocumentSessionState(documentID: document.id, kind: document.kind)
     }
 
+    func migrateDocumentLocation(from oldURL: URL, to newURL: URL?) {
+        let oldPath = oldURL.standardizedFileURL.path
+        let oldPrefix = oldPath.hasSuffix("/") ? oldPath : oldPath + "/"
+        let newPath = newURL?.standardizedFileURL.path
+        let newPrefix = newPath.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+
+        func mappedID(_ id: String) -> String? {
+            if id == oldPath {
+                return newPath
+            }
+            if id.hasPrefix(oldPrefix) {
+                guard let newPrefix else { return nil }
+                return newPrefix + String(id.dropFirst(oldPrefix.count))
+            }
+            return id
+        }
+
+        var nextSessions: [String: LeafspanDocumentSessionState] = [:]
+        for (key, value) in sessions {
+            guard let nextID = mappedID(key) else { continue }
+            if nextID == key {
+                nextSessions[key] = value
+            } else {
+                var migrated = LeafspanDocumentSessionState(
+                    documentID: nextID,
+                    kind: value.kind,
+                    presentationMode: value.presentationMode
+                )
+                migrated.viewport = value.viewport
+                nextSessions[nextID] = migrated
+            }
+        }
+        sessions = nextSessions
+
+        if let primaryID = interaction.primaryDocumentID {
+            interaction.primaryDocumentID = mappedID(primaryID)
+        }
+        if let companionID = interaction.companionDocumentID {
+            let nextCompanion = mappedID(companionID)
+            interaction.companionDocumentID = nextCompanion
+            if nextCompanion == nil && interaction.layout == .split {
+                interaction.layout = .browse
+                interaction.navigation = .shown
+                interaction.focusedPane = .primary
+            }
+        }
+        schedulePersistWorkspaceContext()
+    }
+
     private func ensureSession(for document: LeafspanDocument) {
         guard sessions[document.id] == nil else { return }
         sessions[document.id] = LeafspanDocumentSessionState(

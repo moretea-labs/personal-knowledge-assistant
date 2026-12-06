@@ -117,6 +117,7 @@ struct LeafspanIPadRootView: View {
                 platform.requestWorkspacePicker()
                 return
             }
+            newFolderParentURL = nil
             newNoteTitle = ""
             isCreatingNote = true
         }
@@ -125,12 +126,16 @@ struct LeafspanIPadRootView: View {
                 platform: platform,
                 workspace: workspace,
                 onCreateHandwritten: {
+                    newFolderParentURL = nil
                     newHandwrittenTitle = ""
                     isCreatingHandwritten = true
                 }
             )
         )
         .task {
+            workspace.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
+                foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
+            }
             workspace.restoreLastWorkspaceIfAvailable()
         }
         .background {
@@ -178,11 +183,16 @@ struct LeafspanIPadRootView: View {
         }
         .alert(String(localized: "New Note"), isPresented: $isCreatingNote) {
             TextField(String(localized: "Note Title"), text: $newNoteTitle)
-            Button(String(localized: "Cancel"), role: .cancel) { newNoteTitle = "" }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                newNoteTitle = ""
+                newFolderParentURL = nil
+            }
             Button(String(localized: "Create")) {
                 let title = newNoteTitle
+                let parent = newFolderParentURL
                 newNoteTitle = ""
-                if let created = workspace.createNewNote(title: title, inDirectory: newFolderParentURL) {
+                newFolderParentURL = nil
+                if let created = workspace.createNewNote(title: title, inDirectory: parent) {
                     foundation.updateSession(document: created) { $0.presentationMode = .edit }
                 }
             }
@@ -203,11 +213,16 @@ struct LeafspanIPadRootView: View {
         }
         .alert(String(localized: "New Mind Map"), isPresented: $isCreatingMindMap) {
             TextField(String(localized: "Mind Map Title"), text: $newMindMapTitle)
-            Button(String(localized: "Cancel"), role: .cancel) { newMindMapTitle = "" }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                newMindMapTitle = ""
+                newFolderParentURL = nil
+            }
             Button(String(localized: "Create")) {
                 let title = newMindMapTitle
+                let parent = newFolderParentURL
                 newMindMapTitle = ""
-                if let created = workspace.createNewMindMap(title: title, inDirectory: newFolderParentURL) {
+                newFolderParentURL = nil
+                if let created = workspace.createNewMindMap(title: title, inDirectory: parent) {
                     foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
                 }
             }
@@ -216,8 +231,10 @@ struct LeafspanIPadRootView: View {
             IPadNewHandwrittenSheet(
                 initialTitle: newHandwrittenTitle,
                 onCreate: { title, mode, preset, orientation, starter in
+                    let parent = newFolderParentURL
                     isCreatingHandwritten = false
                     newHandwrittenTitle = ""
+                    newFolderParentURL = nil
                     Task {
                         _ = await workspace.createNewHandwrittenNote(
                             title: title,
@@ -225,13 +242,14 @@ struct LeafspanIPadRootView: View {
                             paperPreset: preset,
                             orientation: orientation,
                             starterTemplate: starter,
-                            inDirectory: newFolderParentURL
+                            inDirectory: parent
                         )
                     }
                 },
                 onCancel: {
                     isCreatingHandwritten = false
                     newHandwrittenTitle = ""
+                    newFolderParentURL = nil
                 }
             )
             .environmentObject(appearance)
@@ -269,7 +287,11 @@ struct LeafspanIPadRootView: View {
             }
             Button(String(localized: "Cancel"), role: .cancel) { deletingDocument = nil }
         } message: {
-            Text(deletingDocument?.name ?? "")
+            if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
+                Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be permanently deleted."), doc.name, doc.children.count))
+            } else {
+                Text(deletingDocument?.name ?? "")
+            }
         }
         .alert(
             String(localized: "Unable to Open Workspace"),
@@ -373,7 +395,7 @@ private struct IPadWelcomeStudioView: View {
 
 private struct IPadNewHandwrittenSheet: View {
     let initialTitle: String
-    let onCreate: (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, IPadWorkspaceCoordinator.HandwrittenStarterTemplate) -> Void
+    let onCreate: (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, LeafspanHandwrittenStarterTemplate) -> Void
     let onCancel: () -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -381,11 +403,11 @@ private struct IPadNewHandwrittenSheet: View {
     @State private var canvasMode: LeafspanInkCanvasMode = .paged
     @State private var paperPreset: LeafspanInkPaperPreset = .a4
     @State private var orientation: LeafspanInkPageOrientation = .portrait
-    @State private var starterTemplate: IPadWorkspaceCoordinator.HandwrittenStarterTemplate = .blank
+    @State private var starterTemplate: LeafspanHandwrittenStarterTemplate = .blank
 
     init(
         initialTitle: String,
-        onCreate: @escaping (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, IPadWorkspaceCoordinator.HandwrittenStarterTemplate) -> Void,
+        onCreate: @escaping (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, LeafspanHandwrittenStarterTemplate) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.initialTitle = initialTitle
@@ -413,8 +435,8 @@ private struct IPadNewHandwrittenSheet: View {
 
                 Section(String(localized: "Starter Template")) {
                     Picker(String(localized: "Starter Template"), selection: $starterTemplate) {
-                        ForEach(IPadWorkspaceCoordinator.HandwrittenStarterTemplate.allCases) { tpl in
-                            Text(tpl.title).tag(tpl)
+                        ForEach(LeafspanHandwrittenStarterTemplate.allCases) { tpl in
+                            Text(tpl.localizedTitle).tag(tpl)
                         }
                     }
                     .pickerStyle(.segmented)

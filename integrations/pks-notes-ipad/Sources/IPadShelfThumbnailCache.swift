@@ -354,26 +354,6 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         let originX = (targetSize.width - sourceRect.width * scale) / 2
         let originY = (targetSize.height - sourceRect.height * scale) / 2
 
-        func mapPoint(_ pt: CGPoint) -> CGPoint {
-            CGPoint(
-                x: originX + (pt.x - sourceRect.minX) * scale,
-                y: originY + (pt.y - sourceRect.minY) * scale
-            )
-        }
-
-        func uiColorFromHex(_ hex: String?) -> UIColor? {
-            guard let hex, !hex.isEmpty else { return nil }
-            let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-            var val: UInt64 = 0
-            guard Scanner(string: cleaned).scanHexInt64(&val) else { return nil }
-            return UIColor(
-                red: CGFloat((val >> 16) & 0xFF) / 255.0,
-                green: CGFloat((val >> 8) & 0xFF) / 255.0,
-                blue: CGFloat(val & 0xFF) / 255.0,
-                alpha: 1.0
-            )
-        }
-
         let renderer = UIGraphicsImageRenderer(size: targetSize)
         return renderer.image { ctx in
             UIColor.systemBackground.setFill()
@@ -391,89 +371,18 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             }
 
             if !pageNodes.isEmpty {
-                let nodesByID = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, $0) })
-                let accent = UIColor.systemBlue
-
-                accent.withAlphaComponent(0.75).setStroke()
-                for conn in pageConnectors {
-                    guard let a = nodesByID[conn.fromNodeID], let b = nodesByID[conn.toNodeID] else { continue }
-                    let p1 = mapPoint(CGPoint(x: a.x, y: a.y))
-                    let p2 = mapPoint(CGPoint(x: b.x, y: b.y))
-                    let sketch = LeafspanSketchGeometry.connectorStroke(from: p1, to: p2, style: conn.style, seed: conn.id, roughness: 0.65)
-                    let path = UIBezierPath()
-                    if let first = sketch.points.first {
-                        path.move(to: first.cgPoint)
-                        for pt in sketch.points.dropFirst() { path.addLine(to: pt.cgPoint) }
-                    }
-                    path.lineWidth = 1.4
-                    if conn.style == .dashed {
-                        let pattern: [CGFloat] = [4, 3]
-                        path.setLineDash(pattern, count: 2, phase: 0)
-                    }
-                    path.stroke()
-                }
-
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.alignment = .center
-                paragraph.lineBreakMode = .byTruncatingTail
-
-                for node in pageNodes {
-                    let center = mapPoint(CGPoint(x: node.x, y: node.y))
-                    let w = max(24, CGFloat(node.width) * scale)
-                    let h = max(14, CGFloat(node.height) * scale)
-                    let rect = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
-                    let customFill = uiColorFromHex(node.fillColorHex)
-                    let customStroke = uiColorFromHex(node.strokeColorHex)
-                    let path: UIBezierPath
-                    switch node.shape {
-                    case .rectangle:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: max(3, 8 * scale))
-                        (customFill ?? UIColor.secondarySystemBackground).setFill()
-                    case .rounded:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2)
-                        (customFill ?? accent.withAlphaComponent(0.14)).setFill()
-                    case .diamond:
-                        path = UIBezierPath()
-                        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-                        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-                        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-                        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
-                        path.close()
-                        (customFill ?? UIColor.secondarySystemBackground).setFill()
-                    case .ellipse:
-                        path = UIBezierPath(ovalIn: rect)
-                        (customFill ?? UIColor.secondarySystemBackground).setFill()
-                    case .text:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: 3)
-                        (customFill?.withAlphaComponent(0.5) ?? UIColor.clear).setFill()
-                    case .sticky:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: max(4, 10 * scale))
-                        (customFill ?? UIColor.systemYellow.withAlphaComponent(0.28)).setFill()
-                    }
-                    path.fill()
-                    if node.shape != .text || customStroke != nil {
-                        (customStroke ?? accent.withAlphaComponent(0.55)).setStroke()
-                        for s in LeafspanSketchGeometry.shapeStrokes(for: node.shape, in: rect, seed: node.id, roughness: 0.65) {
-                            guard let first = s.points.first else { continue }
-                            let sp = UIBezierPath()
-                            sp.move(to: first.cgPoint)
-                            for pt in s.points.dropFirst() { sp.addLine(to: pt.cgPoint) }
-                            if s.closed { sp.close() }
-                            sp.lineWidth = 1.0
-                            sp.lineCapStyle = .round
-                            sp.stroke()
-                        }
-                    }
-
-                    let fontSize = max(6.5, min(11, 13.5 * scale))
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
-                        .foregroundColor: customFill != nil ? UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0) : UIColor.label,
-                        .paragraphStyle: paragraph,
-                    ]
-                    let textRect = rect.insetBy(dx: 3, dy: max(2, (rect.height - fontSize * 1.4) / 2))
-                    (node.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
-                }
+                let offset = CGPoint(
+                    x: originX - sourceRect.minX * scale,
+                    y: originY - sourceRect.minY * scale
+                )
+                LeafspanSketchCGContextRenderer.drawDiagram(
+                    nodes: pageNodes,
+                    connectors: pageConnectors,
+                    in: ctx.cgContext,
+                    scale: scale,
+                    originOffset: offset,
+                    compactThumbnail: true
+                )
             }
         }
     }

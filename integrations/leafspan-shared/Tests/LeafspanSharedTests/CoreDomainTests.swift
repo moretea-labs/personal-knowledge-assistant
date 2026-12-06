@@ -78,4 +78,72 @@ final class CoreDomainTests: XCTestCase {
         XCTAssertEqual(LeafspanAdaptiveLayout.resolve(width: 1180).paneClass, .expanded)
         XCTAssertTrue(LeafspanAdaptiveLayout.resolve(width: 1366).supportsInspectorBesideContent)
     }
+
+    func testWorkspacePathUtilitiesRenameAndCascadeRebasing() {
+        let root = URL(fileURLWithPath: "/tmp/Workspace", isDirectory: true)
+        let oldFolder = root.appendingPathComponent("Projects", isDirectory: true)
+        let renamedFolder = root.appendingPathComponent("Archive/Projects", isDirectory: true)
+        let childNote = oldFolder.appendingPathComponent("Sub/Spec.md")
+
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isContained(childNote, in: root))
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isDescendant(childNote, ofFolder: oldFolder))
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isDescendant(oldFolder, ofFolder: oldFolder))
+
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.relativeLocator(for: childNote, in: root),
+            "Projects/Sub/Spec.md"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.rebasedURL(for: childNote, oldRoot: oldFolder, newRoot: renamedFolder)?.path,
+            "/tmp/Workspace/Archive/Projects/Sub/Spec.md"
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.rebasedURL(for: childNote, oldRoot: oldFolder, newRoot: nil)
+        )
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.rebasedLocator("Projects/Sub/Spec.md", oldLocator: "Projects", newLocator: "Archive"),
+            "Archive/Sub/Spec.md"
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.rebasedLocator("Projects/Sub/Spec.md", oldLocator: "Projects", newLocator: nil)
+        )
+
+        // Preserves dots inside stem during rename
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename("v1.2 Release Notes", originalFilename: "Draft.md", isFolder: false),
+            "v1.2 Release Notes.md"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename("v1.2.0", originalFilename: "Folder", isFolder: true),
+            "v1.2.0"
+        )
+    }
+
+    func testBacklinkScannerMatchesWikiAndRelativeLinks() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-backlink-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let targetURL = root.appendingPathComponent("System Design.md")
+        let citingWikiURL = root.appendingPathComponent("Index.md")
+        let citingEncodedURL = root.appendingPathComponent("Reading List.md")
+        let unrelatedURL = root.appendingPathComponent("Random.md")
+
+        try Data("# System Design".utf8).write(to: targetURL)
+        try Data("See [[System Design#Overview]] for details.".utf8).write(to: citingWikiURL)
+        try Data("Read [doc](System%20Design.md) today.".utf8).write(to: citingEncodedURL)
+        try Data("Nothing related here.".utf8).write(to: unrelatedURL)
+
+        let targetDoc = LeafspanDocument(url: targetURL, kind: .markdown)
+        let candidates = [
+            targetDoc,
+            LeafspanDocument(url: citingWikiURL, kind: .markdown),
+            LeafspanDocument(url: citingEncodedURL, kind: .markdown),
+            LeafspanDocument(url: unrelatedURL, kind: .markdown),
+        ]
+        let hits = await LeafspanBacklinkScanner.scan(target: targetDoc, candidates: candidates)
+        let hitPaths = Set(hits.map(\.url.lastPathComponent))
+        XCTAssertEqual(hitPaths, ["Index.md", "Reading List.md"])
+    }
 }

@@ -289,13 +289,15 @@ final class SplitScrollSynchronizer {
         let currentSourceY = sourceClip.bounds.origin.y
         let previousSourceY = source == .editor ? lastEditorOriginY : lastPreviewOriginY
 
-        if !isLiveScroll {
-            guard SplitScrollMath.shouldSync(
-                previousOriginY: previousSourceY,
-                currentOriginY: currentSourceY
-            ) else {
-                return
-            }
+        // boundsDidChange and didLiveScroll are commonly emitted for the same
+        // trackpad frame. Deduplicate by actual origin movement for both paths.
+        // Live-scroll still bypasses the 50ms opposite-pane echo suppression
+        // below, so direct user input can immediately reclaim scroll ownership.
+        guard SplitScrollMath.shouldSync(
+            previousOriginY: previousSourceY,
+            currentOriginY: currentSourceY
+        ) else {
+            return
         }
 
         if source == .editor {

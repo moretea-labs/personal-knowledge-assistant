@@ -3,6 +3,48 @@ import XCTest
 @testable import PKSNotes
 
 final class GlobalSearchFeatureTests: XCTestCase {
+    func testSearchTargetPrefersSpecificSnippetOverRepeatedQuery() {
+        let sections = [
+            MarkdownSection(
+                id: 0,
+                heading: "Results",
+                markdown: "# Results\nneedle appears in the first paragraph"
+            ),
+            MarkdownSection(
+                id: 1,
+                heading: nil,
+                markdown: "needle appears beside the distinctive second occurrence",
+                isContinuation: true
+            )
+        ]
+
+        XCTAssertEqual(
+            MarkdownSection.targetIndex(
+                in: sections,
+                headingPath: "Results",
+                snippet: "distinctive second occurrence",
+                query: "needle"
+            ),
+            1
+        )
+    }
+
+    func testStaleSearchTargetDoesNotFallBackToFirstSection() {
+        let sections = [
+            MarkdownSection(id: 0, heading: "New content", markdown: "# New content\nCompletely replaced body"),
+            MarkdownSection(id: 1, heading: "Other", markdown: "# Other\nStill unrelated")
+        ]
+
+        XCTAssertNil(
+            MarkdownSection.targetIndex(
+                in: sections,
+                headingPath: nil,
+                snippet: "old stale excerpt",
+                query: "old query"
+            )
+        )
+    }
+
     @MainActor
     func testSearchLoadingFeedbackIsImmediateAndIgnoresShortQueries() {
         let results = GlobalSearchResults()

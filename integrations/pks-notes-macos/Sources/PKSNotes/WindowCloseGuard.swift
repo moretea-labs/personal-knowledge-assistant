@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Installs a close-decision hook without replacing SwiftUI's existing window delegate behavior.
 struct WindowCloseGuard: NSViewRepresentable {
-    @ObservedObject var model: NotesModel
+    // Keep a live class reference for windowShouldClose without subscribing this
+    // NSViewRepresentable to every NotesModel.objectWillChange publication.
+    let model: NotesModel
     let chromeColor: NSColor
 
     func makeCoordinator() -> Coordinator {

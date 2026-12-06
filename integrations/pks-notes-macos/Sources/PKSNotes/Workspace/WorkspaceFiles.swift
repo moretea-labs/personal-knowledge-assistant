@@ -13,6 +13,11 @@ struct ReadResponse: Decodable {
     let truncated: Bool?
 }
 
+struct StoredWorkspaceImageAttachment: Equatable, Sendable {
+    let relativePath: String
+    let fileURL: URL
+}
+
 struct NoteItem: Identifiable, Hashable, Sendable {
     let url: URL
     let children: [NoteItem]?
@@ -23,9 +28,11 @@ struct NoteItem: Identifiable, Hashable, Sendable {
     var isMarkdown: Bool { !isFolder && ["md", "markdown"].contains(url.pathExtension.lowercased()) }
     var isPDF: Bool { !isFolder && url.pathExtension.lowercased() == "pdf" }
     var isImage: Bool { !isFolder && WorkspaceFiles.isSupportedImage(url) }
-    var name: String { isFolder ? url.lastPathComponent : isMarkdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent }
+    var isLeafnote: Bool { !isFolder && url.pathExtension.lowercased() == "leafnote" }
+    var name: String { isFolder ? url.lastPathComponent : (isMarkdown || isLeafnote) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent }
     var iconName: String {
         isFolder ? "folder" : isPDF ? "doc.richtext" : isMarkdown ? "doc.text"
+            : isLeafnote ? "pencil.and.scribble"
             : isImage ? "photo" : isMindMapPackage ? "point.3.connected.trianglepath.dotted" : "doc"
     }
 
@@ -310,7 +317,7 @@ enum WorkspaceFiles {
     }
 
     static func isOpaqueDocumentPackage(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "mindnode"
+        ["mindnode", "leafnote"].contains(url.pathExtension.lowercased())
     }
 
     static func isSupportedImage(_ url: URL) -> Bool {
@@ -324,7 +331,7 @@ enum WorkspaceFiles {
 
     static func opensInsideLeafspan(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        return ["md", "markdown", "pdf"].contains(ext) || isSupportedImage(url)
+        return ["md", "markdown", "pdf", "leafnote"].contains(ext) || isSupportedImage(url)
     }
 
     static func tree(in root: URL, recursive: Bool = true) -> [NoteItem] {
@@ -712,6 +719,34 @@ enum WorkspaceFiles {
 
     static func nextUntitledName(in folder: URL) -> String? {
         nextAvailableNoteName(basedOn: "Untitled", in: folder)
+    }
+
+    static func storePNGImageAttachment(
+        _ sourceData: Data,
+        for note: URL,
+        in root: URL,
+        stem: String
+    ) -> StoredWorkspaceImageAttachment? {
+        guard !sourceData.isEmpty,
+              let image = NSImage(data: sourceData),
+              let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]),
+              let relative = storeAttachment(
+                png,
+                for: note,
+                in: root,
+                stem: stem,
+                fileExtension: "png"
+              ) else {
+            return nil
+        }
+        return StoredWorkspaceImageAttachment(
+            relativePath: relative,
+            fileURL: note.deletingLastPathComponent()
+                .appendingPathComponent(relative)
+                .standardizedFileURL
+        )
     }
 
     static func storeAttachment(

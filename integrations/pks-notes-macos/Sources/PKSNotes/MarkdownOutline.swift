@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 struct MarkdownOutlineHeading: Identifiable, Equatable, Sendable {
     let id: Int
@@ -9,15 +10,10 @@ struct MarkdownOutlineHeading: Identifiable, Equatable, Sendable {
 }
 
 enum MarkdownHeadingScanner {
-    /// Parse an ATX heading after the shared Markdown block-code classifier
-    /// has excluded fenced and indented code lines.
+    /// Compatibility adapter for macOS preview callers. ATX heading grammar
+    /// is owned by LeafspanShared so macOS and iPadOS cannot drift.
     static func heading<S: StringProtocol>(in line: S) -> (level: Int, title: String)? {
-        let level = line.prefix { $0 == "#" }.count
-        guard (1...6).contains(level), line.dropFirst(level).first == " " else { return nil }
-        let title = String(line.dropFirst(level + 1))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        return (level, title)
+        LeafspanMarkdownParser.heading(in: line)
     }
 }
 
@@ -41,34 +37,18 @@ enum MarkdownOutline {
         in source: String,
         codeLines suppliedCodeLines: [Bool]? = nil
     ) -> [MarkdownOutlineHeading] {
-        guard !Task.isCancelled else { return [] }
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
-        let codeLines = suppliedCodeLines?.count == lines.count
-            ? suppliedCodeLines!
-            : MindMapOutline.blockCodeLineFlags(in: source)
-        guard !Task.isCancelled else { return [] }
-        var headings: [MarkdownOutlineHeading] = []
-        var utf16Offset = 0
-        var sectionID = 0
-        var currentSectionHasLines = false
-
-        for (index, line) in lines.enumerated() {
-            if index.isMultiple(of: 128), Task.isCancelled { return [] }
-            if !codeLines[index], let heading = MarkdownHeadingScanner.heading(in: line) {
-                if currentSectionHasLines { sectionID += 1 }
-                headings.append(MarkdownOutlineHeading(
-                    id: headings.count,
-                    level: heading.level,
-                    title: heading.title,
-                    utf16Offset: utf16Offset,
-                    sectionID: sectionID
-                ))
-            }
-            currentSectionHasLines = true
-            utf16Offset += line.utf16.count
-            if index < lines.count - 1 { utf16Offset += 1 }
+        LeafspanMarkdownParser.headings(
+            in: source,
+            codeLines: suppliedCodeLines
+        ).map {
+            MarkdownOutlineHeading(
+                id: $0.id,
+                level: $0.level,
+                title: $0.title,
+                utf16Offset: $0.utf16Offset,
+                sectionID: $0.sectionID
+            )
         }
-        return headings
     }
 
     /// Resolve a cached outline row against the current Markdown revision.

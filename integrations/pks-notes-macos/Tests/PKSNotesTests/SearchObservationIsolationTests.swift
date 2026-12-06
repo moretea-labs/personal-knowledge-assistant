@@ -4,7 +4,7 @@ import XCTest
 
 final class SearchObservationIsolationTests: XCTestCase {
     @MainActor
-    func testQueryPublishesOneRootChangeWhileDerivedSearchStateStaysLocal() {
+    func testQueryAndDerivedSearchStateStayOffTheRootPublisher() {
         let model = NotesModel()
         var rootChanges = 0
         var searchChanges = 0
@@ -17,7 +17,7 @@ final class SearchObservationIsolationTests: XCTestCase {
 
         model.query = "kidney"
 
-        XCTAssertEqual(rootChanges, 1)
+        XCTAssertEqual(rootChanges, 0)
         XCTAssertGreaterThanOrEqual(searchChanges, 1)
         XCTAssertTrue(model.hits.isEmpty)
         XCTAssertFalse(model.searching)

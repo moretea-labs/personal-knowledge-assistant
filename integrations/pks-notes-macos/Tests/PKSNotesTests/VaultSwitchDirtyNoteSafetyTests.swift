@@ -87,4 +87,74 @@ final class VaultSwitchDirtyNoteSafetyTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: noteA, encoding: .utf8), draftA)
         XCTAssertEqual(try String(contentsOf: noteB, encoding: .utf8), originalB)
     }
+
+    func testSearchAndRecentsStayScopedWhenSwitchingSameNameNotesAcrossVaults() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Vault-Search-Isolation-\(UUID().uuidString)", isDirectory: true)
+        let vaultA = base.appendingPathComponent("Vault-A", isDirectory: true)
+        let vaultB = base.appendingPathComponent("Vault-B", isDirectory: true)
+        let folderA = vaultA.appendingPathComponent("Notes", isDirectory: true)
+        let folderB = vaultB.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let noteA = folderA.appendingPathComponent("Shared.md")
+        let noteB = folderB.appendingPathComponent("Shared.md")
+        let bodyA = "# Same name\n\nalpha-vault-only-token\n"
+        let bodyB = "# Same name\n\nbeta-vault-only-token\n"
+        try bodyA.write(to: noteA, atomically: true, encoding: .utf8)
+        try bodyB.write(to: noteB, atomically: true, encoding: .utf8)
+
+        let defaults = UserDefaults.standard
+        let keys = ["PKSNotesWorkspace", "PKSNotesWorkspaceBookmark", "PKSNotesLastOpenedMarkdown"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            NoteNavigationStore.removePath(noteA, in: vaultA)
+            NoteNavigationStore.removePath(noteB, in: vaultB)
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+        keys.forEach { defaults.removeObject(forKey: $0) }
+
+        let model = NotesModel()
+
+        XCTAssertTrue(model.openWorkspace(vaultA))
+        model.openNote(noteA)
+        try await awaitCondition(message: "Vault A note did not finish opening.") {
+            model.selected == noteA && !model.loadingNote && model.draft == bodyA
+        }
+        XCTAssertEqual(model.recentNotes.map(\.standardizedFileURL), [noteA.standardizedFileURL])
+
+        let alphaInA = await model.searchWorkspace("alpha-vault-only-token")
+        XCTAssertEqual(alphaInA.hits.map(\.uri), [noteA.path])
+        let betaInA = await model.searchWorkspace("beta-vault-only-token")
+        XCTAssertTrue(betaInA.hits.isEmpty)
+
+        XCTAssertTrue(model.openWorkspace(vaultB))
+        XCTAssertTrue(model.recentNotes.isEmpty,
+                      "Vault B must not inherit Vault A's Recent list.")
+        let alphaInB = await model.searchWorkspace("alpha-vault-only-token")
+        XCTAssertTrue(alphaInB.hits.isEmpty,
+                      "Vault A search hits must not leak into Vault B.")
+        let betaInB = await model.searchWorkspace("beta-vault-only-token")
+        XCTAssertEqual(betaInB.hits.map(\.uri), [noteB.path])
+
+        model.openNote(noteB)
+        try await awaitCondition(message: "Vault B note did not finish opening.") {
+            model.selected == noteB && !model.loadingNote && model.draft == bodyB
+        }
+        XCTAssertEqual(model.recentNotes.map(\.standardizedFileURL), [noteB.standardizedFileURL])
+
+        XCTAssertTrue(model.openWorkspace(vaultA))
+        XCTAssertEqual(model.recentNotes.map(\.standardizedFileURL), [noteA.standardizedFileURL],
+                       "Returning to Vault A must restore only Vault A's Recent list.")
+        let betaAfterReturn = await model.searchWorkspace("beta-vault-only-token")
+        XCTAssertTrue(betaAfterReturn.hits.isEmpty)
+        let alphaAfterReturn = await model.searchWorkspace("alpha-vault-only-token")
+        XCTAssertEqual(alphaAfterReturn.hits.map(\.uri), [noteA.path])
+    }
+
 }

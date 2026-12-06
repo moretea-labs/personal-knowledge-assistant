@@ -312,6 +312,58 @@ struct MindMapNodeDragPayload: Codable, Transferable, Equatable, Sendable {
     }
 }
 
+private struct MindMapNodeDropTargetModifier: ViewModifier {
+    let exporting: Bool
+    let accent: Color
+    let cornerRadius: CGFloat
+    let onNodeDrop: ([MindMapNodeDragPayload], CGPoint) -> Bool
+    let onExternalDrop: ([NSItemProvider]) -> Bool
+
+    @State private var nodeDragTargeted = false
+    @State private var externalDropTargeted = false
+
+    private var highlighted: Bool {
+        !exporting && (nodeDragTargeted || externalDropTargeted)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if highlighted {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .strokeBorder(
+                            accent,
+                            style: StrokeStyle(lineWidth: 2.2, dash: [5, 3])
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .dropDestination(for: MindMapNodeDragPayload.self) { items, location in
+                guard !exporting else { return false }
+                defer { nodeDragTargeted = false }
+                return onNodeDrop(items, location)
+            } isTargeted: { targeted in
+                nodeDragTargeted = !exporting && targeted
+            }
+            .onDrop(
+                of: [
+                    UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText),
+                    .url,
+                    .fileURL
+                ],
+                isTargeted: Binding(
+                    get: { !exporting && externalDropTargeted },
+                    set: { externalDropTargeted = !exporting && $0 }
+                )
+            ) { providers in
+                guard !exporting else { return false }
+                defer { externalDropTargeted = false }
+                return onExternalDrop(providers)
+            }
+    }
+}
+
 enum MindMapSelectionAccessibility {
     static func selectionTraits(isSelected: Bool) -> AccessibilityTraits {
         isSelected ? .isSelected : []
@@ -387,7 +439,6 @@ struct MindMapCanvas: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject private var model: NotesModel
     @AppStorage(MindMapVisualStyle.defaultsKey) private var mapStyleID = MindMapVisualStyle.classic.rawValue
     @AppStorage(MindMapLayoutDensity.defaultsKey) private var layoutDensityID = MindMapLayoutDensity.standard.rawValue
     @Binding var source: String
@@ -395,7 +446,9 @@ struct MindMapCanvas: View {
     @Binding var initialSelectionUTF16Offset: Int?
     let revision: UInt64
     let presentationIdentity: String
+    let documentURL: URL?
     let presentationStore: MindMapPresentationStore
+    let semanticSnapshotProvider: (String, UInt64) async -> MarkdownSemanticSnapshot?
     let validateSource: (UInt64, String) -> Bool
     let hidesNodeDetails: Bool
     let sourcePaneVisible: Bool
@@ -436,7 +489,6 @@ struct MindMapCanvas: View {
     @State private var didInitializeViewport = false
     @State private var mapContentVersion = 0
     @State private var dragSessionID = UUID()
-    @State private var dropTargetID: Int?
     @State private var gestureBaseZoom: CGFloat?
     @State private var livePinchScale: CGFloat = 1.0
     @State private var livePinchAnchor: UnitPoint = .center
@@ -486,7 +538,7 @@ struct MindMapCanvas: View {
     private var projectionBelongsToSelectedDocument: Bool {
         !MindMapDocumentProjectionState.hasChanged(
             from: projectedDocumentURL,
-            to: model.selected?.standardizedFileURL
+            to: documentURL
         )
     }
 
@@ -1018,11 +1070,11 @@ struct MindMapCanvas: View {
             syncSelectedNodeFromMarkdownEditor(notification.object as? NSTextView)
         }
         .task(id: ProjectionTaskKey(
-            documentURL: model.selected?.standardizedFileURL,
+            documentURL: documentURL,
             revision: revision
         )) {
             restorePresentationIfNeeded()
-            let documentURL = model.selected?.standardizedFileURL
+            let documentURL = documentURL
             let documentChanged = MindMapDocumentProjectionState.hasChanged(
                 from: projectedDocumentURL, to: documentURL
             )
@@ -1032,9 +1084,9 @@ struct MindMapCanvas: View {
             let createdSourceSnapshot = documentChanged ? nil : createdNodeDraftSnapshot
             if documentChanged || nodes.isEmpty { projectionReady = false }
 
-            guard let semantic = await model.markdownSemanticSnapshot(
-                expectedIdentity: presentationIdentity,
-                expectedRevision: sourceRevision
+            guard let semantic = await semanticSnapshotProvider(
+                presentationIdentity,
+                sourceRevision
             ) else { return }
             let semanticNodes = semantic.nodes
             let mapper = Task.detached(priority: .userInitiated) {
@@ -1068,8 +1120,10 @@ struct MindMapCanvas: View {
                     createdNodeLineIndexMap: $0.createdNodeLineIndexMap
                 )
             }
-            guard let projection, !Task.isCancelled, revision == sourceRevision,
-                  model.selected?.standardizedFileURL == documentURL else { return }
+            guard let projection, !Task.isCancelled,
+                  revision == sourceRevision,
+                  self.documentURL == documentURL,
+                  validateSource(sourceRevision, input) else { return }
 
             let oldNodeIDs = Set(previousNodes.map(\.id))
             let newNodeIDs = Set(projection.nodes.map(\.id))
@@ -1118,7 +1172,6 @@ struct MindMapCanvas: View {
                     nodeExists: projection.nodes.contains(where: { $0.id == candidate.nodeID })
                 ) ? candidate : nil
             }
-            let rebasedDropTargetID = rebaseNodeID(dropTargetID)
             let collapsedChanged = rebasedCollapsed != collapsed
 
             nodes = projection.nodes
@@ -1134,7 +1187,6 @@ struct MindMapCanvas: View {
             editingNodeID = rebasedEditingNodeID
             editingCreatedNodeID = rebasedCreatedNodeID
             branchDeleteCandidate = currentDeleteCandidate
-            dropTargetID = rebasedDropTargetID
             if editingNodeID == nil && editingCreatedNodeID == nil {
                 renameTitle = ""
             }
@@ -1896,7 +1948,6 @@ struct MindMapCanvas: View {
                     interchangeError = language.text(
                         "Could not read the PDF citation. Try dragging the selection again."
                     )
-                    dropTargetID = nil
                 }
                 return
             }
@@ -1908,7 +1959,6 @@ struct MindMapCanvas: View {
                     interchangeError = language.text(
                         "The note or editor changed before the citation was inserted. Drag the PDF selection again."
                     )
-                    dropTargetID = nil
                     return
                 }
                 guard let updated = PDFCitationDropTarget.citationForNodeInsertion(
@@ -1917,12 +1967,10 @@ struct MindMapCanvas: View {
                     interchangeError = language.text(
                         "Could not read the PDF citation. Try dragging the selection again."
                     )
-                    dropTargetID = nil
                     return
                 }
                 source = updated
                 selectedID = nodeID
-                dropTargetID = nil
                 requestCanvasFocus()
             }
         }
@@ -1946,7 +1994,6 @@ struct MindMapCanvas: View {
                     interchangeError = language.text(
                         "Could not read the dropped file. Try dropping it again."
                     )
-                    dropTargetID = nil
                 }
                 return
             }
@@ -1958,7 +2005,6 @@ struct MindMapCanvas: View {
                     interchangeError = language.text(
                         "The note or editor changed before the file link was inserted. Drop the file again."
                     )
-                    dropTargetID = nil
                     return
                 }
                 guard let link = linkForDroppedFile(file),
@@ -1968,13 +2014,11 @@ struct MindMapCanvas: View {
                     interchangeError = language.text(
                         "Link target not available in this workspace."
                     )
-                    dropTargetID = nil
                     return
                 }
                 interchangeError = nil
                 source = updated
                 selectedID = nodeID
-                dropTargetID = nil
                 requestCanvasFocus()
             }
         }
@@ -2107,7 +2151,6 @@ struct MindMapCanvas: View {
         ZStack(alignment: .topLeading) {
             MapNodeCardsSnapshot(owner: self, layout: layout, key: mapContentKey)
                 .equatable()
-            dropTargetHighlight(layout)
             mapCenterAnchor(layout)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
@@ -2254,24 +2297,6 @@ struct MindMapCanvas: View {
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-    }
-
-    @ViewBuilder
-    private func dropTargetHighlight(_ layout: MindMapLayoutSnapshot) -> some View {
-        if let dropTargetID,
-           let placement = layout.placementsByID[dropTargetID],
-           projectionIsCurrent {
-            let branch = layout.branchByID[dropTargetID] ?? 0
-            RoundedRectangle(cornerRadius: mapStyle.cardRadius)
-                .strokeBorder(
-                    mapStyle.branchColor(branch),
-                    style: StrokeStyle(lineWidth: 2.2, dash: [5, 3])
-                )
-                .frame(width: placement.size.width, height: placement.size.height)
-                .position(placement.center)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
     }
 
     private func mapCenterAnchor(_ layout: MindMapLayoutSnapshot) -> some View {
@@ -2495,89 +2520,66 @@ struct MindMapCanvas: View {
             revision: projectedRevision ?? revision,
             nodeID: node.id
         ))
-        .dropDestination(for: MindMapNodeDragPayload.self) { items, location in
-            // The canvas only accepts drops for its current projection; reuse it instead of reparsing Markdown on the main-thread drop path.
-            let ids = Set(nodes.map(\.id))
-            guard let payload = items.first,
-                  let draggedID = payload.resolve(
-                    in: ids, target: node.id,
-                    canvasSessionID: dragSessionID,
-                    revision: revision
-                  ) else {
-                dropTargetID = nil
-                return false
-            }
-            guard draggedID != node.id else {
-                dropTargetID = nil
-                return true
-            }
-
-            let sourceIsList = MindMapOutline.isListNode(
-                in: source,
-                nodeID: draggedID
-            )
-            let targetIsList = MindMapOutline.isListNode(
-                in: source,
-                nodeID: node.id
-            )
-            let placement = LeafspanMindMapDropPlacementResolver.placement(
-                sourceIsList: sourceIsList,
-                targetIsList: targetIsList,
-                locationY: Double(location.y),
-                targetHeight: Double(dropHeight)
-            )
-
-            guard let outcome = MindMapOutline.moveNodeSubtreeWithOutcome(
-                in: source, nodeID: draggedID, relativeTo: node.id, placement: placement
-            ) else {
-                interchangeError = language.text(
-                    "Cannot move this branch without changing attached Markdown. Use the editor."
-                )
-                dropTargetID = nil
-                return false
-            }
-            // A child drop must reveal the newly attached node, but unrelated
-            // collapsed branches (including descendants) keep their state.
-            if placement == .child { collapsed.remove(node.id) }
-            source = outcome.source
-            // Selection still belongs to the previous projection here. The
-            // revision task maps this original ID to the moved node's new line
-            // index; assigning outcome.movedNodeID would map it a second time
-            // when that index collides with another old node.
-            selectedID = draggedID
-            dropTargetID = nil
-            requestCanvasFocus()
-            return true
-        } isTargeted: { targeted in
-            if targeted {
-                dropTargetID = node.id
-            } else if dropTargetID == node.id {
-                // A late exit from another card must not erase the current drop cue.
-                dropTargetID = nil
-            }
-        }
-        .onDrop(
-            of: [
-                UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText),
-                .url,
-                .fileURL
-            ],
-            isTargeted: Binding(
-                get: { !exporting && dropTargetID == node.id },
-                set: { targeted in
-                    guard !exporting else { return }
-                    if targeted {
-                        dropTargetID = node.id
-                    } else if dropTargetID == node.id {
-                        dropTargetID = nil
+        .modifier(
+            MindMapNodeDropTargetModifier(
+                exporting: exporting,
+                accent: accent,
+                cornerRadius: cardRadius,
+                onNodeDrop: { items, location in
+                    // Only the committed drop performs Markdown work. Merely
+                    // crossing candidate nodes updates local presentation state.
+                    let ids = Set(nodes.map(\.id))
+                    guard let payload = items.first,
+                          let draggedID = payload.resolve(
+                            in: ids,
+                            target: node.id,
+                            canvasSessionID: dragSessionID,
+                            revision: revision
+                          ) else {
+                        return false
                     }
+                    guard draggedID != node.id else { return true }
+
+                    let sourceIsList = MindMapOutline.isListNode(
+                        in: source,
+                        nodeID: draggedID
+                    )
+                    let targetIsList = MindMapOutline.isListNode(
+                        in: source,
+                        nodeID: node.id
+                    )
+                    let placement = LeafspanMindMapDropPlacementResolver.placement(
+                        sourceIsList: sourceIsList,
+                        targetIsList: targetIsList,
+                        locationY: Double(location.y),
+                        targetHeight: Double(dropHeight)
+                    )
+
+                    guard let outcome = MindMapOutline.moveNodeSubtreeWithOutcome(
+                        in: source,
+                        nodeID: draggedID,
+                        relativeTo: node.id,
+                        placement: placement
+                    ) else {
+                        interchangeError = language.text(
+                            "Cannot move this branch without changing attached Markdown. Use the editor."
+                        )
+                        return false
+                    }
+                    if placement == .child { collapsed.remove(node.id) }
+                    source = outcome.source
+                    // Keep the original projected ID until the revision task
+                    // rebases it to the moved node's new line index.
+                    selectedID = draggedID
+                    requestCanvasFocus()
+                    return true
+                },
+                onExternalDrop: { providers in
+                    if handlePDFCitationDrop(providers, onto: node.id) { return true }
+                    return handleWorkspaceFileDrop(providers, onto: node.id)
                 }
             )
-        ) { providers in
-            guard !exporting else { return false }
-            if handlePDFCitationDrop(providers, onto: node.id) { return true }
-            return handleWorkspaceFileDrop(providers, onto: node.id)
-        }
+        )
         .contextMenu {
             let availability = MindMapOutline.actionAvailability(in: source, nodeID: node.id)
             Button(language.text("Add Child"), systemImage: "plus") {

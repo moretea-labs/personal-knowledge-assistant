@@ -225,6 +225,11 @@ struct PKSNotesApp: App {
                 )
             }
             CommandMenu("Leafspan") {
+                Button(language.text("Command Palette…")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.commandPalette, object: nil)
+                }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                Divider()
                 Button(language.text("Quick Open…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.quickOpen, object: nil)
                 }
@@ -322,12 +327,47 @@ private struct SearchStateInvalidationHost<Content: View>: View {
     }
 }
 
+private struct DocumentContentInvalidationHost<Content: View>: View {
+    @ObservedObject var state: WorkspaceDocumentContentState
+    private let content: () -> Content
+
+    init(
+        state: WorkspaceDocumentContentState,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.state = state
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+    }
+}
+
+private struct RelationshipStateInvalidationHost<Content: View>: View {
+    @ObservedObject var state: WorkspaceRelationshipPresentationState
+    private let content: () -> Content
+
+    init(
+        state: WorkspaceRelationshipPresentationState,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.state = state
+        self.content = content
+    }
+
+    var body: some View {
+        content()
+    }
+}
+
 struct NotesWindow: View {
     @EnvironmentObject private var model: NotesModel
     @EnvironmentObject private var purchases: ProPurchases
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openSettings) private var openSettings
     @State private var mode: ReadingMode = .read
     @State private var workbenchState = DualPaneWorkbenchState()
     @State private var secondarySession: DocumentSession?
@@ -353,6 +393,7 @@ struct NotesWindow: View {
     @State private var quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
     @State private var quickOpenMatches: [NoteItem] = []
     @State private var showingQuickOpen = false
+    @State private var showingCommandPalette = false
     @State private var showingBacklinks = false
     @State private var showingOutline = false
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
@@ -367,6 +408,7 @@ struct NotesWindow: View {
     @State private var pdfCaptureCreatesNewNote = false
     @State private var studyNoteDropTargeted = false
     @State private var pdfCaptureTask: Task<Void, Never>?
+    @State private var mindMapImportTask: Task<Void, Never>?
     @State private var loadedPDFDocument: PDFDocument?
     @State private var loadedPDFLoadFailure: PDFDocumentLoadFailure?
     @State private var loadedPDFURL: URL?
@@ -412,6 +454,13 @@ struct NotesWindow: View {
 
     private var theme: NotesTheme { NotesTheme.restored(themeID) }
 
+    private var primaryDraftBinding: Binding<String> {
+        Binding(
+            get: { model.draft },
+            set: { model.draft = $0 }
+        )
+    }
+
     private var mindMapToggleBinding: Binding<Bool> {
         Binding(
             get: { showingMindMap },
@@ -429,7 +478,42 @@ struct NotesWindow: View {
         )
     }
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    private enum SidebarCategoryFilter: String, CaseIterable, Identifiable {
+        case all
+        case markdown
+        case pdf
+        case leafnote
+        case image
+        case mindMap
+
+        var id: String { rawValue }
+
+        func label(_ language: AppLanguage) -> String {
+            switch self {
+            case .all: language.text("All")
+            case .markdown: language.text("Notes")
+            case .pdf: "PDF"
+            case .leafnote: language.text("Handwritten")
+            case .image: language.text("Images")
+            case .mindMap: language.text("Mind Maps")
+            }
+        }
+
+        func matches(_ item: NoteItem) -> Bool {
+            guard !item.isFolder else { return false }
+            switch self {
+            case .all: return true
+            case .markdown: return item.isMarkdown
+            case .pdf: return item.isPDF
+            case .leafnote: return item.isLeafnote
+            case .image: return item.isImage
+            case .mindMap: return item.isMindMapPackage
+            }
+        }
+    }
     @State private var sidebarTab: SidebarTab = .notes
+    @State private var sidebarCategoryFilter: SidebarCategoryFilter = .all
+    @State private var sidebarCategoryVisibleLimit = 60
     @State private var pendingEditorFocus: URL?
     @State private var pendingBacklinkNote: URL?
     @State private var pendingBacklinkLine: Int?
@@ -511,6 +595,9 @@ struct NotesWindow: View {
         }
         .onChange(of: model.root) { _, _ in
             closeSecondaryNote()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.commandPalette)) { _ in
+            showingCommandPalette = true
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.quickOpen)) { _ in
             openQuickPicker()
@@ -606,70 +693,7 @@ struct NotesWindow: View {
             }
             loadedPDFURL = requestedURL
         }
-        .task(id: OutlineWarmupKey(
-            identity: model.selected?.path ?? "",
-            revision: model.draftRevision,
-            enabled: model.selected != nil && model.externalBody == nil && model.previewPDF == nil
-        )) {
-            guard model.externalBody == nil, model.previewPDF == nil,
-                  let identity = model.selected?.path else {
-                if !outlineHeadings.isEmpty { outlineHeadings = [] }
-                outlineSemanticKey = nil
-                return
-            }
-            let input = model.draft
-            let revision = model.draftRevision
-            // Keep typing responsive. Large notes make a full heading pass
-            // measurably expensive, so require a longer idle window before doing
-            // this derived outline work.
-            let delay = markdownDerivedWorkDelay(forUTF8Bytes: input.utf8.count)
-            do { try await Task.sleep(for: delay) }
-            catch { return }
-            guard let semantic = await model.markdownSemanticSnapshot(
-                expectedIdentity: identity,
-                expectedRevision: revision
-            ) else { return }
-            guard !Task.isCancelled, model.selected?.path == identity,
-                  model.draftRevision == revision else { return }
-            if outlineHeadings != semantic.headings {
-                outlineHeadings = semantic.headings
-            }
-            outlineSemanticKey = semantic.key
-        }
-        .task(id: RelationshipWarmupKey(
-            identity: showingBacklinks && model.previewPDF == nil ? (model.selected?.path ?? "") : "",
-            revision: showingBacklinks && model.previewPDF == nil ? model.draftRevision : 0,
-            indexRevision: showingBacklinks ? model.globalFileIndexRevision : 0,
-            enabled: showingBacklinks && model.previewPDF == nil && model.selected != nil
-        )) {
-            guard showingBacklinks, model.previewPDF == nil, model.externalBody == nil,
-                  let sourceNote = model.selected else {
-                if !outgoingLinkPresentations.isEmpty { outgoingLinkPresentations = [] }
-                return
-            }
-            let identity = sourceNote.path
-            let input = model.draft
-            let revision = model.draftRevision
-            do {
-                try await Task.sleep(
-                    for: markdownDerivedWorkDelay(forUTF8Bytes: input.utf8.count)
-                )
-            } catch { return }
-            guard !Task.isCancelled else { return }
-            guard let semantic = await model.markdownSemanticSnapshot(
-                expectedIdentity: identity,
-                expectedRevision: revision
-            ) else { return }
-            guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
-                  model.selected?.path == identity, model.draftRevision == revision else { return }
-            guard let presentations = await model.relationshipLinkPresentations(
-                for: semantic.knowledgeLinks,
-                from: sourceNote
-            ) else { return }
-            guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
-                  model.selected?.path == identity, model.draftRevision == revision else { return }
-            if outgoingLinkPresentations != presentations { outgoingLinkPresentations = presentations }
-        }
+
     }
 
     private var workspaceDocumentEvents: some View {
@@ -770,7 +794,7 @@ struct NotesWindow: View {
         .onChange(of: pdfAnnotationStore.annotationsByPDF) { _, _ in
             syncPDFOverlays()
         }
-        .onChange(of: model.backlinks) { _, _ in
+        .onReceive(model.relationshipState.$backlinks) { _ in
             syncPDFOverlays()
         }
         .onChange(of: loadedPDFURL) { _, _ in
@@ -805,13 +829,6 @@ struct NotesWindow: View {
                 // but it must still make the requested source visible.
                 compactStudyShowsStudyPane = false
             }
-        }
-        .onChange(of: model.draftRevision) { _, _ in
-            refreshPDFBacklinksIfSaved()
-        }
-        .onChange(of: model.isDirty) { wasDirty, isDirty in
-            guard wasDirty, !isDirty else { return }
-            refreshPDFBacklinksIfSaved()
         }
         .onChange(of: model.documentIdentity) { _, _ in
             // A new identity owns a fresh Document Host. Persist and detach the
@@ -851,6 +868,14 @@ struct NotesWindow: View {
 
     var body: some View {
         workspaceDocumentEvents
+        .sheet(isPresented: $showingCommandPalette) {
+            LeafspanCommandPalette(
+                items: commandPaletteItems,
+                language: language,
+                onActivate: performCommandPalette,
+                onDismiss: { showingCommandPalette = false }
+            )
+        }
         .sheet(isPresented: $showingQuickOpen) {
             quickOpenSheet
         }
@@ -900,6 +925,7 @@ struct NotesWindow: View {
 
     private var activeDocumentFileURL: URL? {
         model.transientExternalURL
+            ?? model.previewLeafnote
             ?? model.previewImage
             ?? model.previewPDF
             ?? model.selected
@@ -916,6 +942,7 @@ struct NotesWindow: View {
 
     private var hasActiveDocumentTitle: Bool {
         model.hasActiveMarkdownDocument || model.previewPDF != nil || model.previewImage != nil
+            || model.previewLeafnote != nil
             || model.previewSource != nil || model.externalBody != nil
     }
 
@@ -930,26 +957,28 @@ struct NotesWindow: View {
     }
 
     private var toolbarProgressIndicator: some View {
-        ZStack {
-            if model.loadingNote, let requested = model.requestedNote {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("\(language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
-                    .accessibilityLabel(language.text("Opening note…"))
-                    .accessibilityIdentifier("pks-note-open-progress")
-            } else if let path = model.fileOperationInProgress {
-                ProgressView()
-                    .controlSize(.small)
-                    .help("\(language.text("Updating files…")) \(path.lastPathComponent)")
-                    .accessibilityLabel(language.text("Updating files…"))
-                    .accessibilityIdentifier("pks-path-change-progress")
-            } else if model.autoSavePending && model.hasActiveMarkdownDocument {
-                ProgressView()
-                    .controlSize(.small)
-                    .help(language.text("Saving Markdown automatically…"))
-                    .accessibilityIdentifier("pks-autosave-progress")
-            } else {
-                Color.clear
+        DocumentContentInvalidationHost(state: model.documentContentState) {
+            ZStack {
+                if model.loadingNote, let requested = model.requestedNote {
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("\(language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
+                        .accessibilityLabel(language.text("Opening note…"))
+                        .accessibilityIdentifier("pks-note-open-progress")
+                } else if let path = model.fileOperationInProgress {
+                    ProgressView()
+                        .controlSize(.small)
+                        .help("\(language.text("Updating files…")) \(path.lastPathComponent)")
+                        .accessibilityLabel(language.text("Updating files…"))
+                        .accessibilityIdentifier("pks-path-change-progress")
+                } else if model.autoSavePending && model.hasActiveMarkdownDocument {
+                    ProgressView()
+                        .controlSize(.small)
+                        .help(language.text("Saving Markdown automatically…"))
+                        .accessibilityIdentifier("pks-autosave-progress")
+                } else {
+                    Color.clear
+                }
             }
         }
         // Reserve the progress slot even when idle so toolbar controls never reflow.
@@ -1677,10 +1706,11 @@ struct NotesWindow: View {
         markdown: String,
         name: String,
         images: [MindNodePackage.ImportedImage] = [],
-        pdfs: [MindNodePackage.ImportedPDF] = []
-    ) -> Bool {
-        guard let destination = mindMapImportDestination(),
-              model.newNote(
+        pdfs: [MindNodePackage.ImportedPDF] = [],
+        destination pinnedDestination: URL? = nil
+    ) async -> Bool {
+        guard let destination = pinnedDestination ?? mindMapImportDestination(),
+              await model.newImportedNoteAsync(
                 named: name,
                 in: destination,
                 initialContent: markdown,
@@ -1706,19 +1736,21 @@ struct NotesWindow: View {
 
     private func withMindMapImportSourceAccess<T>(
         to url: URL,
-        perform operation: () throws -> T
-    ) rethrows -> T {
+        perform operation: () async throws -> T
+    ) async rethrows -> T {
         let didStartAccess = url.startAccessingSecurityScopedResource()
         defer {
             if didStartAccess {
                 url.stopAccessingSecurityScopedResource()
             }
         }
-        return try operation()
+        return try await operation()
     }
 
     private func importXMindIntoWorkspace() {
-        guard mindMapImportDestination() != nil else { return }
+        guard mindMapImportTask == nil,
+              let destination = mindMapImportDestination(),
+              let expectedRoot = model.root?.standardizedFileURL else { return }
         let panel = NSOpenPanel()
         panel.title = language.text("Import XMind File")
         panel.message = language.text(
@@ -1727,26 +1759,40 @@ struct NotesWindow: View {
         panel.allowedContentTypes = [UTType(filenameExtension: "xmind") ?? .zip]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let imported = try withMindMapImportSourceAccess(to: url) {
-                try XMindPackage.importDocument(from: url)
+
+        let expectedDestination = destination.standardizedFileURL
+        let sourceName = url.deletingPathExtension().lastPathComponent
+        mindMapImportTask = Task { @MainActor in
+            defer { mindMapImportTask = nil }
+            do {
+                let imported = try await withMindMapImportSourceAccess(to: url) {
+                    try await Task.detached(priority: .userInitiated) {
+                        try XMindPackage.importDocument(from: url)
+                    }.value
+                }
+                guard !Task.isCancelled,
+                      model.root?.standardizedFileURL == expectedRoot else { return }
+                if await finishMindMapImport(
+                    markdown: imported.markdown,
+                    name: sourceName,
+                    images: imported.images,
+                    destination: expectedDestination
+                ) {
+                    model.message = language.text(
+                        "XMind topics, notes, labels, marker IDs, web links, relationship descriptions and embedded PNG, JPEG and TIFF images imported. Styles, task behavior and connection geometry remain in the original file."
+                    )
+                }
+            } catch is CancellationError {
+            } catch {
+                model.message = error.localizedDescription
             }
-            if finishMindMapImport(
-                markdown: imported.markdown,
-                name: url.deletingPathExtension().lastPathComponent,
-                images: imported.images
-            ) {
-                model.message = language.text(
-                    "XMind topics, notes, labels, marker IDs, web links, relationship descriptions and embedded PNG, JPEG and TIFF images imported. Styles, task behavior and connection geometry remain in the original file."
-                )
-            }
-        } catch {
-            model.message = error.localizedDescription
         }
     }
 
     private func importMindNodeIntoWorkspace() {
-        guard mindMapImportDestination() != nil else { return }
+        guard mindMapImportTask == nil,
+              let destination = mindMapImportDestination(),
+              let expectedRoot = model.root?.standardizedFileURL else { return }
         let panel = NSOpenPanel()
         panel.title = language.text("Import MindNode Document")
         panel.message = language.text(
@@ -1756,43 +1802,69 @@ struct NotesWindow: View {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let imported = try withMindMapImportSourceAccess(to: url) {
-                try MindNodePackage.importDocument(from: url)
+
+        let expectedDestination = destination.standardizedFileURL
+        let sourceName = url.deletingPathExtension().lastPathComponent
+        mindMapImportTask = Task { @MainActor in
+            defer { mindMapImportTask = nil }
+            do {
+                let imported = try await withMindMapImportSourceAccess(to: url) {
+                    try await Task.detached(priority: .userInitiated) {
+                        try MindNodePackage.importDocument(from: url)
+                    }.value
+                }
+                guard !Task.isCancelled,
+                      model.root?.standardizedFileURL == expectedRoot else { return }
+                if await finishMindMapImport(
+                    markdown: imported.markdown,
+                    name: sourceName,
+                    images: imported.images,
+                    pdfs: imported.pdfs,
+                    destination: expectedDestination
+                ) {
+                    model.message = language.text(
+                        "MindNode topics, notes and supported PDF attachments imported. Images and PDFs are copied into the new note; original layout, styling, tasks and cross-connections remain in the source."
+                    )
+                }
+            } catch is CancellationError {
+            } catch {
+                model.message = error.localizedDescription
             }
-            if finishMindMapImport(
-                markdown: imported.markdown,
-                name: url.deletingPathExtension().lastPathComponent,
-                images: imported.images,
-                pdfs: imported.pdfs
-            ) {
-                model.message = language.text(
-                    "MindNode topics, notes and supported PDF attachments imported. Images and PDFs are copied into the new note; original layout, styling, tasks and cross-connections remain in the source."
-                )
-            }
-        } catch {
-            model.message = error.localizedDescription
         }
     }
 
     private func importOPMLIntoWorkspace() {
-        guard mindMapImportDestination() != nil else { return }
+        guard mindMapImportTask == nil,
+              let destination = mindMapImportDestination(),
+              let expectedRoot = model.root?.standardizedFileURL else { return }
         let panel = NSOpenPanel()
         panel.title = language.text("Import Mind Map from OPML")
         panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let data = try withMindMapImportSourceAccess(to: url) {
-                try Data(contentsOf: url)
+
+        let expectedDestination = destination.standardizedFileURL
+        let sourceName = url.deletingPathExtension().lastPathComponent
+        mindMapImportTask = Task { @MainActor in
+            defer { mindMapImportTask = nil }
+            do {
+                let markdown = try await withMindMapImportSourceAccess(to: url) {
+                    try await Task.detached(priority: .userInitiated) {
+                        let data = try Data(contentsOf: url)
+                        return try MindMapInterchange.importOPML(data)
+                    }.value
+                }
+                guard !Task.isCancelled,
+                      model.root?.standardizedFileURL == expectedRoot else { return }
+                _ = await finishMindMapImport(
+                    markdown: markdown,
+                    name: sourceName,
+                    destination: expectedDestination
+                )
+            } catch is CancellationError {
+            } catch {
+                model.message = error.localizedDescription
             }
-            let markdown = try MindMapInterchange.importOPML(data)
-            _ = finishMindMapImport(
-                markdown: markdown,
-                name: url.deletingPathExtension().lastPathComponent
-            )
-        } catch {
-            model.message = error.localizedDescription
         }
     }
 
@@ -1848,6 +1920,242 @@ struct NotesWindow: View {
         guard quickOpenMatches.isEmpty, !quickOpenFallbackRescanRequested else { return }
         quickOpenFallbackRescanRequested = true
         model.refreshGlobalFileIndex()
+    }
+
+    private var commandPaletteItems: [LeafspanCommandPaletteItem] {
+        var items: [LeafspanCommandPaletteItem] = []
+
+        if model.navigationHistory.canGoBack && !model.loadingNote {
+            items.append(.init(
+                id: .back,
+                title: language.text("Back") + (model.navigationHistory.backName.map { " · " + $0 } ?? ""),
+                symbol: "chevron.left",
+                shortcut: "⌘[",
+                keywords: ["back", "history", "previous", "返回", "后退"]
+            ))
+        }
+        if model.navigationHistory.canGoForward && !model.loadingNote {
+            items.append(.init(
+                id: .forward,
+                title: language.text("Forward") + (model.navigationHistory.forwardName.map { " · " + $0 } ?? ""),
+                symbol: "chevron.right",
+                shortcut: "⌘]",
+                keywords: ["forward", "history", "next", "前进"]
+            ))
+        }
+
+        items.append(contentsOf: [
+            .init(
+                id: .globalSearch,
+                title: language.text("Global Search…"),
+                symbol: "magnifyingglass.circle",
+                shortcut: nil,
+                keywords: ["global search", "all workspaces", "search everywhere", "全局搜索"]
+            ),
+            .init(
+                id: .settings,
+                title: language.text("Settings…"),
+                symbol: "gearshape",
+                shortcut: "⌘,",
+                keywords: ["settings", "preferences", "设置", "偏好"]
+            ),
+            .init(
+                id: .addWorkspace,
+                title: language.text("Add Workspace…"),
+                symbol: "folder.badge.plus",
+                shortcut: "⌘O",
+                keywords: ["workspace", "add workspace", "open folder", "工作区", "文件夹"]
+            ),
+            .init(
+                id: .toggleMarkdownToolbar,
+                title: language.text(showMarkdownToolbar ? "Hide Markdown Toolbar" : "Show Markdown Toolbar"),
+                symbol: "textformat",
+                shortcut: nil,
+                keywords: ["markdown toolbar", "formatting toolbar", "工具栏", "格式"]
+            ),
+            .init(
+                id: .newNote,
+                title: language.text("New Note"),
+                symbol: "square.and.pencil",
+                shortcut: "⌘N",
+                keywords: ["new note", "create note", "笔记"]
+            ),
+            .init(
+                id: .newFolder,
+                title: language.text("New Folder…"),
+                symbol: "folder.badge.plus",
+                shortcut: "⇧⌘N",
+                keywords: ["new folder", "create folder", "文件夹"]
+            ),
+            .init(
+                id: .newMindMap,
+                title: language.text("New Mind Map"),
+                symbol: "point.3.connected.trianglepath.dotted",
+                shortcut: "⌥⌘N",
+                keywords: ["new mind map", "mindmap", "导图"]
+            )
+        ])
+
+        if model.root != nil {
+            items.append(.init(
+                id: .quickOpen,
+                title: language.text("Quick Open…"),
+                symbol: "magnifyingglass",
+                shortcut: "⌘P",
+                keywords: ["quick open", "file", "open", "文件"]
+            ))
+            items.append(.init(
+                id: .searchWorkspace,
+                title: language.text("Search Workspace"),
+                symbol: "text.magnifyingglass",
+                shortcut: "⇧⌘F",
+                keywords: ["search workspace", "search notes", "搜索"]
+            ))
+        }
+
+        let activeMarkdown = model.hasActiveMarkdownDocument
+            && model.externalBody == nil
+            && !model.isTransientExternalDocument
+
+        if activeMarkdown {
+            items.append(.init(
+                id: .saveMarkdown,
+                title: language.text(model.isAnonymousDraft ? "Save As…" : "Save Markdown"),
+                symbol: "square.and.arrow.down",
+                shortcut: "⌘S",
+                keywords: ["save", "markdown", "保存"]
+            ))
+
+            items.append(.init(
+                id: .readMode,
+                title: language.text("Switch to Read"),
+                symbol: "book",
+                shortcut: "⌘3",
+                keywords: ["read", "preview", "阅读"]
+            ))
+            if model.previewPDF == nil {
+                items.append(.init(
+                    id: .splitMode,
+                    title: language.text("Switch to Split"),
+                    symbol: "rectangle.split.2x1",
+                    shortcut: "⌘2",
+                    keywords: ["split", "editor preview", "side by side", "分屏", "并排"]
+                ))
+            }
+            items.append(.init(
+                id: .editMode,
+                title: language.text("Switch to Edit"),
+                symbol: "square.and.pencil",
+                shortcut: "⌘1",
+                keywords: ["edit", "markdown", "编辑"]
+            ))
+
+            if model.previewImage == nil {
+                items.append(.init(
+                    id: .mindMap,
+                    title: language.text("Mind Map"),
+                    symbol: "point.3.connected.trianglepath.dotted",
+                    shortcut: "⌥⌘M",
+                    keywords: ["mind map", "mindmap", "导图"]
+                ))
+            }
+        }
+
+        if model.previewPDF != nil || activeMarkdown {
+            items.append(.init(
+                id: .findCurrentFile,
+                title: language.text("Find in Current File"),
+                symbol: "magnifyingglass",
+                shortcut: "⌘F",
+                keywords: ["find", "current file", "查找"]
+            ))
+            if hasPrimaryInspectorContent {
+                items.append(.init(
+                    id: .outline,
+                    title: language.text(showingMindMap ? "Toggle Node Details" : "Toggle Document Outline"),
+                    symbol: showingMindMap ? "sidebar.right" : "list.bullet.indent",
+                    shortcut: "⇧⌘O",
+                    keywords: ["outline", "document outline", "node details", "大纲", "节点详情"]
+                ))
+            }
+            items.append(.init(
+                id: .relationships,
+                title: language.text("Toggle Relationships"),
+                symbol: "link",
+                shortcut: "⇧⌘L",
+                keywords: ["relationships", "backlinks", "links", "关联", "反向链接"]
+            ))
+        }
+
+        if model.transientExternalURL != nil
+            || model.selected != nil
+            || model.previewPDF != nil
+            || model.previewImage != nil
+            || model.previewLeafnote != nil
+            || model.previewSource?.localFileURL != nil {
+            items.append(.init(
+                id: .revealCurrentFile,
+                title: language.text("Reveal Current File"),
+                symbol: "scope",
+                shortcut: "⌥F1",
+                keywords: ["reveal", "finder", "file", "定位"]
+            ))
+        }
+
+        return items
+    }
+
+    private func performCommandPalette(_ command: LeafspanCommandPaletteID) {
+        showingCommandPalette = false
+        Task { @MainActor in
+            await Task.yield()
+            switch command {
+            case .newNote:
+                beginNewNote()
+            case .newFolder:
+                beginNewFolderInPreferredLocation()
+            case .newMindMap:
+                beginNewMindMap()
+            case .addWorkspace:
+                model.chooseWorkspace()
+            case .quickOpen:
+                openQuickPicker()
+            case .searchWorkspace:
+                focusKnowledgeSearch()
+            case .findCurrentFile:
+                findInCurrentFile()
+            case .saveMarkdown:
+                _ = await model.saveAsync()
+            case .readMode:
+                switchReadingMode(to: .read)
+            case .splitMode:
+                switchReadingMode(to: .split)
+            case .editMode:
+                switchReadingMode(to: .edit)
+            case .mindMap:
+                if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+                    setMindMapVisible(true)
+                } else {
+                    showingProUpsell = true
+                }
+            case .outline:
+                toggleOutline()
+            case .relationships:
+                toggleRelationships()
+            case .revealCurrentFile:
+                revealCurrentFile(nil)
+            case .back:
+                model.navigateBack()
+            case .forward:
+                model.navigateForward()
+            case .globalSearch:
+                GlobalSearchController.shared.present()
+            case .settings:
+                openSettings()
+            case .toggleMarkdownToolbar:
+                showMarkdownToolbar.toggle()
+            }
+        }
     }
 
     private func prepareQuickOpenPresentation() {
@@ -2365,6 +2673,7 @@ struct NotesWindow: View {
                     ? "\(capture.pdf.deletingPathExtension().lastPathComponent) · p.\(capture.page)"
                     : pdfCaptureNewNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
+                RelationshipStateInvalidationHost(state: model.relationshipState) {
                 VStack(alignment: .leading, spacing: 12) {
                     // Clean 2-mode capsule switcher: never mix "Search existing" & "Create new" forms at once
                     HStack(spacing: 4) {
@@ -2618,6 +2927,7 @@ struct NotesWindow: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .padding(.bottom, pdfCaptureCreatesNewNote ? 18 : 6)
+                }
             }
             if pdfCaptureRequest == nil || !pdfCaptureCreatesNewNote {
             HStack(spacing: 10) {
@@ -2930,10 +3240,53 @@ struct NotesWindow: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private var sidebarCategoryFilterStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(SidebarCategoryFilter.allCases) { category in
+                    let active = sidebarCategoryFilter == category
+                    Button {
+                        sidebarCategoryFilter = category
+                        sidebarCategoryVisibleLimit = 60
+                    } label: {
+                        Text(category.label(language))
+                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
+    private var filteredCategoryRows: [NoteTreePresentation.Row] {
+        var collected: [NoteTreePresentation.Row] = []
+        func visit(_ items: [NoteItem]) {
+            for item in items {
+                if item.isFolder {
+                    if let children = item.children { visit(children) }
+                } else if sidebarCategoryFilter.matches(item) {
+                    collected.append(NoteTreePresentation.Row(item: item, depth: 0))
+                }
+            }
+        }
+        visit(model.files)
+        return collected
+    }
+
     private func fileTreeRow(_ row: NoteTreePresentation.Row) -> some View {
                         let isSelected = model.selected == row.item.url
                             || model.previewPDF == row.item.url
                             || model.previewImage == row.item.url
+                            || model.previewLeafnote == row.item.url
                         return LeafspanHoverContainer { isHovered in
                             Group {
                                 if !row.item.isFolder {
@@ -3595,7 +3948,11 @@ struct NotesWindow: View {
                         symbol: "point.3.connected.trianglepath.dotted",
                         isActive: showingMindMap
                     ) {
-                        mindMapToggleBinding.wrappedValue.toggle()
+                        // Toolbar mode entry is idempotent: clicking the active
+                        // Mind Map icon again must not exit to the previous
+                        // Markdown mode (for example Edit). Use the explicit
+                        // Read/Edit mode controls when leaving Mind Map.
+                        mindMapToggleBinding.wrappedValue = true
                     }
                     .help(language.text("Mind Map"))
                     .accessibilityLabel(language.text("Mind Map"))
@@ -3613,7 +3970,8 @@ struct NotesWindow: View {
                    model.externalBody == nil,
                    model.root != nil,
                    !model.isTransientExternalDocument {
-                    let isChinese = language.resolved == .simplifiedChinese
+                    RelationshipStateInvalidationHost(state: model.relationshipState) {
+                        let isChinese = language.resolved == .simplifiedChinese
                     if !model.backlinks.isEmpty {
                         Menu {
                             Section(isChinese ? "已关联到此 PDF 的笔记" : "Linked Notes") {
@@ -3698,6 +4056,7 @@ struct NotesWindow: View {
                         .help(language.text("Open or create a study note beside this PDF"))
                         .accessibilityLabel(language.text("Study Note"))
                         .accessibilityIdentifier("pks-pdf-open-study-note")
+                    }
                     }
                 }
 
@@ -3812,6 +4171,78 @@ struct NotesWindow: View {
         }
     }
 
+    private var contentInvalidatedDetail: some View {
+        detail
+        .task(id: OutlineWarmupKey(
+            identity: model.selected?.path ?? "",
+            revision: model.draftRevision,
+            enabled: model.selected != nil && model.externalBody == nil && model.previewPDF == nil
+        )) {
+            guard model.externalBody == nil, model.previewPDF == nil,
+                  let identity = model.selected?.path else {
+                if !outlineHeadings.isEmpty { outlineHeadings = [] }
+                outlineSemanticKey = nil
+                return
+            }
+            let input = model.draft
+            let revision = model.draftRevision
+            // Keep typing responsive. Large notes make a full heading pass
+            // measurably expensive, so require a longer idle window before doing
+            // this derived outline work.
+            let delay = markdownDerivedWorkDelay(forUTF8Bytes: input.utf8.count)
+            do { try await Task.sleep(for: delay) }
+            catch { return }
+            guard let semantic = await model.markdownSemanticSnapshot(
+                expectedIdentity: identity,
+                expectedRevision: revision
+            ) else { return }
+            guard !Task.isCancelled, model.selected?.path == identity,
+                  model.draftRevision == revision else { return }
+            if outlineHeadings != semantic.headings {
+                outlineHeadings = semantic.headings
+            }
+            outlineSemanticKey = semantic.key
+        }
+        .task(id: RelationshipWarmupKey(
+            identity: showingBacklinks && model.previewPDF == nil ? (model.selected?.path ?? "") : "",
+            revision: showingBacklinks && model.previewPDF == nil ? model.draftRevision : 0,
+            indexRevision: showingBacklinks ? model.globalFileIndexRevision : 0,
+            enabled: showingBacklinks && model.previewPDF == nil && model.selected != nil
+        )) {
+            guard showingBacklinks, model.previewPDF == nil, model.externalBody == nil,
+                  let sourceNote = model.selected else {
+                if !outgoingLinkPresentations.isEmpty { outgoingLinkPresentations = [] }
+                return
+            }
+            let identity = sourceNote.path
+            let input = model.draft
+            let revision = model.draftRevision
+            do {
+                try await Task.sleep(
+                    for: markdownDerivedWorkDelay(forUTF8Bytes: input.utf8.count)
+                )
+            } catch { return }
+            guard !Task.isCancelled else { return }
+            guard let semantic = await model.markdownSemanticSnapshot(
+                expectedIdentity: identity,
+                expectedRevision: revision
+            ) else { return }
+            guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
+                  model.selected?.path == identity, model.draftRevision == revision else { return }
+            guard let presentations = await model.relationshipLinkPresentations(
+                for: semantic.knowledgeLinks,
+                from: sourceNote
+            ) else { return }
+            guard !Task.isCancelled, showingBacklinks, model.previewPDF == nil,
+                  model.selected?.path == identity, model.draftRevision == revision else { return }
+            if outgoingLinkPresentations != presentations { outgoingLinkPresentations = presentations }
+        }
+        .onChange(of: model.documentContentState.isDirty) { wasDirty, isDirty in
+            guard wasDirty, !isDirty else { return }
+            refreshPDFBacklinksIfSaved()
+        }
+    }
+
     private var workspaceLayout: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
@@ -3828,7 +4259,9 @@ struct NotesWindow: View {
                     )
 
                 HStack(spacing: NotesGeometry.workspacePanelGap) {
-                    detail
+                    DocumentContentInvalidationHost(state: model.documentContentState) {
+                        contentInvalidatedDetail
+                    }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(
                             cornerRadius: NotesGeometry.workspacePanelRadius,
@@ -3997,12 +4430,19 @@ struct NotesWindow: View {
                     )
                 }
 
-                HStack(spacing: 8) {
+                SearchStateInvalidationHost(state: model.searchState) {
+                    HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
-                TextField(language.text("Search notes and files…"), text: $model.query)
+                TextField(
+                    language.text("Search notes and files…"),
+                    text: Binding(
+                        get: { model.query },
+                        set: { model.query = $0 }
+                    )
+                )
                     .font(.system(size: 12))
                     .textFieldStyle(.plain)
                     .focused($searchFieldFocused)
@@ -4034,31 +4474,29 @@ struct NotesWindow: View {
                     .onExitCommand {
                         exitKnowledgeSearchField()
                     }
-                SearchStateInvalidationHost(state: model.searchState) {
-                    Group {
-                        if !model.query.isEmpty {
-                            Button {
-                                clearKnowledgeSearch()
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(language.text("Clear search"))
-                            .accessibilityIdentifier("pks-search-clear")
-                        } else if model.searching {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Text("⌘⇧F")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                                    in: RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                )
+                Group {
+                    if !model.query.isEmpty {
+                        Button {
+                            clearKnowledgeSearch()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(language.text("Clear search"))
+                        .accessibilityIdentifier("pks-search-clear")
+                    } else if model.searching {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("⌘⇧F")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(
+                                Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                                in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            )
                     }
                 }
             }
@@ -4076,9 +4514,10 @@ struct NotesWindow: View {
                     )
                     .allowsHitTesting(false)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 5)
-            .padding(.bottom, 9)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 5)
+                    .padding(.bottom, 9)
+                }
 
             SearchStateInvalidationHost(state: model.searchState) {
                 Group {
@@ -4179,6 +4618,8 @@ struct NotesWindow: View {
                         savedNoteRows(model.favoriteNotes, emptyMessage: language.text("No favorite notes yet."))
                     case .notes:
                         Group {
+                            sidebarCategoryFilterStrip
+                                .padding(.bottom, 6)
                             if model.loadingFiles {
                                 HStack {
                                     ProgressView().controlSize(.small)
@@ -4187,8 +4628,46 @@ struct NotesWindow: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            ForEach(visibleTreeRows) { row in
-                                fileTreeRow(row)
+                            if sidebarCategoryFilter == .all {
+                                ForEach(visibleTreeRows) { row in
+                                    fileTreeRow(row)
+                                }
+                            } else {
+                                let filtered = filteredCategoryRows
+                                if filtered.isEmpty {
+                                    Text(language.text("No matching files in this category."))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 12)
+                                } else {
+                                    let slice = filtered.prefix(sidebarCategoryVisibleLimit)
+                                    let prefetchIdx = max(0, slice.count - 8)
+                                    ForEach(Array(slice.enumerated()), id: \.element.id) { idx, row in
+                                        fileTreeRow(row)
+                                            .onAppear {
+                                                if idx >= prefetchIdx && sidebarCategoryVisibleLimit < filtered.count {
+                                                    sidebarCategoryVisibleLimit = min(filtered.count, sidebarCategoryVisibleLimit + 60)
+                                                }
+                                            }
+                                    }
+                                    if sidebarCategoryVisibleLimit < filtered.count {
+                                        Button {
+                                            sidebarCategoryVisibleLimit = min(filtered.count, sidebarCategoryVisibleLimit + 60)
+                                        } label: {
+                                            Text("\(language.text("Load More")) (\(slice.count)/\(filtered.count))")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 8)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .pointingHandCursor()
+                                        .onAppear {
+                                            sidebarCategoryVisibleLimit = min(filtered.count, sidebarCategoryVisibleLimit + 60)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -4735,25 +5214,31 @@ struct NotesWindow: View {
         panel.canChooseFiles = true
         panel.prompt = language.text("Insert")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let markdown = model.importImage(from: url) else {
-            model.message = language.text("Could not import the selected image into this notes workspace.")
-            return
+        Task { @MainActor in
+            guard let markdown = await model.importImageAsync(from: url) else {
+                model.message = language.text("Could not import the selected image into this notes workspace.")
+                return
+            }
+            guard textView.window != nil, !textView.hasMarkedText() else { return }
+            window.makeFirstResponder(textView)
+            editorFocused = true
+            _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
         }
-        window.makeFirstResponder(textView)
-        editorFocused = true
-        _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
     }
 
     private func insertClipboardImage(into textView: NSTextView) {
         // Image insertion is also a Markdown mutation; leave active IME composition intact.
         guard !textView.hasMarkedText() else { return }
-        guard let markdown = model.importClipboardImage() else {
-            model.message = language.text("Could not save the pasted image inside this notes workspace.")
-            return
+        Task { @MainActor in
+            guard let markdown = await model.importClipboardImageAsync() else {
+                model.message = language.text("Could not save the pasted image inside this notes workspace.")
+                return
+            }
+            guard textView.window != nil, !textView.hasMarkedText() else { return }
+            textView.window?.makeFirstResponder(textView)
+            editorFocused = true
+            _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
         }
-        textView.window?.makeFirstResponder(textView)
-        editorFocused = true
-        _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
     }
 
     private func jumpToOutlineHeading(_ heading: MarkdownOutlineHeading) {
@@ -4894,6 +5379,7 @@ struct NotesWindow: View {
             externalBody: model.externalBody,
             transientExternalURL: model.transientExternalURL,
             previewImage: model.previewImage,
+            previewLeafnote: model.previewLeafnote,
             previewPDF: model.previewPDF,
             showingMindMap: showingMindMap,
             showingMindMapSourcePane: showingMindMapSourcePane,
@@ -4904,6 +5390,7 @@ struct NotesWindow: View {
 
     private var auxiliaryListPanel: some View {
         InspectorPanelView(
+            relationshipState: model.relationshipState,
             theme: theme,
             pdfReaderController: pdfReaderController,
             pdfAnnotationStore: pdfAnnotationStore,
@@ -4934,7 +5421,7 @@ struct NotesWindow: View {
     private var detail: some View {
         VStack(spacing: 0) {
             if model.loadingNote && model.selected == nil && !model.isAnonymousDraft
-                && model.previewPDF == nil && model.previewImage == nil
+                && model.previewPDF == nil && model.previewImage == nil && model.previewLeafnote == nil
                 && model.externalBody == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small)
@@ -4944,7 +5431,7 @@ struct NotesWindow: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.selected == nil && !model.isAnonymousDraft
-                && model.previewPDF == nil && model.previewImage == nil
+                && model.previewPDF == nil && model.previewImage == nil && model.previewLeafnote == nil
                 && model.externalBody == nil {
                 WelcomeDeskView(
                     theme: theme,
@@ -5075,6 +5562,8 @@ struct NotesWindow: View {
             EmptyView()
         case .transientImage(let url), .image(let url):
             ImageReaderView(url: url, language: language)
+        case .leafnote(let url):
+            LeafnoteCanvasView(url: url)
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
         case .transientMarkdown, .externalPreview:
@@ -5421,12 +5910,19 @@ struct NotesWindow: View {
     private func mindMapCanvas(embeddedInStudy: Bool) -> some View {
         let sourceIdentity = model.documentIdentity
         return MindMapCanvas(
-            source: $model.draft,
+            source: primaryDraftBinding,
             selectedID: $mindMapSelectionLine,
             initialSelectionUTF16Offset: $pendingMindMapSelectionUTF16Offset,
             revision: model.draftRevision,
             presentationIdentity: sourceIdentity,
+            documentURL: model.selected?.standardizedFileURL,
             presentationStore: mindMapPresentationStore,
+            semanticSnapshotProvider: { identity, revision in
+                await model.markdownSemanticSnapshot(
+                    expectedIdentity: identity,
+                    expectedRevision: revision
+                )
+            },
             validateSource: { expectedRevision, expectedSource in
                 model.documentIdentity == sourceIdentity
                     && model.hasActiveMarkdownDocument
@@ -5726,7 +6222,8 @@ struct NotesWindow: View {
     private func studyNotePane(_ note: URL, showsHeader: Bool = true) -> some View {
         VStack(spacing: 0) {
             if showsHeader {
-                HStack(spacing: 8) {
+                RelationshipStateInvalidationHost(state: model.relationshipState) {
+                    HStack(spacing: 8) {
                     if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                         HStack(spacing: 2) {
                             Button {
@@ -5860,6 +6357,7 @@ struct NotesWindow: View {
                         .fill(NotesGeometry.chromeHairline(for: colorScheme))
                         .frame(height: 0.5)
                 }
+                }
             }
             // The note and map are two views of the same canonical Markdown draft.
             // Preserve the normal read/edit mode whenever the map is not visible.
@@ -5975,7 +6473,7 @@ struct NotesWindow: View {
                         contentWidth: contentWidth
                     )
                 }
-                TextEditor(text: $model.draft)
+                TextEditor(text: primaryDraftBinding)
                     .focused($editorFocused)
                     .font(.system(size: theme.typography.bodySize + fontAdjustment,
                                   design: theme.typography.design))

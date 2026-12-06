@@ -106,6 +106,13 @@ struct LeafspanDiagramSurface: View {
                 .disabled(showingSource)
 
                 Button {
+                    rendererController.exportPDF()
+                } label: {
+                    Label(isChinese ? "导出 PDF" : "Export PDF", systemImage: "doc")
+                }
+                .disabled(showingSource)
+
+                Button {
                     rendererController.exportSVG()
                 } label: {
                     Label(isChinese ? "导出 SVG" : "Export SVG", systemImage: "curlybraces.square")
@@ -273,6 +280,12 @@ struct LeafspanDiagramExpandedView: View {
                             rendererController.exportPNG()
                         } label: {
                             Label(isChinese ? "导出 PNG" : "Export PNG", systemImage: "square.and.arrow.down")
+                        }
+
+                        Button {
+                            rendererController.exportPDF()
+                        } label: {
+                            Label(isChinese ? "导出 PDF" : "Export PDF", systemImage: "doc")
                         }
 
                         Button {
@@ -458,6 +471,23 @@ final class LeafspanRichWebBlockController: ObservableObject {
         }
     }
 
+    func exportPDF() {
+        diagramPDFData { [weak self] result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let data):
+                    self?.save(
+                        data: data,
+                        suggestedName: "Leafspan Diagram.pdf",
+                        contentType: .pdf
+                    )
+                case .failure(let error):
+                    self?.errorMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
     func exportSVG() {
         styledSVGData { [weak self] result in
             DispatchQueue.main.async {
@@ -475,10 +505,11 @@ final class LeafspanRichWebBlockController: ObservableObject {
         }
     }
 
-    /// PNG export deliberately snapshots WebKit's already-painted result instead of
-    /// asking AppKit to re-render Mermaid SVG. This preserves exactly the same
-    /// text, foreign glyph shaping, colors and line styles the reader sees.
-    private func snapshotDiagramPNG(completion: @escaping (Result<Data, Error>) -> Void) {
+    /// PNG/PDF export share one geometry authority based on the already-rendered
+    /// SVG bounds. This prevents format-specific crop/padding drift.
+    private func diagramContentRect(
+        completion: @escaping (Result<CGRect, Error>) -> Void
+    ) {
         guard let webView else {
             completion(.failure(DiagramExportError.rendererUnavailable))
             return
@@ -513,13 +544,28 @@ final class LeafspanRichWebBlockController: ObservableObject {
                 }
 
                 let padding: CGFloat = 8
-                let rect = CGRect(
+                completion(.success(CGRect(
                     x: max(0, CGFloat(x) - padding),
                     y: max(0, CGFloat(y) - padding),
                     width: CGFloat(width) + padding * 2,
                     height: CGFloat(height) + padding * 2
-                ).integral
+                ).integral))
+            }
+    }
 
+    /// PNG snapshots WebKit's already-painted result, preserving the exact text
+    /// shaping, colors and line styles visible in the reader.
+    private func snapshotDiagramPNG(completion: @escaping (Result<Data, Error>) -> Void) {
+        guard let webView else {
+            completion(.failure(DiagramExportError.rendererUnavailable))
+            return
+        }
+
+        diagramContentRect { result in
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let rect):
                 let configuration = WKSnapshotConfiguration()
                 configuration.rect = rect
                 configuration.afterScreenUpdates = true
@@ -539,109 +585,73 @@ final class LeafspanRichWebBlockController: ObservableObject {
                     completion(.success(png))
                 }
             }
+        }
     }
 
-    /// SVG export deliberately keeps the WebKit work tiny: retrieve Mermaid's
-    /// already-rendered SVG markup and the document background as plain strings,
-    /// then make the file self-contained on the Swift side. This avoids WebKit
-    /// DOM-cloning/serialization edge cases while preserving native SVG text.
+    /// PDF uses the same live WebKit content and exact diagram crop as PNG while
+    /// preserving vector/text output whenever WebKit can represent it.
+    private func diagramPDFData(completion: @escaping (Result<Data, Error>) -> Void) {
+        guard let webView else {
+            completion(.failure(DiagramExportError.rendererUnavailable))
+            return
+        }
+
+        diagramContentRect { result in
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let rect):
+                let configuration = WKPDFConfiguration()
+                configuration.rect = rect
+                webView.createPDF(configuration: configuration, completionHandler: completion)
+            }
+        }
+    }
+
+    /// SVG export serializes the already-rendered Mermaid DOM and delegates
+    /// standalone styling to LeafspanShared, the same authority used by display.
     private func styledSVGData(completion: @escaping (Result<Data, Error>) -> Void) {
         guard let webView else {
             completion(.failure(DiagramExportError.rendererUnavailable))
             return
         }
 
-        webView.evaluateJavaScript("document.querySelector('#root svg') ? document.querySelector('#root svg').outerHTML : ''") { value, error in
-            if let error {
-                completion(.failure(error))
-                return
-            }
-            guard let svg = value as? String, !svg.isEmpty else {
-                completion(.failure(DiagramExportError.svgUnavailable))
-                return
-            }
-
-            webView.evaluateJavaScript("getComputedStyle(document.body).backgroundColor || '#ffffff'") { backgroundValue, backgroundError in
-                if let backgroundError {
-                    completion(.failure(backgroundError))
+        webView.evaluateJavaScript("""
+            (() => {
+              const svg = document.querySelector('#root svg');
+              if (!svg) return null;
+              const bodyStyle = getComputedStyle(document.body);
+              return {
+                svg: svg.outerHTML,
+                background: bodyStyle.backgroundColor || '#ffffff',
+                ink: bodyStyle.color || '#22262C'
+              };
+            })()
+            """) { value, error in
+                if let error {
+                    completion(.failure(error))
                     return
                 }
-                let background = (backgroundValue as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "#ffffff"
-                guard let data = Self.selfContainedSVGData(svg: svg, background: background) else {
+                guard let payload = value as? [String: Any],
+                      let svg = payload["svg"] as? String,
+                      !svg.isEmpty else {
+                    completion(.failure(DiagramExportError.svgUnavailable))
+                    return
+                }
+                let background = (payload["background"] as? String)
+                    .flatMap { $0.isEmpty ? nil : $0 } ?? "#ffffff"
+                let ink = (payload["ink"] as? String)
+                    .flatMap { $0.isEmpty ? nil : $0 } ?? "#22262C"
+                guard let data = LeafspanDiagramExport.selfContainedSVGData(
+                    svg: svg,
+                    background: background,
+                    inkColor: ink
+                ) else {
                     completion(.failure(DiagramExportError.svgUnavailable))
                     return
                 }
                 completion(.success(data))
             }
-        }
-    }
-
-    private static func selfContainedSVGData(svg: String, background: String) -> Data? {
-        guard let openingEnd = svg.firstIndex(of: ">") else { return nil }
-
-        var opening = String(svg[...openingEnd])
-        if !opening.contains("xmlns=") {
-            opening = opening.replacingOccurrences(
-                of: "<svg",
-                with: "<svg xmlns=\"http://www.w3.org/2000/svg\"",
-                options: [],
-                range: opening.range(of: "<svg")
-            )
-        }
-
-        var x = "0"
-        var y = "0"
-        var width = "100%"
-        var height = "100%"
-
-        if let range = opening.range(of: #"viewBox="[^"]+""#, options: .regularExpression) {
-            let attribute = String(opening[range])
-            if let firstQuote = attribute.firstIndex(of: "\""),
-               let lastQuote = attribute.lastIndex(of: "\""),
-               firstQuote < lastQuote {
-                let raw = attribute[attribute.index(after: firstQuote)..<lastQuote]
-                let parts = raw
-                    .split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\t" || $0 == "\n" })
-                    .map(String.init)
-                if parts.count == 4 {
-                    x = parts[0]
-                    y = parts[1]
-                    width = parts[2]
-                    height = parts[3]
-                }
-            }
-        }
-
-        let exportStyle = """
-        <style>
-        .node rect { rx: 12px; ry: 12px; }
-        .node rect, .node polygon, .node path { stroke-width: 0.75px !important; }
-        .flowchart-link, .edgePath path { stroke-width: 1px !important; opacity: 0.68 !important; }
-        marker path, .marker { opacity: 0.72 !important; }
-        .nodeLabel, .label, text { font-weight: 500; letter-spacing: -0.01em; }
-        .edgeLabel { background: transparent !important; }
-        .edgeLabel rect { fill: transparent !important; stroke: none !important; opacity: 0 !important; }
-        .cluster rect { fill: transparent !important; stroke-dasharray: 3 4; stroke-width: 0.75px !important; }
-        </style>
-        """
-
-        let safeBackground = background
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-
-        let backgroundRect = """
-        <rect x="\(x)" y="\(y)" width="\(width)" height="\(height)" fill="\(safeBackground)" stroke="none"/>
-        """
-
-        let remainder = String(svg[svg.index(after: openingEnd)...])
-        let output = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            + opening
-            + exportStyle
-            + backgroundRect
-            + remainder
-        return output.data(using: .utf8)
     }
 
     private func save(data: Data, suggestedName: String, contentType: UTType) {

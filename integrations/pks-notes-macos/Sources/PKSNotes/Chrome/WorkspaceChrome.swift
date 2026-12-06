@@ -135,6 +135,7 @@ enum NotesGeometry {
 
 
 enum NotesMenuEvent {
+    static let commandPalette = Notification.Name("PKSNotesMenuCommandPalette")
     static let quickOpen = Notification.Name("PKSNotesMenuQuickOpen")
     static let newNote = Notification.Name("PKSNotesMenuNewNote")
     static let newFolder = Notification.Name("PKSNotesMenuNewFolder")

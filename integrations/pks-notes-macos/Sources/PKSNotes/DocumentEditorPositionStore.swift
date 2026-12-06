@@ -111,21 +111,65 @@ final class MarkdownEditorOutlineActivity: ObservableObject {
     @Published var scrollActivity: UInt64 = 0
 }
 
+/// Bounds-change notifications can arrive once per scroll frame. Keep the
+/// expensive NSTextView glyph→character lookup at a human-visible cadence.
+struct MarkdownVisiblePositionSampleGate {
+    static let minimumDistance: Double = 48
+    static let minimumInterval: TimeInterval = 0.08
+
+    private(set) var lastScrollY: Double?
+    private(set) var lastSampleTime: TimeInterval?
+
+    mutating func shouldSample(
+        scrollY: Double,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        force: Bool = false
+    ) -> Bool {
+        let normalizedY = max(0, scrollY)
+        if force || lastScrollY == nil || lastSampleTime == nil {
+            lastScrollY = normalizedY
+            lastSampleTime = now
+            return true
+        }
+        guard abs(normalizedY - (lastScrollY ?? normalizedY)) >= Self.minimumDistance,
+              now - (lastSampleTime ?? now) >= Self.minimumInterval else {
+            return false
+        }
+        lastScrollY = normalizedY
+        lastSampleTime = now
+        return true
+    }
+
+    mutating func reset() {
+        lastScrollY = nil
+        lastSampleTime = nil
+    }
+}
+
 @MainActor
 final class MarkdownEditorPositionTracker: ObservableObject {
     // Only the small outline overlay subscribes to scroll presentation changes.
     let outlineActivity = MarkdownEditorOutlineActivity()
     /// Disable expensive glyph-layout outline queries when the editor outline rail is hidden (e.g. Split mode).
-    var tracksOutlineActivity = true
+    var tracksOutlineActivity = true {
+        didSet {
+            guard oldValue != tracksOutlineActivity else { return }
+            visiblePositionSampleGate.reset()
+            outlineScrollGate = MarkdownOutlineScrollGate()
+            if tracksOutlineActivity {
+                updateVisiblePosition(force: true)
+            }
+        }
+    }
     private weak var textView: NSTextView?
     private weak var clipView: NSClipView?
     private var identity = ""
     private var observers: [NSObjectProtocol] = []
     private var pendingPersist: DispatchWorkItem?
     private var latestPosition: DocumentEditorPosition?
-    private var lastVisiblePositionScrollY: Double?
     private var isRestoring = false
     private var outlineScrollGate = MarkdownOutlineScrollGate()
+    private var visiblePositionSampleGate = MarkdownVisiblePositionSampleGate()
 
     func attach(to textView: NSTextView, identity: String) {
         guard !identity.isEmpty else {
@@ -151,7 +195,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
                 object: textView,
                 queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.captureAndSchedulePersist() }
+                MainActor.assumeIsolated { self?.captureSelectionAndSchedulePersist() }
             }
         )
         if let clipView {
@@ -161,7 +205,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
                     object: clipView,
                     queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.captureAndSchedulePersist() }
+                    MainActor.assumeIsolated { self?.captureScrollAndSchedulePersist() }
                 }
             )
         }
@@ -178,26 +222,51 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         clipView = nil
         identity = ""
         latestPosition = nil
-        lastVisiblePositionScrollY = nil
+        visiblePositionSampleGate.reset()
         outlineActivity.visibleUTF16Offset = 0
         outlineActivity.scrollActivity = 0
         outlineScrollGate = MarkdownOutlineScrollGate()
         isRestoring = false
     }
 
-    private func captureAndSchedulePersist() {
+    private func captureSelectionAndSchedulePersist() {
         guard !isRestoring, !identity.isEmpty, let position = snapshot() else { return }
         guard position != latestPosition else { return }
 
-        if position.scrollY != latestPosition?.scrollY, tracksOutlineActivity {
-            if let previous = latestPosition?.scrollY,
-               outlineScrollGate.record(delta: CGFloat(position.scrollY - previous)) {
-                outlineActivity.scrollActivity &+= 1
-            }
-            updateVisiblePosition(scrollY: position.scrollY)
+        if let previous = latestPosition?.scrollY, position.scrollY != previous {
+            handleScrollPresentation(from: previous, to: position.scrollY)
         }
         latestPosition = position
         schedulePersistIfNeeded()
+    }
+
+    private func captureScrollAndSchedulePersist() {
+        guard !isRestoring, !identity.isEmpty, let clipView else { return }
+        let scrollY = Double(max(0, clipView.bounds.origin.y))
+
+        guard let previous = latestPosition else {
+            latestPosition = snapshot()
+            updateVisiblePosition(scrollY: scrollY, force: true)
+            schedulePersistIfNeeded()
+            return
+        }
+        guard scrollY != previous.scrollY else { return }
+
+        handleScrollPresentation(from: previous.scrollY, to: scrollY)
+        latestPosition = DocumentEditorPosition(
+            selectionLocation: previous.selectionLocation,
+            selectionLength: previous.selectionLength,
+            scrollY: scrollY
+        )
+        schedulePersistIfNeeded()
+    }
+
+    private func handleScrollPresentation(from previousScrollY: Double, to scrollY: Double) {
+        guard tracksOutlineActivity else { return }
+        if outlineScrollGate.record(delta: CGFloat(scrollY - previousScrollY)) {
+            outlineActivity.scrollActivity &+= 1
+        }
+        updateVisiblePosition(scrollY: scrollY)
     }
 
     private func schedulePersistIfNeeded() {
@@ -215,14 +284,15 @@ final class MarkdownEditorPositionTracker: ObservableObject {
 
     private func updateVisiblePosition(scrollY: Double? = nil, force: Bool = false) {
         guard let textView else { return }
-        let visible = textView.visibleRect
-        let currentScrollY = scrollY ?? Double(max(0, visible.minY))
-        if !force, let previous = lastVisiblePositionScrollY,
-           abs(currentScrollY - previous) < 24 {
-            return
-        }
-        lastVisiblePositionScrollY = currentScrollY
+        let currentScrollY = scrollY
+            ?? clipView.map { Double(max(0, $0.bounds.origin.y)) }
+            ?? Double(max(0, textView.visibleRect.minY))
+        guard visiblePositionSampleGate.shouldSample(
+            scrollY: currentScrollY,
+            force: force
+        ) else { return }
 
+        let visible = textView.visibleRect
         let offset = textView.characterIndexForInsertion(
             at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
         )

@@ -28,6 +28,22 @@ Brand migration: update the existing App Store Connect app and IAP display names
 
 - **2026-11-12 isolated rerun scheduling:** after changing the host bundle ID, a native macOS StoreKit host run was started while the Avela Android iOS Simulator test was still active. The host app launched, but its `xcodebuild` process remained idle at 0% CPU for about four minutes and no XCTest cases began. Only the Leafspan-owned process was cancelled; the Avela simulator test and production Leafspan process were left untouched. This is a test-queue contention/cancellation, not a StoreKit test result. Rerun the isolated host after the existing Xcode test queue is idle.
 
+## 2026-12-05 current-source local release preflight
+
+This is a **local/read-only source contract check**, not release authorization and not Apple Sandbox/App Store Connect acceptance.
+
+- Current observed source HEAD during this check: `533d3708147cc71c47507c94e10132cee1f3621d`.
+- Bundle metadata remains `1.0 (3)` / `com.moretea.pks.notes`.
+- Production StoreKit product authority remains `com.moretea.pks.notes.pro`; the local StoreKit fixture contains exactly one matching product and its type is `NonConsumable`.
+- `Resources/MacAppStore.entitlements` passes `plutil -lint` and still contains App Sandbox, app-scoped bookmarks, user-selected read/write and network-client entitlements.
+- `scripts/verify-localization.py` passes with 599 Simplified Chinese keys and all literal AppLanguage lookups covered. The source-level P1 audit independently reports 749 literal localization uses and zero missing zh-Hans keys after the Command Palette additions.
+- `scripts/verify-app-icon.py` passes the selected Leafspan icon/bundle mapping checks.
+- `scripts/package-appstore.sh` passes shell syntax validation. It was **not executed** in this preflight, so no new signed package was created.
+- `ProAccessTests` pass 4/4: free-tier advanced-feature lock, production fixture product ID/type, QA-bundle isolation and verified-entitlement feature access.
+- The existing local signed `1.0 (3)` package described below remains historical evidence because it predates the current source HEAD. An exact-frozen-HEAD Release package, signature/entitlement/profile verification and installed-GUI acceptance are still required.
+- `scripts/test-storekit-host.sh` was intentionally **not** run in this pass. Real/local StoreKit host acceptance, genuine Apple Sandbox purchase/restore/pending/refund/revocation, current ASC build association, App Review details and IAP review screenshot remain release gates.
+- No build upload, App Store Connect mutation, App Review submission, TestFlight distribution or publication occurred.
+
 ## Mac App Store packaging
 
 Requirements: Apple Developer Account with accepted Paid Apps Agreement, banking/tax setup, macOS App ID and StoreKit non-consumable SKU. Distribution uses **Mac App Distribution** plus **Mac Installer Distribution** identities from the same Apple team, and a matching Mac App Store provisioning profile.

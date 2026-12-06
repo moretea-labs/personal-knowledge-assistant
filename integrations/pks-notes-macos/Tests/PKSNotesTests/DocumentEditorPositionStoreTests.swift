@@ -79,6 +79,25 @@ final class DocumentEditorPositionStoreTests: XCTestCase {
         )
     }
 
+    func testVisiblePositionSampleGateRequiresDistanceAndTime() {
+        var gate = MarkdownVisiblePositionSampleGate()
+
+        XCTAssertTrue(gate.shouldSample(scrollY: 0, now: 10))
+        XCTAssertFalse(gate.shouldSample(scrollY: 47, now: 10.50))
+        XCTAssertFalse(gate.shouldSample(scrollY: 60, now: 10.04))
+        XCTAssertTrue(gate.shouldSample(scrollY: 60, now: 10.08))
+
+        // Time alone is not enough when the viewport barely moved.
+        XCTAssertFalse(gate.shouldSample(scrollY: 100, now: 11.0))
+        XCTAssertTrue(gate.shouldSample(scrollY: 108, now: 11.0))
+
+        // A forced restoration/reattach sample bypasses both thresholds.
+        XCTAssertTrue(gate.shouldSample(scrollY: 109, now: 11.01, force: true))
+
+        gate.reset()
+        XCTAssertTrue(gate.shouldSample(scrollY: 12, now: 20))
+    }
+
     func testNegativeAndMalformedValuesFailSafe() throws {
         let defaults = try makeDefaults()
         let note = "/tmp/Leafspan-Position/Safe.md"

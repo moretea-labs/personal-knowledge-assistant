@@ -42,6 +42,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var indexTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
+    var onDocumentLocationChanged: ((URL, URL?) -> Void)?
 
     func openWorkspace(_ url: URL) {
         activateWorkspace(url, persistBookmark: true)
@@ -520,17 +521,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @discardableResult
     func createNewFolder(name: String, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
-        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName = cleaned.isEmpty ? String(localized: "Untitled Folder") : cleaned
-        let safeBase = baseName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        var candidate = dir.appendingPathComponent(safeBase, isDirectory: true)
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(safeBase) \(suffix)", isDirectory: true)
-            suffix += 1
-        }
+        let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            name,
+            fallback: String(localized: "Untitled Folder")
+        )
+        let candidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: dir,
+            baseName: safeBase,
+            pathExtension: nil
+        )
         do {
             try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
             let created = LeafspanDocument(url: candidate, kind: .folder, modifiedAt: Date())
@@ -545,18 +544,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @discardableResult
     func createNewNote(title: String = "", inDirectory customDir: URL? = nil) -> LeafspanDocument? {
         guard let root = customDir ?? creationDirectory() else { return nil }
-        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName = cleaned.isEmpty ? String(localized: "Untitled Note") : cleaned
-        let safeBase = baseName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        var candidate = root.appendingPathComponent("\(safeBase).md")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = root.appendingPathComponent("\(safeBase) \(suffix).md")
-            suffix += 1
-        }
-        let heading = "# \(baseName)\n\n"
+        let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            title,
+            fallback: String(localized: "Untitled Note")
+        )
+        let candidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: root,
+            baseName: safeBase,
+            pathExtension: "md"
+        )
+        let heading = "# \(safeBase)\n\n"
         do {
             try heading.write(to: candidate, atomically: true, encoding: .utf8)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
@@ -569,58 +566,52 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-
     func renameDocument(_ document: LeafspanDocument, to newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let safeBase = trimmed
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        let directory = document.url.deletingLastPathComponent()
-        let ext = document.url.pathExtension
-        let targetName = (document.kind == .markdown && !safeBase.lowercased().hasSuffix(".md"))
-            ? "\(safeBase).md"
-            : (ext.isEmpty || safeBase.contains(".") ? safeBase : "\(safeBase).\(ext)")
-        let destination = directory.appendingPathComponent(targetName)
+        guard let targetName = LeafspanWorkspacePathUtilities.sanitizedRenameFilename(
+            newName,
+            originalFilename: document.url.lastPathComponent,
+            isFolder: document.kind == .folder
+        ) else { return }
+        let destination = document.url.deletingLastPathComponent().appendingPathComponent(targetName)
         guard destination.standardizedFileURL != document.url.standardizedFileURL else { return }
         do {
             try FileManager.default.moveItem(at: document.url, to: destination)
             let wasSelected = selectedDocument?.id == document.id
-            IPadShelfThumbnailCache.shared.invalidate(url: document.url)
+            let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
+            reconcileDocumentLocationChange(from: document.url, to: destination)
+            let rebasedChildren = Self.rebasedSubtree(
+                document.children,
+                oldRoot: document.url,
+                newRoot: destination
+            )
             let renamed = LeafspanDocument(
                 url: destination,
                 kind: document.kind,
-                children: document.children,
+                children: rebasedChildren,
                 modifiedAt: Date()
             )
-            if let tabIdx = openTabs.firstIndex(where: { $0.id == document.id }) {
-                openTabs[tabIdx] = renamed
-            }
             applyLocalReplace(old: document, with: renamed)
             if wasSelected {
                 selectedDocument = renamed
+            } else if selectedDescendant, let currentSel = selectedDocument,
+                      let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
+                        for: currentSel.url,
+                        oldRoot: document.url,
+                        newRoot: destination
+                      ) {
+                selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
             }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-
-
     func duplicateDocument(_ document: LeafspanDocument) {
         guard document.kind != .folder else { return }
-        let directory = document.url.deletingLastPathComponent()
-        let baseName = document.url.deletingPathExtension().lastPathComponent
-        let ext = document.url.pathExtension
-        var candidateIndex = 1
-        var destination: URL
-        repeat {
-            let suffix = candidateIndex == 1 ? " Copy" : " Copy \(candidateIndex)"
-            let fileName = ext.isEmpty ? "\(baseName)\(suffix)" : "\(baseName)\(suffix).\(ext)"
-            destination = directory.appendingPathComponent(fileName)
-            candidateIndex += 1
-        } while FileManager.default.fileExists(atPath: destination.path)
-
+        let destination = LeafspanWorkspacePathUtilities.uniqueDuplicateURL(
+            for: document.url,
+            copySuffix: "Copy"
+        )
         do {
             try FileManager.default.copyItem(at: document.url, to: destination)
             let duplicated = LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
@@ -630,47 +621,180 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    func moveDocument(_ document: LeafspanDocument, toFolder destinationFolder: URL) {
+    @discardableResult
+    func moveDocument(_ document: LeafspanDocument, toFolder destinationFolder: URL) -> Bool {
         let destination = destinationFolder.appendingPathComponent(document.url.lastPathComponent)
         let srcStd = document.url.standardizedFileURL
         let dstStd = destination.standardizedFileURL
-        guard srcStd != dstStd else { return }
-        if document.kind == .folder, dstStd.path.hasPrefix(srcStd.path + "/") {
-            return
+        guard srcStd != dstStd else { return false }
+        if document.kind == .folder, LeafspanWorkspacePathUtilities.isDescendant(dstStd, ofFolder: srcStd) {
+            return false
         }
         do {
             try FileManager.default.moveItem(at: document.url, to: destination)
             let wasSelected = selectedDocument?.id == document.id
-            openTabs.removeAll { $0.id == document.id }
-            IPadShelfThumbnailCache.shared.invalidate(url: document.url)
+            let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
+            reconcileDocumentLocationChange(from: document.url, to: destination)
+            let rebasedChildren = Self.rebasedSubtree(
+                document.children,
+                oldRoot: document.url,
+                newRoot: destination
+            )
             let moved = LeafspanDocument(
                 url: destination,
                 kind: document.kind,
-                children: document.children,
+                children: rebasedChildren,
                 modifiedAt: Date()
             )
             applyLocalReplace(old: document, with: moved)
             if wasSelected {
                 selectedDocument = moved
+            } else if selectedDescendant, let currentSel = selectedDocument,
+                      let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
+                        for: currentSel.url,
+                        oldRoot: document.url,
+                        newRoot: destination
+                      ) {
+                selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
             }
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
-    func deleteDocument(_ document: LeafspanDocument) {
+    @discardableResult
+    func deleteDocument(_ document: LeafspanDocument) -> Bool {
         do {
             let wasSelected = selectedDocument?.id == document.id
+            let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
             try FileManager.default.removeItem(at: document.url)
-            openTabs.removeAll { $0.id == document.id }
-            IPadShelfThumbnailCache.shared.invalidate(url: document.url)
-            if wasSelected {
+            reconcileDocumentLocationChange(from: document.url, to: nil)
+            if wasSelected || selectedDescendant {
                 selectedDocument = nil
             }
             applyLocalRemove(id: document.id)
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
+    }
+
+    private static func rebasedSubtree(
+        _ children: [LeafspanDocument],
+        oldRoot: URL,
+        newRoot: URL
+    ) -> [LeafspanDocument] {
+        children.map { child in
+            let nextURL = LeafspanWorkspacePathUtilities.rebasedURL(
+                for: child.url,
+                oldRoot: oldRoot,
+                newRoot: newRoot
+            ) ?? child.url
+            return LeafspanDocument(
+                url: nextURL,
+                kind: child.kind,
+                children: rebasedSubtree(child.children, oldRoot: oldRoot, newRoot: newRoot),
+                modifiedAt: child.modifiedAt
+            )
+        }
+    }
+
+    func registerCreatedDocument(at url: URL, kind: LeafspanDocumentKind, selectImmediately: Bool = true) {
+        let created = LeafspanDocument(url: url, kind: kind, modifiedAt: Date())
+        applyLocalInsert(created)
+        if selectImmediately {
+            selectedDocument = created
+        }
+    }
+
+    private func reconcileDocumentLocationChange(from oldURL: URL, to newURL: URL?) {
+        let oldStd = oldURL.standardizedFileURL
+        let oldPath = oldStd.path
+        let newStd = newURL?.standardizedFileURL
+        let newPath = newStd?.path
+
+        IPadShelfThumbnailCache.shared.invalidate(url: oldStd)
+        if let newStd {
+            IPadShelfThumbnailCache.shared.invalidate(url: newStd)
+        }
+
+        // 1. Update openTabs (including descendants of renamed/moved/deleted folders)
+        openTabs = openTabs.compactMap { tab in
+            guard let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
+                for: tab.url,
+                oldRoot: oldStd,
+                newRoot: newStd
+            ) else {
+                return nil
+            }
+            if migrated.path == tab.url.standardizedFileURL.path {
+                return tab
+            }
+            return LeafspanDocument(url: migrated, kind: tab.kind, children: tab.children, modifiedAt: Date())
+        }
+
+        // 2. Migrate or prune recentPaths
+        var updatedRecents: [String] = []
+        var seenRecent = Set<String>()
+        for path in recentPaths {
+            if let resolved = LeafspanWorkspacePathUtilities.rebasedPath(
+                path,
+                oldRootPath: oldPath,
+                newRootPath: newPath
+            ), seenRecent.insert(resolved).inserted {
+                updatedRecents.append(resolved)
+            }
+        }
+        if updatedRecents != recentPaths {
+            recentPaths = updatedRecents
+            UserDefaults.standard.set(updatedRecents, forKey: "leafspan.ipad.recentDocuments")
+        }
+
+        // 3. Migrate or prune favoriteLocators
+        if let oldLoc = relativeLocator(for: oldStd) {
+            let newLoc = newStd.flatMap { relativeLocator(for: $0) }
+            let nextFavs = Set(
+                favoriteLocators.compactMap {
+                    LeafspanWorkspacePathUtilities.rebasedLocator($0, oldLocator: oldLoc, newLocator: newLoc)
+                }
+            )
+            if nextFavs != favoriteLocators {
+                favoriteLocators = nextFavs
+                persistFavorites()
+            }
+        }
+
+        // 4. Migrate or prune PDF study-note preferences (both when PDF moves and when note moves)
+        let studyPrefix = "leafspan.ipad.study-note."
+        let defaults = UserDefaults.standard
+        for (key, rawVal) in defaults.dictionaryRepresentation() where key.hasPrefix(studyPrefix) {
+            let pdfPath = String(key.dropFirst(studyPrefix.count))
+            let notePath = rawVal as? String
+
+            let nextPDFPath = LeafspanWorkspacePathUtilities.rebasedPath(pdfPath, oldRootPath: oldPath, newRootPath: newPath)
+            let nextNotePath = notePath.flatMap {
+                LeafspanWorkspacePathUtilities.rebasedPath($0, oldRootPath: oldPath, newRootPath: newPath)
+            }
+
+            if nextPDFPath != pdfPath {
+                defaults.removeObject(forKey: key)
+                if let nextPDFPath, let nextNotePath {
+                    defaults.set(nextNotePath, forKey: studyPrefix + nextPDFPath)
+                }
+            } else if nextNotePath != notePath {
+                if let nextNotePath {
+                    defaults.set(nextNotePath, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        }
+
+        // 5. Notify foundation state (sessions, primary/companion bindings)
+        onDocumentLocationChanged?(oldStd, newStd)
     }
 
 
@@ -689,39 +813,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func backlinks(for target: LeafspanDocument) async -> [LeafspanDocument] {
-        let targetPath = target.url.standardizedFileURL.path
-        let targetName = target.name
-        let targetFilename = target.url.lastPathComponent
-        let candidates = flattenedOpenableDocuments
-            .filter { $0.kind == .markdown && $0.url.standardizedFileURL.path != targetPath }
-            .prefix(400)
-        let candidateList = Array(candidates)
-
-        return await Task.detached(priority: .utility) {
-            let wikiNeedle = "[[\(targetName)]]"
-            let wikiPipeNeedle = "[[\(targetName)|"
-            let wikiHashNeedle = "[[\(targetName)#"
-            let fileNeedle = targetFilename
-            let encodedFileNeedle = targetFilename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? targetFilename
-            var matches: [LeafspanDocument] = []
-            for doc in candidateList {
-                guard !Task.isCancelled else { break }
-                guard let attrs = try? FileManager.default.attributesOfItem(atPath: doc.url.path),
-                      let size = attrs[.size] as? Int, size <= 262_144,
-                      let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: doc.url) else {
-                    continue
-                }
-                let content = loaded.draft
-                if content.localizedCaseInsensitiveContains(wikiNeedle)
-                    || content.localizedCaseInsensitiveContains(wikiPipeNeedle)
-                    || content.localizedCaseInsensitiveContains(wikiHashNeedle)
-                    || content.localizedCaseInsensitiveContains(fileNeedle)
-                    || (encodedFileNeedle != fileNeedle && content.localizedCaseInsensitiveContains(encodedFileNeedle)) {
-                    matches.append(doc)
-                }
+        await LeafspanBacklinkScanner.scan(
+            target: target,
+            candidates: flattenedOpenableDocuments,
+            readContent: { url in
+                (try? IPadCoordinatedFileReader.loadMarkdown(from: url))?.draft
             }
-            return matches
-        }.value
+        )
     }
 
 
@@ -744,13 +842,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
 
     func relativeLocator(for url: URL) -> String? {
-        guard let root else { return nil }
-        let rootPath = root.standardizedFileURL.path
-        let docPath = url.standardizedFileURL.path
-        if docPath.hasPrefix(rootPath + "/") {
-            return String(docPath.dropFirst(rootPath.count + 1))
-        }
-        return nil
+        LeafspanWorkspacePathUtilities.relativeLocator(for: url, in: root)
     }
 
     private var favoritesStorageKey: String? {
@@ -788,8 +880,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func createNewMindMap(title: String, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-        let safeBase = cleaned
+        let baseName = cleaned.isEmpty ? String(localized: "Untitled Mind Map") : cleaned
+        let safeBase = baseName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
         var candidate = dir.appendingPathComponent("\(safeBase).md")
@@ -798,7 +890,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             candidate = dir.appendingPathComponent("\(safeBase) \(suffix).md")
             suffix += 1
         }
-        let content = "# \(cleaned)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
+        let content = "# \(baseName)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
         do {
             try content.write(to: candidate, atomically: true, encoding: .utf8)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
@@ -846,50 +938,35 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
 
-    enum HandwrittenStarterTemplate: String, CaseIterable, Identifiable {
-        case blank
-        case flowchart
-        case architecture
-        case cornell
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .blank: String(localized: "Blank")
-            case .flowchart: String(localized: "Flowchart")
-            case .architecture: String(localized: "Architecture")
-            case .cornell: String(localized: "Cornell Notes")
-            }
-        }
-    }
-
     @discardableResult
     func createNewHandwrittenNote(
         title: String,
         canvasMode: LeafspanInkCanvasMode = .paged,
         paperPreset: LeafspanInkPaperPreset = .a4,
         orientation: LeafspanInkPageOrientation = .portrait,
-        starterTemplate: HandwrittenStarterTemplate = .blank,
+        starterTemplate: LeafspanHandwrittenStarterTemplate = .blank,
         inDirectory customDir: URL? = nil,
         selectImmediately: Bool = true
     ) async -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
-        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName = cleaned.isEmpty ? String(localized: "Handwritten Note") : cleaned
-        let safeBase = baseName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        var candidate = dir.appendingPathComponent("\(safeBase).leafnote")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(safeBase) \(suffix).leafnote")
-            suffix += 1
-        }
+        let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            title,
+            fallback: String(localized: "Handwritten Note")
+        )
+        let candidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: dir,
+            baseName: safeBase,
+            pathExtension: "leafnote"
+        )
         let effectivePreset: LeafspanInkPaperPreset = canvasMode == .infinite ? .infinite : paperPreset
         let canvasSize = effectivePreset.canvasSize(orientation: orientation)
         let pageID = LeafspanInkPageID(rawValue: "page-1")
-        let starter = Self.starterDiagram(for: starterTemplate, pageID: pageID, canvasSize: canvasSize)
+        let starter = LeafspanHandwrittenStarterTemplate.starterDiagram(
+            for: starterTemplate,
+            pageID: pageID,
+            canvasSize: canvasSize,
+            labels: LeafspanHandwrittenStarterTemplate.localizedLabels
+        )
         let descriptor = LeafspanInkDocumentDescriptor(
             canvasMode: canvasMode,
             paperPreset: effectivePreset,
@@ -920,50 +997,6 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return nil
-        }
-    }
-
-    private static func starterDiagram(
-        for template: HandwrittenStarterTemplate,
-        pageID: LeafspanInkPageID,
-        canvasSize: LeafspanInkCanvasSize
-    ) -> (nodes: [LeafspanCanvasNode], connectors: [LeafspanCanvasConnector]) {
-        let cx = canvasSize.width / 2
-        let topY = canvasSize.height > 2000 ? (canvasSize.height / 2 - 220) : 180.0
-        switch template {
-        case .blank:
-            return ([], [])
-        case .flowchart:
-            let n1 = LeafspanCanvasNode(pageID: pageID, shape: .rounded, title: String(localized: "Start"), x: cx, y: topY, width: 148, height: 54, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
-            let n2 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: String(localized: "Process"), x: cx, y: topY + 125, width: 176, height: 60, fillColorHex: "#EBF3FE", strokeColorHex: "#2E5C94")
-            let n3 = LeafspanCanvasNode(pageID: pageID, shape: .diamond, title: String(localized: "Decision"), x: cx, y: topY + 265, width: 164, height: 100, fillColorHex: "#FEF4DC", strokeColorHex: "#B86B22")
-            let n4 = LeafspanCanvasNode(pageID: pageID, shape: .rounded, title: String(localized: "Done"), x: cx - 140, y: topY + 415, width: 144, height: 54, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
-            let n5 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: String(localized: "Retry"), x: cx + 140, y: topY + 415, width: 144, height: 54, fillColorHex: "#FCEAEA", strokeColorHex: "#C23B4B")
-            let conns = [
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n1.id, toNodeID: n2.id, style: .curved),
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n2.id, toNodeID: n3.id, style: .curved),
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n3.id, toNodeID: n4.id, label: String(localized: "Yes"), style: .curved),
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n3.id, toNodeID: n5.id, label: String(localized: "No"), style: .dashed),
-            ]
-            return ([n1, n2, n3, n4, n5], conns)
-        case .architecture:
-            let n1 = LeafspanCanvasNode(pageID: pageID, shape: .rounded, title: "Client App", x: cx, y: topY, width: 168, height: 56, fillColorHex: "#EBF3FE", strokeColorHex: "#2E5C94")
-            let n2 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: "API Gateway", x: cx, y: topY + 130, width: 184, height: 60, fillColorHex: "#F2ECFE", strokeColorHex: "#6853A6")
-            let n3 = LeafspanCanvasNode(pageID: pageID, shape: .rectangle, title: "Core Service", x: cx - 125, y: topY + 265, width: 168, height: 60, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
-            let n4 = LeafspanCanvasNode(pageID: pageID, shape: .ellipse, title: "Database", x: cx + 125, y: topY + 265, width: 152, height: 68, fillColorHex: "#FEF4DC", strokeColorHex: "#B86B22")
-            let conns = [
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n1.id, toNodeID: n2.id, style: .curved),
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n2.id, toNodeID: n3.id, style: .curved),
-                LeafspanCanvasConnector(pageID: pageID, fromNodeID: n3.id, toNodeID: n4.id, style: .straight),
-            ]
-            return ([n1, n2, n3, n4], conns)
-        case .cornell:
-            let leftX = max(140, cx - 220)
-            let rightX = cx + 110
-            let n1 = LeafspanCanvasNode(pageID: pageID, shape: .text, title: String(localized: "Cues & Questions"), x: leftX, y: topY, width: 180, height: 48, fillColorHex: "#FEF4DC", strokeColorHex: nil)
-            let n2 = LeafspanCanvasNode(pageID: pageID, shape: .text, title: String(localized: "Notes"), x: rightX, y: topY, width: 220, height: 48, fillColorHex: "#EBF3FE", strokeColorHex: nil)
-            let n3 = LeafspanCanvasNode(pageID: pageID, shape: .sticky, title: String(localized: "Summary"), x: cx, y: topY + 520, width: 320, height: 110, fillColorHex: "#E8F7EE", strokeColorHex: "#2E7D63")
-            return ([n1, n2, n3], [])
         }
     }
 
@@ -1093,5 +1126,31 @@ private enum IPadWorkspaceBookmarkStore {
             UserDefaults.standard.removeObject(forKey: bookmarkKey)
             return nil
         }
+    }
+}
+
+extension LeafspanHandwrittenStarterTemplate {
+    var localizedTitle: String {
+        switch self {
+        case .blank: String(localized: "Blank")
+        case .flowchart: String(localized: "Flowchart")
+        case .architecture: String(localized: "Architecture")
+        case .cornell: String(localized: "Cornell Notes")
+        }
+    }
+
+    static var localizedLabels: LeafspanHandwrittenStarterTemplate.Labels {
+        Labels(
+            start: String(localized: "Start"),
+            process: String(localized: "Process"),
+            decision: String(localized: "Decision"),
+            done: String(localized: "Done"),
+            retry: String(localized: "Retry"),
+            yes: String(localized: "Yes"),
+            no: String(localized: "No"),
+            cuesAndQuestions: String(localized: "Cues & Questions"),
+            notes: String(localized: "Notes"),
+            summary: String(localized: "Summary")
+        )
     }
 }

@@ -62,6 +62,63 @@ public struct LeafspanRichRenderPalette: Equatable, Sendable {
     )
 }
 
+public enum LeafspanDiagramStyle {
+    /// One visual specification for Mermaid in both the live WebView and
+    /// standalone SVG export. Only selector scoping changes between surfaces.
+    public static func css(scope: String = "", inkColor: String) -> String {
+        let trimmed = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = trimmed.isEmpty ? "" : trimmed + " "
+        func selector(_ value: String) -> String { prefix + value }
+
+        return """
+        \(selector(".node rect")) { rx: 12px; ry: 12px; }
+        \(selector(".node rect")),
+        \(selector(".node polygon")),
+        \(selector(".node path")) {
+          stroke-width: 0.75px !important;
+        }
+        \(selector(".flowchart-link")),
+        \(selector(".edgePath path")) {
+          stroke-width: 1px !important;
+          opacity: 0.68 !important;
+        }
+        \(selector("marker path")),
+        \(selector(".marker")) {
+          opacity: 0.72 !important;
+        }
+        \(selector(".nodeLabel")),
+        \(selector(".label")),
+        \(selector("foreignObject div")),
+        \(selector("text")) {
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif !important;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          letter-spacing: -0.01em;
+          fill: \(inkColor) !important;
+          color: \(inkColor) !important;
+        }
+        \(selector(".edgeLabel")),
+        \(selector(".edgeLabel p")),
+        \(selector(".edgeLabel span")),
+        \(selector(".edgeLabel div")) {
+          background: transparent !important;
+          background-color: transparent !important;
+          color: \(inkColor) !important;
+        }
+        \(selector(".edgeLabel rect")) {
+          fill: transparent !important;
+          stroke: none !important;
+          opacity: 0 !important;
+        }
+        \(selector(".cluster rect")) {
+          fill: transparent !important;
+          stroke-dasharray: 3 4;
+          stroke-width: 0.75px !important;
+        }
+        """
+    }
+}
+
 public enum LeafspanRichRenderAssets {
     public static var directoryURL: URL? {
         #if SWIFT_PACKAGE
@@ -214,43 +271,7 @@ public enum LeafspanRichRenderHTML {
             height: auto;
             overflow: visible;
           }
-          #root .node rect { rx: 12px; ry: 12px; }
-          #root .node rect,
-          #root .node polygon,
-          #root .node path {
-            stroke-width: 0.75px !important;
-          }
-          #root .flowchart-link,
-          #root .edgePath path {
-            stroke-width: 1px !important;
-            opacity: 0.68;
-          }
-          #root marker path,
-          #root .marker { opacity: 0.72; }
-          #root .nodeLabel,
-          #root .label,
-          #root foreignObject div {
-            font-weight: 500 !important;
-            letter-spacing: -0.01em;
-          }
-          #root .edgeLabel,
-          #root .edgeLabel p,
-          #root .edgeLabel span,
-          #root .edgeLabel div {
-            background: transparent !important;
-            background-color: transparent !important;
-            color: \(palette.inkHex) !important;
-          }
-          #root .edgeLabel rect {
-            fill: transparent !important;
-            stroke: none !important;
-            opacity: 0 !important;
-          }
-          #root .cluster rect {
-            fill: transparent !important;
-            stroke-dasharray: 3 4;
-            stroke-width: 0.75px !important;
-          }
+          \(LeafspanDiagramStyle.css(scope: "#root", inkColor: palette.inkHex))
           .err {
             font-family: ui-monospace, SFMono-Regular, monospace;
             font-size: 12px;
@@ -342,7 +363,8 @@ public enum LeafspanRichRenderHTML {
 public enum LeafspanDiagramExport {
     public static func selfContainedSVGData(
         svg: String,
-        background: String
+        background: String,
+        inkColor: String = "#22262C"
     ) -> Data? {
         guard let openingEnd = svg.firstIndex(of: ">") else {
             return nil
@@ -390,32 +412,7 @@ public enum LeafspanDiagramExport {
 
         let style = """
         <style>
-        .node rect { rx: 12px; ry: 12px; }
-        .node rect, .node polygon, .node path {
-          stroke-width: 0.75px !important;
-        }
-        .flowchart-link, .edgePath path {
-          stroke-width: 1px !important;
-          opacity: 0.68 !important;
-        }
-        marker path, .marker { opacity: 0.72 !important; }
-        .nodeLabel, .label, text {
-          font-weight: 500;
-          letter-spacing: -0.01em;
-        }
-        .edgeLabel {
-          background: transparent !important;
-        }
-        .edgeLabel rect {
-          fill: transparent !important;
-          stroke: none !important;
-          opacity: 0 !important;
-        }
-        .cluster rect {
-          fill: transparent !important;
-          stroke-dasharray: 3 4;
-          stroke-width: 0.75px !important;
-        }
+        \(LeafspanDiagramStyle.css(inkColor: inkColor))
         </style>
         """
 

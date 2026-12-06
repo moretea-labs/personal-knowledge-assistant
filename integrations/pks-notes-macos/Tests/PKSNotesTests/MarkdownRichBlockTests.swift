@@ -1,4 +1,5 @@
 import XCTest
+import LeafspanShared
 @testable import PKSNotes
 
 final class MarkdownRichBlockTests: XCTestCase {
@@ -35,6 +36,46 @@ final class MarkdownRichBlockTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("mermaid.min.js").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("katex.min.js").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("katex.min.css").path))
+    }
+
+    func testMermaidDisplayAndSVGExportShareVisualStyleAuthority() throws {
+        let palette = LeafspanRichRenderPalette(
+            isDark: false,
+            inkHex: "#123456",
+            accentHex: "#2E7DE9",
+            backgroundHex: "#F3F5F7",
+            canvasHex: "#FAFAFA"
+        )
+        let displayStyle = LeafspanDiagramStyle.css(
+            scope: "#root",
+            inkColor: palette.inkHex
+        )
+        let html = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "flowchart TD\nA[Alpha] --> B[Beta]",
+            palette: palette
+        )
+        XCTAssertTrue(html.contains(displayStyle))
+
+        let svg = """
+        <svg viewBox="0 0 240 120">
+          <g class="node"><rect x="10" y="10" width="80" height="36"/></g>
+          <text class="nodeLabel">Alpha</text>
+        </svg>
+        """
+        let data = try XCTUnwrap(LeafspanDiagramExport.selfContainedSVGData(
+            svg: svg,
+            background: "#FAFAFA",
+            inkColor: palette.inkHex
+        ))
+        let exported = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(exported.contains(
+            LeafspanDiagramStyle.css(inkColor: palette.inkHex)
+        ))
+        XCTAssertTrue(exported.contains("fill=\"#FAFAFA\""))
+        XCTAssertTrue(exported.contains("fill: #123456 !important"))
+        XCTAssertTrue(exported.contains("font-family: -apple-system"))
+        XCTAssertTrue(exported.contains("Alpha"))
     }
 
     func testRichBlockKindDetection() {

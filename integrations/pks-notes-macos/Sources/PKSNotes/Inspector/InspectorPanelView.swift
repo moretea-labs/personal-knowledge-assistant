@@ -10,6 +10,7 @@ struct InspectorPanelView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var model: NotesModel
     @EnvironmentObject private var purchases: ProPurchases
+    @ObservedObject var relationshipState: WorkspaceRelationshipPresentationState
 
     let theme: NotesTheme
     @ObservedObject var pdfReaderController: PDFReaderController
@@ -89,7 +90,7 @@ struct InspectorPanelView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                 }
                 Spacer()
-                if model.loadingBacklinks || model.loadingRelated {
+                if relationshipState.loadingBacklinks || relationshipState.loadingRelated {
                     ProgressView().controlSize(.small)
                 }
                 LeafspanHoverIconButton(
@@ -153,18 +154,18 @@ struct InspectorPanelView: View {
                 relationshipSectionTitle(language.text(model.previewPDF == nil
                                                       ? "Notes linking here"
                                                       : "Linked Notes"))
-                if model.loadingBacklinks {
+                if relationshipState.loadingBacklinks {
                     relationshipEmpty(language.text(model.previewPDF == nil
                                                     ? "Finding notes that link here…"
                                                     : "Finding notes linked to this PDF…"))
-                } else if model.backlinks.isEmpty {
-                    relationshipEmpty(language.text(model.backlinkSkippedCloudFiles > 0
+                } else if relationshipState.backlinks.isEmpty {
+                    relationshipEmpty(language.text(relationshipState.backlinkSkippedCloudFiles > 0
                                                     ? "No local backlinks found yet."
                                                     : (model.previewPDF == nil
                                                         ? "No backlinks in this workspace."
                                                         : "No notes link to this PDF yet.")))
                 } else {
-                    ForEach(model.backlinks) { backlink in
+                    ForEach(relationshipState.backlinks) { backlink in
                         ForEach(backlink.locations) { location in
                             let lineLabel = location.count > 1
                                 ? "L\(location.lineIndex + 1) · \(location.count) \(language.text("references"))"
@@ -183,16 +184,16 @@ struct InspectorPanelView: View {
                         }
                     }
                 }
-                if model.backlinkSkippedCloudFiles > 0 {
+                if relationshipState.backlinkSkippedCloudFiles > 0 {
                     relationshipEmpty(String(
                         format: language.text("Cloud-only notes skipped: %d"),
-                        model.backlinkSkippedCloudFiles
+                        relationshipState.backlinkSkippedCloudFiles
                     ))
                     Button(language.text("Check up to 6 more cloud notes")) {
                         model.loadMoreCloudBacklinks()
                     }
                     .buttonStyle(.borderless)
-                    .disabled(model.loadingBacklinks)
+                    .disabled(relationshipState.loadingBacklinks)
                     .help(language.text("Download a small batch only when requested."))
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
@@ -209,14 +210,14 @@ struct InspectorPanelView: View {
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 4)
-                    if model.loadingRelated {
+                    if relationshipState.loadingRelated {
                         relationshipEmpty(language.text("Finding related knowledge…"))
-                    } else if let error = model.relatedError {
+                    } else if let error = relationshipState.relatedError {
                         relationshipEmpty(language.text(error))
-                    } else if model.relatedHits.isEmpty {
+                    } else if relationshipState.relatedHits.isEmpty {
                         relationshipEmpty(language.text("No related results."))
                     } else {
-                        ForEach(model.relatedHits) { hit in
+                        ForEach(relationshipState.relatedHits) { hit in
                             let source = language.text(hit.sourceLabel)
                             let snippet = hit.snippet?.trimmingCharacters(in: .whitespacesAndNewlines)
                             relationshipButton(

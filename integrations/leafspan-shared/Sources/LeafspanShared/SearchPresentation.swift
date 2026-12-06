@@ -171,30 +171,36 @@ public struct LeafspanMarkdownSection: Identifiable, Sendable {
                 let headingScope = sections[headingIndex...].prefix {
                     $0.id == headingID || $0.isContinuation
                 }
-                if !term.isEmpty, let match = headingScope.first(where: {
-                    $0.markdown.localizedCaseInsensitiveContains(term)
-                }) {
-                    return match.id
-                }
+                // The snippet is more specific than the broad query and is
+                // therefore the primary disambiguator when the same query
+                // appears more than once inside one heading scope.
                 if !excerpt.isEmpty, let match = headingScope.first(where: {
                     $0.markdown.localizedCaseInsensitiveContains(excerpt)
                 }) {
                     return match.id
                 }
+                if !term.isEmpty, let match = headingScope.first(where: {
+                    $0.markdown.localizedCaseInsensitiveContains(term)
+                }) {
+                    return match.id
+                }
+                // A still-valid heading path is a safe coarse fallback.
                 return headingID
             }
         }
 
-        if !term.isEmpty, let match = sections.first(where: {
-            $0.markdown.localizedCaseInsensitiveContains(term)
-        }) {
-            return match.id
-        }
         if !excerpt.isEmpty, let match = sections.first(where: {
             $0.markdown.localizedCaseInsensitiveContains(excerpt)
         }) {
             return match.id
         }
-        return sections.first?.id
+        if !term.isEmpty, let match = sections.first(where: {
+            $0.markdown.localizedCaseInsensitiveContains(term)
+        }) {
+            return match.id
+        }
+        // A stale result with no surviving provenance must not jump to an
+        // unrelated first section in the current document.
+        return nil
     }
 }
