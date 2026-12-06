@@ -406,3 +406,8 @@
 "PDF" = "PDF";
 "Unable to Open PDF" = "无法打开 PDF";
 "Undo" = "撤销";
+"Recognized Handwriting" = "手写识别结果";
+"Create Linked Note" = "生成联动 Markdown 笔记";
+"Saved to search index" = "已保存至全文搜索索引";
+"Recognized & indexed handwriting" = "手写已识别并写入搜索索引";
+"Created linked Markdown note" = "已创建联动 Markdown 笔记并分屏打开";

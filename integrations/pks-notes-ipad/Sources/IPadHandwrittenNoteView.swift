@@ -36,6 +36,8 @@ struct IPadHandwrittenNoteView: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
@@ -75,6 +77,9 @@ struct IPadHandwrittenNoteView: View {
     @State private var editingNodeFontFamily: LeafspanCanvasFontFamily = .handwritten
     @State private var editingNodeRoughness: Double = 1.0
     @State private var editingConnector: LeafspanCanvasConnector?
+    @State private var showsRecognizedTextSheet = false
+    @State private var recognizedTextDraft = ""
+    @State private var recognizedTextPageID: String?
     @State private var editingConnectorLabel = ""
     @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingConnectorFontFamily: LeafspanCanvasFontFamily = .handwritten
@@ -488,6 +493,66 @@ struct IPadHandwrittenNoteView: View {
                                 roughness: editingNodeRoughness
                             )
                             editingNode = nil
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showsRecognizedTextSheet) {
+            NavigationStack {
+                VStack(spacing: 12) {
+                    TextEditor(text: $recognizedTextDraft)
+                        .font(.body)
+                        .foregroundStyle(appearance.theme.ink)
+                        .scrollContentBackground(.hidden)
+                        .padding(12)
+                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    HStack(spacing: 10) {
+                        Button {
+                            platform.copyText(recognizedTextDraft)
+                            showTransientStatus(String(localized: "Copied"))
+                        } label: {
+                            Label(String(localized: "Copy"), systemImage: "doc.on.doc")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            createMarkdownNoteFromOCR()
+                            showsRecognizedTextSheet = false
+                        } label: {
+                            Label(String(localized: "Create Linked Note"), systemImage: "doc.badge.plus")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(appearance.theme.accent)
+                        .disabled(recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(16)
+                .background(appearance.theme.canvas)
+                .navigationTitle(String(localized: "Recognized Handwriting"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Close")) {
+                            showsRecognizedTextSheet = false
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Save")) {
+                            if let pageKey = recognizedTextPageID, var updated = descriptor {
+                                updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                descriptor = updated
+                                persistDescriptor(updated)
+                                showTransientStatus(String(localized: "Saved to search index"))
+                            }
+                            showsRecognizedTextSheet = false
                         }
                         .fontWeight(.semibold)
                     }
@@ -1985,14 +2050,30 @@ struct IPadHandwrittenNoteView: View {
                         descriptor = updated
                         persistDescriptor(updated)
                     }
-                    platform.copyText(recognized)
-                    showTransientStatus(String(localized: "Recognized & copied handwriting"))
+                    recognizedTextPageID = page.id.rawValue
+                    recognizedTextDraft = recognized
+                    showsRecognizedTextSheet = true
+                    showTransientStatus(String(localized: "Recognized & indexed handwriting"))
                 }
             } catch {
                 await MainActor.run {
                     showTransientStatus(String(localized: "Handwriting recognition failed"))
                 }
             }
+        }
+    }
+
+    private func createMarkdownNoteFromOCR() {
+        let cleaned = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let noteTitle = baseName + " Notes"
+        let folder = url.deletingLastPathComponent()
+        if let created = workspace.createNewNote(title: noteTitle, inDirectory: folder) {
+            let markdown = "# \(baseName)\n\n![[\(url.lastPathComponent)]]\n\n\(cleaned)\n"
+            try? markdown.write(to: created.url, atomically: true, encoding: .utf8)
+            foundation.activateCompanion(created)
+            showTransientStatus(String(localized: "Created linked Markdown note"))
         }
     }
 
