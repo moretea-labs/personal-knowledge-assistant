@@ -178,6 +178,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             }
             try await registry.remove(id: source.id)
             sources = await registry.sources()
+            await EmbeddedPKSLibraryReconciler.shared.syncWatchers()
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "已移除资料库并清理索引"
                 : "Library folder removed and its index cleared."

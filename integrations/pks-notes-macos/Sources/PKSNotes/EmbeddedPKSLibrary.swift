@@ -395,7 +395,33 @@ actor EmbeddedPKSLibraryReconciler {
     private var core: EmbeddedPKSCore?
     private let cooldown: TimeInterval
     private let now: @Sendable () -> Date
+    private final class WatchedSource {
+        let root: URL
+        let accessed: Bool
+        let monitor: WorkspaceChangeMonitor
+
+        init?(root: URL, accessed: Bool, onChange: @escaping @Sendable () -> Void) {
+            self.root = root
+            self.accessed = accessed
+            guard let monitor = WorkspaceChangeMonitor(root: root, onChanges: { _, _ in
+                onChange()
+            }) else {
+                if accessed { root.stopAccessingSecurityScopedResource() }
+                return nil
+            }
+            self.monitor = monitor
+        }
+
+        deinit {
+            if accessed { root.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    private static let maxWatchedSources = 8
     private var isReconciling = false
+    private var pendingSourceIDs: Set<String> = []
+    private var debounceTasksBySourceID: [String: Task<Void, Never>] = [:]
+    private var watchersBySourceID: [String: WatchedSource] = [:]
     private(set) var lastReconciledAt: Date?
     private var lastExpiredPurgeAt: Date?
 
@@ -430,6 +456,7 @@ actor EmbeddedPKSLibraryReconciler {
 
         isReconciling = true
         defer { isReconciling = false }
+        await syncWatchers()
 
         guard let core = resolveOrRecoverCore() else { return nil }
         let indexer = EmbeddedPKSLibraryIndexer(core: core)
@@ -478,6 +505,59 @@ actor EmbeddedPKSLibraryReconciler {
             skippedUnchangedFiles: skippedUnchanged,
             maintenance: lastMaintenance
         )
+    }
+
+    func syncWatchers() async {
+        let sources = await registry.sources()
+        let activeIDs = Set(sources.map(\.id))
+        for existingID in Array(watchersBySourceID.keys) where !activeIDs.contains(existingID) {
+            debounceTasksBySourceID[existingID]?.cancel()
+            debounceTasksBySourceID.removeValue(forKey: existingID)
+            watchersBySourceID.removeValue(forKey: existingID)
+        }
+        for source in sources.prefix(Self.maxWatchedSources) {
+            guard watchersBySourceID[source.id] == nil,
+                  let root = try? EmbeddedPKSLibrarySourceRegistry.resolve(source) else {
+                continue
+            }
+            let accessed = root.startAccessingSecurityScopedResource()
+            let sourceID = source.id
+            if let watched = WatchedSource(root: root, accessed: accessed, onChange: { [weak self] in
+                Task { await self?.scheduleDebouncedSourceReconcile(sourceID: sourceID) }
+            }) {
+                watchersBySourceID[sourceID] = watched
+            }
+        }
+    }
+
+    func scheduleDebouncedSourceReconcile(sourceID: String, delayNanoseconds: UInt64 = 2_000_000_000) {
+        debounceTasksBySourceID[sourceID]?.cancel()
+        debounceTasksBySourceID[sourceID] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard !Task.isCancelled else { return }
+            _ = await self?.reconcileSource(id: sourceID)
+        }
+    }
+
+    @discardableResult
+    func reconcileSource(id sourceID: String) async -> EmbeddedPKSLibraryIndexSummary? {
+        if isReconciling {
+            pendingSourceIDs.insert(sourceID)
+            return nil
+        }
+        guard let source = await registry.sources().first(where: { $0.id == sourceID }),
+              let core = resolveOrRecoverCore() else {
+            return nil
+        }
+        isReconciling = true
+        defer { isReconciling = false }
+        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+        let summary = try? await indexer.refresh(source)
+        if !pendingSourceIDs.isEmpty {
+            let next = pendingSourceIDs.removeFirst()
+            scheduleDebouncedSourceReconcile(sourceID: next, delayNanoseconds: 250_000_000)
+        }
+        return summary
     }
 
     private func resolveOrRecoverCore() -> EmbeddedPKSCore? {

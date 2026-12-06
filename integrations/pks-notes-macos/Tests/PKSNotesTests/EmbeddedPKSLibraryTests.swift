@@ -402,5 +402,38 @@ final class EmbeddedPKSLibraryTests: XCTestCase {
         let hits = try await core.search("Updated fastpath token", source: source.id)
         XCTAssertEqual(hits.count, 1)
     }
+
+    func testReconcileSourceRefreshesSingleRegisteredSourceAndIgnoresRemovedSource() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-ReconcileSource-\(UUID().uuidString)", isDirectory: true)
+        let rootA = base.appendingPathComponent("VaultA", isDirectory: true)
+        let rootB = base.appendingPathComponent("VaultB", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "# A\nAlpha source".write(to: rootA.appendingPathComponent("A.md"), atomically: true, encoding: .utf8)
+        try "# B\nBeta source".write(to: rootB.appendingPathComponent("B.md"), atomically: true, encoding: .utf8)
+
+        let suite = "Leafspan-ReconcileSource-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let srcA = try await registry.add(folder: rootA, excludingWorkspace: nil)
+        let srcB = try await registry.add(folder: rootB, excludingWorkspace: nil)
+
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let reconciler = EmbeddedPKSLibraryReconciler(registry: registry, core: core, cooldown: 600)
+
+        let summaryA = await reconciler.reconcileSource(id: srcA.id)
+        XCTAssertEqual(summaryA?.scannedFiles, 1)
+        let hitsA = try await core.search("Alpha source")
+        let hitsB = try await core.search("Beta source")
+        XCTAssertEqual(hitsA.count, 1)
+        XCTAssertTrue(hitsB.isEmpty)
+
+        try await registry.remove(id: srcB.id)
+        let removedSummary = await reconciler.reconcileSource(id: srcB.id)
+        XCTAssertNil(removedSummary)
+    }
 #endif
 }
