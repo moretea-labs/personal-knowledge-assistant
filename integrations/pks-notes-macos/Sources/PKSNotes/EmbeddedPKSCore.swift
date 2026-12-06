@@ -58,6 +58,15 @@ struct EmbeddedPKSFinalizeReport: Sendable, Equatable {
     let maintenance: EmbeddedPKSStorageMaintenance?
 }
 
+struct EmbeddedPKSPurgeSourceResult: Decodable, Sendable, Equatable {
+    let contractVersion: Int
+    let sourceId: String
+    let purgedDocuments: Int
+    let purgedChunks: Int
+    let purgedSyncStates: Int
+    let maintenance: EmbeddedPKSStorageMaintenance?
+}
+
 struct EmbeddedPKSExpiredIndexPurgeResult: Decodable, Sendable, Equatable {
     let contractVersion: Int
     let purgedDocuments: Int
@@ -127,6 +136,11 @@ actor EmbeddedPKSCore {
         let sourceId: String
         let deleted: Int
         let maintenance: EmbeddedPKSStorageMaintenance?
+    }
+
+    private struct PurgeSourceRequest: Encodable {
+        let contractVersion = 1
+        let sourceId: String
     }
 
     private struct PurgeExpiredRequest: Encodable {
@@ -228,6 +242,17 @@ actor EmbeddedPKSCore {
     }
 
     @discardableResult
+    func purgeSource(sourceId: String) throws -> EmbeddedPKSPurgeSourceResult {
+        let request = PurgeSourceRequest(sourceId: sourceId)
+        let response = try call(encoder.encode(request), using: pks_purge_source_json)
+        let result = try decoder.decode(EmbeddedPKSPurgeSourceResult.self, from: response)
+        guard result.contractVersion == 1, result.sourceId == sourceId else {
+            throw EmbeddedPKSCoreError.unsupportedContract
+        }
+        return result
+    }
+
+    @discardableResult
     func purgeExpiredIndexData(retentionDays: UInt32 = 30) throws -> EmbeddedPKSExpiredIndexPurgeResult {
         let request = PurgeExpiredRequest(retentionDays: retentionDays)
         let response = try call(encoder.encode(request), using: pks_purge_expired_index_data_json)
@@ -283,6 +308,11 @@ actor EmbeddedPKSCore {
     }
 
     func finalizeWithReport(sourceId: String, seenURIs: [String]) throws -> EmbeddedPKSFinalizeReport {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    @discardableResult
+    func purgeSource(sourceId: String) throws -> EmbeddedPKSPurgeSourceResult {
         throw EmbeddedPKSCoreError.unavailable
     }
 

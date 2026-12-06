@@ -86,6 +86,24 @@ pub struct ExpiredIndexPurgeResult {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PurgeSourceRequest {
+    pub contract_version: Option<u32>,
+    pub source_id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurgeSourceResponse {
+    pub contract_version: u32,
+    pub source_id: String,
+    pub purged_documents: usize,
+    pub purged_chunks: usize,
+    pub purged_sync_states: usize,
+    pub maintenance: Option<EmbeddedStorageMaintenance>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PurgeExpiredIndexDataRequest {
     pub contract_version: Option<u32>,
     #[serde(default = "default_retention_days")]
@@ -666,6 +684,50 @@ impl PksHandle {
             purged_sync_states: result.purged_sync_states,
         })
     }
+
+    /// Physically removes an entire source scope (`chunks_fts`, `chunks`, `documents`,
+    /// `sync_state`, and `sources`) in a single atomic transaction. Idempotent for retries.
+    pub fn purge_embedded_source(
+        &mut self,
+        request: &PurgeSourceRequest,
+    ) -> rusqlite::Result<PurgeSourceResponse> {
+        validate_contract(request.contract_version)?;
+        let doc_ids = {
+            let mut stmt = self
+                .db
+                .prepare("SELECT id FROM documents WHERE source_id=?1")?;
+            stmt.query_map(params![request.source_id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut purged_chunks = 0usize;
+        for id in &doc_ids {
+            tx.execute("DELETE FROM chunks_fts WHERE document_id=?1", params![id])?;
+            purged_chunks += tx.execute("DELETE FROM chunks WHERE document_id=?1", params![id])?;
+        }
+        let purged_documents = tx.execute(
+            "DELETE FROM documents WHERE source_id=?1",
+            params![request.source_id],
+        )?;
+        let purged_sync_states = tx.execute(
+            "DELETE FROM sync_state WHERE source_id=?1",
+            params![request.source_id],
+        )?;
+        tx.execute("DELETE FROM sources WHERE id=?1", params![request.source_id])?;
+        tx.commit()?;
+
+        Ok(PurgeSourceResponse {
+            contract_version: CONTRACT_VERSION,
+            source_id: request.source_id.clone(),
+            purged_documents,
+            purged_chunks,
+            purged_sync_states,
+            maintenance: self.maintain_embedded_storage().ok(),
+        })
+    }
 }
 
 fn json_result<T: Serialize>(value: rusqlite::Result<T>) -> *mut c_char {
@@ -734,4 +796,20 @@ pub unsafe extern "C" fn pks_purge_expired_index_data_json(
         Err(_) => return ptr::null_mut(),
     };
     json_result(unsafe { &mut *handle }.purge_expired_index_data_with_contract(&request))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pks_purge_source_json(
+    handle: *mut PksHandle,
+    request_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || request_json.is_null() {
+        return ptr::null_mut();
+    }
+    let input = unsafe { CStr::from_ptr(request_json) }.to_string_lossy();
+    let request: PurgeSourceRequest = match serde_json::from_str(&input) {
+        Ok(request) => request,
+        Err(_) => return ptr::null_mut(),
+    };
+    json_result(unsafe { &mut *handle }.purge_embedded_source(&request))
 }

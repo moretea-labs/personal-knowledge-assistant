@@ -79,5 +79,45 @@ final class EmbeddedPKSCoreTests: XCTestCase {
         XCTAssertEqual(purge.purgedChunks, 0)
         XCTAssertEqual(purge.purgedSyncStates, 0)
     }
+
+    func testPurgeSourcePhysicallyRemovesSourceDocumentsAndIsIdempotent() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-EmbeddedPKS-PurgeSrc-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = try EmbeddedPKSCore(databaseURL: root.appendingPathComponent("knowledge.db"))
+        let alpha = root.appendingPathComponent("Alpha.md").path
+        let beta = root.appendingPathComponent("Beta.md").path
+
+        _ = try await core.index(EmbeddedPKSDocument(
+            sourceId: "lib_a",
+            sourceName: "A",
+            rootURI: root.path,
+            uri: alpha,
+            title: "Alpha",
+            text: "# Alpha\nScoped purge target",
+            documentType: "note"
+        ))
+        _ = try await core.index(EmbeddedPKSDocument(
+            sourceId: "lib_b",
+            sourceName: "B",
+            rootURI: root.path,
+            uri: beta,
+            title: "Beta",
+            text: "# Beta\nSurviving source",
+            documentType: "note"
+        ))
+
+        let first = try await core.purgeSource(sourceId: "lib_a")
+        XCTAssertEqual(first.purgedDocuments, 1)
+        XCTAssertGreaterThanOrEqual(first.purgedChunks, 1)
+        let aHits = try await core.search("Scoped purge target", source: "lib_a")
+        let bHits = try await core.search("Surviving source", source: "lib_b")
+        XCTAssertTrue(aHits.isEmpty)
+        XCTAssertEqual(bHits.count, 1)
+
+        let retry = try await core.purgeSource(sourceId: "lib_a")
+        XCTAssertEqual(retry.purgedDocuments, 0)
+        XCTAssertEqual(retry.purgedChunks, 0)
+    }
 #endif
 }

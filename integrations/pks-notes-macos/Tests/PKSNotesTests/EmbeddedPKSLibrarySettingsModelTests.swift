@@ -147,5 +147,37 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         await model.refreshAll()
         XCTAssertEqual(model.lastExpiredPurgeAt, firstPurgeAt)
     }
+
+    @MainActor
+    func testRemoveLibraryPurgesSourceScopeAndClearsRegistry() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-Remove-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "# Notes\nRemovable library content.".write(
+            to: root.appendingPathComponent("Removable.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-Library-Settings-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(registry: registry, core: core)
+
+        let registered = await model.add(folder: root, excludingWorkspace: nil)
+        XCTAssertTrue(registered)
+        let source = try XCTUnwrap(model.sources.first)
+        let beforeHits = try await core.search("Removable library", source: source.id)
+        XCTAssertFalse(beforeHits.isEmpty)
+
+        await model.remove(source)
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertTrue(model.sources.isEmpty)
+        let afterHits = try await core.search("Removable library", source: source.id)
+        XCTAssertTrue(afterHits.isEmpty)
+    }
     #endif
 }

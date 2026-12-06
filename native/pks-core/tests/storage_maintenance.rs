@@ -130,3 +130,78 @@ fn purge_expired_index_data_with_contract_validates_version() {
     drop(core);
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn purge_embedded_source_physically_removes_entire_source_scope() {
+    let root = std::env::temp_dir().join(format!("pks-purge-src-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let mut core = PksHandle::open_embedded(&path).unwrap();
+    let root_a = root.join("a").display().to_string();
+    let root_b = root.join("b").display().to_string();
+
+    core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+        contract_version: Some(1),
+        source_id: "src_a".into(),
+        source_type: "local".into(),
+        source_name: Some("A".into()),
+        root_uri: Some(root_a.clone()),
+        uri: format!("{root_a}/1.md"),
+        title: "One".into(),
+        text: Some("# One\nAlpha content".into()),
+        created_at: None,
+        modified_at: None,
+        document_type: Some("note".into()),
+        tags: vec![],
+        index_status: Some("indexed".into()),
+    })
+    .unwrap();
+
+    core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+        contract_version: Some(1),
+        source_id: "src_b".into(),
+        source_type: "local".into(),
+        source_name: Some("B".into()),
+        root_uri: Some(root_b.clone()),
+        uri: format!("{root_b}/2.md"),
+        title: "Two".into(),
+        text: Some("# Two\nBeta content".into()),
+        created_at: None,
+        modified_at: None,
+        document_type: Some("note".into()),
+        tags: vec![],
+        index_status: Some("indexed".into()),
+    })
+    .unwrap();
+
+    let res = core
+        .purge_embedded_source(&pks_core::PurgeSourceRequest {
+            contract_version: Some(1),
+            source_id: "src_a".into(),
+        })
+        .unwrap();
+    assert_eq!(res.purged_documents, 1);
+    assert_eq!(res.purged_chunks, 1);
+
+    let retry = core
+        .purge_embedded_source(&pks_core::PurgeSourceRequest {
+            contract_version: Some(1),
+            source_id: "src_a".into(),
+        })
+        .unwrap();
+    assert_eq!(retry.purged_documents, 0);
+    assert_eq!(retry.purged_chunks, 0);
+
+    let conn = Connection::open(&path).unwrap();
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+    assert_eq!(count("SELECT COUNT(*) FROM sources WHERE id='src_a'"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM documents WHERE source_id='src_a'"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM documents WHERE source_id='src_b'"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM chunks"), 1);
+    assert_eq!(count("SELECT COUNT(*) FROM chunks_fts"), 1);
+
+    drop(conn);
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}

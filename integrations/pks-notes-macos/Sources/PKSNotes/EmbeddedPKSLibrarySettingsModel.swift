@@ -171,7 +171,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         statusIsError = false
         do {
             let core = try ensureCore()
-            _ = try await core.finalize(sourceId: source.id, seenURIs: [])
+            let purge = try await core.purgeSource(sourceId: source.id)
+            if let maintenance = purge.maintenance {
+                lastMaintenanceReport = maintenance
+            }
             try await registry.remove(id: source.id)
             sources = await registry.sources()
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
