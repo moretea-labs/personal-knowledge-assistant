@@ -52,6 +52,7 @@ struct EmbeddedPKSStorageMaintenance: Decodable, Sendable, Equatable {
     let walBytesAfter: UInt64
     let checkpoint: String
     let compaction: String?
+    let indexGeneration: Int64?
 }
 
 struct EmbeddedPKSFinalizeReport: Sendable, Equatable {
