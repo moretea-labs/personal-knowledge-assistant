@@ -112,4 +112,28 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# V2 External")
         XCTAssertEqual(try String(contentsOf: conflict, encoding: .utf8), "# V2 Local")
     }
+
+    func testWorkspaceInteractionInspectorStateMachineScopesToFocusedPane() {
+        var state = LeafspanWorkspaceInteractionState(
+            layout: .split,
+            navigation: .hidden,
+            focusedPane: .primary,
+            inspector: .none,
+            primaryDocumentID: "doc-a.md",
+            companionDocumentID: "doc-b.pdf"
+        )
+
+        state.toggleInspector(.outline)
+        XCTAssertTrue(state.isInspectorPresented(.outline, for: "doc-a.md"))
+        XCTAssertFalse(state.isInspectorPresented(.outline, for: "doc-b.pdf"))
+        XCTAssertFalse(state.isInspectorPresented(.relationships, for: "doc-a.md"))
+
+        state.focusedPane = .companion
+        XCTAssertFalse(state.isInspectorPresented(.outline, for: "doc-a.md"))
+        XCTAssertTrue(state.isInspectorPresented(.outline, for: "doc-b.pdf"))
+
+        state.toggleInspector(.outline)
+        XCTAssertEqual(state.inspector, .none)
+        XCTAssertFalse(state.isInspectorPresented(.outline, for: "doc-b.pdf"))
+    }
 }

@@ -84,6 +84,9 @@ final class IPadWorkspaceFoundationState: ObservableObject {
            (targetID == nil || sessions[targetID!] != nil) {
             return
         }
+        if interaction.primaryDocumentID != targetID {
+            interaction.closeInspector()
+        }
         interaction.primaryDocumentID = targetID
         interaction.focusedPane = .primary
         if let document {
@@ -93,6 +96,9 @@ final class IPadWorkspaceFoundationState: ObservableObject {
     }
 
     func activateCompanion(_ document: LeafspanDocument?) {
+        if interaction.companionDocumentID != document?.id {
+            interaction.closeInspector()
+        }
         interaction.companionDocumentID = document?.id
         guard let document else {
             if interaction.layout == .split {
@@ -113,7 +119,47 @@ final class IPadWorkspaceFoundationState: ObservableObject {
 
     func focusPane(_ pane: LeafspanWorkspaceFocusedPane) {
         guard pane == .primary || interaction.companionDocumentID != nil else { return }
+        if interaction.focusedPane != pane {
+            interaction.closeInspector()
+        }
         interaction.focusedPane = pane
+    }
+
+    func setInspector(_ mode: LeafspanWorkspaceInspectorMode, forDocumentURL url: URL? = nil) {
+        if let url {
+            let docID = url.standardizedFileURL.path
+            if interaction.companionDocumentID == docID && interaction.primaryDocumentID != docID {
+                interaction.focusedPane = .companion
+            } else if interaction.primaryDocumentID == docID {
+                interaction.focusedPane = .primary
+            }
+        }
+        interaction.setInspector(mode)
+    }
+
+    func toggleInspector(_ mode: LeafspanWorkspaceInspectorMode, forDocumentURL url: URL? = nil) {
+        if let url {
+            let docID = url.standardizedFileURL.path
+            let isCurrentlyPresented = interaction.isInspectorPresented(mode, for: docID)
+            if isCurrentlyPresented {
+                interaction.closeInspector()
+            } else {
+                setInspector(mode, forDocumentURL: url)
+            }
+            return
+        }
+        interaction.toggleInspector(mode)
+    }
+
+    func closeInspector() {
+        interaction.closeInspector()
+    }
+
+    func isInspectorPresented(
+        _ mode: LeafspanWorkspaceInspectorMode,
+        forDocumentURL url: URL
+    ) -> Bool {
+        interaction.isInspectorPresented(mode, for: url.standardizedFileURL.path)
     }
 
     func focusPrimary() {

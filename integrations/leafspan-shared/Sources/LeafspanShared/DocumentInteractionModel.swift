@@ -154,6 +154,36 @@ public struct LeafspanWorkspaceInteractionState: Codable, Equatable, Sendable {
         self.companionDocumentID = companionDocumentID
         self.inputPolicy = inputPolicy
     }
+
+    public var activeDocumentID: String? {
+        switch focusedPane {
+        case .primary:
+            return primaryDocumentID
+        case .companion:
+            return companionDocumentID ?? primaryDocumentID
+        }
+    }
+
+    public mutating func setInspector(_ mode: LeafspanWorkspaceInspectorMode) {
+        inspector = mode
+    }
+
+    public mutating func toggleInspector(_ mode: LeafspanWorkspaceInspectorMode) {
+        inspector = (inspector == mode) ? .none : mode
+    }
+
+    public mutating func closeInspector() {
+        inspector = .none
+    }
+
+    public func isInspectorPresented(
+        _ mode: LeafspanWorkspaceInspectorMode,
+        for documentID: String?
+    ) -> Bool {
+        guard mode != .none, inspector == mode else { return false }
+        guard let documentID else { return true }
+        return activeDocumentID == documentID
+    }
 }
 
 public extension LeafspanDocumentKind {

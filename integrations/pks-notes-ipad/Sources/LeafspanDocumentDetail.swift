@@ -178,7 +178,6 @@ private struct MarkdownFilePreview: View {
     @State private var saveFailed = false
     @State private var conflictCopyFilename: String?
     @State private var loadedURL: URL?
-    @State private var showsOutlinePopover = false
     @State private var scrollToHeadingID: Int?
     @State private var splitActivePane: IPadCompanionPane = .primary
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
@@ -341,12 +340,23 @@ private struct MarkdownFilePreview: View {
                 if mode != .mindMap, !headings.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            showsOutlinePopover.toggle()
+                            foundation.toggleInspector(.outline, forDocumentURL: url)
                         } label: {
                             Image(systemName: "list.bullet.indent")
                         }
                         .accessibilityLabel(String(localized: "Outline"))
-                        .popover(isPresented: $showsOutlinePopover) {
+                        .popover(
+                            isPresented: Binding(
+                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
+                                set: { isPresented in
+                                    if isPresented {
+                                        foundation.setInspector(.outline, forDocumentURL: url)
+                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                                        foundation.closeInspector()
+                                    }
+                                }
+                            )
+                        ) {
                             outlinePopover
                         }
                     }
@@ -750,7 +760,7 @@ private struct MarkdownFilePreview: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(headings.enumerated()), id: \.element.id) { idx, heading in
                         Button {
-                            showsOutlinePopover = false
+                            foundation.closeInspector()
                             if mode != .read {
                                 setMode(.read)
                             }
@@ -1876,7 +1886,6 @@ private struct PDFFilePreview: View {
     @State private var pdfReloadToken = 0
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
-    @State private var showsPDFOutline = false
     @State private var pdfHighlights: [IPadPDFHighlightItem] = []
     @State private var showsPDFHighlights = false
     @State private var showsPDFSearch = false
@@ -2258,7 +2267,7 @@ private struct PDFFilePreview: View {
 
                         if !pdfOutlineItems.isEmpty {
                             Button {
-                                showsPDFOutline.toggle()
+                                foundation.toggleInspector(.outline, forDocumentURL: url)
                             } label: {
                                 Image(systemName: "list.bullet.indent")
                                     .font(.system(size: 14, weight: .semibold))
@@ -2267,7 +2276,18 @@ private struct PDFFilePreview: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(String(localized: "Outline"))
-                            .popover(isPresented: $showsPDFOutline) {
+                            .popover(
+                                isPresented: Binding(
+                                    get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
+                                    set: { isPresented in
+                                        if isPresented {
+                                            foundation.setInspector(.outline, forDocumentURL: url)
+                                        } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                                            foundation.closeInspector()
+                                        }
+                                    }
+                                )
+                            ) {
                                 pdfOutlinePopover
                             }
                         }
@@ -2672,7 +2692,7 @@ private struct PDFFilePreview: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(pdfOutlineItems) { item in
                         Button {
-                            showsPDFOutline = false
+                            foundation.closeInspector()
                             currentPage = item.pageNumber
                         } label: {
                             HStack(spacing: 8) {
