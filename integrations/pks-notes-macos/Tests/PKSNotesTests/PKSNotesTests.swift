@@ -1015,8 +1015,9 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertNotNil(find(created, in: model.files))
         XCTAssertNotNil(find(deep, in: model.files),
                         "A root-level mutation must not discard loaded descendants.")
-        XCTAssertFalse(model.globalFileIndexReady,
-                       "The complete index should become stale, not rebuild eagerly.")
+        XCTAssertTrue(model.globalFileIndexReady,
+                      "A ready global index should patch incrementally without a full rebuild.")
+        XCTAssertTrue(model.globalFiles.contains { $0.url.standardizedFileURL == created.standardizedFileURL })
 
         model.prepareGlobalFileIndex()
         for _ in 0..<300 {
@@ -3037,8 +3038,9 @@ extension PKSNotesTests {
 
         let markdown = try XCTUnwrap(model.importImage(from: source))
         XCTAssertEqual(markdown, "![Image](attachments/image.png)")
-        XCTAssertFalse(model.globalFileIndexReady)
         let attachment = attachmentFolder.appendingPathComponent("image.png")
+        XCTAssertTrue(model.globalFileIndexReady)
+        XCTAssertTrue(model.globalFiles.contains { $0.url.standardizedFileURL == attachment.standardizedFileURL })
         for _ in 0..<300 where item(attachment, in: model.files) == nil {
             try await Task.sleep(for: .milliseconds(5))
         }

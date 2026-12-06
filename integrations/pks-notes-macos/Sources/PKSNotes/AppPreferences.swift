@@ -76,6 +76,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 
     private static let zhHans: [String: String] = [
+        "All": "全部",
+        "Handwritten": "手写笔记",
+        "Images": "图片",
+        "Mind Maps": "思维导图",
+        "No matching files in this category.": "该分类下没有匹配文件。",
+        "Load More": "加载更多",
         "System": "跟随系统",
         "Light": "浅色",
         "Dark": "深色",

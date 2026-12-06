@@ -3755,6 +3755,13 @@ final class NotesModel: ObservableObject {
         // Exact relative/root paths remain immediate. Basename fallback must only
         // use a complete vault candidate set; a partially expanded sidebar can
         // otherwise make an ambiguous basename look unique.
+        if let linkURL = URL(string: value),
+           let direct = WorkspaceFiles.resolve(linkURL, from: selected, in: root),
+           FileManager.default.fileExists(atPath: direct.path) {
+            openResolvedKnowledgeLink(value, resolved: direct)
+            return true
+        }
+
         if globalFileIndexReady,
            let fileIndex = globalFileIndexSnapshot,
            let resolved = fileIndex.resolve(value, from: selected) {
