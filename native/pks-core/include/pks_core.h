@@ -32,6 +32,9 @@ char *pks_purge_expired_index_data_json(PksHandle *handle, const char *request_j
 /* Physically removes an entire source scope (documents, chunks, FTS, sync_state, source). */
 char *pks_purge_source_json(PksHandle *handle, const char *request_json);
 
+/* Runs bounded WAL checkpoint and freelist/FTS compaction when thresholds are met. */
+char *pks_maintain_storage_json(PksHandle *handle, const char *request_json);
+
 void pks_string_free(char *value);
 void pks_close(PksHandle *handle);
 

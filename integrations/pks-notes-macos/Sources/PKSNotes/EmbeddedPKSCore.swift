@@ -51,6 +51,7 @@ struct EmbeddedPKSStorageMaintenance: Decodable, Sendable, Equatable {
     let walBytesBefore: UInt64
     let walBytesAfter: UInt64
     let checkpoint: String
+    let compaction: String?
 }
 
 struct EmbeddedPKSFinalizeReport: Sendable, Equatable {
@@ -143,12 +144,23 @@ actor EmbeddedPKSCore {
         let sourceId: String
     }
 
+    private struct MaintainStorageRequest: Encodable {
+        let contractVersion = 1
+        let availableDiskBytes: UInt64?
+    }
+
+    private struct MaintainStorageResponse: Decodable {
+        let contractVersion: Int
+        let maintenance: EmbeddedPKSStorageMaintenance
+    }
+
     private struct PurgeExpiredRequest: Encodable {
         let contractVersion = 1
         let retentionDays: UInt32
     }
 
     private let handle: OpaquePointer
+    private let databaseDirectoryURL: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -157,6 +169,7 @@ actor EmbeddedPKSCore {
             throw EmbeddedPKSCoreError.openFailed
         }
         handle = opened
+        databaseDirectoryURL = databaseURL.deletingLastPathComponent()
     }
 
     deinit {
@@ -252,6 +265,20 @@ actor EmbeddedPKSCore {
         return result
     }
 
+    func maintainStorage() throws -> EmbeddedPKSStorageMaintenance {
+        let available = try? databaseDirectoryURL
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+            .flatMap { $0 >= 0 ? UInt64($0) : nil }
+        let request = MaintainStorageRequest(availableDiskBytes: available)
+        let response = try call(encoder.encode(request), using: pks_maintain_storage_json)
+        let result = try decoder.decode(MaintainStorageResponse.self, from: response)
+        guard result.contractVersion == 1 else {
+            throw EmbeddedPKSCoreError.unsupportedContract
+        }
+        return result.maintenance
+    }
+
     @discardableResult
     func purgeExpiredIndexData(retentionDays: UInt32 = 30) throws -> EmbeddedPKSExpiredIndexPurgeResult {
         let request = PurgeExpiredRequest(retentionDays: retentionDays)
@@ -308,6 +335,10 @@ actor EmbeddedPKSCore {
     }
 
     func finalizeWithReport(sourceId: String, seenURIs: [String]) throws -> EmbeddedPKSFinalizeReport {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    func maintainStorage() throws -> EmbeddedPKSStorageMaintenance {
         throw EmbeddedPKSCoreError.unavailable
     }
 

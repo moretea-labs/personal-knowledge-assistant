@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { DatabaseSync } from 'node:sqlite';
-import { statSync } from 'node:fs';
+import { statSync, statfsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensureDir } from '../util/fs.js';
 
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS document_collections(document_id TEXT NOT NULL,collec
       }
     }
   }
-  maintainStorage(walThresholdBytes = 16 * 1024 * 1024) {
+  maintainStorage(walThresholdBytes = 16 * 1024 * 1024, compactionThresholdBytes = 16 * 1024 * 1024) {
     const pragmaNum = (name: string) => {
       const row = this.db.prepare(`PRAGMA ${name}`).get() as any;
       return row ? Number(Object.values(row)[0] ?? 0) : 0;
@@ -62,8 +62,8 @@ CREATE TABLE IF NOT EXISTS document_collections(document_id TEXT NOT NULL,collec
       try { return statSync(walPath).size; } catch { return 0; }
     };
     const pageSize = pragmaNum('page_size');
-    const pageCount = pragmaNum('page_count');
-    const freelistCount = pragmaNum('freelist_count');
+    let pageCount = pragmaNum('page_count');
+    let freelistCount = pragmaNum('freelist_count');
     const walBytesBefore = readWalBytes();
     let walBytesAfter = walBytesBefore;
     let checkpoint: 'below_threshold' | 'truncated' | 'passive_deferred' = 'below_threshold';
@@ -86,14 +86,41 @@ CREATE TABLE IF NOT EXISTS document_collections(document_id TEXT NOT NULL,collec
       }
     }
 
+    let reclaimableBytes = freelistCount * pageSize;
+    let compaction: 'below_threshold' | 'vacuumed' | 'deferred' | 'skipped_low_disk' = 'below_threshold';
+    if (reclaimableBytes >= compactionThresholdBytes && freelistCount * 4 >= pageCount) {
+      const dbBytes = pageCount * pageSize;
+      const requiredBytes = dbBytes * 2 + 64 * 1024 * 1024;
+      let availBytes = Number.POSITIVE_INFINITY;
+      try {
+        const fsStats = statfsSync(this.dataDir);
+        availBytes = Number(fsStats.bavail) * Number(fsStats.bsize);
+      } catch {}
+      if (availBytes < requiredBytes) {
+        compaction = 'skipped_low_disk';
+      } else {
+        try {
+          try { this.db.exec("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')"); } catch {}
+          this.db.exec('VACUUM');
+          pageCount = pragmaNum('page_size') ? pragmaNum('page_count') : pageCount;
+          freelistCount = pragmaNum('freelist_count');
+          reclaimableBytes = freelistCount * pageSize;
+          compaction = 'vacuumed';
+        } catch {
+          compaction = 'deferred';
+        }
+      }
+    }
+
     return {
       pageSize,
       pageCount,
       freelistCount,
-      reclaimableBytes: freelistCount * pageSize,
+      reclaimableBytes,
       walBytesBefore,
       walBytesAfter,
       checkpoint,
+      compaction,
     };
   }
   close() { this.db?.close(); }

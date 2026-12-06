@@ -821,3 +821,22 @@ test('Indexer.purgeExpiredIndexData removes expired tombstones and preserves ver
         x.svc.db.close();
     }
 });
+test('KnowledgeDB.maintainStorage vacuums fragmented freelist pages above threshold', async () => {
+    const x = await setup();
+    try {
+        const db = x.svc.db.db;
+        db.exec(`
+      CREATE TABLE scratch(payload TEXT);
+      WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<400)
+      INSERT INTO scratch(payload) SELECT hex(randomblob(500)) FROM cnt;
+      DROP TABLE scratch;
+    `);
+        const report = x.svc.db.maintainStorage(16 * 1024 * 1024, 1024);
+        assert.equal(report.compaction, 'vacuumed');
+        assert.equal(report.freelistCount, 0);
+        assert.equal(report.reclaimableBytes, 0);
+    }
+    finally {
+        x.svc.db.close();
+    }
+});

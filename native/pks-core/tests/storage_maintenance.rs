@@ -205,3 +205,48 @@ fn purge_embedded_source_physically_removes_entire_source_scope() {
     drop(core);
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn maintain_embedded_storage_compacts_freelist_and_respects_low_disk_and_readers() {
+    let root = std::env::temp_dir().join(format!("pks-compact-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let core = PksHandle::open_embedded(&path).unwrap();
+
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE scratch(payload TEXT);
+             WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM cnt WHERE x<400)
+             INSERT INTO scratch(payload) SELECT hex(randomblob(500)) FROM cnt;
+             DROP TABLE scratch;",
+        )
+        .unwrap();
+    drop(writer);
+
+    let low_disk = core
+        .maintain_embedded_storage_with_options(16 * 1024 * 1024, 1024, Some(1024))
+        .unwrap();
+    assert_eq!(low_disk.compaction, "skipped_low_disk");
+    assert!(low_disk.freelist_count > 0);
+
+    let reader = Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN IMMEDIATE; SELECT COUNT(*) FROM documents;").unwrap();
+    let deferred = core
+        .maintain_embedded_storage_with_options(16 * 1024 * 1024, 1024, Some(1024 * 1024 * 1024))
+        .unwrap();
+    assert_eq!(deferred.compaction, "deferred");
+    reader.execute_batch("COMMIT;").unwrap();
+    drop(reader);
+
+    let vacuumed = core
+        .maintain_embedded_storage_with_options(16 * 1024 * 1024, 1024, Some(1024 * 1024 * 1024))
+        .unwrap();
+    assert_eq!(vacuumed.compaction, "vacuumed");
+    assert_eq!(vacuumed.freelist_count, 0);
+    assert_eq!(vacuumed.reclaimable_bytes, 0);
+
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}

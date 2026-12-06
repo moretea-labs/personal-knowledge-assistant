@@ -15,6 +15,8 @@ const CHUNK_MAX_CHARS: usize = 1_800;
 const CHUNK_OVERLAP_CHARS: usize = 180;
 // Provisional operational threshold; tune with DL-15 storage measurements.
 const WAL_MAINTENANCE_BYTES: u64 = 16 * 1024 * 1024;
+const COMPACTION_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
+const COMPACTION_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +76,21 @@ pub struct EmbeddedStorageMaintenance {
     pub wal_bytes_before: u64,
     pub wal_bytes_after: u64,
     pub checkpoint: &'static str,
+    pub compaction: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintainStorageRequest {
+    pub contract_version: Option<u32>,
+    pub available_disk_bytes: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintainStorageResponse {
+    pub contract_version: u32,
+    pub maintenance: EmbeddedStorageMaintenance,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -328,6 +345,35 @@ impl PksHandle {
     /// This must run outside a write transaction, on the owning core executor.
     /// Never VACUUM automatically or delete SQLite sidecar files.
     pub fn maintain_embedded_storage(&self) -> rusqlite::Result<EmbeddedStorageMaintenance> {
+        self.maintain_embedded_storage_with_options(
+            WAL_MAINTENANCE_BYTES,
+            COMPACTION_THRESHOLD_BYTES,
+            None,
+        )
+    }
+
+    pub fn maintain_embedded_storage_with_contract(
+        &self,
+        request: &MaintainStorageRequest,
+    ) -> rusqlite::Result<MaintainStorageResponse> {
+        validate_contract(request.contract_version)?;
+        let maintenance = self.maintain_embedded_storage_with_options(
+            WAL_MAINTENANCE_BYTES,
+            COMPACTION_THRESHOLD_BYTES,
+            request.available_disk_bytes,
+        )?;
+        Ok(MaintainStorageResponse {
+            contract_version: CONTRACT_VERSION,
+            maintenance,
+        })
+    }
+
+    pub fn maintain_embedded_storage_with_options(
+        &self,
+        wal_threshold_bytes: u64,
+        compaction_threshold_bytes: u64,
+        available_disk_bytes: Option<u64>,
+    ) -> rusqlite::Result<EmbeddedStorageMaintenance> {
         if !self.db.is_autocommit() {
             return Err(rusqlite::Error::InvalidParameterName(
                 "maintenance requires autocommit".into(),
@@ -345,23 +391,18 @@ impl PksHandle {
                 Err(error) => Err(rusqlite::Error::ToSqlConversionFailure(Box::new(error))),
             }
         };
-        let page_size = self
-            .db
-            .pragma_query_value(None, "page_size", |r| r.get::<_, i64>(0))?
-            .max(0) as u64;
-        let page_count = self
-            .db
-            .pragma_query_value(None, "page_count", |r| r.get::<_, i64>(0))?
-            .max(0) as u64;
-        let freelist_count = self
-            .db
-            .pragma_query_value(None, "freelist_count", |r| r.get::<_, i64>(0))?
-            .max(0) as u64;
+        let pragma_u64 = |name: &str| -> rusqlite::Result<u64> {
+            Ok(self
+                .db
+                .pragma_query_value(None, name, |r| r.get::<_, i64>(0))?
+                .max(0) as u64)
+        };
+        let page_size = pragma_u64("page_size")?;
+        let mut page_count = pragma_u64("page_count")?;
+        let mut freelist_count = pragma_u64("freelist_count")?;
         let wal_bytes_before = wal_bytes()?;
         let mut checkpoint = "below_threshold";
-        if wal_bytes_before >= WAL_MAINTENANCE_BYTES {
-            // PASSIVE never waits on active readers. Only attempt truncation when
-            // all frames were checkpointed, and do not wait on a racing reader.
+        if wal_bytes_before >= wal_threshold_bytes {
             let (busy, log, copied): (i64, i64, i64) =
                 self.db
                     .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
@@ -381,14 +422,50 @@ impl PksHandle {
                 }
             }
         }
+
+        let mut reclaimable_bytes = page_size.saturating_mul(freelist_count);
+        let mut compaction = "below_threshold";
+        if reclaimable_bytes >= compaction_threshold_bytes
+            && freelist_count.saturating_mul(4) >= page_count
+        {
+            let db_bytes = page_size.saturating_mul(page_count);
+            let required_bytes = db_bytes
+                .saturating_mul(2)
+                .saturating_add(COMPACTION_HEADROOM_BYTES);
+            if let Some(avail) = available_disk_bytes
+                && avail < required_bytes
+            {
+                compaction = "skipped_low_disk";
+            } else {
+                self.db.busy_timeout(Duration::ZERO)?;
+                let _ = self
+                    .db
+                    .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('optimize')", []);
+                let vac_res = self.db.execute_batch("VACUUM");
+                self.db.busy_timeout(Duration::from_secs(5))?;
+                match vac_res {
+                    Ok(()) => {
+                        compaction = "vacuumed";
+                        page_count = pragma_u64("page_count")?;
+                        freelist_count = pragma_u64("freelist_count")?;
+                        reclaimable_bytes = page_size.saturating_mul(freelist_count);
+                    }
+                    Err(_) => {
+                        compaction = "deferred";
+                    }
+                }
+            }
+        }
+
         Ok(EmbeddedStorageMaintenance {
             page_size,
             page_count,
             freelist_count,
-            reclaimable_bytes: page_size.saturating_mul(freelist_count),
+            reclaimable_bytes,
             wal_bytes_before,
             wal_bytes_after: wal_bytes()?,
             checkpoint,
+            compaction,
         })
     }
 
@@ -812,4 +889,20 @@ pub unsafe extern "C" fn pks_purge_source_json(
         Err(_) => return ptr::null_mut(),
     };
     json_result(unsafe { &mut *handle }.purge_embedded_source(&request))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pks_maintain_storage_json(
+    handle: *mut PksHandle,
+    request_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || request_json.is_null() {
+        return ptr::null_mut();
+    }
+    let input = unsafe { CStr::from_ptr(request_json) }.to_string_lossy();
+    let request: MaintainStorageRequest = match serde_json::from_str(&input) {
+        Ok(request) => request,
+        Err(_) => return ptr::null_mut(),
+    };
+    json_result(unsafe { &mut *handle }.maintain_embedded_storage_with_contract(&request))
 }

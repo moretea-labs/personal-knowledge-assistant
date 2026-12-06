@@ -72,6 +72,11 @@ final class EmbeddedPKSCoreTests: XCTestCase {
         XCTAssertGreaterThan(maintenance.pageSize, 0)
         XCTAssertGreaterThan(maintenance.pageCount, 0)
         XCTAssertEqual(maintenance.checkpoint, "below_threshold")
+        XCTAssertEqual(maintenance.compaction, "below_threshold")
+
+        let directMaintenance = try await core.maintainStorage()
+        XCTAssertEqual(directMaintenance.checkpoint, "below_threshold")
+        XCTAssertEqual(directMaintenance.compaction, "below_threshold")
 
         let purge = try await core.purgeExpiredIndexData(retentionDays: 30)
         XCTAssertEqual(purge.contractVersion, 1)
