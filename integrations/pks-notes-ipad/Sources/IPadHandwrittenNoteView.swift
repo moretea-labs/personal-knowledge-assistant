@@ -38,6 +38,7 @@ struct IPadHandwrittenNoteView: View {
 
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @State private var hidesToolDocks = false
+    @State private var isReadOnly = false
     @StateObject private var inkState = IPadInkHostState(
         tool: .defaultPen,
         inputPolicy: LeafspanInputPolicy(
@@ -128,26 +129,31 @@ struct IPadHandwrittenNoteView: View {
         if desc.canvasMode == .infinite {
             return String(localized: "Infinite")
         }
+        let sizeTag: String
         switch desc.paperPreset {
-        case .a4: return "A4"
-        case .a3: return "A3"
-        case .b5: return "B5"
-        case .widescreen16x9: return "16:9"
+        case .a4: sizeTag = "A4"
+        case .a3: sizeTag = "A3"
+        case .b5: sizeTag = "B5"
+        case .widescreen16x9: sizeTag = "16:9"
         case .infinite: return String(localized: "Infinite")
         }
+        let orientTag = desc.orientation == .landscape
+            ? String(localized: "Landscape")
+            : String(localized: "Portrait")
+        return "\(sizeTag) · \(orientTag)"
     }
 
     var body: some View {
         ZStack {
-            appearance.theme.canvas
+            (isInfiniteCanvas ? appearance.theme.canvas : appearance.theme.sidebarCanvas)
                 .ignoresSafeArea()
 
-            paperBackdrop
-                .ignoresSafeArea(edges: .bottom)
-                .allowsHitTesting(false)
-
-            if !isInfiniteCanvas {
-                pagedBoundaryGuide
+            if isInfiniteCanvas {
+                paperBackdrop
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+            } else {
+                pagedPaperSurface
                     .ignoresSafeArea(edges: .bottom)
                     .allowsHitTesting(false)
             }
@@ -155,7 +161,9 @@ struct IPadHandwrittenNoteView: View {
             IPadPencilKitInkCanvas(
                 host: inkState,
                 canvasSize: activeCanvasSize,
-                isInfiniteCanvas: isInfiniteCanvas
+                isInfiniteCanvas: isInfiniteCanvas,
+                isReadOnly: isReadOnly,
+                hidesToolbars: hidesToolDocks
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(edges: .bottom)
@@ -163,7 +171,14 @@ struct IPadHandwrittenNoteView: View {
             diagramOverlay
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if hidesToolDocks {
+            if isReadOnly {
+                VStack {
+                    Spacer()
+                    bottomPageDock
+                        .padding(.bottom, 12)
+                        .padding(.horizontal, 14)
+                }
+            } else if hidesToolDocks {
                 VStack {
                     HStack {
                         Spacer()
@@ -197,6 +212,11 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.bottom, 12)
                         .padding(.horizontal, 14)
                 }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                handwrittenModePill
             }
         }
         .task(id: url) {
@@ -643,6 +663,7 @@ struct IPadHandwrittenNoteView: View {
             connectors: activePageConnectors,
             contentOffset: inkState.contentOffset,
             zoomScale: inkState.zoomScale,
+            isReadOnly: isReadOnly,
             selectedNodeID: $selectedNodeID,
             connectingFromNodeID: $connectingFromNodeID,
             onMoveNode: { id, pt in moveNode(id, to: pt) },
@@ -742,7 +763,54 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private var pagedBoundaryGuide: some View {
+    private var handwrittenModePill: some View {
+        HStack(spacing: 2) {
+            modePillButton(title: String(localized: "Read"), symbol: "book", active: isReadOnly) {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    isReadOnly = true
+                    selectedNodeID = nil
+                    connectingFromNodeID = nil
+                }
+            }
+            modePillButton(title: String(localized: "Edit"), symbol: "pencil.tip", active: !isReadOnly) {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    isReadOnly = false
+                }
+            }
+        }
+        .padding(3)
+        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+    }
+
+    private func modePillButton(
+        title: String,
+        symbol: String,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? appearance.theme.ink : appearance.theme.secondaryInk)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background {
+                if active {
+                    Capsule(style: .continuous)
+                        .fill(appearance.theme.canvas)
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.5))
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pagedPaperSurface: some View {
         Canvas { context, _ in
             let zoom = inkState.zoomScale
             let offset = inkState.contentOffset
@@ -752,12 +820,63 @@ struct IPadHandwrittenNoteView: View {
                 width: activeCanvasSize.width * zoom,
                 height: activeCanvasSize.height * zoom
             )
-            let path = Path(roundedRect: pageRect, cornerRadius: 4)
-            context.stroke(
-                path,
-                with: .color(appearance.theme.hairline.opacity(1.4)),
-                style: StrokeStyle(lineWidth: 1, dash: [6, 5])
-            )
+            let sheetPath = Path(roundedRect: pageRect, cornerRadius: 8 * zoom)
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(color: Color.black.opacity(0.08), radius: 14, y: 4))
+                layer.fill(sheetPath, with: .color(appearance.theme.canvas))
+            }
+            context.stroke(sheetPath, with: .color(appearance.theme.hairline.opacity(1.2)), lineWidth: 1)
+
+            // Draw paper template clipped strictly inside the physical sheet
+            context.clip(to: sheetPath)
+            let patternColor = appearance.theme.hairline.opacity(0.9)
+            switch paperTemplate {
+            case .blank:
+                break
+            case .dotGrid:
+                let step = max(14, 28 * zoom)
+                let dotR = max(0.85, min(1.8, 1.0 * zoom))
+                var y = pageRect.minY + step
+                while y < pageRect.maxY {
+                    var x = pageRect.minX + step
+                    while x < pageRect.maxX {
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2)),
+                            with: .color(patternColor)
+                        )
+                        x += step
+                    }
+                    y += step
+                }
+            case .lined:
+                let step = max(16, 34 * zoom)
+                var y = pageRect.minY + step * 1.6
+                while y < pageRect.maxY - step * 0.5 {
+                    var line = Path()
+                    line.move(to: CGPoint(x: pageRect.minX + 20 * zoom, y: y))
+                    line.addLine(to: CGPoint(x: pageRect.maxX - 20 * zoom, y: y))
+                    context.stroke(line, with: .color(patternColor), lineWidth: 0.75)
+                    y += step
+                }
+            case .grid:
+                let step = max(14, 28 * zoom)
+                var x = pageRect.minX + step
+                while x < pageRect.maxX {
+                    var line = Path()
+                    line.move(to: CGPoint(x: x, y: pageRect.minY))
+                    line.addLine(to: CGPoint(x: x, y: pageRect.maxY))
+                    context.stroke(line, with: .color(patternColor.opacity(0.75)), lineWidth: 0.6)
+                    x += step
+                }
+                var y = pageRect.minY + step
+                while y < pageRect.maxY {
+                    var line = Path()
+                    line.move(to: CGPoint(x: pageRect.minX, y: y))
+                    line.addLine(to: CGPoint(x: pageRect.maxX, y: y))
+                    context.stroke(line, with: .color(patternColor.opacity(0.75)), lineWidth: 0.6)
+                    y += step
+                }
+            }
         }
     }
 

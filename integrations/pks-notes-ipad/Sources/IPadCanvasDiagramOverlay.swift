@@ -6,6 +6,7 @@ struct IPadCanvasDiagramOverlay: View {
     let connectors: [LeafspanCanvasConnector]
     let contentOffset: CGPoint
     let zoomScale: CGFloat
+    var isReadOnly: Bool = false
     @Binding var selectedNodeID: String?
     @Binding var connectingFromNodeID: String?
     let onMoveNode: (String, CGPoint) -> Void
@@ -78,7 +79,7 @@ struct IPadCanvasDiagramOverlay: View {
                 nodeView(node, isSelected: isSelected, isConnectSource: isConnectSource)
                     .scaleEffect(zoomScale)
                     .overlay(alignment: .top) {
-                        if isSelected {
+                        if isSelected && !isReadOnly {
                             nodeActionBar(for: node)
                                 .offset(y: -(CGFloat(node.height) * zoomScale * 0.5) - 26)
                         }
@@ -100,8 +101,10 @@ struct IPadCanvasDiagramOverlay: View {
                             }
                     )
                     .onTapGesture {
+                        guard !isReadOnly else { return }
                         onSelectNode(node.id)
                     }
+                    .allowsHitTesting(!isReadOnly)
             }
         }
     }

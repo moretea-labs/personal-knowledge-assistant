@@ -85,6 +85,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
     @ObservedObject var host: IPadInkHostState
     let canvasSize: CGSize
     var isInfiniteCanvas: Bool = false
+    var isReadOnly: Bool = false
+    var hidesToolbars: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(host: host)
@@ -118,10 +120,17 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             context.coordinator.appliedExternalRevision = host.externalLoadRevision
             context.coordinator.isApplyingExternalDrawing = false
             host.bindUndoManager(canvas.undoManager)
-            if isInfiniteCanvas && !context.coordinator.didInitiallyCenter {
-                context.coordinator.didInitiallyCenter = true
+            if !context.coordinator.didInitiallyPosition {
+                context.coordinator.didInitiallyPosition = true
+                let infinite = isInfiniteCanvas
                 DispatchQueue.main.async {
-                    Self.centerCanvas(canvas, animated: false)
+                    if infinite {
+                        Self.centerCanvas(canvas, animated: false)
+                    } else {
+                        let initialOffset = CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top)
+                        canvas.setContentOffset(initialOffset, animated: false)
+                        host.updateViewport(offset: initialOffset, zoom: canvas.zoomScale)
+                    }
                 }
             }
         }
@@ -136,13 +145,23 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         _ canvas: PKCanvasView,
         coordinator: Coordinator
     ) {
-        let width = isInfiniteCanvas ? max(2400, canvasSize.width) : max(canvas.bounds.width, canvasSize.width)
-        let height = isInfiniteCanvas ? max(2400, canvasSize.height) : max(canvas.bounds.height, canvasSize.height)
+        let width = isInfiniteCanvas ? max(2400, canvasSize.width) : max(320, canvasSize.width)
+        let height = isInfiniteCanvas ? max(2400, canvasSize.height) : max(320, canvasSize.height)
         canvas.contentSize = CGSize(width: width, height: height)
-        canvas.alwaysBounceVertical = isInfiniteCanvas
-        canvas.alwaysBounceHorizontal = isInfiniteCanvas
-        canvas.minimumZoomScale = isInfiniteCanvas ? 0.25 : 0.5
+
+        let topInset: CGFloat = (isReadOnly || hidesToolbars) ? 20 : 74
+        let bottomInset: CGFloat = (isReadOnly || hidesToolbars) ? 72 : 92
+        let sideInset: CGFloat = isInfiniteCanvas ? 0 : 32
+        let targetInset = UIEdgeInsets(top: topInset, left: sideInset, bottom: bottomInset, right: sideInset)
+        if canvas.contentInset != targetInset {
+            canvas.contentInset = targetInset
+        }
+
+        canvas.alwaysBounceVertical = true
+        canvas.alwaysBounceHorizontal = true
+        canvas.minimumZoomScale = isInfiniteCanvas ? 0.25 : 0.45
         canvas.maximumZoomScale = 5
+        canvas.drawingGestureRecognizer.isEnabled = !isReadOnly
         canvas.drawingPolicy = drawingPolicy
         canvas.tool = pencilTool
         coordinator.documentSize = canvas.contentSize
@@ -206,7 +225,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         weak var canvas: PKCanvasView?
         var appliedExternalRevision = -1
         var appliedCenterRevision = 0
-        var didInitiallyCenter = false
+        var didInitiallyPosition = false
         var isApplyingExternalDrawing = false
         var documentSize = CGSize(width: 1, height: 1)
 
