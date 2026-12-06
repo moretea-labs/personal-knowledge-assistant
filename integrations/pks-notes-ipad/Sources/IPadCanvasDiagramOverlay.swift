@@ -37,11 +37,33 @@ struct IPadCanvasDiagramOverlay: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var dragOffsets: [String: CGSize] = [:]
     @State private var resizeDeltas: [String: CGSize] = [:]
+    @State private var activeGuideX: CGFloat?
+    @State private var activeGuideY: CGFloat?
 
     var body: some View {
         ZStack {
             // Edge-snapped vector connector arrows
-            Canvas { context, _ in
+            Canvas { context, canvasBounds in
+                if let guideX = activeGuideX {
+                    var vPath = Path()
+                    vPath.move(to: CGPoint(x: guideX, y: 0))
+                    vPath.addLine(to: CGPoint(x: guideX, y: canvasBounds.height))
+                    context.stroke(
+                        vPath,
+                        with: .color(appearance.theme.accent.opacity(0.65)),
+                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                    )
+                }
+                if let guideY = activeGuideY {
+                    var hPath = Path()
+                    hPath.move(to: CGPoint(x: 0, y: guideY))
+                    hPath.addLine(to: CGPoint(x: canvasBounds.width, y: guideY))
+                    context.stroke(
+                        hPath,
+                        with: .color(appearance.theme.accent.opacity(0.65)),
+                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                    )
+                }
                 let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
                 for connector in connectors {
                     guard let from = nodesByID[connector.fromNodeID],
@@ -127,16 +149,17 @@ struct IPadCanvasDiagramOverlay: View {
                     .gesture(
                         DragGesture(minimumDistance: 4)
                             .onChanged { value in
-                                dragOffsets[node.id] = value.translation
+                                let snapped = snapDrag(for: node, rawTranslation: value.translation)
+                                dragOffsets[node.id] = snapped.screenOffset
+                                activeGuideX = snapped.guideX
+                                activeGuideY = snapped.guideY
                             }
                             .onEnded { value in
-                                let safeZoom = max(0.2, zoomScale)
-                                let finalPoint = CGPoint(
-                                    x: CGFloat(node.x) + value.translation.width / safeZoom,
-                                    y: CGFloat(node.y) + value.translation.height / safeZoom
-                                )
+                                let snapped = snapDrag(for: node, rawTranslation: value.translation)
                                 dragOffsets[node.id] = nil
-                                onMoveNode(node.id, finalPoint)
+                                activeGuideX = nil
+                                activeGuideY = nil
+                                onMoveNode(node.id, snapped.canvasPoint)
                             }
                     )
                     .onTapGesture {
@@ -146,6 +169,66 @@ struct IPadCanvasDiagramOverlay: View {
                     .allowsHitTesting(!isReadOnly)
             }
         }
+    }
+
+    private func snapDrag(
+        for node: LeafspanCanvasNode,
+        rawTranslation: CGSize
+    ) -> (screenOffset: CGSize, canvasPoint: CGPoint, guideX: CGFloat?, guideY: CGFloat?) {
+        let safeZoom = max(0.2, zoomScale)
+        let threshold = 8.0 / safeZoom
+        var targetX = CGFloat(node.x) + rawTranslation.width / safeZoom
+        var targetY = CGFloat(node.y) + rawTranslation.height / safeZoom
+        let halfW = CGFloat(node.width) / 2
+        let halfH = CGFloat(node.height) / 2
+
+        var bestDX = threshold
+        var snappedCanvasGuideX: CGFloat?
+        var bestDY = threshold
+        var snappedCanvasGuideY: CGFloat?
+
+        for other in nodes where other.id != node.id {
+            let ox = CGFloat(other.x)
+            let oy = CGFloat(other.y)
+            let oHalfW = CGFloat(other.width) / 2
+            let oHalfH = CGFloat(other.height) / 2
+
+            let xPairs: [(CGFloat, CGFloat, CGFloat)] = [
+                (targetX, ox, ox),
+                (targetX - halfW, ox - oHalfW, ox - oHalfW),
+                (targetX + halfW, ox + oHalfW, ox + oHalfW),
+            ]
+            for (src, dst, guide) in xPairs {
+                let delta = abs(src - dst)
+                if delta < bestDX {
+                    bestDX = delta
+                    targetX += (dst - src)
+                    snappedCanvasGuideX = guide
+                }
+            }
+
+            let yPairs: [(CGFloat, CGFloat, CGFloat)] = [
+                (targetY, oy, oy),
+                (targetY - halfH, oy - oHalfH, oy - oHalfH),
+                (targetY + halfH, oy + oHalfH, oy + oHalfH),
+            ]
+            for (src, dst, guide) in yPairs {
+                let delta = abs(src - dst)
+                if delta < bestDY {
+                    bestDY = delta
+                    targetY += (dst - src)
+                    snappedCanvasGuideY = guide
+                }
+            }
+        }
+
+        let snappedScreenOffset = CGSize(
+            width: (targetX - CGFloat(node.x)) * safeZoom,
+            height: (targetY - CGFloat(node.y)) * safeZoom
+        )
+        let guideScreenX = snappedCanvasGuideX.map { $0 * safeZoom - contentOffset.x }
+        let guideScreenY = snappedCanvasGuideY.map { $0 * safeZoom - contentOffset.y }
+        return (snappedScreenOffset, CGPoint(x: targetX, y: targetY), guideScreenX, guideScreenY)
     }
 
     private func effectiveCenter(for node: LeafspanCanvasNode) -> CGPoint {

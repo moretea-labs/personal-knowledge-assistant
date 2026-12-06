@@ -11,6 +11,7 @@ final class IPadInkHostState: ObservableObject {
     @Published private(set) var drawingPayload: Data
     @Published private(set) var externalLoadRevision = 0
     @Published private(set) var centerViewportRevision = 0
+    @Published private(set) var resetViewportRevision = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var contentOffset: CGPoint = .zero
@@ -47,6 +48,10 @@ final class IPadInkHostState: ObservableObject {
 
     func centerViewport() {
         centerViewportRevision &+= 1
+    }
+
+    func resetViewport() {
+        resetViewportRevision &+= 1
     }
 
     fileprivate func acceptCanvasChange(
@@ -139,6 +144,19 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             context.coordinator.appliedCenterRevision = host.centerViewportRevision
             Self.centerCanvas(canvas, animated: true)
         }
+
+        if context.coordinator.appliedResetRevision != host.resetViewportRevision {
+            context.coordinator.appliedResetRevision = host.resetViewportRevision
+            let infinite = isInfiniteCanvas
+            canvas.setZoomScale(1.0, animated: true)
+            if infinite {
+                Self.centerCanvas(canvas, animated: true)
+            } else {
+                let targetOffset = CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top)
+                canvas.setContentOffset(targetOffset, animated: true)
+                host.updateViewport(offset: targetOffset, zoom: 1.0)
+            }
+        }
     }
 
     private func configure(
@@ -225,6 +243,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         weak var canvas: PKCanvasView?
         var appliedExternalRevision = -1
         var appliedCenterRevision = 0
+        var appliedResetRevision = 0
         var didInitiallyPosition = false
         var isApplyingExternalDrawing = false
         var documentSize = CGSize(width: 1, height: 1)

@@ -63,7 +63,17 @@ struct IPadHandwrittenNoteView: View {
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingNode: LeafspanCanvasNode?
-    @State private var editingNodeTitle = "" 
+    @State private var editingNodeTitle = ""
+    private struct DiagramSnapshot {
+        let nodes: [LeafspanCanvasNode]
+        let connectors: [LeafspanCanvasConnector]
+    }
+    private enum EditHistorySource { case ink, diagram }
+    @State private var diagramUndoStack: [DiagramSnapshot] = []
+    @State private var diagramRedoStack: [DiagramSnapshot] = []
+    @State private var editUndoOrder: [EditHistorySource] = []
+    @State private var editRedoOrder: [EditHistorySource] = []
+    @State private var isPerformingUndoRedo = false
 
     private var store: LeafspanInkPackageStore {
         LeafspanInkPackageStore(rootURL: url)
@@ -375,26 +385,26 @@ struct IPadHandwrittenNoteView: View {
                 dividerBar
 
                 Button {
-                    inkState.undo()
+                    performUnifiedUndo()
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(inkState.canUndo ? appearance.theme.ink : appearance.theme.mutedInk)
+                        .foregroundStyle(canUndoAny ? appearance.theme.ink : appearance.theme.mutedInk)
                         .frame(width: 36, height: 38)
                 }
                 .buttonStyle(.plain)
-                .disabled(!inkState.canUndo)
+                .disabled(!canUndoAny)
 
                 Button {
-                    inkState.redo()
+                    performUnifiedRedo()
                 } label: {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(inkState.canRedo ? appearance.theme.ink : appearance.theme.mutedInk)
+                        .foregroundStyle(canRedoAny ? appearance.theme.ink : appearance.theme.mutedInk)
                         .frame(width: 36, height: 38)
                 }
                 .buttonStyle(.plain)
-                .disabled(!inkState.canRedo)
+                .disabled(!canRedoAny)
 
                 dividerBar
 
@@ -507,6 +517,23 @@ struct IPadHandwrittenNoteView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                }
+
+                if isInfiniteCanvas || abs(inkState.zoomScale - 1.0) > 0.03 {
+                    dividerBar
+
+                    Button {
+                        inkState.resetViewport()
+                    } label: {
+                        Text("\(Int(round(inkState.zoomScale * 100)))%")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(abs(inkState.zoomScale - 1.0) > 0.03 ? appearance.theme.accent : appearance.theme.secondaryInk)
+                            .padding(.horizontal, 8)
+                            .frame(height: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Reset Zoom"))
                 }
 
                 dividerBar
@@ -690,8 +717,95 @@ struct IPadHandwrittenNoteView: View {
         )
     }
 
+    private var canUndoAny: Bool {
+        inkState.canUndo || !diagramUndoStack.isEmpty
+    }
+
+    private var canRedoAny: Bool {
+        inkState.canRedo || !diagramRedoStack.isEmpty
+    }
+
+    private func pushDiagramUndoSnapshot(from current: LeafspanInkDocumentDescriptor) {
+        diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+        if diagramUndoStack.count > 40 {
+            diagramUndoStack.removeFirst(diagramUndoStack.count - 40)
+        }
+        diagramRedoStack.removeAll()
+        editUndoOrder.append(.diagram)
+        if editUndoOrder.count > 80 {
+            editUndoOrder.removeFirst(editUndoOrder.count - 80)
+        }
+        editRedoOrder.removeAll()
+    }
+
+    private func performUnifiedUndo() {
+        isPerformingUndoRedo = true
+        defer { isPerformingUndoRedo = false }
+        if let last = editUndoOrder.last {
+            editUndoOrder.removeLast()
+            if last == .diagram, let snap = diagramUndoStack.popLast(), var current = descriptor {
+                diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+                editRedoOrder.append(.diagram)
+                current.nodes = snap.nodes
+                current.connectors = snap.connectors
+                descriptor = current
+                selectedNodeID = nil
+                connectingFromNodeID = nil
+                persistDescriptor(current)
+                return
+            } else if last == .ink, inkState.canUndo {
+                editRedoOrder.append(.ink)
+                inkState.undo()
+                return
+            }
+        }
+        if inkState.canUndo {
+            inkState.undo()
+        } else if let snap = diagramUndoStack.popLast(), var current = descriptor {
+            diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+            current.nodes = snap.nodes
+            current.connectors = snap.connectors
+            descriptor = current
+            selectedNodeID = nil
+            persistDescriptor(current)
+        }
+    }
+
+    private func performUnifiedRedo() {
+        isPerformingUndoRedo = true
+        defer { isPerformingUndoRedo = false }
+        if let last = editRedoOrder.last {
+            editRedoOrder.removeLast()
+            if last == .diagram, let snap = diagramRedoStack.popLast(), var current = descriptor {
+                diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+                editUndoOrder.append(.diagram)
+                current.nodes = snap.nodes
+                current.connectors = snap.connectors
+                descriptor = current
+                selectedNodeID = nil
+                persistDescriptor(current)
+                return
+            } else if last == .ink, inkState.canRedo {
+                editUndoOrder.append(.ink)
+                inkState.redo()
+                return
+            }
+        }
+        if inkState.canRedo {
+            inkState.redo()
+        } else if let snap = diagramRedoStack.popLast(), var current = descriptor {
+            diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+            current.nodes = snap.nodes
+            current.connectors = snap.connectors
+            descriptor = current
+            selectedNodeID = nil
+            persistDescriptor(current)
+        }
+    }
+
     private func addFlowchartNode(shape: LeafspanCanvasNodeShape, defaultTitle: String) {
         guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
         let existingCount = activePageNodes.count
         let safeZoom = max(0.25, Double(inkState.zoomScale))
         let viewOriginX = Double(inkState.contentOffset.x) / safeZoom
@@ -722,6 +836,7 @@ struct IPadHandwrittenNoteView: View {
                 $0.pageID == currentPageID && $0.fromNodeID == sourceID && $0.toNodeID == id
             }
             if !exists {
+                pushDiagramUndoSnapshot(from: current)
                 current.connectors.append(
                     LeafspanCanvasConnector(pageID: currentPageID, fromNodeID: sourceID, toNodeID: id, style: pendingConnectorStyle)
                 )
@@ -739,6 +854,7 @@ struct IPadHandwrittenNoteView: View {
     private func moveNode(_ id: String, to point: CGPoint) {
         guard var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].x = max(60, Double(point.x))
         current.nodes[idx].y = max(60, Double(point.y))
         descriptor = current
@@ -748,6 +864,7 @@ struct IPadHandwrittenNoteView: View {
     private func resizeNode(_ id: String, to size: CGSize) {
         guard var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].width = max(80, Double(size.width))
         current.nodes[idx].height = max(40, Double(size.height))
         descriptor = current
@@ -757,6 +874,7 @@ struct IPadHandwrittenNoteView: View {
     private func styleNode(_ id: String, fillHex: String?, strokeHex: String?) {
         guard var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].fillColorHex = fillHex
         current.nodes[idx].strokeColorHex = strokeHex
         descriptor = current
@@ -765,6 +883,7 @@ struct IPadHandwrittenNoteView: View {
 
     private func duplicateNode(_ source: LeafspanCanvasNode) {
         guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
         let clone = LeafspanCanvasNode(
             pageID: source.pageID,
             shape: source.shape,
@@ -787,6 +906,7 @@ struct IPadHandwrittenNoteView: View {
         guard !cleaned.isEmpty,
               var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].title = cleaned
         descriptor = current
         persistDescriptor(current)
@@ -794,6 +914,7 @@ struct IPadHandwrittenNoteView: View {
 
     private func deleteNode(_ id: String) {
         guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
         current.nodes.removeAll { $0.id == id }
         current.connectors.removeAll { $0.fromNodeID == id || $0.toNodeID == id }
         descriptor = current
@@ -1031,7 +1152,19 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func loadPackage() async {
+        diagramUndoStack.removeAll()
+        diagramRedoStack.removeAll()
+        editUndoOrder.removeAll()
+        editRedoOrder.removeAll()
         inkState.onDrawingChange = { payload in
+            if !isPerformingUndoRedo {
+                editUndoOrder.append(.ink)
+                if editUndoOrder.count > 80 {
+                    editUndoOrder.removeFirst(editUndoOrder.count - 80)
+                }
+                editRedoOrder.removeAll()
+                diagramRedoStack.removeAll()
+            }
             scheduleSave(payload: payload)
         }
         applyToolSettings()
@@ -1089,11 +1222,12 @@ struct IPadHandwrittenNoteView: View {
         let nextNumber = current.pages.count + 1
         let pageID = LeafspanInkPageID(rawValue: "page-\(nextNumber)-\(UUID().uuidString.prefix(6))")
         let layerID = LeafspanInkLayerID(rawValue: "layer-\(pageID.rawValue)")
+        let pageCanvasSize = current.paperPreset.canvasSize(orientation: current.orientation)
         current.pages.append(
             LeafspanInkPageDescriptor(
                 id: pageID,
                 coordinateSpace: LeafspanInkCoordinateSpace(
-                    canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    canvasSize: pageCanvasSize
                 )
             )
         )
@@ -1222,6 +1356,10 @@ struct IPadHandwrittenNoteView: View {
         inkState.replaceDrawingPayload(Data())
         scheduleSave(payload: Data())
         if var current = descriptor {
+            if current.nodes.contains(where: { $0.pageID == currentPageID })
+                || current.connectors.contains(where: { $0.pageID == currentPageID }) {
+                pushDiagramUndoSnapshot(from: current)
+            }
             current.nodes.removeAll { $0.pageID == currentPageID }
             current.connectors.removeAll { $0.pageID == currentPageID }
             descriptor = current
