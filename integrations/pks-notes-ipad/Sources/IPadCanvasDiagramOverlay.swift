@@ -23,6 +23,7 @@ struct IPadCanvasDiagramOverlay: View {
     let contentOffset: CGPoint
     let zoomScale: CGFloat
     var isReadOnly: Bool = false
+    var isInteractive: Bool = true
     @Binding var selectedNodeID: String?
     @Binding var connectingFromNodeID: String?
     let onMoveNode: (String, CGPoint) -> Void
@@ -75,8 +76,8 @@ struct IPadCanvasDiagramOverlay: View {
                     let s1 = effectiveSize(for: from)
                     let s2 = effectiveSize(for: to)
 
-                    let start = edgeAnchor(center: c1, size: s1, toward: c2)
-                    let end = edgeAnchor(center: c2, size: s2, toward: c1)
+                    let start = edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
+                    let end = edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
 
                     var path = Path()
                     path.move(to: start)
@@ -128,6 +129,15 @@ struct IPadCanvasDiagramOverlay: View {
             }
             .allowsHitTesting(false)
 
+            if isInteractive && !isReadOnly && (selectedNodeID != nil || connectingFromNodeID != nil) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        selectedNodeID = nil
+                        connectingFromNodeID = nil
+                    }
+            }
+
             // Interactive draggable & resizable Excalidraw-style nodes
             ForEach(nodes) { node in
                 let isSelected = selectedNodeID == node.id
@@ -167,17 +177,17 @@ struct IPadCanvasDiagramOverlay: View {
                             }
                     )
                     .onTapGesture(count: 2) {
-                        guard !isReadOnly else { return }
+                        guard isInteractive && !isReadOnly else { return }
                         onEditNode(node)
                     }
                     .onTapGesture {
-                        guard !isReadOnly else { return }
+                        guard isInteractive && !isReadOnly else { return }
                         onSelectNode(node.id)
                     }
-                    .allowsHitTesting(!isReadOnly)
+                    .allowsHitTesting(isInteractive && !isReadOnly)
             }
 
-            if !isReadOnly, let selectedID = selectedNodeID {
+            if isInteractive && !isReadOnly, let selectedID = selectedNodeID {
                 let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
                 let attached = connectors.filter { $0.fromNodeID == selectedID || $0.toNodeID == selectedID }
                 ForEach(attached) { connector in
@@ -282,7 +292,12 @@ struct IPadCanvasDiagramOverlay: View {
         return CGSize(width: w, height: h)
     }
 
-    private func edgeAnchor(center: CGPoint, size: CGSize, toward target: CGPoint) -> CGPoint {
+    private func edgeAnchor(
+        center: CGPoint,
+        size: CGSize,
+        shape: LeafspanCanvasNodeShape,
+        toward target: CGPoint
+    ) -> CGPoint {
         let dx = target.x - center.x
         let dy = target.y - center.y
         let halfW = max(1, size.width / 2) + 4
@@ -290,9 +305,21 @@ struct IPadCanvasDiagramOverlay: View {
         if abs(dx) < 0.001 && abs(dy) < 0.001 {
             return center
         }
-        let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
-        let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
-        let t = min(tx, ty)
+        let t: CGFloat
+        switch shape {
+        case .diamond:
+            let denom = abs(dx) / halfW + abs(dy) / halfH
+            t = denom > 0.0001 ? (1.0 / denom) : 1.0
+        case .ellipse:
+            let nx = dx / halfW
+            let ny = dy / halfH
+            let denom = sqrt(nx * nx + ny * ny)
+            t = denom > 0.0001 ? (1.0 / denom) : 1.0
+        case .rectangle, .rounded, .sticky, .text:
+            let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
+            let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
+            t = min(tx, ty)
+        }
         return CGPoint(x: center.x + dx * t, y: center.y + dy * t)
     }
 

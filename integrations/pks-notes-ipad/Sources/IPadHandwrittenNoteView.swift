@@ -39,6 +39,7 @@ struct IPadHandwrittenNoteView: View {
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @State private var hidesToolDocks = false
     @State private var isReadOnly = false
+    @State private var isShapeSelectMode = false
     @StateObject private var inkState = IPadInkHostState(
         tool: .defaultPen,
         inputPolicy: LeafspanInputPolicy(
@@ -173,7 +174,7 @@ struct IPadHandwrittenNoteView: View {
                 host: inkState,
                 canvasSize: activeCanvasSize,
                 isInfiniteCanvas: isInfiniteCanvas,
-                isReadOnly: isReadOnly,
+                isReadOnly: isReadOnly || isShapeSelectMode,
                 hidesToolbars: hidesToolDocks
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -216,6 +217,22 @@ struct IPadHandwrittenNoteView: View {
                     topToolDock
                         .padding(.top, 8)
                         .padding(.horizontal, 14)
+
+                    if connectingFromNodeID != nil {
+                        IPadFloatingGlassPill(cornerRadius: 14) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.right.circle.fill")
+                                    .foregroundStyle(Color.orange)
+                                Text(String(localized: "Tap target shape to connect · Tap canvas to cancel"))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(appearance.theme.ink)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                        }
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                    }
 
                     Spacer()
 
@@ -302,6 +319,25 @@ struct IPadHandwrittenNoteView: View {
                 toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
                 toolButton(.eraser, symbol: "eraser", label: String(localized: "Eraser"))
                 toolButton(.lasso, symbol: "lasso", label: String(localized: "Lasso"))
+
+                Button {
+                    isShapeSelectMode.toggle()
+                    if !isShapeSelectMode {
+                        selectedNodeID = nil
+                        connectingFromNodeID = nil
+                    }
+                } label: {
+                    Image(systemName: isShapeSelectMode ? "cursorarrow.rays" : "cursorarrow")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(isShapeSelectMode ? appearance.theme.accent : appearance.theme.ink)
+                        .frame(width: 38, height: 38)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isShapeSelectMode ? appearance.theme.selectionFill : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Select Shapes"))
 
                 Menu {
                     Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {
@@ -716,6 +752,7 @@ struct IPadHandwrittenNoteView: View {
             contentOffset: inkState.contentOffset,
             zoomScale: inkState.zoomScale,
             isReadOnly: isReadOnly,
+            isInteractive: !isReadOnly && (isShapeSelectMode || selectedNodeID != nil || connectingFromNodeID != nil),
             selectedNodeID: $selectedNodeID,
             connectingFromNodeID: $connectingFromNodeID,
             onMoveNode: { id, pt in moveNode(id, to: pt) },
@@ -845,6 +882,7 @@ struct IPadHandwrittenNoteView: View {
         )
         current.nodes.append(node)
         descriptor = current
+        isShapeSelectMode = true
         selectedNodeID = node.id
         persistDescriptor(current)
     }
@@ -1110,8 +1148,11 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
-        let selected = inkState.tool.kind == kind
+        let selected = !isShapeSelectMode && inkState.tool.kind == kind
         return Button {
+            isShapeSelectMode = false
+            selectedNodeID = nil
+            connectingFromNodeID = nil
             inkState.tool.kind = kind
             applyToolSettings()
         } label: {

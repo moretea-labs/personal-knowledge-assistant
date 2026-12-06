@@ -252,3 +252,5 @@
 "Delete Arrow" = "删除连线";
 "Disconnect Arrows" = "断开全部连线";
 "Supports multiple lines — node size expands automatically to fit." = "支持多行输入，保存时节点会自动扩展尺寸以完整显示文字。";
+"Select Shapes" = "选择图元";
+"Tap target shape to connect · Tap canvas to cancel" = "点击目标节点完成连线 · 点空白处取消";
