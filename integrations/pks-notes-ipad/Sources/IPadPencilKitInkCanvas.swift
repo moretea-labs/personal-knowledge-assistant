@@ -5,6 +5,32 @@ import SwiftUI
 import UIKit
 
 @MainActor
+final class IPadCanvasViewportState: ObservableObject {
+    @Published var contentOffset: CGPoint = .zero
+    @Published var zoomScale: CGFloat = 1.0
+    @Published var viewportSize: CGSize = CGSize(width: 900, height: 700)
+
+    func update(offset: CGPoint, zoom: CGFloat, viewport: CGSize? = nil) {
+        let clampedZoom = max(0.2, zoom)
+        var changed = false
+        if abs(contentOffset.x - offset.x) > 0.5 || abs(contentOffset.y - offset.y) > 0.5 {
+            contentOffset = offset
+            changed = true
+        }
+        if abs(zoomScale - clampedZoom) > 0.004 {
+            zoomScale = clampedZoom
+            changed = true
+        }
+        if let viewport, viewport.width > 50, viewport.height > 50,
+           (abs(viewportSize.width - viewport.width) > 2 || abs(viewportSize.height - viewport.height) > 2) {
+            viewportSize = viewport
+            changed = true
+        }
+        _ = changed
+    }
+}
+
+@MainActor
 final class IPadInkHostState: ObservableObject {
     @Published var tool: LeafspanInkToolState
     @Published var inputPolicy: LeafspanInputPolicy
@@ -17,9 +43,10 @@ final class IPadInkHostState: ObservableObject {
     @Published private(set) var panTargetRevision = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
-    @Published private(set) var contentOffset: CGPoint = .zero
-    @Published private(set) var zoomScale: CGFloat = 1.0
-    @Published private(set) var viewportSize: CGSize = CGSize(width: 900, height: 700)
+    let viewport = IPadCanvasViewportState()
+    var contentOffset: CGPoint { viewport.contentOffset }
+    var zoomScale: CGFloat { viewport.zoomScale }
+    var viewportSize: CGSize { viewport.viewportSize }
 
     var onDrawingChange: ((Data) -> Void)?
 
@@ -78,19 +105,8 @@ final class IPadInkHostState: ObservableObject {
         refreshUndoAvailability()
     }
 
-    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport: CGSize? = nil) {
-        let clampedZoom = max(0.2, zoom)
-        if abs(contentOffset.x - offset.x) > 0.25
-            || abs(contentOffset.y - offset.y) > 0.25 {
-            contentOffset = offset
-        }
-        if abs(zoomScale - clampedZoom) > 0.002 {
-            zoomScale = clampedZoom
-        }
-        if let viewport, viewport.width > 50, viewport.height > 50,
-           (abs(viewportSize.width - viewport.width) > 1 || abs(viewportSize.height - viewport.height) > 1) {
-            viewportSize = viewport
-        }
+    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
+        viewport.update(offset: offset, zoom: zoom, viewport: size)
     }
 
     private func refreshUndoAvailability() {

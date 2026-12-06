@@ -205,13 +205,11 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
                     guard let a = nodesByID[conn.fromNodeID], let b = nodesByID[conn.toNodeID] else { continue }
                     let p1 = mapPoint(CGPoint(x: a.x, y: a.y))
                     let p2 = mapPoint(CGPoint(x: b.x, y: b.y))
+                    let sketch = LeafspanSketchGeometry.connectorStroke(from: p1, to: p2, style: conn.style, seed: conn.id, roughness: 0.65)
                     let path = UIBezierPath()
-                    path.move(to: p1)
-                    if conn.style == .curved {
-                        let midY = (p1.y + p2.y) / 2
-                        path.addCurve(to: p2, controlPoint1: CGPoint(x: p1.x, y: midY), controlPoint2: CGPoint(x: p2.x, y: midY))
-                    } else {
-                        path.addLine(to: p2)
+                    if let first = sketch.points.first {
+                        path.move(to: first.cgPoint)
+                        for pt in sketch.points.dropFirst() { path.addLine(to: pt.cgPoint) }
                     }
                     path.lineWidth = 1.4
                     if conn.style == .dashed {
@@ -261,8 +259,16 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
                     path.fill()
                     if node.shape != .text || customStroke != nil {
                         (customStroke ?? accent.withAlphaComponent(0.55)).setStroke()
-                        path.lineWidth = 1.0
-                        path.stroke()
+                        for s in LeafspanSketchGeometry.shapeStrokes(for: node.shape, in: rect, seed: node.id, roughness: 0.65) {
+                            guard let first = s.points.first else { continue }
+                            let sp = UIBezierPath()
+                            sp.move(to: first.cgPoint)
+                            for pt in s.points.dropFirst() { sp.addLine(to: pt.cgPoint) }
+                            if s.closed { sp.close() }
+                            sp.lineWidth = 1.0
+                            sp.lineCapStyle = .round
+                            sp.stroke()
+                        }
                     }
 
                     let fontSize = max(6.5, min(11, 13.5 * scale))

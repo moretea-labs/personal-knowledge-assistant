@@ -20,8 +20,9 @@ struct IPadCanvasNodeSwatch: Identifiable {
 struct IPadCanvasDiagramOverlay: View {
     let nodes: [LeafspanCanvasNode]
     let connectors: [LeafspanCanvasConnector]
-    let contentOffset: CGPoint
-    let zoomScale: CGFloat
+    @ObservedObject var viewport: IPadCanvasViewportState
+    private var contentOffset: CGPoint { viewport.contentOffset }
+    private var zoomScale: CGFloat { viewport.zoomScale }
     var isReadOnly: Bool = false
     var isInteractive: Bool = true
     @Binding var selectedNodeID: String?
@@ -82,23 +83,27 @@ struct IPadCanvasDiagramOverlay: View {
                     let start = edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
                     let end = edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
 
+                    let sketch = LeafspanSketchGeometry.connectorStroke(
+                        from: start,
+                        to: end,
+                        style: connector.style,
+                        seed: connector.id,
+                        roughness: max(0.7, min(1.3, zoomScale))
+                    )
                     var path = Path()
-                    path.move(to: start)
+                    if let first = sketch.points.first {
+                        path.move(to: first.cgPoint)
+                        for pt in sketch.points.dropFirst() {
+                            path.addLine(to: pt.cgPoint)
+                        }
+                    }
                     let tipAngle: CGFloat
-                    switch connector.style {
-                    case .straight, .dashed:
-                        path.addLine(to: end)
+                    if sketch.points.count >= 2 {
+                        let prev = sketch.points[sketch.points.count - 2].cgPoint
+                        let last = sketch.points[sketch.points.count - 1].cgPoint
+                        tipAngle = atan2(last.y - prev.y, last.x - prev.x)
+                    } else {
                         tipAngle = atan2(end.y - start.y, end.x - start.x)
-                    case .curved:
-                        let midY = (start.y + end.y) / 2
-                        let ctrl1 = CGPoint(x: start.x, y: midY)
-                        let ctrl2 = CGPoint(x: end.x, y: midY)
-                        path.addCurve(to: end, control1: ctrl1, control2: ctrl2)
-                        let dx = end.x - ctrl2.x
-                        let dy = end.y - ctrl2.y
-                        tipAngle = (abs(dx) < 0.5 && abs(dy) < 0.5)
-                            ? atan2(end.y - start.y, end.x - start.x)
-                            : atan2(dy, dx)
                     }
 
                     let strokeStyle: StrokeStyle = connector.style == .dashed
@@ -409,29 +414,29 @@ struct IPadCanvasDiagramOverlay: View {
                 RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
                     .fill(customFill ?? appearance.theme.canvas)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
-                            .strokeBorder(borderColor, lineWidth: borderWidth)
+                        IPadSketchOutlineShape(shape: .rectangle, seed: node.id)
+                            .stroke(borderColor, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
                     )
             case .rounded:
                 Capsule(style: .continuous)
                     .fill(customFill ?? appearance.theme.selectionFill)
                     .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(borderColor, lineWidth: borderWidth)
+                        IPadSketchOutlineShape(shape: .rounded, seed: node.id)
+                            .stroke(borderColor, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
                     )
             case .ellipse:
                 Ellipse()
                     .fill(customFill ?? appearance.theme.canvas)
                     .overlay(
-                        Ellipse()
-                            .strokeBorder(borderColor, lineWidth: borderWidth)
+                        IPadSketchOutlineShape(shape: .ellipse, seed: node.id)
+                            .stroke(borderColor, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
                     )
             case .diamond:
                 IPadDiamondShape()
                     .fill(customFill ?? appearance.theme.surface)
                     .overlay(
-                        IPadDiamondShape()
-                            .stroke(borderColor, lineWidth: borderWidth)
+                        IPadSketchOutlineShape(shape: .diamond, seed: node.id)
+                            .stroke(borderColor, style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
                     )
             case .text:
                 RoundedRectangle(cornerRadius: 8 * zoomScale, style: .continuous)
@@ -447,8 +452,8 @@ struct IPadCanvasDiagramOverlay: View {
                 RoundedRectangle(cornerRadius: 12 * zoomScale, style: .continuous)
                     .fill(customFill ?? Color.yellow.opacity(0.18))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12 * zoomScale, style: .continuous)
-                            .strokeBorder(isSelected ? appearance.theme.accent : (customStroke ?? Color.orange.opacity(0.35)), lineWidth: borderWidth)
+                        IPadSketchOutlineShape(shape: .sticky, seed: node.id)
+                            .stroke(isSelected ? appearance.theme.accent : (customStroke ?? Color.orange.opacity(0.45)), style: StrokeStyle(lineWidth: borderWidth, lineCap: .round, lineJoin: .round))
                     )
             }
 
@@ -579,6 +584,27 @@ struct IPadCanvasDiagramOverlay: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
         }
+    }
+}
+
+private struct IPadSketchOutlineShape: Shape {
+    let shape: LeafspanCanvasNodeShape
+    let seed: String
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let strokes = LeafspanSketchGeometry.shapeStrokes(for: shape, in: rect, seed: seed, roughness: 1.0)
+        for stroke in strokes {
+            guard let first = stroke.points.first else { continue }
+            path.move(to: first.cgPoint)
+            for pt in stroke.points.dropFirst() {
+                path.addLine(to: pt.cgPoint)
+            }
+            if stroke.closed {
+                path.closeSubpath()
+            }
+        }
+        return path
     }
 }
 

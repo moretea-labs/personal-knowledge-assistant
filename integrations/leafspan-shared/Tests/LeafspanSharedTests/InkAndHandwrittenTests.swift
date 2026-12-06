@@ -201,4 +201,16 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(decoded.nodes, [n1, n2])
         XCTAssertEqual(decoded.connectors, [c1])
     }
+
+    func testSketchGeometryDeterministicStrokesAndConnectors() {
+        let rect = CGRect(x: 0, y: 0, width: 160, height: 64)
+        let s1 = LeafspanSketchGeometry.shapeStrokes(for: .diamond, in: rect, seed: "node-42")
+        let s2 = LeafspanSketchGeometry.shapeStrokes(for: .diamond, in: rect, seed: "node-42")
+        XCTAssertEqual(s1.count, 2)
+        XCTAssertEqual(s1, s2)
+        let conn1 = LeafspanSketchGeometry.connectorStroke(from: .zero, to: CGPoint(x: 180, y: 120), style: .curved, seed: "c-1")
+        let conn2 = LeafspanSketchGeometry.connectorStroke(from: .zero, to: CGPoint(x: 180, y: 120), style: .curved, seed: "c-1")
+        XCTAssertGreaterThanOrEqual(conn1.points.count, 7)
+        XCTAssertEqual(conn1, conn2)
+    }
 }

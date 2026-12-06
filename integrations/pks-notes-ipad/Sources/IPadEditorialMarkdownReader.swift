@@ -46,6 +46,16 @@ struct IPadEditorialMarkdownReader: View {
                     items.append(.rich(block))
                 }
             }
+            for item in items {
+                if case .block(let b) = item {
+                    switch b.kind {
+                    case .heading(_, let t, _), .paragraph(let t), .blockquote(let t), .callout(_, let t), .listItem(_, let t, _, _, _):
+                        _ = IPadEditorialMarkdownReader.buildInlineAttributed(t)
+                    default:
+                        break
+                    }
+                }
+            }
             return PreparedContent(
                 source: markdown,
                 items: items,
@@ -57,10 +67,10 @@ struct IPadEditorialMarkdownReader: View {
     @State private var prepared: PreparedContent?
 
     private var activePrepared: PreparedContent? {
-        if let prepared, prepared.source == markdown {
+        if let prepared {
             return prepared
         }
-        if markdown.count <= 16_000 {
+        if markdown.count <= 8_000 {
             return PreparedContent.build(from: markdown)
         }
         return nil
@@ -120,9 +130,9 @@ struct IPadEditorialMarkdownReader: View {
             .task(id: markdown) {
                 let snapshot = markdown
                 if prepared?.source == snapshot { return }
-                if snapshot.count <= 16_000 {
-                    prepared = PreparedContent.build(from: snapshot)
-                    return
+                if prepared != nil {
+                    try? await Task.sleep(for: .milliseconds(90))
+                    guard !Task.isCancelled else { return }
                 }
                 let built = await Task.detached(priority: .userInitiated) {
                     PreparedContent.build(from: snapshot)
@@ -297,11 +307,23 @@ struct IPadEditorialMarkdownReader: View {
         }
     }
 
+    private static let wikiLinkRegex = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)(?:\\|([^\\]]+))?\\]\\]")
+    private static let inlineSyntaxChars = CharacterSet(charactersIn: "*_`[~\\<")
+
     private func inlineAttributed(_ source: String) -> AttributedString {
+        Self.buildInlineAttributed(source)
+    }
+
+    private static func buildInlineAttributed(_ source: String) -> AttributedString {
         if let cached = IPadRenderMemoCache.inline(for: source) {
             return cached
         }
-        let normalized = Self.expandWikiLinks(in: source)
+        if source.rangeOfCharacter(from: inlineSyntaxChars) == nil {
+            let plain = AttributedString(source)
+            IPadRenderMemoCache.storeInline(plain, for: source)
+            return plain
+        }
+        let normalized = expandWikiLinks(in: source)
         let built = (try? AttributedString(
             markdown: normalized,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -311,10 +333,7 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private static func expandWikiLinks(in source: String) -> String {
-        guard source.contains("[[") else { return source }
-        guard let regex = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)(?:\\|([^\\]]+))?\\]\\]") else {
-            return source
-        }
+        guard source.contains("[["), let regex = wikiLinkRegex else { return source }
         let ns = source as NSString
         let matches = regex.matches(in: source, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return source }
@@ -913,26 +932,35 @@ private enum IPadCodeSyntaxHighlighter {
 
 @MainActor
 private enum IPadRenderMemoCache {
+    private static let lock = NSLock()
     private static var inlineStore: [String: AttributedString] = [:]
     private static var codeStore: [String: AttributedString] = [:]
 
     static func inline(for key: String) -> AttributedString? {
-        inlineStore[key]
+        lock.lock()
+        defer { lock.unlock() }
+        return inlineStore[key]
     }
 
     static func storeInline(_ value: AttributedString, for key: String) {
-        if inlineStore.count >= 256 {
+        lock.lock()
+        defer { lock.unlock() }
+        if inlineStore.count >= 512 {
             inlineStore.removeAll(keepingCapacity: true)
         }
         inlineStore[key] = value
     }
 
     static func code(for key: String) -> AttributedString? {
-        codeStore[key]
+        lock.lock()
+        defer { lock.unlock() }
+        return codeStore[key]
     }
 
     static func storeCode(_ value: AttributedString, for key: String) {
-        if codeStore.count >= 128 {
+        lock.lock()
+        defer { lock.unlock() }
+        if codeStore.count >= 256 {
             codeStore.removeAll(keepingCapacity: true)
         }
         codeStore[key] = value
@@ -1019,6 +1047,36 @@ private struct IPadInlineLeafnoteCard: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } else {
+                    Button {
+                        Task {
+                            let baseTitle = URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+                            let parentDir = sourceURL?.deletingLastPathComponent()
+                            if let created = await workspace.createNewHandwrittenNote(
+                                title: baseTitle,
+                                canvasMode: .paged,
+                                paperPreset: .a4,
+                                orientation: .portrait,
+                                starterTemplate: .flowchart,
+                                inDirectory: parentDir,
+                                selectImmediately: onSplit == nil
+                            ) {
+                                if let onSplit {
+                                    onSplit(created)
+                                } else {
+                                    onOpen?(created)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Create Sketch"), systemImage: "plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 14)
