@@ -37,6 +37,7 @@ struct IPadCanvasDiagramOverlay: View {
     let onDeleteConnector: (String) -> Void
     let onDisconnectNode: (String) -> Void
     let onAddConnectedStep: (LeafspanCanvasNode) -> Void
+    let onEditConnector: (LeafspanCanvasConnector) -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var dragOffsets: [String: CGSize] = [:]
@@ -45,6 +46,7 @@ struct IPadCanvasDiagramOverlay: View {
     @State private var activeGuideY: CGFloat?
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             // Edge-snapped vector connector arrows
             Canvas { context, canvasBounds in
@@ -147,12 +149,16 @@ struct IPadCanvasDiagramOverlay: View {
                 let size = effectiveSize(for: node)
 
                 let placeBarBelow = (screenPos.y - size.height / 2) < 145
+                let barHalfW: CGFloat = 165
+                let minCenterX = barHalfW + 12
+                let maxCenterX = max(minCenterX, geo.size.width - barHalfW - 12)
+                let barOffsetX = min(maxCenterX, max(minCenterX, screenPos.x)) - screenPos.x
 
                 nodeView(node, size: size, isSelected: isSelected, isConnectSource: isConnectSource)
                     .overlay(alignment: placeBarBelow ? .bottom : .top) {
                         if isSelected && !isReadOnly {
                             nodeActionBar(for: node)
-                                .offset(y: placeBarBelow ? 52 : -52)
+                                .offset(x: barOffsetX, y: placeBarBelow ? 52 : -52)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -188,33 +194,78 @@ struct IPadCanvasDiagramOverlay: View {
                     .allowsHitTesting(isInteractive && !isReadOnly)
             }
 
-            if isInteractive && !isReadOnly, let selectedID = selectedNodeID {
-                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
-                let attached = connectors.filter { $0.fromNodeID == selectedID || $0.toNodeID == selectedID }
-                ForEach(attached) { connector in
-                    if let from = nodesByID[connector.fromNodeID],
-                       let to = nodesByID[connector.toNodeID] {
-                        let c1 = effectiveCenter(for: from)
-                        let c2 = effectiveCenter(for: to)
-                        let mid = CGPoint(x: (c1.x + c2.x) / 2, y: (c1.y + c2.y) / 2)
-                        Button {
-                            onDeleteConnector(connector.id)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 22, height: 22)
-                                .background(Circle().fill(Color.red.opacity(0.85)))
-                                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
-                                .frame(width: 38, height: 38)
-                                .contentShape(Circle())
+            let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+            ForEach(connectors) { connector in
+                if let from = nodesByID[connector.fromNodeID],
+                   let to = nodesByID[connector.toNodeID] {
+                    let c1 = effectiveCenter(for: from)
+                    let c2 = effectiveCenter(for: to)
+                    let s1 = effectiveSize(for: from)
+                    let s2 = effectiveSize(for: to)
+                    let start = edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
+                    let end = edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
+                    let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                    let isAttachedToSelected = (selectedNodeID != nil)
+                        && (connector.fromNodeID == selectedNodeID || connector.toNodeID == selectedNodeID)
+                    let labelText = connector.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+                    if !labelText.isEmpty || (isInteractive && !isReadOnly && isAttachedToSelected) {
+                        HStack(spacing: 4) {
+                            if !labelText.isEmpty {
+                                Text(labelText)
+                                    .font(.system(size: max(10, 12 * zoomScale), weight: .medium))
+                                    .foregroundStyle(appearance.theme.ink)
+                                    .lineLimit(2)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(appearance.theme.canvas)
+                                            .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.8))
+                                    )
+                                    .onTapGesture {
+                                        guard isInteractive && !isReadOnly else { return }
+                                        onEditConnector(connector)
+                                    }
+                            } else if isInteractive && !isReadOnly && isAttachedToSelected {
+                                Button {
+                                    onEditConnector(connector)
+                                } label: {
+                                    Image(systemName: "tag")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(appearance.theme.accent)
+                                        .frame(width: 24, height: 24)
+                                        .background(
+                                            Circle()
+                                                .fill(appearance.theme.canvas)
+                                                .overlay(Circle().strokeBorder(appearance.theme.accent.opacity(0.6), lineWidth: 1))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(String(localized: "Edit Arrow"))
+                            }
+
+                            if isInteractive && !isReadOnly && isAttachedToSelected {
+                                Button {
+                                    onDeleteConnector(connector.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 22, height: 22)
+                                        .background(Circle().fill(Color.red.opacity(0.85)))
+                                        .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(String(localized: "Delete Arrow"))
+                            }
                         }
-                        .buttonStyle(.plain)
                         .position(x: mid.x, y: mid.y)
-                        .accessibilityLabel(String(localized: "Delete Arrow"))
+                        .allowsHitTesting(isInteractive && !isReadOnly)
                     }
                 }
             }
+        }
         }
     }
 

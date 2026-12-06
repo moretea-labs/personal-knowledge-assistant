@@ -66,6 +66,9 @@ struct IPadHandwrittenNoteView: View {
     @State private var editingNode: LeafspanCanvasNode?
     @State private var editingNodeTitle = ""
     @State private var editingNodeShape: LeafspanCanvasNodeShape = .rectangle
+    @State private var editingConnector: LeafspanCanvasConnector?
+    @State private var editingConnectorLabel = ""
+    @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     private struct DiagramSnapshot {
         let nodes: [LeafspanCanvasNode]
         let connectors: [LeafspanCanvasConnector]
@@ -337,6 +340,63 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
             .presentationDetents([.medium])
+        }
+        .sheet(item: $editingConnector) { conn in
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 14) {
+                    Picker(String(localized: "Arrow Style"), selection: $editingConnectorStyle) {
+                        Text(String(localized: "Curved Arrow")).tag(LeafspanCanvasConnectorStyle.curved)
+                        Text(String(localized: "Straight Arrow")).tag(LeafspanCanvasConnectorStyle.straight)
+                        Text(String(localized: "Dashed Arrow")).tag(LeafspanCanvasConnectorStyle.dashed)
+                    }
+                    .pickerStyle(.segmented)
+
+                    TextField(String(localized: "Condition or label (e.g. Yes / No)"), text: $editingConnectorLabel)
+                        .textFieldStyle(.plain)
+                        .padding(12)
+                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    HStack(spacing: 8) {
+                        ForEach([String(localized: "Yes"), String(localized: "No")], id: \.self) { preset in
+                            Button(preset) {
+                                editingConnectorLabel = preset
+                            }
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(appearance.theme.surface, in: Capsule())
+                            .foregroundStyle(appearance.theme.ink)
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            deleteConnector(conn.id)
+                            editingConnector = nil
+                        } label: {
+                            Label(String(localized: "Delete Arrow"), systemImage: "trash")
+                                .font(.caption.weight(.medium))
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(16)
+                .background(appearance.theme.canvas)
+                .navigationTitle(String(localized: "Edit Arrow"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Cancel")) { editingConnector = nil }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Save")) {
+                            updateConnector(conn.id, label: editingConnectorLabel, style: editingConnectorStyle)
+                            editingConnector = nil
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
+            }
+            .presentationDetents([.height(260)])
         }
     }
 
@@ -796,7 +856,12 @@ struct IPadHandwrittenNoteView: View {
             onDeleteNode: { id in deleteNode(id) },
             onDeleteConnector: { id in deleteConnector(id) },
             onDisconnectNode: { id in disconnectNode(id) },
-            onAddConnectedStep: { source in addConnectedStep(from: source) }
+            onAddConnectedStep: { source in addConnectedStep(from: source) },
+            onEditConnector: { conn in
+                editingConnectorLabel = conn.label ?? ""
+                editingConnectorStyle = conn.style
+                editingConnector = conn
+            }
         )
     }
 
@@ -1070,6 +1135,17 @@ struct IPadHandwrittenNoteView: View {
         let neededHeight = ceil(measured.height) + padY
         current.nodes[idx].width = max(current.nodes[idx].width, min(360, Double(neededWidth)))
         current.nodes[idx].height = max(current.nodes[idx].height, Double(neededHeight))
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func updateConnector(_ id: String, label: String, style: LeafspanCanvasConnectorStyle) {
+        guard var current = descriptor,
+              let idx = current.connectors.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let cleaned = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        current.connectors[idx].label = cleaned.isEmpty ? nil : cleaned
+        current.connectors[idx].style = style
         descriptor = current
         persistDescriptor(current)
     }
@@ -1832,6 +1908,28 @@ struct IPadHandwrittenNoteView: View {
                     head.lineWidth = 2.0
                     head.lineCapStyle = .round
                     head.stroke()
+
+                    if let rawLabel = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !rawLabel.isEmpty {
+                        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                        let lblAttrs: [NSAttributedString.Key: Any] = [
+                            .font: UIFont.systemFont(ofSize: 12, weight: .medium),
+                            .foregroundColor: UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0),
+                        ]
+                        let lblSize = (rawLabel as NSString).size(withAttributes: lblAttrs)
+                        let pillRect = CGRect(
+                            x: mid.x - lblSize.width / 2 - 7,
+                            y: mid.y - lblSize.height / 2 - 3,
+                            width: lblSize.width + 14,
+                            height: lblSize.height + 6
+                        )
+                        let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
+                        UIColor.white.setFill()
+                        pillPath.fill()
+                        UIColor.systemGray4.setStroke()
+                        pillPath.lineWidth = 0.8
+                        pillPath.stroke()
+                        (rawLabel as NSString).draw(at: CGPoint(x: pillRect.minX + 7, y: pillRect.minY + 3), withAttributes: lblAttrs)
+                    }
                 }
 
                 let paragraph = NSMutableParagraphStyle()

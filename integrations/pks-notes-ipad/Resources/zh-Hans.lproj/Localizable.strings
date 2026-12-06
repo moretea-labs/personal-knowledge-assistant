@@ -257,3 +257,8 @@
 "Duplicate Page" = "复制此页";
 "Add Connected Step" = "新增下级节点";
 "Next Step" = "下一步";
+"Edit Arrow" = "编辑连线";
+"Arrow Style" = "连线样式";
+"Condition or label (e.g. Yes / No)" = "条件或标签（如：是 / 否）";
+"Yes" = "是";
+"No" = "否";
