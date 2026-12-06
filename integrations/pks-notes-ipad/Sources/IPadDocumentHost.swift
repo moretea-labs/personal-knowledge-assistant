@@ -423,51 +423,7 @@ struct IPadDocumentHost: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(workspace.openTabs) { tab in
-                    let isActive = tab.id == document?.id
-                    HStack(spacing: 6) {
-                        Button {
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                                workspace.selectedDocument = tab
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: tab.kind.iPadSymbolName)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(isActive ? appearance.theme.accent : tab.kind.iPadTint(theme: appearance.theme))
-                                Text(tab.name)
-                                    .font(.caption.weight(isActive ? .semibold : .medium))
-                                    .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: 160, alignment: .leading)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                                workspace.closeTab(tab)
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(appearance.theme.mutedInk)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 5)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
-                    )
+                    openTabChip(for: tab)
                 }
             }
             .padding(.horizontal, 14)
@@ -478,6 +434,95 @@ struct IPadDocumentHost: View {
             Rectangle()
                 .fill(appearance.theme.hairline)
                 .frame(height: 0.5)
+        }
+    }
+
+    private func openTabChip(for tab: LeafspanDocument) -> some View {
+        let isActive = tab.id == document?.id
+        return HStack(spacing: 6) {
+            Button {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    workspace.selectedDocument = tab
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: tab.kind.iPadSymbolName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isActive ? appearance.theme.accent : tab.kind.iPadTint(theme: appearance.theme))
+                    Text(tab.name)
+                        .font(.caption.weight(isActive ? .semibold : .medium))
+                        .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
+                        .lineLimit(1)
+                        .frame(maxWidth: 160, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    workspace.closeTab(tab)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+        )
+        .hoverEffect(.highlight)
+        .contextMenu {
+            if tab.id != document?.id {
+                Button {
+                    foundation.activateCompanion(tab)
+                } label: {
+                    Label(String(localized: "Open in Split View"), systemImage: "rectangle.split.2x1")
+                }
+            }
+            Button {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    workspace.closeTab(tab)
+                }
+            } label: {
+                Label(String(localized: "Close Tab"), systemImage: "xmark")
+            }
+            if workspace.openTabs.count > 1 {
+                Button {
+                    let others = workspace.openTabs.filter { $0.id != tab.id }
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        workspace.selectedDocument = tab
+                        for other in others {
+                            workspace.closeTab(other)
+                        }
+                    }
+                } label: {
+                    Label(String(localized: "Close Other Tabs"), systemImage: "xmark.circle")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                let allTabs = workspace.openTabs
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    for item in allTabs {
+                        workspace.closeTab(item)
+                    }
+                }
+            } label: {
+                Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
+            }
         }
     }
 

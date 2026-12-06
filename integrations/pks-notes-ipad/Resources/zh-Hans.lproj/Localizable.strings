@@ -382,3 +382,6 @@
 "No handwriting text detected" = "未检测到可识别的手写文字";
 "Recognized & copied handwriting" = "已识别手写文字并复制（已接入全文搜索）";
 "Handwriting recognition failed" = "手写识别失败";
+"Open in Split View" = "在分屏中打开";
+"Close Other Tabs" = "关闭其他标签页";
+"Close All Tabs" = "关闭全部标签页";

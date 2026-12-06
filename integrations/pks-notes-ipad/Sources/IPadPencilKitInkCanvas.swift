@@ -32,8 +32,19 @@ final class IPadCanvasViewportState: ObservableObject {
 
 @MainActor
 final class IPadInkHostState: ObservableObject {
-    @Published var tool: LeafspanInkToolState
+    @Published var tool: LeafspanInkToolState {
+        willSet {
+            if tool != newValue {
+                previousTool = tool
+                if tool.kind != .eraser {
+                    previousNonEraserTool = tool
+                }
+            }
+        }
+    }
     @Published var inputPolicy: LeafspanInputPolicy
+    private var previousTool: LeafspanInkToolState = .defaultPen
+    private var previousNonEraserTool: LeafspanInkToolState = .defaultPen
     @Published var usesPixelEraser = false
     @Published private(set) var drawingPayload: Data
     @Published private(set) var externalLoadRevision = 0
@@ -75,6 +86,22 @@ final class IPadInkHostState: ObservableObject {
     func redo() {
         undoManager?.redo()
         refreshUndoAvailability()
+    }
+
+    func handlePencilDoubleTap() {
+        switch UIPencilInteraction.preferredTapAction {
+        case .ignore:
+            return
+        case .switchPrevious:
+            tool = previousTool
+        default:
+            if tool.kind == .eraser {
+                tool = previousNonEraserTool
+            } else {
+                previousNonEraserTool = tool
+                tool = LeafspanInkToolState(kind: .eraser, color: tool.color, width: tool.width)
+            }
+        }
     }
 
     func centerViewport() {
@@ -138,6 +165,9 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         canvas.bouncesZoom = true
         canvas.showsVerticalScrollIndicator = false
         canvas.showsHorizontalScrollIndicator = false
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = context.coordinator
+        canvas.addInteraction(pencilInteraction)
         context.coordinator.canvas = canvas
         configure(canvas, coordinator: context.coordinator)
         host.bindUndoManager(canvas.undoManager)
@@ -283,7 +313,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, PKCanvasViewDelegate {
+    final class Coordinator: NSObject, PKCanvasViewDelegate, UIPencilInteractionDelegate {
         var host: IPadInkHostState
         weak var canvas: PKCanvasView?
         var appliedExternalRevision = -1
@@ -312,6 +342,10 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+        }
+
+        func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+            host.handlePencilDoubleTap()
         }
 
         func normalizedPoint(
