@@ -415,6 +415,9 @@ struct IPadLibraryHubView: View {
                                 }
                         }
                     }
+                    .refreshable {
+                        workspace.refresh()
+                    }
                     .onChange(of: navigationScopeKey) { _, _ in
                         visibleLimit = initialBatchSize
                         proxy.scrollTo("shelf-top-anchor", anchor: .top)
@@ -426,14 +429,26 @@ struct IPadLibraryHubView: View {
 
     private var shelfHeader: some View {
         HStack(spacing: 12) {
-            if !folderStack.isEmpty && selectedSection == .all && !isSearchActive {
-                breadcrumbBar
-            } else {
-                Text(isSearchActive ? String(localized: "Search notes") : selectedSection.title)
-                    .font(.system(size: 26, weight: .bold, design: appearance.fontStyle.fontDesign))
-                    .tracking(-0.3)
-                    .foregroundStyle(appearance.theme.ink)
-                    .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if !folderStack.isEmpty && selectedSection == .all && !isSearchActive {
+                    breadcrumbBar
+                } else {
+                    Text(isSearchActive ? String(localized: "Search notes") : selectedSection.title)
+                        .font(.system(size: 26, weight: .bold, design: appearance.fontStyle.fontDesign))
+                        .tracking(-0.3)
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(1)
+                }
+
+                let activeTotal = isSearchActive ? workspace.searchResult.hits.count : cachedDisplayedItems.count
+                if activeTotal > 0 {
+                    Text("\(activeTotal)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                }
             }
 
             Spacer(minLength: 10)
