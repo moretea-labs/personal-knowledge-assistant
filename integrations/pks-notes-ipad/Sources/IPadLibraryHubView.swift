@@ -643,7 +643,8 @@ struct IPadLibraryHubView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IPadShelfCardButtonStyle())
+        .hoverEffect(.lift)
         .contextMenu { documentContextMenu(for: item) }
     }
 
@@ -860,12 +861,23 @@ struct IPadLibraryHubView: View {
         }
     }
 
+    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f
+    }()
+
     private func subtitle(for item: LeafspanDocument) -> String {
         if item.kind == .folder {
             return "\(item.children.count) \(String(localized: "Items"))"
         }
         let parent = item.url.deletingLastPathComponent().lastPathComponent
-        return parent.isEmpty ? kindBadgeLabel(for: item.kind) : parent
+        let base = parent.isEmpty ? kindBadgeLabel(for: item.kind) : parent
+        if let mod = item.modifiedAt ?? workspace.modificationDates[item.id] {
+            let rel = Self.relativeDateFormatter.localizedString(for: mod, relativeTo: Date())
+            return "\(base) · \(rel)"
+        }
+        return base
     }
 
     private func kindBadgeLabel(for kind: LeafspanDocumentKind) -> String {
@@ -965,24 +977,43 @@ private struct IPadShelfCardCover: View {
 
     private func folderCover(tint: Color) -> some View {
         ZStack {
+            // Subtle back-sheet depth cue so folders feel tactile & dimensional
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(tint.opacity(0.08))
+                .padding(.horizontal, 10)
+                .offset(y: -4)
+
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(appearance.theme.surface)
+                .fill(
+                    LinearGradient(
+                        colors: [appearance.theme.surface, appearance.theme.surface.opacity(0.92)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .shadow(color: Color.black.opacity(0.04), radius: 7, y: 3)
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                 )
 
             VStack(spacing: 10) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 42, weight: .regular))
-                    .foregroundStyle(tint.opacity(0.86))
+                ZStack {
+                    Circle()
+                        .fill(tint.opacity(0.11))
+                        .frame(width: 68, height: 68)
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 36, weight: .regular))
+                        .foregroundStyle(tint.opacity(0.88))
+                }
 
                 Text("\(item.children.count) \(String(localized: "Items"))")
                     .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundStyle(appearance.theme.secondaryInk)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
-                    .background(Capsule(style: .continuous).fill(appearance.theme.canvas.opacity(0.88)))
+                    .background(Capsule(style: .continuous).fill(appearance.theme.canvas.opacity(0.9)))
+                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline.opacity(0.6), lineWidth: 0.5))
             }
         }
         .aspectRatio(0.84, contentMode: .fit)
@@ -1005,6 +1036,15 @@ private struct IPadShelfCardCover: View {
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                     .background(Color.white)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(alignment: .leading) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.07), Color.clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: 7)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
@@ -1061,5 +1101,14 @@ private struct IPadShelfCardCover: View {
             }
         }
         .aspectRatio(0.84, contentMode: .fit)
+    }
+}
+
+private struct IPadShelfCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.972 : 1.0)
+            .opacity(configuration.isPressed ? 0.94 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
