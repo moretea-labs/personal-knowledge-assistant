@@ -33,6 +33,8 @@ struct IPadCanvasDiagramOverlay: View {
     let onStartConnect: (String, LeafspanCanvasConnectorStyle) -> Void
     let onEditNode: (LeafspanCanvasNode) -> Void
     let onDeleteNode: (String) -> Void
+    let onDeleteConnector: (String) -> Void
+    let onDisconnectNode: (String) -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var dragOffsets: [String: CGSize] = [:]
@@ -133,11 +135,13 @@ struct IPadCanvasDiagramOverlay: View {
                 let screenPos = effectiveCenter(for: node)
                 let size = effectiveSize(for: node)
 
+                let placeBarBelow = (screenPos.y - size.height / 2) < 145
+
                 nodeView(node, size: size, isSelected: isSelected, isConnectSource: isConnectSource)
-                    .overlay(alignment: .top) {
+                    .overlay(alignment: placeBarBelow ? .bottom : .top) {
                         if isSelected && !isReadOnly {
                             nodeActionBar(for: node)
-                                .offset(y: -48)
+                                .offset(y: placeBarBelow ? 52 : -52)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -147,7 +151,7 @@ struct IPadCanvasDiagramOverlay: View {
                     }
                     .position(x: screenPos.x, y: screenPos.y)
                     .gesture(
-                        DragGesture(minimumDistance: 4)
+                        DragGesture(minimumDistance: 5)
                             .onChanged { value in
                                 let snapped = snapDrag(for: node, rawTranslation: value.translation)
                                 dragOffsets[node.id] = snapped.screenOffset
@@ -162,11 +166,43 @@ struct IPadCanvasDiagramOverlay: View {
                                 onMoveNode(node.id, snapped.canvasPoint)
                             }
                     )
+                    .onTapGesture(count: 2) {
+                        guard !isReadOnly else { return }
+                        onEditNode(node)
+                    }
                     .onTapGesture {
                         guard !isReadOnly else { return }
                         onSelectNode(node.id)
                     }
                     .allowsHitTesting(!isReadOnly)
+            }
+
+            if !isReadOnly, let selectedID = selectedNodeID {
+                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                let attached = connectors.filter { $0.fromNodeID == selectedID || $0.toNodeID == selectedID }
+                ForEach(attached) { connector in
+                    if let from = nodesByID[connector.fromNodeID],
+                       let to = nodesByID[connector.toNodeID] {
+                        let c1 = effectiveCenter(for: from)
+                        let c2 = effectiveCenter(for: to)
+                        let mid = CGPoint(x: (c1.x + c2.x) / 2, y: (c1.y + c2.y) / 2)
+                        Button {
+                            onDeleteConnector(connector.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(Color.red.opacity(0.85)))
+                                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .position(x: mid.x, y: mid.y)
+                        .accessibilityLabel(String(localized: "Delete Arrow"))
+                    }
+                }
             }
         }
     }
@@ -336,12 +372,13 @@ struct IPadCanvasDiagramOverlay: View {
             }
 
             Text(node.title)
-                .font(.system(size: max(11, 14.5 * zoomScale), weight: node.shape == .text ? .medium : .semibold))
+                .font(.system(size: max(10.5, 14.0 * zoomScale), weight: node.shape == .text ? .medium : .semibold))
                 .foregroundStyle(customFill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : appearance.theme.ink)
-                .multilineTextAlignment(.center)
-                .lineLimit(4)
-                .padding(.horizontal, (node.shape == .diamond ? 24 : 12) * zoomScale)
-                .padding(.vertical, 6 * zoomScale)
+                .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                .lineLimit(nil)
+                .minimumScaleFactor(0.72)
+                .padding(.horizontal, (node.shape == .diamond ? 26 : 14) * zoomScale)
+                .padding(.vertical, (node.shape == .diamond ? 14 : 10) * zoomScale)
         }
         .frame(width: size.width, height: size.height)
         .shadow(
@@ -352,26 +389,32 @@ struct IPadCanvasDiagramOverlay: View {
     }
 
     private func resizeHandle(for node: LeafspanCanvasNode) -> some View {
-        Circle()
-            .fill(appearance.theme.canvas)
-            .frame(width: 16, height: 16)
-            .overlay(Circle().strokeBorder(appearance.theme.accent, lineWidth: 2))
-            .offset(x: 6, y: 6)
-            .gesture(
-                DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        resizeDeltas[node.id] = value.translation
-                    }
-                    .onEnded { value in
-                        let safeZoom = max(0.2, zoomScale)
-                        let newSize = CGSize(
-                            width: max(80, CGFloat(node.width) + value.translation.width / safeZoom),
-                            height: max(40, CGFloat(node.height) + value.translation.height / safeZoom)
-                        )
-                        resizeDeltas[node.id] = nil
-                        onResizeNode(node.id, newSize)
-                    }
-            )
+        ZStack {
+            Color.clear
+                .frame(width: 44, height: 44)
+            Circle()
+                .fill(appearance.theme.canvas)
+                .frame(width: 16, height: 16)
+                .overlay(Circle().strokeBorder(appearance.theme.accent, lineWidth: 2))
+                .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+        }
+        .contentShape(Rectangle())
+        .offset(x: 16, y: 16)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 2)
+                .onChanged { value in
+                    resizeDeltas[node.id] = value.translation
+                }
+                .onEnded { value in
+                    let safeZoom = max(0.2, zoomScale)
+                    let newSize = CGSize(
+                        width: max(80, CGFloat(node.width) + value.translation.width / safeZoom),
+                        height: max(44, CGFloat(node.height) + value.translation.height / safeZoom)
+                    )
+                    resizeDeltas[node.id] = nil
+                    onResizeNode(node.id, newSize)
+                }
+        )
     }
 
     private func nodeActionBar(for node: LeafspanCanvasNode) -> some View {
@@ -416,6 +459,12 @@ struct IPadCanvasDiagramOverlay: View {
                     }
                     Button { onStartConnect(node.id, .dashed) } label: {
                         Label(String(localized: "Dashed Arrow"), systemImage: "ellipsis")
+                    }
+                    if connectors.contains(where: { $0.fromNodeID == node.id || $0.toNodeID == node.id }) {
+                        Divider()
+                        Button(role: .destructive) { onDisconnectNode(node.id) } label: {
+                            Label(String(localized: "Disconnect Arrows"), systemImage: "link.badge.minus")
+                        }
                     }
                 } label: {
                     Image(systemName: "arrow.right.circle")

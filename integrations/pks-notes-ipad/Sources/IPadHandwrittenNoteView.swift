@@ -259,21 +259,39 @@ struct IPadHandwrittenNoteView: View {
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
         }
-        .alert(
-            String(localized: "Edit Shape"),
-            isPresented: Binding(
-                get: { editingNode != nil },
-                set: { if !$0 { editingNode = nil } }
-            )
-        ) {
-            TextField(String(localized: "Label"), text: $editingNodeTitle)
-            Button(String(localized: "Cancel"), role: .cancel) { editingNode = nil }
-            Button(String(localized: "Save")) {
-                if let node = editingNode {
-                    renameNode(node.id, to: editingNodeTitle)
+        .sheet(item: $editingNode) { node in
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextEditor(text: $editingNodeTitle)
+                        .font(.body)
+                        .foregroundStyle(appearance.theme.ink)
+                        .scrollContentBackground(.hidden)
+                        .padding(12)
+                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Text(String(localized: "Supports multiple lines — node size expands automatically to fit."))
+                        .font(.caption)
+                        .foregroundStyle(appearance.theme.mutedInk)
                 }
-                editingNode = nil
+                .padding(16)
+                .background(appearance.theme.canvas)
+                .navigationTitle(String(localized: "Edit Shape"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(String(localized: "Cancel")) {
+                            editingNode = nil
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Save")) {
+                            renameNode(node.id, to: editingNodeTitle)
+                            editingNode = nil
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
             }
+            .presentationDetents([.medium])
         }
     }
 
@@ -713,7 +731,9 @@ struct IPadHandwrittenNoteView: View {
                 editingNodeTitle = node.title
                 editingNode = node
             },
-            onDeleteNode: { id in deleteNode(id) }
+            onDeleteNode: { id in deleteNode(id) },
+            onDeleteConnector: { id in deleteConnector(id) },
+            onDisconnectNode: { id in disconnectNode(id) }
         )
     }
 
@@ -855,8 +875,10 @@ struct IPadHandwrittenNoteView: View {
         guard var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
         pushDiagramUndoSnapshot(from: current)
-        current.nodes[idx].x = max(60, Double(point.x))
-        current.nodes[idx].y = max(60, Double(point.y))
+        let minX = max(60.0, current.nodes[idx].width / 2 + 12)
+        let minY = max(60.0, current.nodes[idx].height / 2 + 12)
+        current.nodes[idx].x = max(minX, Double(point.x))
+        current.nodes[idx].y = max(minY, Double(point.y))
         descriptor = current
         persistDescriptor(current)
     }
@@ -908,6 +930,37 @@ struct IPadHandwrittenNoteView: View {
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
         pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].title = cleaned
+        let shape = current.nodes[idx].shape
+        let padX: CGFloat = shape == .diamond ? 56 : 32
+        let padY: CGFloat = shape == .diamond ? 36 : 24
+        let maxInnerWidth: CGFloat = shape == .diamond ? 240 : 300
+        let font = UIFont.systemFont(ofSize: 14.5, weight: shape == .text ? .medium : .semibold)
+        let measured = (cleaned as NSString).boundingRect(
+            with: CGSize(width: maxInnerWidth, height: 1200),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        let neededWidth = ceil(measured.width) + padX
+        let neededHeight = ceil(measured.height) + padY
+        current.nodes[idx].width = max(current.nodes[idx].width, min(360, Double(neededWidth)))
+        current.nodes[idx].height = max(current.nodes[idx].height, Double(neededHeight))
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func deleteConnector(_ id: String) {
+        guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
+        current.connectors.removeAll { $0.id == id }
+        descriptor = current
+        persistDescriptor(current)
+    }
+
+    private func disconnectNode(_ id: String) {
+        guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
+        current.connectors.removeAll { $0.fromNodeID == id || $0.toNodeID == id }
         descriptor = current
         persistDescriptor(current)
     }
@@ -1554,8 +1607,22 @@ struct IPadHandwrittenNoteView: View {
                     path.lineWidth = 1.5
                     path.stroke()
 
-                    let textRect = rect.insetBy(dx: 12, dy: max(6, (rect.height - 22) / 2))
-                    (node.title as NSString).draw(in: textRect, withAttributes: textAttrs)
+                    let padX: CGFloat = node.shape == .diamond ? 24 : 12
+                    let innerWidth = max(40, rect.width - padX * 2)
+                    let measured = (node.title as NSString).boundingRect(
+                        with: CGSize(width: innerWidth, height: max(20, rect.height - 12)),
+                        options: [.usesLineFragmentOrigin, .usesFontLeading],
+                        attributes: textAttrs,
+                        context: nil
+                    )
+                    let dy = max(6, (rect.height - ceil(measured.height)) / 2)
+                    let textRect = CGRect(
+                        x: rect.minX + padX,
+                        y: rect.minY + dy,
+                        width: innerWidth,
+                        height: max(ceil(measured.height), rect.height - dy * 2)
+                    )
+                    (node.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: textAttrs, context: nil)
                 }
             }
         }.value

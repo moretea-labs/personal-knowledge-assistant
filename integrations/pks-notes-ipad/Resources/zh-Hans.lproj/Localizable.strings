@@ -249,3 +249,6 @@
 "Next Tab" = "下一个标签页";
 "Wiki Link" = "双链引用";
 "Hide Keyboard" = "收起键盘";
+"Delete Arrow" = "删除连线";
+"Disconnect Arrows" = "断开全部连线";
+"Supports multiple lines — node size expands automatically to fit." = "支持多行输入，保存时节点会自动扩展尺寸以完整显示文字。";
