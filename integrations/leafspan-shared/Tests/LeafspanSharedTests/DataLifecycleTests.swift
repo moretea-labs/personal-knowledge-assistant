@@ -58,4 +58,36 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(report.reclaimableBytes, 5)
         XCTAssertTrue(fm.fileExists(atPath: orphan.path))
     }
+
+    func testSafeFileWriterPreservesExternalEditAndSavesConflictCopy() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-SafeWrite-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Note.md")
+        let initialOutcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "# Initial",
+            to: noteURL,
+            expectedModifiedAt: nil
+        )
+        guard case .written(let initialMod) = initialOutcome else {
+            return XCTFail("Expected initial write")
+        }
+
+        try "# External Edit".write(to: noteURL, atomically: true, encoding: .utf8)
+        let newerDate = (initialMod ?? Date()).addingTimeInterval(10)
+        try fm.setAttributes([.modificationDate: newerDate], ofItemAtPath: noteURL.path)
+
+        let conflictOutcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "# Local Draft",
+            to: noteURL,
+            expectedModifiedAt: initialMod
+        )
+        guard case .conflictSaved(let conflictURL, _) = conflictOutcome else {
+            return XCTFail("Expected conflict copy when disk mtime advanced")
+        }
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# External Edit")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "# Local Draft")
+    }
 }

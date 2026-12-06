@@ -1,0 +1,60 @@
+import Foundation
+
+public enum LeafspanSafeWriteOutcome: Equatable, Sendable {
+    case written(modifiedAt: Date?)
+    case conflictSaved(conflictURL: URL, modifiedAt: Date?)
+}
+
+public enum LeafspanSafeFileWriter: Sendable {
+    public static func writeTextAtomically(
+        _ text: String,
+        to url: URL,
+        expectedModifiedAt: Date?,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> LeafspanSafeWriteOutcome {
+        let target = url.standardizedFileURL
+        if let expected = expectedModifiedAt,
+           fileManager.fileExists(atPath: target.path),
+           let attrs = try? fileManager.attributesOfItem(atPath: target.path),
+           let diskModified = attrs[.modificationDate] as? Date,
+           abs(diskModified.timeIntervalSince(expected)) > 1.0 {
+            let diskText = try? String(contentsOf: target, encoding: .utf8)
+            if diskText != text {
+                let conflictURL = uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                try Data(text.utf8).write(to: conflictURL, options: [.atomic])
+                return .conflictSaved(conflictURL: conflictURL, modifiedAt: diskModified)
+            }
+        }
+
+        let parent = target.deletingLastPathComponent()
+        if !fileManager.fileExists(atPath: parent.path) {
+            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        try Data(text.utf8).write(to: target, options: [.atomic])
+        let updatedModified = (try? fileManager.attributesOfItem(atPath: target.path)[.modificationDate]) as? Date
+        return .written(modifiedAt: updatedModified)
+    }
+
+    private static func uniqueConflictURL(for url: URL, now: Date, fileManager: FileManager) -> URL {
+        let dir = url.deletingLastPathComponent()
+        let ext = url.pathExtension
+        let stem = url.deletingPathExtension().lastPathComponent
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+        let stamp = formatter.string(from: now)
+
+        var candidateIndex = 0
+        while true {
+            let suffix = candidateIndex == 0 ? "" : "-\(candidateIndex)"
+            let baseName = "\(stem) (Conflict \(stamp)\(suffix))"
+            let filename = ext.isEmpty ? baseName : "\(baseName).\(ext)"
+            let candidate = dir.appendingPathComponent(filename)
+            if !fileManager.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            candidateIndex += 1
+        }
+    }
+}
