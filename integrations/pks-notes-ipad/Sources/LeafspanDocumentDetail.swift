@@ -1,5 +1,6 @@
 import LeafspanShared
 import PDFKit
+import PencilKit
 import SwiftUI
 import UIKit
 
@@ -1243,7 +1244,26 @@ private struct PDFFilePreview: View {
     @State private var pdfStatusTask: Task<Void, Never>?
     @State private var pdfSaveTask: Task<Void, Never>?
     @State private var hasPendingPDFSave = false
+    @State private var isPDFInkMode = false
+    @State private var pdfInkColorIndex = 0
+    @State private var pdfInkWidthTier = 0
+    @State private var pdfInkIsMarker = false
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
+
+    private var activePDFInkColor: UIColor {
+        let palette: [UIColor] = [
+            UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0),
+            UIColor.systemBlue,
+            UIColor.systemRed,
+            UIColor.systemOrange
+        ]
+        return palette[min(max(0, pdfInkColorIndex), palette.count - 1)]
+    }
+
+    private var activePDFInkWidth: CGFloat {
+        if pdfInkIsMarker { return 14 }
+        return pdfInkWidthTier == 0 ? 2.5 : 5.0
+    }
 
     var body: some View {
         Group {
@@ -1376,6 +1396,10 @@ private struct PDFFilePreview: View {
                     currentPage: $currentPage,
                     highlightRequest: $highlightRequest,
                     focusedSelection: $focusedSelection,
+                    isInkMode: isPDFInkMode,
+                    inkColor: activePDFInkColor,
+                    inkLineWidth: activePDFInkWidth,
+                    inkIsMarker: pdfInkIsMarker,
                     onSelectAnnotation: { tapped in
                         withAnimation(.easeInOut(duration: 0.16)) {
                             selectedAnnotation = tapped
@@ -1424,7 +1448,10 @@ private struct PDFFilePreview: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
 
-                    if let activeAnn = selectedAnnotation {
+                    if isPDFInkMode {
+                        pdfInkToolbar(in: document)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let activeAnn = selectedAnnotation {
                         pdfSelectedAnnotationBar(activeAnn, in: document)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -1598,6 +1625,27 @@ private struct PDFFilePreview: View {
                         .popover(isPresented: $showsPDFHighlights) {
                             pdfHighlightsPopover(for: document)
                         }
+
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                isPDFInkMode.toggle()
+                                if isPDFInkMode {
+                                    selectedAnnotation = nil
+                                }
+                            }
+                            showPDFStatus(
+                                isPDFInkMode
+                                    ? String(localized: "PDF Ink Mode · Draw directly on page")
+                                    : String(localized: "PDF Ink Mode off")
+                            )
+                        } label: {
+                            Image(systemName: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(isPDFInkMode ? appearance.theme.accent : appearance.theme.ink)
+                                .frame(width: 38, height: 38)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Draw on PDF"))
 
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -2166,6 +2214,143 @@ private struct PDFFilePreview: View {
         }
     }
 
+    private func clearCurrentPageInk(in doc: PDFDocument) {
+        let index = min(max(0, currentPage - 1), max(0, doc.pageCount - 1))
+        guard let page = doc.page(at: index) else { return }
+        let inks = page.annotations.filter { $0.type == "Ink" }
+        guard !inks.isEmpty else {
+            showPDFStatus(String(localized: "No ink on this page"))
+            return
+        }
+        var removed: [(PDFPage, PDFAnnotation)] = []
+        for ann in inks {
+            page.removeAnnotation(ann)
+            removed.append((page, ann))
+        }
+        pdfUndoStack.append(.removed(removed))
+        savePDFAnnotations(doc)
+        showPDFStatus(String(localized: "Cleared page ink"))
+    }
+
+    private func pdfInkToolbar(in doc: PDFDocument) -> some View {
+        let swatches: [(idx: Int, preview: Color)] = [
+            (0, Color(red: 0.12, green: 0.15, blue: 0.20)),
+            (1, .blue),
+            (2, .red),
+            (3, .orange),
+        ]
+        return HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Button {
+                    pdfInkIsMarker = false
+                } label: {
+                    Image(systemName: "pencil.tip")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(!pdfInkIsMarker ? appearance.theme.accent : appearance.theme.secondaryInk)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(!pdfInkIsMarker ? appearance.theme.selectionFill : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Pen"))
+
+                Button {
+                    pdfInkIsMarker = true
+                } label: {
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(pdfInkIsMarker ? appearance.theme.accent : appearance.theme.secondaryInk)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(pdfInkIsMarker ? appearance.theme.selectionFill : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Marker"))
+            }
+
+            Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+
+            HStack(spacing: 7) {
+                ForEach(swatches, id: \.idx) { swatch in
+                    Button {
+                        pdfInkColorIndex = swatch.idx
+                    } label: {
+                        Circle()
+                            .fill(swatch.preview)
+                            .frame(width: 20, height: 20)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(appearance.theme.accent, lineWidth: pdfInkColorIndex == swatch.idx ? 2.2 : 0)
+                                    .padding(-2.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !pdfInkIsMarker {
+                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                HStack(spacing: 4) {
+                    ForEach(0..<2, id: \.self) { tier in
+                        Button {
+                            pdfInkWidthTier = tier
+                        } label: {
+                            Circle()
+                                .fill(pdfInkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
+                                .frame(width: 26, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+
+            Button {
+                undoLastPDFAnnotation(in: doc)
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(pdfUndoStack.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .disabled(pdfUndoStack.isEmpty)
+            .keyboardShortcut("z", modifiers: .command)
+            .accessibilityLabel(String(localized: "Undo"))
+
+            Button {
+                clearCurrentPageInk(in: doc)
+            } label: {
+                Image(systemName: "eraser")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.red.opacity(0.85))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Clear Page Ink"))
+
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                    isPDFInkMode = false
+                }
+            } label: {
+                Text(String(localized: "Done"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
+        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.8))
+        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
+    }
+
     private func pdfSelectedAnnotationBar(_ active: IPadSelectedPDFAnnotation, in doc: PDFDocument) -> some View {
         let swatches: [(id: String, uiColor: UIColor, preview: Color)] = [
             ("yellow", UIColor.systemYellow.withAlphaComponent(0.45), .yellow),
@@ -2449,11 +2634,19 @@ private struct PDFKitReader: UIViewRepresentable {
     @Binding var currentPage: Int
     @Binding var highlightRequest: IPadPDFHighlightRequest?
     @Binding var focusedSelection: PDFSelection?
+    var isInkMode: Bool = false
+    var inkColor: UIColor = .label
+    var inkLineWidth: CGFloat = 2.5
+    var inkIsMarker: Bool = false
     var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)? = nil
     var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(currentPage: $currentPage, onSelectAnnotation: onSelectAnnotation)
+        Coordinator(
+            currentPage: $currentPage,
+            onSelectAnnotation: onSelectAnnotation,
+            onDidAnnotate: onDidAnnotate
+        )
     }
 
     func makeUIView(context: Context) -> PDFView {
@@ -2468,6 +2661,13 @@ private struct PDFKitReader: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.currentPage = $currentPage
         context.coordinator.onSelectAnnotation = onSelectAnnotation
+        context.coordinator.onDidAnnotate = onDidAnnotate
+        context.coordinator.updateInkOverlay(
+            enabled: isInkMode,
+            color: inkColor,
+            lineWidth: inkLineWidth,
+            isMarker: inkIsMarker
+        )
 
         if view.document !== document {
             view.document = document
@@ -2570,19 +2770,28 @@ private struct PDFKitReader: UIViewRepresentable {
         coordinator.detach()
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, PKCanvasViewDelegate {
         var currentPage: Binding<Int>
         var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?
+        var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)?
         private weak var view: PDFView?
         private var token: NSObjectProtocol?
         private var tapRecognizer: UITapGestureRecognizer?
+        private var inkOverlay: PKCanvasView?
+        private var isInkModeEnabled = false
+        private var inkColor: UIColor = .label
+        private var inkLineWidth: CGFloat = 2.5
+        private var inkIsMarker = false
+        private var isCommittingInk = false
 
         init(
             currentPage: Binding<Int>,
-            onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?
+            onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?,
+            onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)?
         ) {
             self.currentPage = currentPage
             self.onSelectAnnotation = onSelectAnnotation
+            self.onDidAnnotate = onDidAnnotate
         }
 
         func attach(to view: PDFView) {
@@ -2600,6 +2809,33 @@ private struct PDFKitReader: UIViewRepresentable {
             tap.delegate = self
             view.addGestureRecognizer(tap)
             self.tapRecognizer = tap
+
+            let canvas = PKCanvasView(frame: view.bounds)
+            canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            canvas.backgroundColor = .clear
+            canvas.isOpaque = false
+            canvas.isScrollEnabled = false
+            canvas.drawingPolicy = .anyInput
+            canvas.delegate = self
+            canvas.isHidden = true
+            canvas.isUserInteractionEnabled = false
+            view.addSubview(canvas)
+            self.inkOverlay = canvas
+        }
+
+        func updateInkOverlay(enabled: Bool, color: UIColor, lineWidth: CGFloat, isMarker: Bool) {
+            isInkModeEnabled = enabled
+            inkColor = color
+            inkLineWidth = lineWidth
+            inkIsMarker = isMarker
+            guard let canvas = inkOverlay else { return }
+            canvas.isHidden = !enabled
+            canvas.isUserInteractionEnabled = enabled
+            if enabled {
+                let effectiveColor = isMarker ? color.withAlphaComponent(0.35) : color
+                canvas.tool = PKInkingTool(isMarker ? .marker : .pen, color: effectiveColor, width: lineWidth)
+                view?.bringSubviewToFront(canvas)
+            }
         }
 
         func detach() {
@@ -2609,9 +2845,79 @@ private struct PDFKitReader: UIViewRepresentable {
             if let tapRecognizer, let view {
                 view.removeGestureRecognizer(tapRecognizer)
             }
+            inkOverlay?.delegate = nil
+            inkOverlay?.removeFromSuperview()
+            inkOverlay = nil
             tapRecognizer = nil
             token = nil
             view = nil
+        }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard !isCommittingInk,
+                  isInkModeEnabled,
+                  let pdfView = view,
+                  !canvasView.drawing.strokes.isEmpty else { return }
+            isCommittingInk = true
+            defer { isCommittingInk = false }
+
+            let scale = max(pdfView.scaleFactor, 0.25)
+            let pageLineWidth = max(1.0, inkLineWidth / scale)
+            var created: [(PDFPage, PDFAnnotation)] = []
+
+            for stroke in canvasView.drawing.strokes {
+                var canvasPoints = stroke.path.interpolatedPoints(by: .distance(3.0)).map(\.location)
+                if canvasPoints.isEmpty { continue }
+                if canvasPoints.count == 1, let only = canvasPoints.first {
+                    canvasPoints.append(CGPoint(x: only.x + 0.5, y: only.y + 0.5))
+                }
+                let mid = canvasPoints[canvasPoints.count / 2]
+                let midInPDF = canvasView.convert(mid, to: pdfView)
+                guard let page = pdfView.page(for: midInPDF, nearest: true) else { continue }
+
+                let pagePoints = canvasPoints.map { pt in
+                    pdfView.convert(canvasView.convert(pt, to: pdfView), to: page)
+                }
+                guard let first = pagePoints.first else { continue }
+                var minX = first.x, maxX = first.x
+                var minY = first.y, maxY = first.y
+                for pt in pagePoints {
+                    if pt.x < minX { minX = pt.x }
+                    if pt.x > maxX { maxX = pt.x }
+                    if pt.y < minY { minY = pt.y }
+                    if pt.y > maxY { maxY = pt.y }
+                }
+                let pad = max(6.0, pageLineWidth * 2.0)
+                let bounds = CGRect(
+                    x: minX - pad,
+                    y: minY - pad,
+                    width: max(1.0, maxX - minX) + pad * 2.0,
+                    height: max(1.0, maxY - minY) + pad * 2.0
+                )
+
+                let bezier = UIBezierPath()
+                bezier.move(to: CGPoint(x: first.x - bounds.minX, y: first.y - bounds.minY))
+                for pt in pagePoints.dropFirst() {
+                    bezier.addLine(to: CGPoint(x: pt.x - bounds.minX, y: pt.y - bounds.minY))
+                }
+
+                let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+                let border = PDFBorder()
+                border.lineWidth = pageLineWidth
+                annotation.border = border
+                annotation.color = inkIsMarker ? inkColor.withAlphaComponent(0.35) : inkColor
+                annotation.add(bezier)
+                page.addAnnotation(annotation)
+                created.append((page, annotation))
+            }
+
+            canvasView.drawing = PKDrawing()
+            if !created.isEmpty {
+                let batch = created
+                DispatchQueue.main.async { [weak self] in
+                    self?.onDidAnnotate?(.added(batch), nil)
+                }
+            }
         }
 
         func gestureRecognizer(
@@ -2622,22 +2928,23 @@ private struct PDFKitReader: UIViewRepresentable {
         }
 
         @objc private func handlePDFTap(_ recognizer: UITapGestureRecognizer) {
-            guard recognizer.state == .ended, let view else { return }
+            guard !isInkModeEnabled, recognizer.state == .ended, let view else { return }
             let location = recognizer.location(in: view)
             guard let page = view.page(for: location, nearest: false) else {
                 onSelectAnnotation?(nil)
                 return
             }
             let pagePoint = view.convert(location, to: page)
+            let isSelectableType: (PDFAnnotation) -> Bool = { ann in
+                ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" || ann.type == "Ink"
+            }
             var matched: PDFAnnotation?
-            if let direct = page.annotation(at: pagePoint),
-               direct.type == "Highlight" || direct.type == "Underline" || direct.type == "StrikeOut" {
+            if let direct = page.annotation(at: pagePoint), isSelectableType(direct) {
                 matched = direct
             } else {
                 let hitBox = CGRect(x: pagePoint.x - 6, y: pagePoint.y - 6, width: 12, height: 12)
                 matched = page.annotations.first { ann in
-                    (ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut")
-                        && ann.bounds.intersects(hitBox)
+                    isSelectableType(ann) && ann.bounds.intersects(hitBox)
                 }
             }
             if let ann = matched {

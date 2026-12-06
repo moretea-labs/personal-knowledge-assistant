@@ -344,3 +344,10 @@
 "Copied quote with page link" = "已复制引用与双向页码链接";
 "Inserted highlights into Study Note" = "已将全部高亮插入学习笔记";
 "Copied highlights with page links" = "已复制全部高亮与页码链接";
+"Draw on PDF" = "在 PDF 上手绘批注";
+"PDF Ink Mode · Draw directly on page" = "PDF 笔迹模式 · 可直接在页面书写";
+"PDF Ink Mode off" = "已退出 PDF 笔迹模式";
+"Marker" = "荧光笔";
+"Clear Page Ink" = "清除本页笔迹";
+"Cleared page ink" = "已清除本页笔迹";
+"No ink on this page" = "当前页暂无笔迹";
