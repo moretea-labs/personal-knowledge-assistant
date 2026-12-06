@@ -278,3 +278,6 @@
 "Summary" = "Summary";
 "Auto-Arrange Flowchart" = "Auto-Arrange Flowchart";
 "Align Center Column" = "Align Center Column";
+"Copy as Mermaid" = "Copy as Mermaid";
+"Copied image to clipboard" = "Copied image to clipboard";
+"Copied Mermaid flowchart" = "Copied Mermaid flowchart";

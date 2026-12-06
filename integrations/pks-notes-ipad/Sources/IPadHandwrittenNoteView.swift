@@ -223,6 +223,18 @@ struct IPadHandwrittenNoteView: View {
                         .padding(.top, 8)
                         .padding(.horizontal, 14)
 
+                    if let statusMessage {
+                        IPadFloatingGlassPill(cornerRadius: 14) {
+                            Text(statusMessage)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(appearance.theme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                        }
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                    }
+
                     if connectingFromNodeID != nil {
                         IPadFloatingGlassPill(cornerRadius: 14) {
                             HStack(spacing: 6) {
@@ -268,6 +280,9 @@ struct IPadHandwrittenNoteView: View {
         }
         .onChange(of: inkState.usesPixelEraser) { _, newValue in
             pixelEraserPreference = newValue
+        }
+        .onChange(of: colorScheme) { _, _ in
+            applyToolSettings()
         }
         .onChange(of: inkState.inputPolicy.fingerDraws) { _, newValue in
             fingerDrawsPreference = newValue
@@ -785,6 +800,20 @@ struct IPadHandwrittenNoteView: View {
                         Task { await exportDocumentPDF() }
                     } label: {
                         Label(String(localized: "Export PDF"), systemImage: "doc.richtext")
+                    }
+
+                    Button {
+                        Task { await copyCurrentPageImage() }
+                    } label: {
+                        Label(String(localized: "Copy Image"), systemImage: "doc.on.clipboard")
+                    }
+
+                    if !activePageNodes.isEmpty {
+                        Button {
+                            copyDiagramAsMermaid()
+                        } label: {
+                            Label(String(localized: "Copy as Mermaid"), systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
                     }
 
                     Divider()
@@ -1716,6 +1745,77 @@ struct IPadHandwrittenNoteView: View {
             try? await packageStore.saveDocument(doc)
             await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
         }
+    }
+
+    private func showTransientStatus(_ message: String) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            statusMessage = message
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
+            if statusMessage == message {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    statusMessage = nil
+                }
+            }
+        }
+    }
+
+    private func copyCurrentPageImage() async {
+        guard let descriptor, currentPageIndex < descriptor.pages.count else { return }
+        isExporting = true
+        defer { isExporting = false }
+        let page = descriptor.pages[currentPageIndex]
+        let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
+        let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
+        let image = await renderCompositePageImage(
+            page: page,
+            payload: inkState.drawingPayload,
+            nodes: pageNodes,
+            connectors: pageConnectors
+        )
+        platform.copyImage(image)
+        showTransientStatus(String(localized: "Copied image to clipboard"))
+    }
+
+    private func copyDiagramAsMermaid() {
+        let nodes = activePageNodes
+        guard !nodes.isEmpty else { return }
+        var idMap: [String: String] = [:]
+        var lines: [String] = ["```mermaid", "flowchart TD"]
+        for (idx, node) in nodes.enumerated() {
+            let mID = "N\(idx + 1)"
+            idMap[node.id] = mID
+            let escaped = node.title
+                .replacingOccurrences(of: "\"", with: "'")
+                .replacingOccurrences(of: "\n", with: "<br/>")
+            let decl: String
+            switch node.shape {
+            case .rounded:
+                decl = "    \(mID)([\"\(escaped)\"])"
+            case .diamond:
+                decl = "    \(mID){\"\(escaped)\"}"
+            case .ellipse:
+                decl = "    \(mID)((\"\(escaped)\"))"
+            case .rectangle, .sticky, .text:
+                decl = "    \(mID)[\"\(escaped)\"]"
+            }
+            lines.append(decl)
+        }
+        for conn in activePageConnectors {
+            guard let fromID = idMap[conn.fromNodeID], let toID = idMap[conn.toNodeID] else { continue }
+            let arrow = conn.style == .dashed ? "-.->" : "-->"
+            if let raw = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                let safeLabel = raw.replacingOccurrences(of: "|", with: "-")
+                lines.append("    \(fromID) \(arrow)|\(safeLabel)| \(toID)")
+            } else {
+                lines.append("    \(fromID) \(arrow) \(toID)")
+            }
+        }
+        lines.append("```")
+        platform.copyText(lines.joined(separator: "\n"))
+        showTransientStatus(String(localized: "Copied Mermaid flowchart"))
     }
 
     private func exportCurrentPagePNG() async {

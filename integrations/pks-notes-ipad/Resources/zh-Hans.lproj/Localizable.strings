@@ -278,3 +278,6 @@
 "Summary" = "总结";
 "Auto-Arrange Flowchart" = "一键纵向整理";
 "Align Center Column" = "水平居中对齐";
+"Copy as Mermaid" = "复制为 Mermaid 代码";
+"Copied image to clipboard" = "已复制页面图片";
+"Copied Mermaid flowchart" = "已复制 Mermaid 流程图代码";
