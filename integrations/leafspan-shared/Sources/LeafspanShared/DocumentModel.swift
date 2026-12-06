@@ -17,24 +17,36 @@ public enum LeafspanDocumentKind: String, Codable, Hashable, Sendable {
         }
 
         let pathExtension = url.pathExtension.lowercased()
+        switch pathExtension {
+        case "md", "markdown":
+            self = .markdown
+            return
+        case "pdf":
+            self = .pdf
+            return
+        case "leafnote":
+            self = .handwritten
+            return
+        case "mindnode", "xmind", "opml":
+            self = .mindMap
+            return
+        case "png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "tiff", "tif", "bmp", "svg", "avif":
+            self = .image
+            return
+        case "":
+            self = .other
+            return
+        default:
+            break
+        }
+
         if let type = UTType(filenameExtension: pathExtension),
            type.conforms(to: .image) {
             self = .image
             return
         }
 
-        switch pathExtension {
-        case "md", "markdown":
-            self = .markdown
-        case "pdf":
-            self = .pdf
-        case "mindnode", "xmind", "opml":
-            self = .mindMap
-        case "leafnote":
-            self = .handwritten
-        default:
-            self = .other
-        }
+        self = .other
     }
 
     public var opensInsideLeafspan: Bool {
@@ -48,19 +60,26 @@ public enum LeafspanDocumentKind: String, Codable, Hashable, Sendable {
 }
 
 public struct LeafspanDocument: Identifiable, Hashable, Sendable {
+    public let id: String
     public let url: URL
+    public let name: String
     public let kind: LeafspanDocumentKind
     public let children: [LeafspanDocument]
+    public let modifiedAt: Date?
 
-    public init(url: URL, kind: LeafspanDocumentKind, children: [LeafspanDocument] = []) {
+    public init(
+        url: URL,
+        kind: LeafspanDocumentKind,
+        children: [LeafspanDocument] = [],
+        modifiedAt: Date? = nil
+    ) {
         self.url = url
         self.kind = kind
         self.children = children
-    }
-
-    public var id: String { url.standardizedFileURL.path }
-
-    public var name: String {
-        (kind == .markdown || kind == .handwritten) ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+        self.modifiedAt = modifiedAt
+        self.id = url.standardizedFileURL.path
+        self.name = (kind == .markdown || kind == .handwritten)
+            ? url.deletingPathExtension().lastPathComponent
+            : url.lastPathComponent
     }
 }

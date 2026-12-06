@@ -213,4 +213,34 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(conn1.points.count, 7)
         XCTAssertEqual(conn1, conn2)
     }
+
+    func testWorkspaceScannerPopulatesModifiedAtAndPrecomputedMetadata() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("leafspan-scan-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let mdURL = tempDir.appendingPathComponent("Guide.md")
+        try Data("# Hello".utf8).write(to: mdURL)
+        let pdfURL = tempDir.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4".utf8).write(to: pdfURL)
+        let imgURL = tempDir.appendingPathComponent("Diagram.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: imgURL)
+        let noteURL = tempDir.appendingPathComponent("Flow.leafnote", isDirectory: true)
+        try fm.createDirectory(at: noteURL, withIntermediateDirectories: true)
+
+        let scanned = try LeafspanWorkspaceScanner.scan(root: tempDir, recursive: true)
+        XCTAssertEqual(scanned.count, 4)
+
+        let byName = Dictionary(uniqueKeysWithValues: scanned.map { ($0.name, $0) })
+        XCTAssertEqual(byName["Guide"]?.kind, .markdown)
+        XCTAssertEqual(byName["Paper.pdf"]?.kind, .pdf)
+        XCTAssertEqual(byName["Diagram.png"]?.kind, .image)
+        XCTAssertEqual(byName["Flow"]?.kind, .handwritten)
+
+        for doc in scanned {
+            XCTAssertNotNil(doc.modifiedAt, "Scanner should capture contentModificationDate in single pass for \(doc.name)")
+            XCTAssertEqual(doc.id, doc.url.standardizedFileURL.path)
+        }
+    }
 }

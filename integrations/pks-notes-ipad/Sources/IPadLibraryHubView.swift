@@ -167,8 +167,8 @@ struct IPadLibraryHubView: View {
             return base.sorted { lhs, rhs in
                 if lhs.kind == .folder, rhs.kind != .folder { return true }
                 if lhs.kind != .folder, rhs.kind == .folder { return false }
-                let lDate = modificationDates[lhs.url.standardizedFileURL.path] ?? .distantPast
-                let rDate = modificationDates[rhs.url.standardizedFileURL.path] ?? .distantPast
+                let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
+                let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
                 if lDate != rDate { return lDate > rDate }
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }

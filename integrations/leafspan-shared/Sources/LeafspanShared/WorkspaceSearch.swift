@@ -77,7 +77,7 @@ public enum LeafspanWorkspaceSearch {
         for (order, entry) in entries.enumerated() {
             if Task.isCancelled { break }
             let item = entry.item
-            let itemPath = item.url.standardizedFileURL.path
+            let itemPath = item.id
             guard itemPath.hasPrefix(rootPathPrefix) else { continue }
             let path = String(itemPath.dropFirst(rootPathPrefixLength))
             // Quick Open already owns normalized folder/name keys for this exact

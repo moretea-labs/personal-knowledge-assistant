@@ -92,9 +92,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
         func visit(_ items: [LeafspanDocument]) {
             for item in items {
-                let path = item.url.standardizedFileURL.path
+                let path = item.id
                 byPath[path] = item
-                if let date = try? item.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+                if let date = item.modifiedAt {
                     mtimes[path] = date
                 }
                 if item.kind == .folder {

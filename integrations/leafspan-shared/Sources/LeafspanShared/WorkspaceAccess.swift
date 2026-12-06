@@ -52,7 +52,8 @@ public enum LeafspanWorkspaceScanner {
             .isDirectoryKey,
             .isRegularFileKey,
             .isSymbolicLinkKey,
-            .isHiddenKey
+            .isHiddenKey,
+            .contentModificationDateKey
         ]
         let urls = try FileManager.default.contentsOfDirectory(
             at: root,
@@ -68,10 +69,11 @@ public enum LeafspanWorkspaceScanner {
                 return nil
             }
 
+            let modifiedAt = values.contentModificationDate
             if values.isDirectory == true {
                 let packageKind = LeafspanDocumentKind(url: url)
                 if packageKind == .mindMap || packageKind == .handwritten {
-                    return LeafspanDocument(url: url, kind: packageKind)
+                    return LeafspanDocument(url: url, kind: packageKind, modifiedAt: modifiedAt)
                 }
                 if ignoredDirectoryNames.contains(url.lastPathComponent) {
                     return nil
@@ -87,13 +89,13 @@ public enum LeafspanWorkspaceScanner {
                 } else {
                     children = []
                 }
-                return LeafspanDocument(url: url, kind: .folder, children: children)
+                return LeafspanDocument(url: url, kind: .folder, children: children, modifiedAt: modifiedAt)
             }
 
             guard values.isRegularFile == true else { return nil }
             let kind = LeafspanDocumentKind(url: url)
             guard kind.opensInsideLeafspan else { return nil }
-            return LeafspanDocument(url: url, kind: kind)
+            return LeafspanDocument(url: url, kind: kind, modifiedAt: modifiedAt)
         }
         .sorted {
             if $0.kind == .folder, $1.kind != .folder { return true }

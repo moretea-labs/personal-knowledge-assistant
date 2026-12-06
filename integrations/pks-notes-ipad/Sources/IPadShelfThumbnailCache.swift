@@ -129,20 +129,22 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     }
 
     func loadThumbnail(for document: LeafspanDocument) async -> UIImage? {
-        let key = cacheKey(for: document.url)
+        let key = document.id as NSString
         if let existing = imageCache.object(forKey: key) {
             return existing
         }
         guard !Task.isCancelled else { return nil }
 
         let url = document.url
+        let docPath = document.id
+        let modifiedAt = document.modifiedAt
         let kind = document.kind
         let diskDir = diskCacheDirectory
 
         // Fast-path: check persistent disk thumbnail cache before acquiring heavy render slot.
         if let diskDir,
            let diskImage = await Task.detached(priority: .userInitiated, operation: {
-               Self.loadDiskThumbnail(for: url, in: diskDir)
+               Self.loadDiskThumbnail(for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
            }).value {
             let cost = Int(diskImage.size.width * diskImage.size.height * diskImage.scale * 4)
             imageCache.setObject(diskImage, forKey: key, cost: max(1, cost))
@@ -181,7 +183,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             if let diskDir {
                 scheduleDiskTrimIfNeeded(in: diskDir)
                 Task.detached(priority: .background) {
-                    Self.saveDiskThumbnail(generated, for: url, in: diskDir)
+                    Self.saveDiskThumbnail(generated, for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
                 }
             }
         }
@@ -242,15 +244,25 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }
     }
 
-    private nonisolated static func diskCacheURL(for url: URL, in directory: URL) -> URL? {
-        let path = url.standardizedFileURL.path
-        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-        let stamp = Int64(mtime.rounded())
+    private nonisolated static func diskCacheURL(
+        for url: URL,
+        path: String,
+        modifiedAt: Date?,
+        in directory: URL
+    ) -> URL? {
+        let resolvedDate = modifiedAt
+            ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        let stamp = Int64((resolvedDate?.timeIntervalSince1970 ?? 0).rounded())
         return directory.appendingPathComponent("\(fnv1aHex(path))_\(stamp).jpg")
     }
 
-    private nonisolated static func loadDiskThumbnail(for url: URL, in directory: URL) -> UIImage? {
-        guard let cacheURL = diskCacheURL(for: url, in: directory),
+    private nonisolated static func loadDiskThumbnail(
+        for url: URL,
+        path: String,
+        modifiedAt: Date?,
+        in directory: URL
+    ) -> UIImage? {
+        guard let cacheURL = diskCacheURL(for: url, path: path, modifiedAt: modifiedAt, in: directory),
               FileManager.default.fileExists(atPath: cacheURL.path),
               let data = try? Data(contentsOf: cacheURL, options: [.mappedIfSafe]),
               let image = UIImage(data: data) else {
@@ -259,8 +271,14 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         return image
     }
 
-    private nonisolated static func saveDiskThumbnail(_ image: UIImage, for url: URL, in directory: URL) {
-        guard let cacheURL = diskCacheURL(for: url, in: directory),
+    private nonisolated static func saveDiskThumbnail(
+        _ image: UIImage,
+        for url: URL,
+        path: String,
+        modifiedAt: Date?,
+        in directory: URL
+    ) {
+        guard let cacheURL = diskCacheURL(for: url, path: path, modifiedAt: modifiedAt, in: directory),
               let jpeg = image.jpegData(compressionQuality: 0.78) else {
             return
         }
