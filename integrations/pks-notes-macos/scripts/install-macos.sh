@@ -41,6 +41,11 @@ cp "$icon" "$staging/Contents/Resources/AppIcon.icns"
 if [[ -d "$source_root/Sources/PKSNotes/Resources/RichRender" ]]; then
   cp -R "$source_root/Sources/PKSNotes/Resources/RichRender" "$staging/Contents/Resources/RichRender"
 fi
+for bundle in "$source_root/.build/release/"*.bundle; do
+  [[ -d "$bundle" ]] || continue
+  [[ "$(basename "$bundle")" == *Tests.bundle ]] && continue
+  cp -R "$bundle" "$staging/Contents/Resources/"
+done
 cp "$binary" "$staging/Contents/MacOS/PKSNotes"
 chmod 755 "$staging/Contents/MacOS/PKSNotes"
 cp "$source_root/Resources/Info.plist" "$staging/Contents/Info.plist"
