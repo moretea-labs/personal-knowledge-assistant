@@ -3504,6 +3504,7 @@ private struct PDFFilePreview: View {
         Task.detached(priority: .utility) {
             let ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
             if ok {
+                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
             } else {
                 await MainActor.run {
@@ -3540,17 +3541,41 @@ private actor IPadPDFWriteCoordinator {
         let fm = FileManager.default
         let dir = targetURL.deletingLastPathComponent()
         let tempURL = dir.appendingPathComponent(".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp")
-        if doc.write(to: tempURL) {
-            do {
-                _ = try fm.replaceItemAt(targetURL, withItemAt: tempURL)
-                return true
-            } catch {
-                try? fm.removeItem(at: tempURL)
-            }
-        } else {
-            try? fm.removeItem(at: tempURL)
+        defer { try? fm.removeItem(at: tempURL) }
+
+        guard doc.write(to: tempURL) else {
+            return false
         }
-        return doc.write(to: targetURL)
+
+        let scoped = targetURL.startAccessingSecurityScopedResource()
+        defer {
+            if scoped {
+                targetURL.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        var coordinationError: NSError?
+        var replaced = false
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: targetURL,
+            options: .forReplacing,
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                _ = try fm.replaceItemAt(coordinatedURL, withItemAt: tempURL)
+                replaced = true
+            } catch {
+                replaced = false
+            }
+        }
+        if replaced && coordinationError == nil {
+            return true
+        }
+        if (try? fm.replaceItemAt(targetURL, withItemAt: tempURL)) != nil {
+            return true
+        }
+        return false
     }
 }
 
