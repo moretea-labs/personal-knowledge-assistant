@@ -237,12 +237,50 @@ struct IPadHandwrittenNoteView: View {
 
                     if connectingFromNodeID != nil {
                         IPadFloatingGlassPill(cornerRadius: 14) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 Image(systemName: "arrow.right.circle.fill")
                                     .foregroundStyle(Color.orange)
-                                Text(String(localized: "Tap target shape to connect · Tap canvas to cancel"))
+                                Text(String(localized: "Tap target shape to connect"))
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(appearance.theme.ink)
+                                Button {
+                                    connectingFromNodeID = nil
+                                } label: {
+                                    Text(String(localized: "Cancel"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.orange)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                        }
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                    } else if isShapeSelectMode {
+                        IPadFloatingGlassPill(cornerRadius: 14) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "cursorarrow.rays")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                Text(String(localized: "Shape Select Mode"))
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(appearance.theme.ink)
+                                Button {
+                                    isShapeSelectMode = false
+                                    selectedNodeID = nil
+                                } label: {
+                                    Text(String(localized: "Done"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(appearance.theme.selectionFill))
+                                }
+                                .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)

@@ -313,3 +313,5 @@
 "No highlight found in selection" = "选中区域内没有标注";
 "Select highlighted text or tap a highlight directly" = "请选中已标注文字，或直接轻点页面上的标注取消";
 "Remove" = "取消标注";
+"Tap target shape to connect" = "轻点目标图形以连接箭头";
+"Shape Select Mode" = "图形编辑模式";
