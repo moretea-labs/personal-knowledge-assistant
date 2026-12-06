@@ -833,13 +833,37 @@ private struct MarkdownFilePreview: View {
 
     private func openInternalNoteLink(_ link: URL) -> Bool {
         if link.scheme == "leafspan-wikilink" {
-            let raw = (link.host ?? link.path).removingPercentEncoding ?? ""
-            let targetName = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+            let hostPart = link.host?.removingPercentEncoding ?? ""
+            let pathPart = link.path.removingPercentEncoding ?? ""
+            let combined: String
+            if !hostPart.isEmpty && !pathPart.isEmpty {
+                combined = hostPart + pathPart
+            } else {
+                combined = !hostPart.isEmpty ? hostPart : pathPart
+            }
+            let targetName = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
             guard !targetName.isEmpty else { return false }
-            if let match = workspace.flattenedOpenableDocuments.first(where: {
+            let matchedByRelativePath: LeafspanDocument? = {
+                guard targetName.contains("/") else { return nil }
+                let normalizedTarget = targetName.lowercased()
+                return workspace.flattenedOpenableDocuments.first { doc in
+                    let stdPath = doc.url.standardizedFileURL.path.lowercased()
+                    return stdPath.hasSuffix("/" + normalizedTarget)
+                        || stdPath.hasSuffix("/" + normalizedTarget + ".md")
+                        || stdPath.hasSuffix("/" + normalizedTarget + ".markdown")
+                        || stdPath.hasSuffix("/" + normalizedTarget + ".pdf")
+                        || stdPath.hasSuffix("/" + normalizedTarget + ".leafnote")
+                }
+            }()
+            if let match = matchedByRelativePath ?? workspace.flattenedOpenableDocuments.first(where: {
                 $0.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
                     || $0.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
             }) {
+                if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
+                    foundation.updateSession(document: match) { session in
+                        session.viewport.page = max(1, nav.page)
+                    }
+                }
                 workspace.selectedDocument = match
                 return true
             }
