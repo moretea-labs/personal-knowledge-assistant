@@ -160,6 +160,19 @@ struct IPadDocumentHost: View {
                 }
 
                 if foundation.isSplit {
+                    if let currentDoc = document, let compDoc = companionDocument, compDoc.kind != .pdf {
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                                workspace.selectedDocument = compDoc
+                                foundation.activateCompanion(currentDoc)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .accessibilityLabel(String(localized: "Swap Panes"))
+                    }
+
                     Button {
                         withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
                             foundation.activateCompanion(nil)
