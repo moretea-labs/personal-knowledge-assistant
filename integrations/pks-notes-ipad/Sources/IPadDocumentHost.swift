@@ -1,4 +1,5 @@
 import LeafspanShared
+import PDFKit
 import SwiftUI
 
 struct IPadDocumentHost: View {
@@ -120,6 +121,10 @@ struct IPadDocumentHost: View {
                         onSelectBacklink: { target in
                             showsInfoSheet = false
                             workspace.selectedDocument = target
+                        },
+                        onOpenBacklinkInSplit: { target in
+                            showsInfoSheet = false
+                            foundation.activateCompanion(target)
                         }
                     )
                     .navigationTitle(String(localized: "Document Info"))
@@ -546,6 +551,7 @@ private struct IPadDocumentInfoView: View {
     let document: LeafspanDocument
     let workspaceRoot: URL?
     let onSelectBacklink: (LeafspanDocument) -> Void
+    var onOpenBacklinkInSplit: ((LeafspanDocument) -> Void)? = nil
 
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -556,6 +562,7 @@ private struct IPadDocumentInfoView: View {
     @State private var copiedPath = false
     @State private var sizeText = "—"
     @State private var modifiedText = "—"
+    @State private var extraMetrics: [(label: String, value: String)] = []
 
     private var relativePath: String {
         guard let workspaceRoot else { return document.url.lastPathComponent }
@@ -596,6 +603,10 @@ private struct IPadDocumentInfoView: View {
                     infoRow(label: String(localized: "Size"), value: sizeText)
                     Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
                     infoRow(label: String(localized: "Modified"), value: modifiedText)
+                    ForEach(Array(extraMetrics.enumerated()), id: \.offset) { _, metric in
+                        Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+                        infoRow(label: metric.label, value: metric.value)
+                    }
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -647,28 +658,44 @@ private struct IPadDocumentInfoView: View {
                     } else {
                         VStack(spacing: 6) {
                             ForEach(backlinks) { linkDoc in
-                                Button {
-                                    onSelectBacklink(linkDoc)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "arrow.turn.down.right")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(appearance.theme.accent)
-                                        Text(linkDoc.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(appearance.theme.ink)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 0)
+                                HStack(spacing: 8) {
+                                    Button {
+                                        onSelectBacklink(linkDoc)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "arrow.turn.down.right")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.accent)
+                                            Text(linkDoc.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(appearance.theme.ink)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 9)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(appearance.theme.surface)
-                                    )
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+
+                                    if let onOpenBacklinkInSplit {
+                                        Button {
+                                            onOpenBacklinkInSplit(linkDoc)
+                                        } label: {
+                                            Image(systemName: "rectangle.split.2x1")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                                .frame(width: 28, height: 28)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Open in Split View"))
+                                    }
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(appearance.theme.surface)
+                                )
                             }
                         }
                     }
@@ -679,17 +706,77 @@ private struct IPadDocumentInfoView: View {
         .background(appearance.theme.canvas)
         .task(id: document.id) {
             isLoadingBacklinks = true
-            let path = document.url.path
-            let meta = await Task.detached(priority: .utility) { () -> (String, String) in
-                let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-                let bytes = (attrs?[.size] as? Int64) ?? 0
-                let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            let targetURL = document.url
+            let targetKind = document.kind
+            let meta = await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
+                let fm = FileManager.default
+                let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
+                var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
+                if targetKind == .handwritten,
+                   let enumerator = fm.enumerator(
+                       at: targetURL,
+                       includingPropertiesForKeys: [.fileSizeKey],
+                       options: [.skipsHiddenFiles]
+                   ) {
+                    var bundleSum: Int64 = 0
+                    for case let fileURL as URL in enumerator {
+                        if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
+                           let size = values.fileSize {
+                            bundleSum += Int64(size)
+                        }
+                    }
+                    if bundleSum > 0 { totalBytes = bundleSum }
+                }
+                let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
                 let modified = (attrs?[.modificationDate] as? Date)
                     .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
-                return (size, modified)
+
+                var metrics: [(String, String)] = []
+                switch targetKind {
+                case .markdown:
+                    if let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) {
+                        let text = loaded.draft
+                        let cjkCount = text.unicodeScalars.filter {
+                            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
+                        }.count
+                        let latinWords = text
+                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                            .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { $0.value < 0x3000 } }
+                            .count
+                        let totalUnits = cjkCount + latinWords
+                        let minutes = max(1, Int(ceil(Double(totalUnits) / 260.0)))
+                        metrics.append((String(localized: "Words"), "\(totalUnits)"))
+                        metrics.append((String(localized: "Reading Time"), String(format: String(localized: "~%d min"), minutes)))
+                    }
+                case .handwritten:
+                    let descURL = targetURL.appendingPathComponent("document.json", isDirectory: false)
+                    if let data = try? Data(contentsOf: descURL),
+                       let desc = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) {
+                        if desc.canvasMode == .infinite {
+                            metrics.append((String(localized: "Canvas"), String(localized: "Infinite Canvas")))
+                        } else {
+                            metrics.append((String(localized: "Pages"), "\(desc.pages.count)"))
+                        }
+                        if !desc.nodes.isEmpty {
+                            metrics.append((String(localized: "Shapes"), "\(desc.nodes.count)"))
+                        }
+                        let hasOCR = desc.recognizedTextByPage.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        if hasOCR {
+                            metrics.append((String(localized: "Handwriting OCR"), String(localized: "Indexed")))
+                        }
+                    }
+                case .pdf:
+                    if let pdf = PDFDocument(url: targetURL) {
+                        metrics.append((String(localized: "Pages"), "\(pdf.pageCount)"))
+                    }
+                default:
+                    break
+                }
+                return (size, modified, metrics)
             }.value
             sizeText = meta.0
             modifiedText = meta.1
+            extraMetrics = meta.2
             backlinks = await workspace.backlinks(for: document)
             isLoadingBacklinks = false
         }

@@ -392,3 +392,9 @@
 "Insert" = "仅插入";
 "Images" = "图片";
 "Load More (%d remaining)" = "加载更多（剩余 %d 项）";
+"Words" = "字数统计";
+"Reading Time" = "预计阅读";
+"~%d min" = "约 %d 分钟";
+"Canvas" = "画布模式";
+"Handwriting OCR" = "手写识别";
+"Indexed" = "已索引";
