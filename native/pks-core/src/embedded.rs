@@ -420,6 +420,24 @@ impl PksHandle {
         })
     }
 
+    /// Marks documents absent from a completed scan as deleted, AND physically purges
+    /// their derived chunks/FTS rows in the same transaction (DL-03 / Issue #47).
+    ///
+    /// Before this fix, finalize only set documents.deleted_at/index_status='deleted'
+    /// and left chunks + chunks_fts (full text, chunk text, and embedding vectors)
+    /// physically present. Search correctly excluded deleted_at rows, but the raw
+    /// content never left disk — including when a user removed an entire embedded
+    /// library (macOS calls finalize(seenURIs: []), which deletes every document in
+    /// that source in one call). This purges the same derived rows that
+    /// index_embedded_document already deletes on reindex (chunks_fts then chunks),
+    /// for every document whose deleted_at is newly set by this call.
+    ///
+    /// Scope: this only purges chunks and chunks_fts rows for documents transitioning from
+    /// not-deleted to deleted in THIS call. It intentionally does not retroactively
+    /// purge documents that were already soft-deleted by the pre-fix code path — that
+    /// is a separate, one-time historical-residue cleanup decision (tracked in Issue
+    /// #47 DL-03) that must not be run against a live user database without an explicit,
+    /// reviewed migration.
     pub fn finalize_embedded_source(
         &mut self,
         request: &FinalizeSourceRequest,
@@ -446,6 +464,10 @@ impl PksHandle {
                     "UPDATE documents SET deleted_at=?2,index_status='deleted' WHERE id=?1",
                     params![id, now],
                 )?;
+                // Same purge pattern index_embedded_document already uses on reindex:
+                // delete the FTS shadow row before the owning chunks row.
+                tx.execute("DELETE FROM chunks_fts WHERE document_id=?1", params![id])?;
+                tx.execute("DELETE FROM chunks WHERE document_id=?1", params![id])?;
             }
         }
         tx.execute(

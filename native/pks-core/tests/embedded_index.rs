@@ -169,6 +169,28 @@ fn embedded_index_is_searchable_incremental_and_deletes_unseen_documents() {
         .unwrap();
     assert!(beta.results.is_empty());
 
+    // DL-03 (Issue #47): finalize must not just hide deleted documents from search —
+    // it must physically purge their derived chunks/FTS rows. Verify directly against
+    // storage, not just search behavior, that Beta's chunk and FTS rows are gone.
+    let probe = Connection::open(&path).unwrap();
+    let remaining_chunks: i64 = probe
+        .query_row(
+            "SELECT COUNT(*) FROM chunks WHERE document_id=?1",
+            params![second.document_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_chunks, 0, "purged document must have no chunks rows left");
+    let remaining_fts: i64 = probe
+        .query_row(
+            "SELECT COUNT(*) FROM chunks_fts WHERE document_id=?1",
+            params![second.document_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_fts, 0, "purged document must have no chunks_fts rows left");
+    drop(probe);
+
     drop(core);
     let _ = fs::remove_dir_all(root);
 }
