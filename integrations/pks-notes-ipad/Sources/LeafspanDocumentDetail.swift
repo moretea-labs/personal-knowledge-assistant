@@ -1033,6 +1033,32 @@ private struct LocalImagePreview: View {
                 ProgressView()
                     .controlSize(.regular)
             }
+            if effectiveScale > 1.05 {
+                VStack {
+                    Spacer()
+                    Button {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            scale = 1
+                            offset = .zero
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("\(Int(round(effectiveScale * 100)))%")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(appearance.theme.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.92)))
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 22)
+                }
+            }
         }
         .clipped()
         .task(id: url) {
@@ -2493,6 +2519,7 @@ private struct IPadMindMapPreview: View {
     @Binding var selectionRequest: Int?
     let onCommit: (LeafspanMindMapEditTransaction) -> Void
 
+    @Environment(\.undoManager) private var undoManager
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var nodes: [LeafspanMindMapNode] = []
     @State private var layout = LeafspanMindMapLayoutGeometry(
@@ -2774,6 +2801,64 @@ private struct IPadMindMapPreview: View {
 
             VStack {
                 HStack {
+                    if (undoManager?.canUndo == true) || (undoManager?.canRedo == true) || !collapsed.isEmpty {
+                        HStack(spacing: 0) {
+                            if undoManager?.canUndo == true || undoManager?.canRedo == true {
+                                Button {
+                                    undoManager?.undo()
+                                } label: {
+                                    Image(systemName: "arrow.uturn.backward")
+                                        .frame(
+                                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(undoManager?.canUndo != true)
+                                .foregroundStyle(undoManager?.canUndo == true ? appearance.theme.ink : appearance.theme.mutedInk)
+                                .accessibilityLabel(String(localized: "Undo"))
+
+                                Button {
+                                    undoManager?.redo()
+                                } label: {
+                                    Image(systemName: "arrow.uturn.forward")
+                                        .frame(
+                                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(undoManager?.canRedo != true)
+                                .foregroundStyle(undoManager?.canRedo == true ? appearance.theme.ink : appearance.theme.mutedInk)
+                                .accessibilityLabel(String(localized: "Redo"))
+                            }
+
+                            if !collapsed.isEmpty {
+                                Button {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                        collapsed.removeAll()
+                                    }
+                                } label: {
+                                    Image(systemName: "arrow.up.left.and.down.right.magnifyingglass")
+                                        .frame(
+                                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(String(localized: "Expand All"))
+                            }
+                        }
+                        .background(
+                            .ultraThinMaterial,
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                        )
+                    }
+
                     Spacer()
 
                     HStack(spacing: 0) {
@@ -2917,6 +3002,24 @@ private struct IPadMindMapPreview: View {
                                 )
                         }
                         .buttonStyle(.plain)
+
+                        Rectangle()
+                            .fill(appearance.theme.hairline)
+                            .frame(width: 1, height: 18)
+
+                        Button {
+                            selectedID = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(appearance.theme.mutedInk)
+                                .frame(
+                                    width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Clear Selection"))
                     }
                     .font(.subheadline)
                     .background(
@@ -2932,6 +3035,11 @@ private struct IPadMindMapPreview: View {
             .padding(12)
         }
         .contentShape(Rectangle())
+        .onTapGesture {
+            if selectedID != nil {
+                selectedID = nil
+            }
+        }
         .clipped()
         .gesture(
             DragGesture(minimumDistance: 1)
