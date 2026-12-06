@@ -385,3 +385,50 @@ fn embedded_churn_soak_keeps_index_and_storage_bounded() {
     drop(core);
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn index_generation_upgrade_invalidates_active_hashes_and_preserves_tombstones() {
+    let root = std::env::temp_dir().join(format!("pks-gen-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let mut core = PksHandle::open_embedded(&path).unwrap();
+    assert_eq!(core.index_generation().unwrap(), 1);
+
+    let root_uri = root.join("vault").display().to_string();
+    core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+        contract_version: Some(1),
+        source_id: "gen_src".into(),
+        source_type: "local".into(),
+        source_name: Some("Gen".into()),
+        root_uri: Some(root_uri.clone()),
+        uri: format!("{root_uri}/a.md"),
+        title: "A".into(),
+        text: Some("# A\nBody".into()),
+        created_at: None,
+        modified_at: None,
+        document_type: Some("note".into()),
+        tags: vec![],
+        index_status: Some("indexed".into()),
+    })
+    .unwrap();
+    drop(core);
+
+    let conn = Connection::open(&path).unwrap();
+    let upgraded = PksHandle::reconcile_index_generation(&conn, 2).unwrap();
+    assert!(upgraded);
+    let hash: Option<String> = conn
+        .query_row("SELECT content_hash FROM documents WHERE title='A'", [], |r| r.get(0))
+        .unwrap();
+    assert!(hash.is_none());
+    let status: String = conn
+        .query_row("SELECT index_status FROM documents WHERE title='A'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(status, "pending");
+
+    let second = PksHandle::reconcile_index_generation(&conn, 2).unwrap();
+    assert!(!second);
+
+    drop(conn);
+    fs::remove_dir_all(root).unwrap();
+}

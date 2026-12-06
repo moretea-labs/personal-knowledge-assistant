@@ -17,6 +17,7 @@ const CHUNK_OVERLAP_CHARS: usize = 180;
 const WAL_MAINTENANCE_BYTES: u64 = 16 * 1024 * 1024;
 const COMPACTION_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
 const COMPACTION_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
+pub const EMBEDDED_INDEX_GENERATION: i64 = 1;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +78,7 @@ pub struct EmbeddedStorageMaintenance {
     pub wal_bytes_after: u64,
     pub checkpoint: &'static str,
     pub compaction: &'static str,
+    pub index_generation: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,7 +348,37 @@ impl PksHandle {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=16777216;",
         )?;
         migrate(&db)?;
+        Self::reconcile_index_generation(&db, EMBEDDED_INDEX_GENERATION)?;
         Ok(Self::from_connection(db))
+    }
+
+    pub fn reconcile_index_generation(db: &Connection, expected: i64) -> rusqlite::Result<bool> {
+        let current: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if current == expected {
+            return Ok(false);
+        }
+        if current == 0 {
+            db.pragma_update(None, "user_version", expected)?;
+            return Ok(false);
+        }
+        db.execute_batch("BEGIN IMMEDIATE;")?;
+        let res = (|| -> rusqlite::Result<()> {
+            db.execute(
+                "UPDATE documents SET content_hash=NULL, index_status='pending' WHERE deleted_at IS NULL",
+                [],
+            )?;
+            db.pragma_update(None, "user_version", expected)?;
+            db.execute_batch("COMMIT;")?;
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = db.execute_batch("ROLLBACK;");
+        }
+        res.map(|()| true)
+    }
+
+    pub fn index_generation(&self) -> rusqlite::Result<i64> {
+        self.db.pragma_query_value(None, "user_version", |r| r.get(0))
     }
 
     pub fn check_embedded_integrity(&self) -> rusqlite::Result<()> {
@@ -544,6 +576,7 @@ impl PksHandle {
             wal_bytes_after: wal_bytes()?,
             checkpoint,
             compaction,
+            index_generation: self.index_generation().unwrap_or(EMBEDDED_INDEX_GENERATION),
         })
     }
 
