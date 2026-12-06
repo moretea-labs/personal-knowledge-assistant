@@ -6,6 +6,9 @@ final class IPadPlatformServices: ObservableObject {
     @Published var isWorkspacePickerPresented = false
     @Published var isQuickOpenPresented = false
     @Published var isNewNoteRequested = false
+    @Published var isNewHandwrittenRequested = false
+    @Published var closeActiveTabTrigger = 0
+    @Published var switchTabRequest: IPadTabSwitchRequest?
     @Published var isDocumentImporterPresented = false
     @Published var shareRequest: IPadShareRequest?
 
@@ -19,6 +22,18 @@ final class IPadPlatformServices: ObservableObject {
 
     func requestNewNote() {
         isNewNoteRequested = true
+    }
+
+    func requestNewHandwritten() {
+        isNewHandwrittenRequested = true
+    }
+
+    func requestCloseActiveTab() {
+        closeActiveTabTrigger &+= 1
+    }
+
+    func requestSwitchTab(delta: Int) {
+        switchTabRequest = IPadTabSwitchRequest(delta: delta)
     }
 
     func requestDocumentImporter() {
@@ -36,6 +51,11 @@ final class IPadPlatformServices: ObservableObject {
     func share(url: URL) {
         shareRequest = IPadShareRequest(items: [url])
     }
+}
+
+struct IPadTabSwitchRequest: Identifiable, Equatable {
+    let id = UUID()
+    let delta: Int
 }
 
 struct IPadShareRequest: Identifiable {
@@ -92,6 +112,11 @@ struct LeafspanIPadCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: .command)
 
+            Button(String(localized: "New Handwritten")) {
+                platform.requestNewHandwritten()
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+
             Button(String(localized: "Open Workspace…")) {
                 platform.requestWorkspacePicker()
             }
@@ -129,6 +154,23 @@ struct LeafspanIPadCommands: Commands {
             }
             .keyboardShortcut("m", modifiers: [.command, .option])
             .disabled(documentCommands == nil)
+
+            Divider()
+
+            Button(String(localized: "Previous Tab")) {
+                platform.requestSwitchTab(delta: -1)
+            }
+            .keyboardShortcut("[", modifiers: .command)
+
+            Button(String(localized: "Next Tab")) {
+                platform.requestSwitchTab(delta: 1)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+
+            Button(String(localized: "Close Tab")) {
+                platform.requestCloseActiveTab()
+            }
+            .keyboardShortcut("w", modifiers: .command)
         }
     }
 }

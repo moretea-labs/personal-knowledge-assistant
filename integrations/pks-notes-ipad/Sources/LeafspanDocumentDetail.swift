@@ -445,6 +445,31 @@ private struct MarkdownFilePreview: View {
             .padding(.bottom, 76)
             .background(appearance.theme.canvas)
             .accessibilityLabel(String(localized: "Markdown Editor"))
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            Button("H2") { appendMarkdownSnippet("\n## ") }
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            Button { appendMarkdownSnippet("**text**") } label: { Image(systemName: "bold") }
+                            Button { appendMarkdownSnippet("*text*") } label: { Image(systemName: "italic") }
+                            Button { appendMarkdownSnippet("\n- [ ] ") } label: { Image(systemName: "checklist") }
+                            Button { appendMarkdownSnippet("\n> ") } label: { Image(systemName: "text.quote") }
+                            Button { appendMarkdownSnippet("`code`") } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
+                            Button { appendMarkdownSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
+                            Button { insertLinkedSketch() } label: { Image(systemName: "pencil.and.scribble") }
+                        }
+                        .foregroundStyle(appearance.theme.ink)
+                    }
+                    Spacer()
+                    Button {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                    }
+                    .accessibilityLabel(String(localized: "Hide Keyboard"))
+                }
+            }
 
             editorQuickInsertBar
                 .padding(.bottom, 16)
@@ -464,6 +489,7 @@ private struct MarkdownFilePreview: View {
                     quickInsertButton(symbol: "chevron.left.forwardslash.chevron.right", snippet: "\n```\n\n```\n", accessibility: String(localized: "Code Block"))
                     quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
                     quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
+                    quickInsertButton(symbol: "link.badge.plus", snippet: "[[]]", accessibility: String(localized: "Wiki Link"))
                     Button {
                         insertLinkedSketch()
                     } label: {

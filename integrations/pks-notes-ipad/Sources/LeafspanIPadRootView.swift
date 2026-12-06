@@ -120,6 +120,16 @@ struct LeafspanIPadRootView: View {
             newNoteTitle = ""
             isCreatingNote = true
         }
+        .modifier(
+            IPadKeyboardShortcutBridge(
+                platform: platform,
+                workspace: workspace,
+                onCreateHandwritten: {
+                    newHandwrittenTitle = ""
+                    isCreatingHandwritten = true
+                }
+            )
+        )
         .task {
             workspace.restoreLastWorkspaceIfAvailable()
         }
@@ -431,5 +441,41 @@ private struct IPadNewHandwrittenSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct IPadKeyboardShortcutBridge: ViewModifier {
+    @ObservedObject var platform: IPadPlatformServices
+    @ObservedObject var workspace: IPadWorkspaceCoordinator
+    let onCreateHandwritten: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: platform.isNewHandwrittenRequested) { _, requested in
+                guard requested else { return }
+                platform.isNewHandwrittenRequested = false
+                guard workspace.root != nil else {
+                    platform.requestWorkspacePicker()
+                    return
+                }
+                onCreateHandwritten()
+            }
+            .onChange(of: platform.closeActiveTabTrigger) { _, _ in
+                if let current = workspace.selectedDocument {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        workspace.closeTab(current)
+                    }
+                }
+            }
+            .onChange(of: platform.switchTabRequest) { _, req in
+                guard let req, workspace.openTabs.count >= 2,
+                      let current = workspace.selectedDocument,
+                      let idx = workspace.openTabs.firstIndex(where: { $0.id == current.id }) else { return }
+                let count = workspace.openTabs.count
+                let nextIdx = (idx + req.delta + count) % count
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    workspace.selectedDocument = workspace.openTabs[nextIdx]
+                }
+            }
     }
 }
