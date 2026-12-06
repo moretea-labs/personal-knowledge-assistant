@@ -70,6 +70,7 @@ struct IPadLibraryHubView: View {
     @State private var showsAppearancePopover = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
+    @State private var searchVisibleLimit: Int = 20
     @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
     @AppStorage("leafspan.ipad.librarySortOrder") private var sortOrderRaw = IPadLibrarySortOrder.name.rawValue
 
@@ -205,6 +206,9 @@ struct IPadLibraryHubView: View {
         }
         .task(id: listCacheKey) {
             await recomputeDisplayedItems()
+        }
+        .onChange(of: workspace.searchQuery) { _, _ in
+            searchVisibleLimit = 20
         }
     }
 
@@ -711,9 +715,13 @@ struct IPadLibraryHubView: View {
                 Spacer()
             }.frame(maxWidth: .infinity)
         } else {
+            let allHits = workspace.searchResult.hits
+            let visibleHits = allHits.prefix(searchVisibleLimit)
+            let prefetchIdx = max(0, visibleHits.count - 4)
+            let hasMoreHits = searchVisibleLimit < allHits.count
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(workspace.searchResult.hits) { hit in
+                    ForEach(Array(visibleHits.enumerated()), id: \.element.id) { idx, hit in
                         Button {
                             if let url = hit.localFileURL, let doc = workspace.document(at: url) {
                                 onOpenDocument(doc)
@@ -734,6 +742,42 @@ struct IPadLibraryHubView: View {
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
                         }
                         .buttonStyle(.plain)
+                        .onAppear {
+                            if idx >= prefetchIdx && searchVisibleLimit < allHits.count {
+                                searchVisibleLimit = min(allHits.count, searchVisibleLimit + 20)
+                            }
+                        }
+                    }
+
+                    if hasMoreHits {
+                        HStack(spacing: 12) {
+                            Text(
+                                String(
+                                    format: String(localized: "Showing %lld of %lld"),
+                                    Int64(visibleHits.count),
+                                    Int64(allHits.count)
+                                )
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(appearance.theme.mutedInk)
+
+                            Button {
+                                searchVisibleLimit = min(allHits.count, searchVisibleLimit + 20)
+                            } label: {
+                                Text(String(localized: "Load More"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 12)
+                        .onAppear {
+                            searchVisibleLimit = min(allHits.count, searchVisibleLimit + 20)
+                        }
                     }
                 }
                 .padding(.horizontal, 26)

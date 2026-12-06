@@ -284,6 +284,142 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         libraryRevision &+= 1
     }
 
+    private func scheduleSearchIndexRebuild() {
+        guard let currentRoot = root else { return }
+        let snapshot = documents
+        indexTask?.cancel()
+        indexTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            let builtEntries = await Task.detached(priority: .background) {
+                LeafspanSearchEntry.entries(from: snapshot)
+            }.value
+            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            self.searchEntries = builtEntries
+            if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.updateSearch(self.searchQuery)
+            }
+        }
+    }
+
+    private func applyLocalInsert(_ doc: LeafspanDocument) {
+        guard let root else {
+            refresh()
+            return
+        }
+        let parentPath = doc.url.deletingLastPathComponent().standardizedFileURL.path
+        let rootPath = root.standardizedFileURL.path
+        let updated: [LeafspanDocument]
+        if parentPath == rootPath {
+            updated = Self.insertingSorted(doc, into: documents)
+        } else if let patched = Self.inserting(doc, intoFolderPath: parentPath, in: documents) {
+            updated = patched
+        } else {
+            refresh(selecting: doc.url)
+            return
+        }
+        applySummary(Self.summarize(updated))
+        scheduleSearchIndexRebuild()
+    }
+
+    private func applyLocalRemove(id: String) {
+        let updated = Self.removing(id: id, from: documents)
+        applySummary(Self.summarize(updated))
+        scheduleSearchIndexRebuild()
+    }
+
+    private func applyLocalReplace(old: LeafspanDocument, with newDoc: LeafspanDocument) {
+        guard let root else {
+            refresh()
+            return
+        }
+        let withoutOld = Self.removing(id: old.id, from: documents)
+        let parentPath = newDoc.url.deletingLastPathComponent().standardizedFileURL.path
+        let rootPath = root.standardizedFileURL.path
+        let updated: [LeafspanDocument]
+        if parentPath == rootPath {
+            updated = Self.insertingSorted(newDoc, into: withoutOld)
+        } else if let patched = Self.inserting(newDoc, intoFolderPath: parentPath, in: withoutOld) {
+            updated = patched
+        } else {
+            refresh(selecting: newDoc.url)
+            return
+        }
+        applySummary(Self.summarize(updated))
+        if old.kind == .folder && !old.children.isEmpty {
+            refresh()
+        } else {
+            scheduleSearchIndexRebuild()
+        }
+    }
+
+    private static func insertingSorted(_ doc: LeafspanDocument, into list: [LeafspanDocument]) -> [LeafspanDocument] {
+        var next = list.filter { $0.id != doc.id }
+        next.append(doc)
+        next.sort {
+            if $0.kind == .folder, $1.kind != .folder { return true }
+            if $0.kind != .folder, $1.kind == .folder { return false }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        return next
+    }
+
+    private static func inserting(
+        _ doc: LeafspanDocument,
+        intoFolderPath targetPath: String,
+        in list: [LeafspanDocument]
+    ) -> [LeafspanDocument]? {
+        for idx in list.indices {
+            let item = list[idx]
+            guard item.kind == .folder else { continue }
+            if item.id == targetPath {
+                var next = list
+                let updatedChildren = insertingSorted(doc, into: item.children)
+                next[idx] = LeafspanDocument(
+                    url: item.url,
+                    kind: .folder,
+                    children: updatedChildren,
+                    modifiedAt: Date()
+                )
+                return next
+            }
+            if targetPath.hasPrefix(item.id + "/"),
+               let updatedChildren = inserting(doc, intoFolderPath: targetPath, in: item.children) {
+                var next = list
+                next[idx] = LeafspanDocument(
+                    url: item.url,
+                    kind: .folder,
+                    children: updatedChildren,
+                    modifiedAt: item.modifiedAt
+                )
+                return next
+            }
+        }
+        return nil
+    }
+
+    private static func removing(id: String, from list: [LeafspanDocument]) -> [LeafspanDocument] {
+        var result: [LeafspanDocument] = []
+        result.reserveCapacity(list.count)
+        for item in list {
+            if item.id == id { continue }
+            if item.kind == .folder && !item.children.isEmpty && id.hasPrefix(item.id + "/") {
+                let updatedChildren = removing(id: id, from: item.children)
+                result.append(
+                    LeafspanDocument(
+                        url: item.url,
+                        kind: .folder,
+                        children: updatedChildren,
+                        modifiedAt: item.modifiedAt
+                    )
+                )
+            } else {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
     func updateSearch(_ query: String) {
         searchQuery = query
         searchTask?.cancel()
@@ -394,8 +530,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
         do {
             try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
-            let created = LeafspanDocument(url: candidate, kind: .folder)
-            refresh()
+            let created = LeafspanDocument(url: candidate, kind: .folder, modifiedAt: Date())
+            applyLocalInsert(created)
             return created
         } catch {
             errorMessage = error.localizedDescription
@@ -420,9 +556,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let heading = "# \(baseName)\n\n"
         do {
             try heading.write(to: candidate, atomically: true, encoding: .utf8)
-            let created = LeafspanDocument(url: candidate, kind: .markdown)
+            let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
+            applyLocalInsert(created)
             selectedDocument = created
-            refresh(selecting: candidate)
             return created
         } catch {
             errorMessage = error.localizedDescription
@@ -447,9 +583,19 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         do {
             try FileManager.default.moveItem(at: document.url, to: destination)
             let wasSelected = selectedDocument?.id == document.id
-            refresh()
+            IPadShelfThumbnailCache.shared.invalidate(url: document.url)
+            let renamed = LeafspanDocument(
+                url: destination,
+                kind: document.kind,
+                children: document.children,
+                modifiedAt: Date()
+            )
+            if let tabIdx = openTabs.firstIndex(where: { $0.id == document.id }) {
+                openTabs[tabIdx] = renamed
+            }
+            applyLocalReplace(old: document, with: renamed)
             if wasSelected {
-                selectDocument(at: destination)
+                selectedDocument = renamed
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -474,7 +620,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
         do {
             try FileManager.default.copyItem(at: document.url, to: destination)
-            refresh()
+            let duplicated = LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
+            applyLocalInsert(duplicated)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -493,9 +640,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let wasSelected = selectedDocument?.id == document.id
             openTabs.removeAll { $0.id == document.id }
             IPadShelfThumbnailCache.shared.invalidate(url: document.url)
-            refresh()
+            let moved = LeafspanDocument(
+                url: destination,
+                kind: document.kind,
+                children: document.children,
+                modifiedAt: Date()
+            )
+            applyLocalReplace(old: document, with: moved)
             if wasSelected {
-                selectDocument(at: destination)
+                selectedDocument = moved
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -507,10 +660,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let wasSelected = selectedDocument?.id == document.id
             try FileManager.default.removeItem(at: document.url)
             openTabs.removeAll { $0.id == document.id }
+            IPadShelfThumbnailCache.shared.invalidate(url: document.url)
             if wasSelected {
                 selectedDocument = nil
             }
-            refresh()
+            applyLocalRemove(id: document.id)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -644,9 +798,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let content = "# \(cleaned)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
         do {
             try content.write(to: candidate, atomically: true, encoding: .utf8)
-            let created = LeafspanDocument(url: candidate, kind: .markdown)
+            let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
+            applyLocalInsert(created)
             selectedDocument = created
-            refresh(selecting: candidate)
             return created
         } catch {
             errorMessage = error.localizedDescription
@@ -678,9 +832,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
         do {
             try FileManager.default.copyItem(at: sourceURL, to: destination)
-            let imported = LeafspanDocument(url: destination, kind: kind)
+            let imported = LeafspanDocument(url: destination, kind: kind, modifiedAt: Date())
+            applyLocalInsert(imported)
             selectedDocument = imported
-            refresh(selecting: destination)
             return imported
         } catch {
             errorMessage = error.localizedDescription
@@ -754,12 +908,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
         do {
             try await LeafspanInkPackageStore(rootURL: candidate).saveDocument(descriptor)
-            let created = LeafspanDocument(url: candidate, kind: .handwritten)
+            let created = LeafspanDocument(url: candidate, kind: .handwritten, modifiedAt: Date())
+            applyLocalInsert(created)
             if selectImmediately {
                 selectedDocument = created
-                refresh(selecting: candidate)
-            } else {
-                refresh()
             }
             return created
         } catch {
