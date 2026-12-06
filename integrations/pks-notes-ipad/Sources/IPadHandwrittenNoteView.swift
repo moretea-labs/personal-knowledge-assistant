@@ -1432,6 +1432,17 @@ struct IPadHandwrittenNoteView: View {
                         }
                         .buttonStyle(.plain)
 
+                        Button {
+                            duplicatePage(at: index)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption)
+                                .foregroundStyle(appearance.theme.secondaryInk)
+                                .frame(width: 30, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Duplicate Page"))
+
                         if activePageCount > 1 {
                             Button(role: .destructive) {
                                 deletePage(at: index)
@@ -1481,6 +1492,68 @@ struct IPadHandwrittenNoteView: View {
             selectedNodeID = nil
             connectingFromNodeID = nil
             persistDescriptor(current)
+        }
+    }
+
+    private func duplicatePage(at index: Int) {
+        flushCurrentPageSync()
+        guard var current = descriptor, current.pages.indices.contains(index) else { return }
+        let sourcePage = current.pages[index]
+        let newPageID = LeafspanInkPageID(rawValue: "page-\(current.pages.count + 1)-\(UUID().uuidString.prefix(6))")
+        let newLayerID = LeafspanInkLayerID(rawValue: "layer-\(newPageID.rawValue)")
+        let newPage = LeafspanInkPageDescriptor(id: newPageID, coordinateSpace: sourcePage.coordinateSpace)
+        let newLayer = LeafspanInkLayerDescriptor(id: newLayerID, pageID: newPageID)
+
+        let insertAt = index + 1
+        current.pages.insert(newPage, at: insertAt)
+        current.layers.append(newLayer)
+
+        var idMap: [String: String] = [:]
+        let sourceNodes = current.nodes.filter { $0.pageID == sourcePage.id }
+        for node in sourceNodes {
+            let cloned = LeafspanCanvasNode(
+                pageID: newPageID,
+                shape: node.shape,
+                title: node.title,
+                x: node.x,
+                y: node.y,
+                width: node.width,
+                height: node.height,
+                fillColorHex: node.fillColorHex,
+                strokeColorHex: node.strokeColorHex
+            )
+            idMap[node.id] = cloned.id
+            current.nodes.append(cloned)
+        }
+        for conn in current.connectors where conn.pageID == sourcePage.id {
+            if let fromID = idMap[conn.fromNodeID], let toID = idMap[conn.toNodeID] {
+                current.connectors.append(
+                    LeafspanCanvasConnector(pageID: newPageID, fromNodeID: fromID, toNodeID: toID, style: conn.style)
+                )
+            }
+        }
+
+        let sourceLayer = current.layers.first { $0.pageID == sourcePage.id }
+        let currentInk = (index == currentPageIndex) ? inkState.drawingPayload : nil
+        let snapshot = current
+        let packageStore = store
+        descriptor = current
+        showsPagesPopover = false
+
+        Task {
+            let payloadToCopy: Data
+            if let currentInk {
+                payloadToCopy = currentInk
+            } else if let sourceLayer {
+                payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
+            } else {
+                payloadToCopy = Data()
+            }
+            if !payloadToCopy.isEmpty {
+                try? await packageStore.savePayload(payloadToCopy, for: newLayer)
+            }
+            try? await packageStore.saveDocument(snapshot)
+            currentPageIndex = insertAt
         }
     }
 

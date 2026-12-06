@@ -131,59 +131,148 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }
 
         let targetSize = CGSize(width: 320, height: 380)
-        let canvasWidth = max(320, firstPage.coordinateSpace.canvasSize.width)
-        let canvasHeight = max(400, firstPage.coordinateSpace.canvasSize.height)
+        var contentBounds = CGRect.null
+        if let drawing, !drawing.bounds.isEmpty {
+            contentBounds = contentBounds.union(drawing.bounds)
+        }
+        for node in pageNodes {
+            let nr = CGRect(
+                x: node.x - node.width / 2,
+                y: node.y - node.height / 2,
+                width: node.width,
+                height: node.height
+            )
+            contentBounds = contentBounds.union(nr)
+        }
+        if contentBounds.isNull || contentBounds.isEmpty {
+            return nil
+        }
+        let paddedBounds = contentBounds.insetBy(dx: -44, dy: -44)
+        let sourceWidth = max(320, paddedBounds.width)
+        let sourceHeight = max(320, paddedBounds.height)
+        let sourceRect = CGRect(
+            x: paddedBounds.midX - sourceWidth / 2,
+            y: paddedBounds.midY - sourceHeight / 2,
+            width: sourceWidth,
+            height: sourceHeight
+        )
+        let scale = min((targetSize.width - 20) / sourceRect.width, (targetSize.height - 20) / sourceRect.height)
+        let originX = (targetSize.width - sourceRect.width * scale) / 2
+        let originY = (targetSize.height - sourceRect.height * scale) / 2
+
+        func mapPoint(_ pt: CGPoint) -> CGPoint {
+            CGPoint(
+                x: originX + (pt.x - sourceRect.minX) * scale,
+                y: originY + (pt.y - sourceRect.minY) * scale
+            )
+        }
+
+        func uiColorFromHex(_ hex: String?) -> UIColor? {
+            guard let hex, !hex.isEmpty else { return nil }
+            let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            var val: UInt64 = 0
+            guard Scanner(string: cleaned).scanHexInt64(&val) else { return nil }
+            return UIColor(
+                red: CGFloat((val >> 16) & 0xFF) / 255.0,
+                green: CGFloat((val >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(val & 0xFF) / 255.0,
+                alpha: 1.0
+            )
+        }
 
         let renderer = UIGraphicsImageRenderer(size: targetSize)
         return renderer.image { ctx in
             UIColor.systemBackground.setFill()
             ctx.fill(CGRect(origin: .zero, size: targetSize))
 
-            // Render PencilKit ink if present
             if let drawing {
-                let sourceRect = drawing.bounds.insetBy(dx: -36, dy: -36)
                 let inkImg = drawing.image(from: sourceRect, scale: 1.0)
-                let fitScale = min(targetSize.width / max(1, inkImg.size.width), targetSize.height / max(1, inkImg.size.height))
-                let drawW = inkImg.size.width * fitScale
-                let drawH = inkImg.size.height * fitScale
                 let drawRect = CGRect(
-                    x: (targetSize.width - drawW) / 2,
-                    y: (targetSize.height - drawH) / 2,
-                    width: drawW,
-                    height: drawH
+                    x: originX,
+                    y: originY,
+                    width: sourceRect.width * scale,
+                    height: sourceRect.height * scale
                 )
                 inkImg.draw(in: drawRect)
             }
 
-            // Render vector flowchart nodes & connectors if present
             if !pageNodes.isEmpty {
-                let scaleX = targetSize.width / canvasWidth
-                let scaleY = targetSize.height / canvasHeight
-                let scale = min(scaleX, scaleY)
                 let nodesByID = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, $0) })
+                let accent = UIColor.systemBlue
 
-                ctx.cgContext.setStrokeColor(UIColor.systemBlue.withAlphaComponent(0.75).cgColor)
-                ctx.cgContext.setLineWidth(1.5)
+                accent.withAlphaComponent(0.75).setStroke()
                 for conn in pageConnectors {
                     guard let a = nodesByID[conn.fromNodeID], let b = nodesByID[conn.toNodeID] else { continue }
-                    ctx.cgContext.move(to: CGPoint(x: a.x * scale, y: a.y * scale))
-                    ctx.cgContext.addLine(to: CGPoint(x: b.x * scale, y: b.y * scale))
-                    ctx.cgContext.strokePath()
+                    let p1 = mapPoint(CGPoint(x: a.x, y: a.y))
+                    let p2 = mapPoint(CGPoint(x: b.x, y: b.y))
+                    let path = UIBezierPath()
+                    path.move(to: p1)
+                    if conn.style == .curved {
+                        let midY = (p1.y + p2.y) / 2
+                        path.addCurve(to: p2, controlPoint1: CGPoint(x: p1.x, y: midY), controlPoint2: CGPoint(x: p2.x, y: midY))
+                    } else {
+                        path.addLine(to: p2)
+                    }
+                    path.lineWidth = 1.4
+                    if conn.style == .dashed {
+                        let pattern: [CGFloat] = [4, 3]
+                        path.setLineDash(pattern, count: 2, phase: 0)
+                    }
+                    path.stroke()
                 }
 
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = .center
+                paragraph.lineBreakMode = .byTruncatingTail
+
                 for node in pageNodes {
-                    let rect = CGRect(
-                        x: (node.x - node.width / 2) * scale,
-                        y: (node.y - node.height / 2) * scale,
-                        width: max(22, node.width * scale),
-                        height: max(12, node.height * scale)
-                    )
-                    let path = UIBezierPath(roundedRect: rect, cornerRadius: node.shape == .rounded ? rect.height / 2 : 4)
-                    (node.shape == .sticky ? UIColor.systemYellow.withAlphaComponent(0.35) : UIColor.secondarySystemBackground).setFill()
+                    let center = mapPoint(CGPoint(x: node.x, y: node.y))
+                    let w = max(24, CGFloat(node.width) * scale)
+                    let h = max(14, CGFloat(node.height) * scale)
+                    let rect = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+                    let customFill = uiColorFromHex(node.fillColorHex)
+                    let customStroke = uiColorFromHex(node.strokeColorHex)
+                    let path: UIBezierPath
+                    switch node.shape {
+                    case .rectangle:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: max(3, 8 * scale))
+                        (customFill ?? UIColor.secondarySystemBackground).setFill()
+                    case .rounded:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2)
+                        (customFill ?? accent.withAlphaComponent(0.14)).setFill()
+                    case .diamond:
+                        path = UIBezierPath()
+                        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+                        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+                        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+                        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+                        path.close()
+                        (customFill ?? UIColor.secondarySystemBackground).setFill()
+                    case .ellipse:
+                        path = UIBezierPath(ovalIn: rect)
+                        (customFill ?? UIColor.secondarySystemBackground).setFill()
+                    case .text:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: 3)
+                        (customFill?.withAlphaComponent(0.5) ?? UIColor.clear).setFill()
+                    case .sticky:
+                        path = UIBezierPath(roundedRect: rect, cornerRadius: max(4, 10 * scale))
+                        (customFill ?? UIColor.systemYellow.withAlphaComponent(0.28)).setFill()
+                    }
                     path.fill()
-                    UIColor.systemBlue.withAlphaComponent(0.55).setStroke()
-                    path.lineWidth = 1
-                    path.stroke()
+                    if node.shape != .text || customStroke != nil {
+                        (customStroke ?? accent.withAlphaComponent(0.55)).setStroke()
+                        path.lineWidth = 1.0
+                        path.stroke()
+                    }
+
+                    let fontSize = max(6.5, min(11, 13.5 * scale))
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
+                        .foregroundColor: customFill != nil ? UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0) : UIColor.label,
+                        .paragraphStyle: paragraph,
+                    ]
+                    let textRect = rect.insetBy(dx: 3, dy: max(2, (rect.height - fontSize * 1.4) / 2))
+                    (node.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs, context: nil)
                 }
             }
         }
