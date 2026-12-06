@@ -1,4 +1,5 @@
 import LeafspanShared
+import PencilKit
 import SwiftUI
 import UIKit
 
@@ -1881,6 +1882,7 @@ struct IPadHandwrittenNoteView: View {
                                     showsPagesPopover = false
                                 } label: {
                                     IPadHandwrittenPageThumb(
+                                        documentPath: url.standardizedFileURL.path,
                                         store: store,
                                         page: page,
                                         layer: desc.layers.first { $0.pageID == page.id },
@@ -2374,7 +2376,19 @@ struct IPadHandwrittenNoteView: View {
     }
 }
 
+private final class IPadPageThumbMemoryCache: @unchecked Sendable {
+    static let shared = IPadPageThumbMemoryCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    func object(forKey key: String) -> UIImage? { cache.object(forKey: key as NSString) }
+    func setObject(_ img: UIImage, forKey key: String) { cache.setObject(img, forKey: key as NSString) }
+}
+
 private struct IPadHandwrittenPageThumb: View {
+    let documentPath: String
     let store: LeafspanInkPackageStore
     let page: LeafspanInkPageDescriptor
     let layer: LeafspanInkLayerDescriptor?
@@ -2386,13 +2400,19 @@ private struct IPadHandwrittenPageThumb: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var image: UIImage?
 
+    private var cacheKey: String {
+        let payloadLen = livePayload?.count ?? -1
+        return "\(documentPath)|\(page.id.rawValue)|\(payloadLen)|\(nodes.count)|\(connectors.count)"
+    }
+
     var body: some View {
+        let activeImage = image ?? IPadPageThumbMemoryCache.shared.object(forKey: cacheKey)
         ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.white)
 
-            if let image {
-                Image(uiImage: image)
+            if let activeImage {
+                Image(uiImage: activeImage)
                     .resizable()
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -2413,7 +2433,11 @@ private struct IPadHandwrittenPageThumb: View {
                 .strokeBorder(isCurrent ? appearance.theme.accent : appearance.theme.hairline, lineWidth: isCurrent ? 2.2 : 0.8)
         )
         .shadow(color: .black.opacity(isCurrent ? 0.1 : 0.04), radius: isCurrent ? 6 : 3, y: 2)
-        .task(id: "\(page.id.rawValue)-\(nodes.count)-\(connectors.count)") {
+        .task(id: cacheKey) {
+            if let cached = IPadPageThumbMemoryCache.shared.object(forKey: cacheKey) {
+                image = cached
+                return
+            }
             let payload: Data
             if let livePayload {
                 payload = livePayload
@@ -2422,34 +2446,40 @@ private struct IPadHandwrittenPageThumb: View {
             } else {
                 payload = Data()
             }
+            guard !Task.isCancelled else { return }
             let pageCopy = page
             let nodesCopy = nodes
             let connsCopy = connectors
             let rendered: UIImage? = await Task.detached(priority: .utility) {
-                let inkImg: UIImage?
-                if !payload.isEmpty,
-                   let png = try? await IPadPencilKitInkPreviewRenderer().render(
-                       payload: payload,
-                       format: .pencilKitDrawingV1,
-                       page: pageCopy,
-                       output: .png
-                   ) {
-                    inkImg = UIImage(data: png)
-                } else {
-                    inkImg = nil
-                }
-                guard inkImg != nil || !nodesCopy.isEmpty else { return nil }
+                let drawing = !payload.isEmpty ? (try? PKDrawing(data: payload)) : nil
+                let hasInk = drawing.map { !$0.bounds.isEmpty } ?? false
+                guard hasInk || !nodesCopy.isEmpty else { return nil }
                 let canvasW = max(320, CGFloat(pageCopy.coordinateSpace.canvasSize.width))
                 let canvasH = max(320, CGFloat(pageCopy.coordinateSpace.canvasSize.height))
                 let targetW: CGFloat = 180
                 let scale = targetW / canvasW
                 let targetSize = CGSize(width: targetW, height: max(110, min(260, canvasH * scale)))
+
+                func uiColorFromHex(_ hex: String?) -> UIColor? {
+                    guard let hex, !hex.isEmpty else { return nil }
+                    let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                    var val: UInt64 = 0
+                    guard Scanner(string: cleaned).scanHexInt64(&val) else { return nil }
+                    return UIColor(
+                        red: CGFloat((val >> 16) & 0xFF) / 255.0,
+                        green: CGFloat((val >> 8) & 0xFF) / 255.0,
+                        blue: CGFloat(val & 0xFF) / 255.0,
+                        alpha: 1.0
+                    )
+                }
+
                 let renderer = UIGraphicsImageRenderer(size: targetSize)
                 return renderer.image { ctx in
                     UIColor.white.setFill()
                     ctx.fill(CGRect(origin: .zero, size: targetSize))
-                    if let inkImg {
-                        inkImg.draw(in: CGRect(origin: .zero, size: targetSize))
+                    if let drawing, hasInk {
+                        let inkThumb = drawing.image(from: CGRect(origin: .zero, size: CGSize(width: canvasW, height: canvasH)), scale: max(0.5, scale * 2.0))
+                        inkThumb.draw(in: CGRect(origin: .zero, size: targetSize))
                     }
                     let byID = Dictionary(uniqueKeysWithValues: nodesCopy.map { ($0.id, $0) })
                     UIColor.systemBlue.withAlphaComponent(0.75).setStroke()
@@ -2469,15 +2499,18 @@ private struct IPadHandwrittenPageThumb: View {
                             height: max(8, CGFloat(n.height) * scale)
                         )
                         let path = UIBezierPath(roundedRect: r, cornerRadius: 3)
-                        (n.shape == .sticky ? UIColor.systemYellow.withAlphaComponent(0.3) : UIColor.secondarySystemBackground).setFill()
+                        let fill = uiColorFromHex(n.fillColorHex)
+                            ?? (n.shape == .sticky ? UIColor.systemYellow.withAlphaComponent(0.3) : UIColor.secondarySystemBackground)
+                        fill.setFill()
                         path.fill()
-                        UIColor.systemBlue.withAlphaComponent(0.55).setStroke()
+                        (uiColorFromHex(n.strokeColorHex) ?? UIColor.systemBlue.withAlphaComponent(0.55)).setStroke()
                         path.lineWidth = 0.8
                         path.stroke()
                     }
                 }
             }.value
-            if !Task.isCancelled {
+            if !Task.isCancelled, let rendered {
+                IPadPageThumbMemoryCache.shared.setObject(rendered, forKey: cacheKey)
                 image = rendered
             }
         }
