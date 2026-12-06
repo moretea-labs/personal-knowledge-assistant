@@ -52,3 +52,81 @@ fn oversized_wal_defers_for_reader_then_reclaims_without_data_loss() {
     drop(core);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn purge_expired_index_data_only_removes_tombstones_past_retention() {
+    let root = std::env::temp_dir().join(format!("pks-purge-{}-2", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let mut core = PksHandle::open_embedded(&path).unwrap();
+
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "INSERT INTO sources (id, type, name, root_uri, created_at, updated_at)
+             VALUES ('src_old', 'local', 'Old', '/tmp/old', datetime('now', '-60 days'), datetime('now', '-60 days'));
+             INSERT INTO documents (id, source_id, source_type, uri, canonical_uri, title, index_status, deleted_at, created_at, modified_at)
+             VALUES
+               ('doc_expired', 'src_old', 'local', '/tmp/old/a.md', '/tmp/old/a.md', 'Expired', 'deleted', datetime('now', '-45 days'), datetime('now', '-60 days'), datetime('now', '-45 days')),
+               ('doc_recent_del', 'src_old', 'local', '/tmp/old/b.md', '/tmp/old/b.md', 'RecentDel', 'deleted', datetime('now', '-2 days'), datetime('now', '-10 days'), datetime('now', '-2 days')),
+               ('doc_active', 'src_old', 'local', '/tmp/old/c.md', '/tmp/old/c.md', 'Active', 'indexed', NULL, datetime('now', '-10 days'), datetime('now', '-1 day'));
+             INSERT INTO chunks (id, document_id, ordinal, text, start_offset, end_offset, content_hash)
+             VALUES
+               ('chk_expired', 'doc_expired', 0, 'orphan expired chunk', 0, 20, 'h_exp'),
+               ('chk_active', 'doc_active', 0, 'live active chunk', 0, 17, 'h_act');
+             INSERT INTO chunks_fts (chunk_id, document_id, title, text)
+             VALUES
+               ('chk_expired', 'doc_expired', 'Expired', 'orphan expired chunk'),
+               ('chk_active', 'doc_active', 'Active', 'live active chunk');
+             INSERT INTO sync_state (source_id, last_scan_at, stats_json)
+             VALUES ('src_old', datetime('now', '-45 days'), '{}');"
+        )
+        .unwrap();
+
+    let res = core.purge_expired_index_data(30).unwrap();
+    assert_eq!(res.purged_documents, 1);
+    assert_eq!(res.purged_chunks, 1);
+    assert_eq!(res.purged_sync_states, 0); // doc_recent_del & doc_active still belong to src_old
+
+    let remaining_docs: i64 = writer
+        .query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_docs, 2);
+
+    let remaining_fts: i64 = writer
+        .query_row("SELECT COUNT(*) FROM chunks_fts WHERE document_id='doc_expired'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_fts, 0);
+
+    drop(writer);
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}
+
+
+#[test]
+fn purge_expired_index_data_with_contract_validates_version() {
+    let root = std::env::temp_dir().join(format!("pks-purge-contract-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let mut core = PksHandle::open_embedded(&path).unwrap();
+
+    let bad = pks_core::PurgeExpiredIndexDataRequest {
+        contract_version: Some(99),
+        retention_days: 30,
+    };
+    assert!(core.purge_expired_index_data_with_contract(&bad).is_err());
+
+    let ok = pks_core::PurgeExpiredIndexDataRequest {
+        contract_version: Some(1),
+        retention_days: 30,
+    };
+    let resp = core.purge_expired_index_data_with_contract(&ok).unwrap();
+    assert_eq!(resp.contract_version, 1);
+    assert_eq!(resp.purged_documents, 0);
+    assert_eq!(resp.purged_chunks, 0);
+    assert_eq!(resp.purged_sync_states, 0);
+
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}

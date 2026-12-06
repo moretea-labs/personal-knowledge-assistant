@@ -26,6 +26,9 @@ char *pks_index_document_json(PksHandle *handle, const char *request_json);
 /* Marks documents not present in seenUris deleted after a successful source scan. */
 char *pks_finalize_source_json(PksHandle *handle, const char *request_json);
 
+/* Physically purges expired soft-deleted tombstones and orphaned sync_state rows. */
+char *pks_purge_expired_index_data_json(PksHandle *handle, const char *request_json);
+
 void pks_string_free(char *value);
 void pks_close(PksHandle *handle);
 

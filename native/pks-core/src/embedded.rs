@@ -76,6 +76,35 @@ pub struct EmbeddedStorageMaintenance {
     pub checkpoint: &'static str,
 }
 
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpiredIndexPurgeResult {
+    pub purged_documents: usize,
+    pub purged_chunks: usize,
+    pub purged_sync_states: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurgeExpiredIndexDataRequest {
+    pub contract_version: Option<u32>,
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PurgeExpiredIndexDataResponse {
+    pub contract_version: u32,
+    pub purged_documents: usize,
+    pub purged_chunks: usize,
+    pub purged_sync_states: usize,
+}
+
+fn default_retention_days() -> u32 {
+    30
+}
+
 #[derive(Debug)]
 struct Chunk {
     ordinal: usize,
@@ -575,6 +604,68 @@ impl PksHandle {
             maintenance: self.maintain_embedded_storage().ok(),
         })
     }
+
+    /// Physically purges soft-deleted tombstones older than `retention_days` (along
+    /// with any residual chunks/FTS rows) and orphaned `sync_state` rows whose source
+    /// has no remaining documents and whose `last_scan_at` also exceeds `retention_days`.
+    pub fn purge_expired_index_data(
+        &mut self,
+        retention_days: u32,
+    ) -> rusqlite::Result<ExpiredIndexPurgeResult> {
+        let days = i64::from(retention_days.max(1));
+        let expired_ids = {
+            let mut stmt = self.db.prepare(
+                "SELECT id FROM documents
+                 WHERE deleted_at IS NOT NULL
+                   AND julianday(deleted_at) < julianday('now') - ?1",
+            )?;
+            stmt.query_map(params![days], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let mut purged_chunks = 0usize;
+        for id in &expired_ids {
+            tx.execute("DELETE FROM chunks_fts WHERE document_id=?1", params![id])?;
+            purged_chunks += tx.execute("DELETE FROM chunks WHERE document_id=?1", params![id])?;
+        }
+
+        let mut purged_documents = 0usize;
+        for id in &expired_ids {
+            purged_documents += tx.execute("DELETE FROM documents WHERE id=?1", params![id])?;
+        }
+
+        let purged_sync_states = tx.execute(
+            "DELETE FROM sync_state
+             WHERE julianday(last_scan_at) < julianday('now') - ?1
+               AND NOT EXISTS (SELECT 1 FROM documents WHERE documents.source_id = sync_state.source_id)",
+            params![days],
+        )?;
+
+        tx.commit()?;
+        Ok(ExpiredIndexPurgeResult {
+            purged_documents,
+            purged_chunks,
+            purged_sync_states,
+        })
+    }
+
+    pub fn purge_expired_index_data_with_contract(
+        &mut self,
+        request: &PurgeExpiredIndexDataRequest,
+    ) -> rusqlite::Result<PurgeExpiredIndexDataResponse> {
+        validate_contract(request.contract_version)?;
+        let result = self.purge_expired_index_data(request.retention_days)?;
+        Ok(PurgeExpiredIndexDataResponse {
+            contract_version: CONTRACT_VERSION,
+            purged_documents: result.purged_documents,
+            purged_chunks: result.purged_chunks,
+            purged_sync_states: result.purged_sync_states,
+        })
+    }
 }
 
 fn json_result<T: Serialize>(value: rusqlite::Result<T>) -> *mut c_char {
@@ -627,4 +718,20 @@ pub unsafe extern "C" fn pks_finalize_source_json(
         Err(_) => return ptr::null_mut(),
     };
     json_result(unsafe { &mut *handle }.finalize_embedded_source(&request))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pks_purge_expired_index_data_json(
+    handle: *mut PksHandle,
+    request_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || request_json.is_null() {
+        return ptr::null_mut();
+    }
+    let input = unsafe { CStr::from_ptr(request_json) }.to_string_lossy();
+    let request: PurgeExpiredIndexDataRequest = match serde_json::from_str(&input) {
+        Ok(request) => request,
+        Err(_) => return ptr::null_mut(),
+    };
+    json_result(unsafe { &mut *handle }.purge_expired_index_data_with_contract(&request))
 }

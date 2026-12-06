@@ -43,6 +43,28 @@ struct EmbeddedPKSDocument: Sendable {
     }
 }
 
+struct EmbeddedPKSStorageMaintenance: Decodable, Sendable, Equatable {
+    let pageSize: UInt64
+    let pageCount: UInt64
+    let freelistCount: UInt64
+    let reclaimableBytes: UInt64
+    let walBytesBefore: UInt64
+    let walBytesAfter: UInt64
+    let checkpoint: String
+}
+
+struct EmbeddedPKSFinalizeReport: Sendable, Equatable {
+    let deleted: Int
+    let maintenance: EmbeddedPKSStorageMaintenance?
+}
+
+struct EmbeddedPKSExpiredIndexPurgeResult: Decodable, Sendable, Equatable {
+    let contractVersion: Int
+    let purgedDocuments: Int
+    let purgedChunks: Int
+    let purgedSyncStates: Int
+}
+
 enum EmbeddedPKSCoreError: Error {
     case unavailable
     case openFailed
@@ -104,6 +126,12 @@ actor EmbeddedPKSCore {
         let contractVersion: Int
         let sourceId: String
         let deleted: Int
+        let maintenance: EmbeddedPKSStorageMaintenance?
+    }
+
+    private struct PurgeExpiredRequest: Encodable {
+        let contractVersion = 1
+        let retentionDays: UInt32
     }
 
     private let handle: OpaquePointer
@@ -183,13 +211,31 @@ actor EmbeddedPKSCore {
 
     @discardableResult
     func finalize(sourceId: String, seenURIs: [String]) throws -> Int {
+        try finalizeWithReport(sourceId: sourceId, seenURIs: seenURIs).deleted
+    }
+
+    func finalizeWithReport(sourceId: String, seenURIs: [String]) throws -> EmbeddedPKSFinalizeReport {
         let request = FinalizeRequest(sourceId: sourceId, seenUris: seenURIs)
         let response = try call(encoder.encode(request), using: pks_finalize_source_json)
         let result = try decoder.decode(FinalizeResponse.self, from: response)
         guard result.contractVersion == 1, result.sourceId == sourceId else {
             throw EmbeddedPKSCoreError.unsupportedContract
         }
-        return result.deleted
+        return EmbeddedPKSFinalizeReport(
+            deleted: result.deleted,
+            maintenance: result.maintenance
+        )
+    }
+
+    @discardableResult
+    func purgeExpiredIndexData(retentionDays: UInt32 = 30) throws -> EmbeddedPKSExpiredIndexPurgeResult {
+        let request = PurgeExpiredRequest(retentionDays: retentionDays)
+        let response = try call(encoder.encode(request), using: pks_purge_expired_index_data_json)
+        let result = try decoder.decode(EmbeddedPKSExpiredIndexPurgeResult.self, from: response)
+        guard result.contractVersion == 1 else {
+            throw EmbeddedPKSCoreError.unsupportedContract
+        }
+        return result
     }
 
     private func call(
@@ -233,6 +279,15 @@ actor EmbeddedPKSCore {
     }
 
     func finalize(sourceId: String, seenURIs: [String]) throws -> Int {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    func finalizeWithReport(sourceId: String, seenURIs: [String]) throws -> EmbeddedPKSFinalizeReport {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    @discardableResult
+    func purgeExpiredIndexData(retentionDays: UInt32 = 30) throws -> EmbeddedPKSExpiredIndexPurgeResult {
         throw EmbeddedPKSCoreError.unavailable
     }
 }

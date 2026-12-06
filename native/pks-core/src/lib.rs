@@ -2,7 +2,8 @@ mod embedded;
 
 pub use embedded::{
     EmbeddedDocumentRequest, EmbeddedIndexResponse, EmbeddedStorageMaintenance,
-    FinalizeSourceRequest, FinalizeSourceResponse,
+    ExpiredIndexPurgeResult, FinalizeSourceRequest, FinalizeSourceResponse,
+    PurgeExpiredIndexDataRequest, PurgeExpiredIndexDataResponse,
 };
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
