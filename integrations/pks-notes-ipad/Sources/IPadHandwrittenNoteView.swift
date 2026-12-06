@@ -380,6 +380,11 @@ struct IPadHandwrittenNoteView: View {
             fingerDrawsPreference = newValue
         }
         .onChange(of: currentPageIndex) { oldIndex, newIndex in
+            if let workspaceDoc = workspace.document(at: url) {
+                foundation.updateSession(document: workspaceDoc) { session in
+                    session.viewport.page = newIndex + 1
+                }
+            }
             saveTask?.cancel()
             pageLoadTask?.cancel()
             if let oldLayer = layerForPage(at: oldIndex), let doc = descriptor {
@@ -1946,8 +1951,11 @@ struct IPadHandwrittenNoteView: View {
                 try await packageStore.saveDocument(initial)
                 descriptor = initial
             }
-            currentPageIndex = 0
-            await loadPagePayload(at: 0)
+            let savedPage = workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page } ?? 1
+            let pageCount = max(1, descriptor?.pages.count ?? 1)
+            let restoredIndex = min(max(0, savedPage - 1), pageCount - 1)
+            currentPageIndex = restoredIndex
+            await loadPagePayload(at: restoredIndex)
         } catch {
             loadErrorMessage = error.localizedDescription
             statusMessage = error.localizedDescription

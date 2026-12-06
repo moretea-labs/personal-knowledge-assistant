@@ -863,6 +863,10 @@ private struct MarkdownFilePreview: View {
                     foundation.updateSession(document: match) { session in
                         session.viewport.page = max(1, nav.page)
                     }
+                } else if match.kind == .handwritten, let page = leafnotePageNumber(from: link) {
+                    foundation.updateSession(document: match) { session in
+                        session.viewport.page = page
+                    }
                 }
                 workspace.selectedDocument = match
                 return true
@@ -882,12 +886,33 @@ private struct MarkdownFilePreview: View {
                     foundation.updateSession(document: match) { session in
                         session.viewport.page = max(1, nav.page)
                     }
+                } else if match.kind == .handwritten, let page = leafnotePageNumber(from: link) {
+                    foundation.updateSession(document: match) { session in
+                        session.viewport.page = page
+                    }
                 }
                 workspace.selectedDocument = match
                 return true
             }
         }
         return false
+    }
+
+    private func leafnotePageNumber(from link: URL) -> Int? {
+        guard let fragment = link.fragment?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !fragment.isEmpty else {
+            return nil
+        }
+        let digits: Substring
+        if fragment.hasPrefix("page-") {
+            digits = fragment.dropFirst("page-".count)
+        } else if fragment.hasPrefix("page=") {
+            digits = fragment.dropFirst("page=".count)
+        } else {
+            return nil
+        }
+        guard let page = Int(digits), page > 0 else { return nil }
+        return page
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {
