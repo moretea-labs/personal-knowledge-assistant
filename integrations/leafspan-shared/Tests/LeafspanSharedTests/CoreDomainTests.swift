@@ -146,4 +146,109 @@ final class CoreDomainTests: XCTestCase {
         let hitPaths = Set(hits.map(\.url.lastPathComponent))
         XCTAssertEqual(hitPaths, ["Index.md", "Reading List.md"])
     }
+
+    func testRebasedSubtreeUpdatesNestedDescendantsAcrossFolderRenameAndMove() {
+        let oldFolder = URL(fileURLWithPath: "/tmp/vault/OldFolder", isDirectory: true)
+        let newFolder = URL(fileURLWithPath: "/tmp/vault/Archive/NewFolder", isDirectory: true)
+        let leafNote = LeafspanDocument(
+            url: oldFolder.appendingPathComponent("Sub/DeepNote.md"),
+            kind: .markdown
+        )
+        let leafSketch = LeafspanDocument(
+            url: oldFolder.appendingPathComponent("Sub/Diagram.leafnote", isDirectory: true),
+            kind: .handwritten
+        )
+        let subFolder = LeafspanDocument(
+            url: oldFolder.appendingPathComponent("Sub", isDirectory: true),
+            kind: .folder,
+            children: [leafNote, leafSketch]
+        )
+        let topPDF = LeafspanDocument(
+            url: oldFolder.appendingPathComponent("Paper.pdf"),
+            kind: .pdf
+        )
+
+        let rebased = LeafspanWorkspacePathUtilities.rebasedSubtree(
+            [subFolder, topPDF],
+            oldRoot: oldFolder,
+            newRoot: newFolder
+        )
+
+        XCTAssertEqual(rebased.count, 2)
+        XCTAssertEqual(rebased[0].url.path, "/tmp/vault/Archive/NewFolder/Sub")
+        XCTAssertEqual(rebased[0].children.map(\.url.path), [
+            "/tmp/vault/Archive/NewFolder/Sub/DeepNote.md",
+            "/tmp/vault/Archive/NewFolder/Sub/Diagram.leafnote",
+        ])
+        XCTAssertEqual(rebased[1].url.path, "/tmp/vault/Archive/NewFolder/Paper.pdf")
+    }
+
+    func testWorkspaceSearchCacheHitsInvalidatesAndPrunesStaleEntries() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-search-cache-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteA = root.appendingPathComponent("Alpha.md")
+        let noteB = root.appendingPathComponent("Beta.md")
+        try "Initial quantum cache note".write(to: noteA, atomically: true, encoding: .utf8)
+        try "Secondary orbit note".write(to: noteB, atomically: true, encoding: .utf8)
+
+        let docs = [
+            LeafspanDocument(url: noteA, kind: .markdown),
+            LeafspanDocument(url: noteB, kind: .markdown),
+        ]
+        let entries = LeafspanSearchEntry.entries(from: docs)
+        let cache = LeafspanWorkspaceSearchCache(maxEntries: 100, maxTotalBytes: 1024 * 1024, ttl: 60)
+
+        let first = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "quantum", cache: cache)
+        XCTAssertEqual(first.hits.count, 1)
+        XCTAssertEqual(cache.count, 2)
+        XCTAssertEqual(cache.hits, 0)
+        XCTAssertEqual(cache.misses, 2)
+
+        let second = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "orbit", cache: cache)
+        XCTAssertEqual(second.hits.count, 1)
+        XCTAssertEqual(cache.hits, 2)
+        XCTAssertEqual(cache.misses, 2)
+
+        // Modify noteA (both size & mtime change) -> invalidates cached entry for noteA
+        try "Updated astrophysics payload with longer content".write(to: noteA, atomically: true, encoding: .utf8)
+        let third = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "astrophysics", cache: cache)
+        XCTAssertEqual(third.hits.count, 1)
+        XCTAssertEqual(cache.misses, 3)
+
+        // Prune deleted/removed file (noteB)
+        let pruned = cache.prune(underRoot: root.path, keepingPaths: [noteA.standardizedFileURL.path])
+        XCTAssertEqual(pruned, 1)
+        XCTAssertEqual(cache.count, 1)
+
+        // TTL expiry cleanup
+        let expired = cache.pruneExpired(now: Date().addingTimeInterval(120))
+        XCTAssertEqual(expired, 1)
+        XCTAssertEqual(cache.count, 0)
+        XCTAssertEqual(cache.totalBytes, 0)
+    }
+
+    func testIncrementalSearchEntriesReuseUnchangedAndDropDeleted() {
+        let urlA = URL(fileURLWithPath: "/tmp/vault/One.md")
+        let urlB = URL(fileURLWithPath: "/tmp/vault/Two.md")
+        let urlC = URL(fileURLWithPath: "/tmp/vault/Three.md")
+
+        let initial = LeafspanSearchEntry.entries(from: [
+            LeafspanDocument(url: urlA, kind: .markdown),
+            LeafspanDocument(url: urlB, kind: .markdown),
+        ])
+        XCTAssertEqual(initial.count, 2)
+
+        let updated = LeafspanSearchEntry.entries(
+            from: [
+                LeafspanDocument(url: urlA, kind: .markdown),
+                LeafspanDocument(url: urlC, kind: .markdown),
+            ],
+            reusing: initial
+        )
+        XCTAssertEqual(updated.map(\.item.name), ["One", "Three"])
+        XCTAssertEqual(updated.first(where: { $0.item.name == "One" })?.foldedName, initial.first(where: { $0.item.name == "One" })?.foldedName)
+    }
 }

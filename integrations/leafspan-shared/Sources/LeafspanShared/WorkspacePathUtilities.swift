@@ -48,6 +48,23 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         return newRoot.standardizedFileURL.appendingPathComponent(rel)
     }
 
+    /// Recursively rebase all nested `LeafspanDocument` URLs inside a renamed or moved folder.
+    public static func rebasedSubtree(
+        _ children: [LeafspanDocument],
+        oldRoot: URL,
+        newRoot: URL
+    ) -> [LeafspanDocument] {
+        children.map { child in
+            let nextURL = rebasedURL(for: child.url, oldRoot: oldRoot, newRoot: newRoot) ?? child.url
+            return LeafspanDocument(
+                url: nextURL,
+                kind: child.kind,
+                children: rebasedSubtree(child.children, oldRoot: oldRoot, newRoot: newRoot),
+                modifiedAt: child.modifiedAt
+            )
+        }
+    }
+
     /// Rebase a filesystem path string across file/folder rename, move, or deletion.
     /// Returns `nil` if the path pointed to the deleted target or its descendant.
     public static func rebasedPath(_ path: String, oldRootPath: String, newRootPath: String?) -> String? {

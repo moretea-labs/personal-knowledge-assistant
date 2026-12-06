@@ -216,6 +216,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
             if case .success(let summary) = fullOutcome {
                 let scanned = summary.scanned
+                let currentRootPath = currentRoot.standardizedFileURL.path
+                let rootPrefix = currentRootPath.hasSuffix("/") ? currentRootPath : currentRootPath + "/"
+                let validPaths = Set(summary.byPath.keys)
+                let prunedRecents = self.recentPaths.filter { path in
+                    !path.hasPrefix(rootPrefix) || validPaths.contains(path)
+                }
+                if prunedRecents != self.recentPaths {
+                    self.recentPaths = prunedRecents
+                    UserDefaults.standard.set(prunedRecents, forKey: "leafspan.ipad.recentDocuments")
+                }
+
                 self.applySummary(summary)
                 if let preferredPath {
                     if let matched = summary.byPath[preferredPath],
@@ -224,12 +235,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     }
                 }
 
+                let existingEntries = self.searchEntries
                 // Defer pinyin search index slightly so opening & rendering the first doc gets 100% CPU priority.
                 self.indexTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(900))
                     guard !Task.isCancelled else { return }
                     let builtEntries = await Task.detached(priority: .background) {
-                        LeafspanSearchEntry.entries(from: scanned)
+                        LeafspanWorkspaceSearchCache.shared.prune(underRoot: currentRootPath, keepingPaths: validPaths)
+                        IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
+                        return LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
                     }.value
                     guard let self, !Task.isCancelled, self.root == currentRoot else { return }
                     self.searchEntries = builtEntries
@@ -288,12 +302,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private func scheduleSearchIndexRebuild() {
         guard let currentRoot = root else { return }
         let snapshot = documents
+        let existingEntries = searchEntries
         indexTask?.cancel()
         indexTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
             let builtEntries = await Task.detached(priority: .background) {
-                LeafspanSearchEntry.entries(from: snapshot)
+                LeafspanSearchEntry.entries(from: snapshot, reusing: existingEntries)
             }.value
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
             self.searchEntries = builtEntries
@@ -442,7 +457,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 LeafspanWorkspaceSearch.search(
                     entries: entries,
                     root: root,
-                    query: trimmed
+                    query: trimmed,
+                    cache: LeafspanWorkspaceSearchCache.shared
                 )
             }.value
 
@@ -579,7 +595,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let wasSelected = selectedDocument?.id == document.id
             let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
             reconcileDocumentLocationChange(from: document.url, to: destination)
-            let rebasedChildren = Self.rebasedSubtree(
+            let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(
                 document.children,
                 oldRoot: document.url,
                 newRoot: destination
@@ -635,7 +651,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let wasSelected = selectedDocument?.id == document.id
             let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
             reconcileDocumentLocationChange(from: document.url, to: destination)
-            let rebasedChildren = Self.rebasedSubtree(
+            let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(
                 document.children,
                 oldRoot: document.url,
                 newRoot: destination
@@ -682,25 +698,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    private static func rebasedSubtree(
-        _ children: [LeafspanDocument],
-        oldRoot: URL,
-        newRoot: URL
-    ) -> [LeafspanDocument] {
-        children.map { child in
-            let nextURL = LeafspanWorkspacePathUtilities.rebasedURL(
-                for: child.url,
-                oldRoot: oldRoot,
-                newRoot: newRoot
-            ) ?? child.url
-            return LeafspanDocument(
-                url: nextURL,
-                kind: child.kind,
-                children: rebasedSubtree(child.children, oldRoot: oldRoot, newRoot: newRoot),
-                modifiedAt: child.modifiedAt
-            )
-        }
-    }
+
 
     func registerCreatedDocument(at url: URL, kind: LeafspanDocumentKind, selectImmediately: Bool = true) {
         let created = LeafspanDocument(url: url, kind: kind, modifiedAt: Date())
@@ -717,8 +715,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let newPath = newStd?.path
 
         IPadShelfThumbnailCache.shared.invalidate(url: oldStd)
+        LeafspanWorkspaceSearchCache.shared.invalidate(path: oldPath)
         if let newStd {
             IPadShelfThumbnailCache.shared.invalidate(url: newStd)
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: newStd.path)
         }
 
         // 1. Update openTabs (including descendants of renamed/moved/deleted folders)

@@ -438,4 +438,44 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(ocrHits.hits.count, 1)
         XCTAssertEqual(ocrHits.hits.first?.title, "Architecture")
     }
+
+    func testLeafnotePackageStoreSequentialPageDuplicateAndOCRPersistenceRoundTrip() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-seq-persist-\(UUID().uuidString).leafnote", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let store = LeafspanInkPackageStore(rootURL: tempRoot)
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let l1 = LeafspanInkLayerID(rawValue: "layer-page-1")
+        let pageSize = LeafspanInkCanvasSize(width: 1024, height: 1366)
+        var descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: p1, coordinateSpace: .init(canvasSize: pageSize))],
+            layers: [LeafspanInkLayerDescriptor(id: l1, pageID: p1)],
+            recognizedTextByPage: [p1.rawValue: "第一页手写笔记"]
+        )
+        let n1 = LeafspanDiagramMutator.addNode(to: &descriptor, pageID: p1, shape: .rounded, title: "Start", x: 200, y: 200)
+        _ = LeafspanDiagramMutator.addConnectedStep(from: n1, in: &descriptor, nextTitle: "Next", canvasSize: CGSize(width: pageSize.width, height: pageSize.height), isInfinite: false)
+
+        // Duplicate page 0, then persist original ink + duplicated ink + new descriptor sequentially
+        let page1Payload = Data([0xAA, 0xBB, 0xCC, 0xDD])
+        guard let dup = LeafspanDiagramMutator.duplicatePage(at: 0, in: &descriptor) else {
+            return XCTFail("Expected duplicatePage to succeed")
+        }
+        try await store.savePayload(page1Payload, for: LeafspanInkLayerDescriptor(id: l1, pageID: p1))
+        try await store.savePayload(page1Payload, for: dup.newLayer)
+        try await store.saveDocument(descriptor)
+
+        // Reload from disk and verify zero stale-descriptor overwrite
+        let reloaded = try await store.loadDocument()
+        XCTAssertEqual(reloaded?.pages.count, 2)
+        XCTAssertEqual(reloaded?.layers.count, 2)
+        XCTAssertEqual(reloaded?.nodes.count, 4)
+        XCTAssertEqual(reloaded?.connectors.count, 2)
+        XCTAssertEqual(reloaded?.recognizedTextByPage[p1.rawValue], "第一页手写笔记")
+
+        let reloadedP1Ink = try await store.loadPayload(for: LeafspanInkLayerDescriptor(id: l1, pageID: p1))
+        let reloadedP2Ink = try await store.loadPayload(for: dup.newLayer)
+        XCTAssertEqual(reloadedP1Ink, page1Payload)
+        XCTAssertEqual(reloadedP2Ink, page1Payload)
+    }
 }

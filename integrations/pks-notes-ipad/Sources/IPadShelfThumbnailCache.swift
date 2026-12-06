@@ -77,16 +77,56 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         return cache
     }()
 
-    private let excerptCache: NSCache<NSString, NSString> = {
-        let cache = NSCache<NSString, NSString>()
+    private final class ExcerptEntry: NSObject {
+        let text: String
+        let modifiedAt: Date?
+
+        init(text: String, modifiedAt: Date?) {
+            self.text = text
+            self.modifiedAt = modifiedAt
+        }
+    }
+
+    private let excerptCache: NSCache<NSString, ExcerptEntry> = {
+        let cache = NSCache<NSString, ExcerptEntry>()
         cache.countLimit = 300
         return cache
     }()
 
     private let renderGate = IPadThumbnailConcurrencyGate(maxConcurrent: 3)
     private let excerptGate = IPadThumbnailConcurrencyGate(maxConcurrent: 4)
-    private let diskTrimLock = NSLock()
-    private var didScheduleDiskTrim = false
+    private let stateLock = NSLock()
+    private var cachedImagePaths: Set<String> = []
+    private var cachedExcerptPaths: Set<String> = []
+    private var isDiskTrimRunning = false
+    private var lastDiskTrimAt: Date = .distantPast
+    private var diskWritesSinceLastTrim: Int = 0
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.handleMemoryWarning()
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    private func handleMemoryWarning() {
+        imageCache.removeAllObjects()
+        excerptCache.removeAllObjects()
+        stateLock.lock()
+        cachedImagePaths.removeAll()
+        cachedExcerptPaths.removeAll()
+        stateLock.unlock()
+    }
 
     private lazy var diskCacheDirectory: URL? = {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
@@ -101,15 +141,26 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         imageCache.object(forKey: cacheKey(for: url))
     }
 
-    func cachedExcerpt(for url: URL) -> String? {
-        excerptCache.object(forKey: cacheKey(for: url)) as String?
+    func cachedExcerpt(for url: URL, modifiedAt: Date? = nil) -> String? {
+        guard let entry = excerptCache.object(forKey: cacheKey(for: url)) else {
+            return nil
+        }
+        if let modifiedAt, entry.modifiedAt != modifiedAt {
+            return nil
+        }
+        return entry.text
     }
 
     func invalidate(url: URL) {
-        let key = cacheKey(for: url)
+        let stdPath = url.standardizedFileURL.path
+        let key = stdPath as NSString
         imageCache.removeObject(forKey: key)
         excerptCache.removeObject(forKey: key)
-        let prefix = Self.fnv1aHex(url.standardizedFileURL.path) + "_"
+        stateLock.lock()
+        cachedImagePaths.remove(stdPath)
+        cachedExcerptPaths.remove(stdPath)
+        stateLock.unlock()
+        let prefix = Self.fnv1aHex(stdPath) + "_"
         if let dir = diskCacheDirectory {
             Task.detached(priority: .background) {
                 let fm = FileManager.default
@@ -123,8 +174,42 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .leafspanThumbnailDidInvalidate,
-                object: url.standardizedFileURL.path
+                object: stdPath
             )
+        }
+    }
+
+    func pruneStaleEntries(underRoot rootPath: String, keepingPaths validPaths: Set<String>) {
+        let stdRoot = URL(fileURLWithPath: rootPath).standardizedFileURL.path
+        let prefix = stdRoot.hasSuffix("{slash}") ? stdRoot : stdRoot + "{slash}"
+
+        stateLock.lock()
+        let staleImages = cachedImagePaths.filter { $0.hasPrefix(prefix) && !validPaths.contains($0) }
+        let staleExcerpts = cachedExcerptPaths.filter { $0.hasPrefix(prefix) && !validPaths.contains($0) }
+        for path in staleImages {
+            cachedImagePaths.remove(path)
+            imageCache.removeObject(forKey: path as NSString)
+        }
+        for path in staleExcerpts {
+            cachedExcerptPaths.remove(path)
+            excerptCache.removeObject(forKey: path as NSString)
+        }
+        stateLock.unlock()
+
+        if !staleImages.isEmpty, let dir = diskCacheDirectory {
+            let stalePrefixes = Set(staleImages.map { Self.fnv1aHex($0) + "_" })
+            Task.detached(priority: .background) {
+                let fm = FileManager.default
+                guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
+                    return
+                }
+                for file in entries {
+                    let name = file.lastPathComponent
+                    if stalePrefixes.contains(where: { name.hasPrefix($0) }) {
+                        try? fm.removeItem(at: file)
+                    }
+                }
+            }
         }
     }
 
@@ -148,6 +233,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
            }).value {
             let cost = Int(diskImage.size.width * diskImage.size.height * diskImage.scale * 4)
             imageCache.setObject(diskImage, forKey: key, cost: max(1, cost))
+            recordCachedImagePath(docPath)
             return diskImage
         }
 
@@ -180,8 +266,9 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         if let generated {
             let cost = Int(generated.size.width * generated.size.height * generated.scale * 4)
             imageCache.setObject(generated, forKey: key, cost: max(1, cost))
+            recordCachedImagePath(docPath)
             if let diskDir {
-                scheduleDiskTrimIfNeeded(in: diskDir)
+                scheduleDiskTrimIfNeeded(in: diskDir, didWriteFile: true)
                 Task.detached(priority: .background) {
                     Self.saveDiskThumbnail(generated, for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
                 }
@@ -190,18 +277,25 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         return generated
     }
 
-    func loadMarkdownExcerpt(for url: URL) async -> String? {
-        let key = cacheKey(for: url)
-        if let existing = excerptCache.object(forKey: key) {
-            return existing as String
+    func loadMarkdownExcerpt(for document: LeafspanDocument) async -> String? {
+        await loadMarkdownExcerpt(for: document.url, modifiedAt: document.modifiedAt)
+    }
+
+    func loadMarkdownExcerpt(for url: URL, modifiedAt: Date? = nil) async -> String? {
+        let stdPath = url.standardizedFileURL.path
+        let key = stdPath as NSString
+        if let existing = excerptCache.object(forKey: key),
+           modifiedAt == nil || existing.modifiedAt == modifiedAt {
+            return existing.text
         }
         guard !Task.isCancelled else { return nil }
         guard await excerptGate.acquire() else { return nil }
         defer {
             Task { await excerptGate.release() }
         }
-        if let existing = excerptCache.object(forKey: key) {
-            return existing as String
+        if let existing = excerptCache.object(forKey: key),
+           modifiedAt == nil || existing.modifiedAt == modifiedAt {
+            return existing.text
         }
         guard !Task.isCancelled else { return nil }
 
@@ -211,7 +305,8 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }.value
 
         if let extracted {
-            excerptCache.setObject(extracted as NSString, forKey: key)
+            excerptCache.setObject(ExcerptEntry(text: extracted, modifiedAt: modifiedAt), forKey: key)
+            recordCachedExcerptPath(stdPath)
         }
         return extracted
     }
@@ -220,26 +315,79 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         url.standardizedFileURL.path as NSString
     }
 
-    private func scheduleDiskTrimIfNeeded(in directory: URL) {
-        diskTrimLock.lock()
-        let shouldRun = !didScheduleDiskTrim
-        if shouldRun { didScheduleDiskTrim = true }
-        diskTrimLock.unlock()
+    private func recordCachedImagePath(_ path: String) {
+        stateLock.lock()
+        cachedImagePaths.insert(path)
+        stateLock.unlock()
+    }
+
+    private func recordCachedExcerptPath(_ path: String) {
+        stateLock.lock()
+        cachedExcerptPaths.insert(path)
+        stateLock.unlock()
+    }
+
+    private func scheduleDiskTrimIfNeeded(in directory: URL, didWriteFile: Bool = false) {
+        let now = Date()
+        stateLock.lock()
+        if didWriteFile {
+            diskWritesSinceLastTrim += 1
+        }
+        let elapsed = now.timeIntervalSince(lastDiskTrimAt)
+        let shouldRun = !isDiskTrimRunning && (lastDiskTrimAt == .distantPast || diskWritesSinceLastTrim >= 24 || elapsed >= 300)
+        if shouldRun {
+            isDiskTrimRunning = true
+            lastDiskTrimAt = now
+            diskWritesSinceLastTrim = 0
+        }
+        stateLock.unlock()
         guard shouldRun else { return }
-        Task.detached(priority: .background) {
+
+        Task.detached(priority: .background) { [weak self] in
+            defer {
+                if let self {
+                    self.stateLock.lock()
+                    self.isDiskTrimRunning = false
+                    self.stateLock.unlock()
+                }
+            }
             let fm = FileManager.default
             guard let files = try? fm.contentsOfDirectory(
                 at: directory,
-                includingPropertiesForKeys: [.contentModificationDateKey],
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
                 options: [.skipsHiddenFiles]
-            ), files.count > 450 else { return }
-            let sorted = files.sorted { lhs, rhs in
-                let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return lDate < rDate
+            ) else { return }
+
+            let maxAge: TimeInterval = 14 * 24 * 3600
+            let maxCount = 360
+            let targetCount = 240
+            let maxBytes = 36 * 1024 * 1024
+            let targetBytes = 24 * 1024 * 1024
+
+            var retained: [(url: URL, date: Date, size: Int)] = []
+            retained.reserveCapacity(files.count)
+            var totalBytes = 0
+
+            for file in files {
+                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                let date = values?.contentModificationDate ?? .distantPast
+                let size = values?.fileSize ?? 0
+                if now.timeIntervalSince(date) > maxAge {
+                    try? fm.removeItem(at: file)
+                } else {
+                    retained.append((file, date, size))
+                    totalBytes += size
+                }
             }
-            for stale in sorted.prefix(files.count - 300) {
-                try? fm.removeItem(at: stale)
+
+            guard retained.count > maxCount || totalBytes > maxBytes else { return }
+            retained.sort { $0.date < $1.date }
+            var remainingCount = retained.count
+            for item in retained {
+                guard remainingCount > targetCount || totalBytes > targetBytes else { break }
+                try? fm.removeItem(at: item.url)
+                remainingCount -= 1
+                totalBytes = max(0, totalBytes - item.size)
             }
         }
     }

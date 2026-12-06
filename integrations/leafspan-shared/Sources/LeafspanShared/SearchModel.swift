@@ -174,11 +174,33 @@ public struct LeafspanSearchEntry: Identifiable, Sendable {
     }
 
     public static func entries(from tree: [LeafspanDocument]) -> [LeafspanSearchEntry] {
+        entries(from: tree, reusing: [])
+    }
+
+    public static func entries(
+        from tree: [LeafspanDocument],
+        reusing existing: [LeafspanSearchEntry]
+    ) -> [LeafspanSearchEntry] {
         let documents = documents(from: tree)
+        var existingByID: [String: LeafspanSearchEntry] = [:]
+        existingByID.reserveCapacity(existing.count)
+        for entry in existing {
+            existingByID[entry.id] = entry
+        }
         let cache = LeafspanSearchTransliterationTokenCache(
             reservingCapacity: max(64, documents.count * 2)
         )
         var entries = documents.enumerated().map { order, document in
+            if let reused = existingByID[document.id], reused.item == document {
+                return LeafspanSearchEntry(
+                    item: document,
+                    foldedName: reused.foldedName,
+                    foldedFolder: reused.foldedFolder,
+                    pathTransliterationKey: reused.pathTransliterationKey,
+                    nameTransliterationKey: reused.nameTransliterationKey,
+                    insertionOrder: order
+                )
+            }
             let keys = LeafspanSearchIndex.transliterationKeys(
                 path: document.url.path,
                 filename: document.name,

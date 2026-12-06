@@ -22,7 +22,8 @@ enum WorkspaceSearch {
             draftURL: draftURL,
             draft: draft,
             searchBodies: searchBodies,
-            limits: limits
+            limits: limits,
+            cache: LeafspanWorkspaceSearchCache.shared
         )
     }
 

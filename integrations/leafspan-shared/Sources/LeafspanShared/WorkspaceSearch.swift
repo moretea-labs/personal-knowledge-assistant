@@ -2,6 +2,160 @@ import Foundation
 import Darwin
 import NaturalLanguage
 
+/// Bounded, fingerprint-validated in-memory text cache for local workspace search.
+/// Automatically evicts stale entries whose file stamp changed, entries exceeding TTL,
+/// and entries belonging to files removed or moved out of a workspace.
+public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
+    public static let shared = LeafspanWorkspaceSearchCache()
+
+    private struct Entry {
+        let stamp: LeafspanSearchFileStamp
+        let text: String
+        let bytes: Int
+        var lastAccessedAt: Date
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+    private var currentTotalBytes: Int = 0
+    private let maxEntries: Int
+    private let maxTotalBytes: Int
+    private let ttl: TimeInterval
+    public private(set) var hits: Int = 0
+    public private(set) var misses: Int = 0
+
+    public init(
+        maxEntries: Int = 2_000,
+        maxTotalBytes: Int = 32 * 1024 * 1024,
+        ttl: TimeInterval = 7 * 24 * 3600
+    ) {
+        self.maxEntries = max(1, maxEntries)
+        self.maxTotalBytes = max(1024, maxTotalBytes)
+        self.ttl = max(1, ttl)
+    }
+
+    public var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.count
+    }
+
+    public var totalBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentTotalBytes
+    }
+
+    public func clear() {
+        lock.lock()
+        entries.removeAll()
+        currentTotalBytes = 0
+        hits = 0
+        misses = 0
+        lock.unlock()
+    }
+
+    public func invalidate(path: String) {
+        let stdPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        lock.lock()
+        if let removed = entries.removeValue(forKey: stdPath) {
+            currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+        }
+        let leafnoteDescriptor = stdPath + "/document.json"
+        if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
+            currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+        }
+        lock.unlock()
+    }
+
+    @discardableResult
+    public func prune(underRoot rootPath: String, keepingPaths validPaths: Set<String>) -> Int {
+        let standardizedRoot = URL(fileURLWithPath: rootPath).standardizedFileURL.path
+        let prefix = standardizedRoot.hasSuffix("/") ? standardizedRoot : standardizedRoot + "/"
+        lock.lock()
+        defer { lock.unlock() }
+        var removedCount = 0
+        for key in Array(entries.keys) where key.hasPrefix(prefix) {
+            let isDocumentAlive = validPaths.contains(key)
+                || (key.hasSuffix("/document.json")
+                    && validPaths.contains(String(key.dropLast("/document.json".count))))
+            if !isDocumentAlive, let removed = entries.removeValue(forKey: key) {
+                currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+                removedCount += 1
+            }
+        }
+        return removedCount
+    }
+
+    @discardableResult
+    public func pruneExpired(now: Date = Date()) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pruneExpiredLocked(now: now)
+    }
+
+    func cachedText(
+        for path: String,
+        matching stamp: LeafspanSearchFileStamp,
+        now: Date = Date()
+    ) -> (text: String, bytes: Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var entry = entries[path] else {
+            misses += 1
+            return nil
+        }
+        if entry.stamp != stamp || now.timeIntervalSince(entry.lastAccessedAt) > ttl {
+            entries.removeValue(forKey: path)
+            currentTotalBytes = max(0, currentTotalBytes - entry.bytes)
+            misses += 1
+            return nil
+        }
+        entry.lastAccessedAt = now
+        entries[path] = entry
+        hits += 1
+        return (entry.text, entry.bytes)
+    }
+
+    func store(
+        text: String,
+        bytes: Int,
+        for path: String,
+        stamp: LeafspanSearchFileStamp,
+        now: Date = Date()
+    ) {
+        guard bytes >= 0, bytes <= maxTotalBytes else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if let previous = entries.removeValue(forKey: path) {
+            currentTotalBytes = max(0, currentTotalBytes - previous.bytes)
+        }
+        entries[path] = Entry(stamp: stamp, text: text, bytes: bytes, lastAccessedAt: now)
+        currentTotalBytes += bytes
+        if entries.count > maxEntries || currentTotalBytes > maxTotalBytes {
+            _ = pruneExpiredLocked(now: now)
+        }
+        if entries.count > maxEntries || currentTotalBytes > maxTotalBytes {
+            let sorted = entries.sorted { $0.value.lastAccessedAt < $1.value.lastAccessedAt }
+            for (key, value) in sorted {
+                guard entries.count > maxEntries || currentTotalBytes > maxTotalBytes else { break }
+                entries.removeValue(forKey: key)
+                currentTotalBytes = max(0, currentTotalBytes - value.bytes)
+            }
+        }
+    }
+
+    private func pruneExpiredLocked(now: Date) -> Int {
+        var removedCount = 0
+        for (key, entry) in entries where now.timeIntervalSince(entry.lastAccessedAt) > ttl {
+            entries.removeValue(forKey: key)
+            currentTotalBytes = max(0, currentTotalBytes - entry.bytes)
+            removedCount += 1
+        }
+        return removedCount
+    }
+}
+
 /// An on-demand read of the existing workspace directory projection. No database,
 /// background hydration, or second document authority is introduced.
 public enum LeafspanWorkspaceSearch {
@@ -49,7 +203,8 @@ public enum LeafspanWorkspaceSearch {
     public static func search(
         entries: [LeafspanSearchEntry], root: URL, query: String,
         draftURL: URL? = nil, draft: String? = nil,
-        searchBodies: Bool = true, limits: Limits = Limits()
+        searchBodies: Bool = true, limits: Limits = Limits(),
+        cache: LeafspanWorkspaceSearchCache? = nil
     ) -> Result {
         let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !terms.isEmpty, limits.results > 0 else { return Result() }
@@ -115,14 +270,15 @@ public enum LeafspanWorkspaceSearch {
             var containmentValidated = false
             let isLeafnote = item.url.pathExtension.lowercased() == "leafnote"
             if searchBodies, !nameMatch, (item.isMarkdown || isLeafnote) {
-                guard LeafspanSearchFileAccess.fileStampIfContained(
+                guard let itemStamp = LeafspanSearchFileAccess.fileStampIfContained(
                     item.url, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
-                ) != nil else { continue }
+                ) else { continue }
                 containmentValidated = true
                 if item.isMarkdown, item.url == draftURL, let draft {
                     content = draft
                 } else if isLeafnote {
                     let descriptorURL = item.url.appendingPathComponent("document.json", isDirectory: false)
+                    let descriptorPath = descriptorURL.standardizedFileURL.path
                     if LeafspanSearchFileAccess.isDataless(descriptorURL) {
                         result.coverage.skippedFiles += 1
                     } else if attemptedFiles >= limits.files || remainingBytes <= 0 {
@@ -131,10 +287,27 @@ public enum LeafspanWorkspaceSearch {
                     } else {
                         attemptedFiles += 1
                         let budget = min(max(0, limits.bytesPerFile), remainingBytes)
-                        if let read = readLeafnoteSearchableText(descriptorURL, maxBytes: budget) {
+                        let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
+                            descriptorURL, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
+                        )
+                        if let descriptorStamp,
+                           let cached = cache?.cachedText(for: descriptorPath, matching: descriptorStamp),
+                           cached.bytes <= budget {
+                            remainingBytes -= cached.bytes
+                            result.coverage.readFiles += 1
+                            content = cached.text
+                        } else if let read = readLeafnoteSearchableText(descriptorURL, maxBytes: budget) {
                             remainingBytes -= read.bytes
                             result.coverage.readFiles += 1
                             content = read.text
+                            if let descriptorStamp {
+                                cache?.store(
+                                    text: read.text,
+                                    bytes: read.bytes,
+                                    for: descriptorPath,
+                                    stamp: descriptorStamp
+                                )
+                            }
                         } else {
                             result.coverage.skippedFiles += 1
                         }
@@ -147,10 +320,22 @@ public enum LeafspanWorkspaceSearch {
                 } else {
                     attemptedFiles += 1
                     let budget = min(max(0, limits.bytesPerFile), remainingBytes)
-                    if let read = readLocalMarkdown(item.url, maxBytes: budget) {
+                    let itemStdPath = item.url.standardizedFileURL.path
+                    if let cached = cache?.cachedText(for: itemStdPath, matching: itemStamp),
+                       cached.bytes <= budget {
+                        remainingBytes -= cached.bytes
+                        result.coverage.readFiles += 1
+                        content = cached.text
+                    } else if let read = readLocalMarkdown(item.url, maxBytes: budget) {
                         remainingBytes -= read.bytes
                         result.coverage.readFiles += 1
                         content = read.text
+                        cache?.store(
+                            text: read.text,
+                            bytes: read.bytes,
+                            for: itemStdPath,
+                            stamp: itemStamp
+                        )
                     } else {
                         result.coverage.skippedFiles += 1
                     }

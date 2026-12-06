@@ -1349,7 +1349,7 @@ private struct IPadShelfCardCover: View {
             _excerpt = State(initialValue: nil)
         case .markdown:
             _thumbnail = State(initialValue: nil)
-            _excerpt = State(initialValue: IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url))
+            _excerpt = State(initialValue: IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url, modifiedAt: item.modifiedAt))
         case .mindMap, .folder, .other:
             _thumbnail = State(initialValue: nil)
             _excerpt = State(initialValue: nil)
@@ -1392,10 +1392,10 @@ private struct IPadShelfCardCover: View {
                     }
                 }
             case .markdown:
-                if let cached = IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url) {
+                if let cached = IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url, modifiedAt: item.modifiedAt) {
                     if excerpt != cached { excerpt = cached }
                 } else {
-                    let loaded = await IPadShelfThumbnailCache.shared.loadMarkdownExcerpt(for: item.url)
+                    let loaded = await IPadShelfThumbnailCache.shared.loadMarkdownExcerpt(for: item)
                     if !Task.isCancelled {
                         excerpt = loaded
                     }
