@@ -1,7 +1,8 @@
 mod embedded;
 
 pub use embedded::{
-    EmbeddedDocumentRequest, EmbeddedIndexResponse, FinalizeSourceRequest, FinalizeSourceResponse,
+    EmbeddedDocumentRequest, EmbeddedIndexResponse, EmbeddedStorageMaintenance,
+    FinalizeSourceRequest, FinalizeSourceResponse,
 };
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -226,8 +227,8 @@ impl PksHandle {
         } else {
             let mut aliases = std::collections::HashMap::<String, Vec<String>>::new();
             let mut alias_stmt = self.db.prepare("SELECT target_id,new_value FROM corrections WHERE field='search_aliases' ORDER BY rowid DESC")?;
-            for row in
-                alias_stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            for row in alias_stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             {
                 let (document_id, encoded) = row?;
                 if aliases.contains_key(&document_id) {
@@ -436,7 +437,11 @@ impl PksHandle {
                 let mut candidates = Vec::new();
                 for row in rows {
                     let (hit, text, source_id) = row?;
-                    candidates.push(LiteralCandidate { hit, text, source_id });
+                    candidates.push(LiteralCandidate {
+                        hit,
+                        text,
+                        source_id,
+                    });
                 }
                 *self.literal_cache.borrow_mut() = Some(LiteralCache {
                     revision: literal_revision,

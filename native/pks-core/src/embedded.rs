@@ -13,6 +13,8 @@ use std::{
 const EMBEDDING_DIMENSIONS: usize = 256;
 const CHUNK_MAX_CHARS: usize = 1_800;
 const CHUNK_OVERLAP_CHARS: usize = 180;
+// Provisional operational threshold; tune with DL-15 storage measurements.
+const WAL_MAINTENANCE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +60,20 @@ pub struct FinalizeSourceResponse {
     pub contract_version: u32,
     pub source_id: String,
     pub deleted: usize,
+    pub maintenance: Option<EmbeddedStorageMaintenance>,
+}
+
+/// Aggregate SQLite storage diagnostics only; never contains source paths or text.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedStorageMaintenance {
+    pub page_size: u64,
+    pub page_count: u64,
+    pub freelist_count: u64,
+    pub reclaimable_bytes: u64,
+    pub wal_bytes_before: u64,
+    pub wal_bytes_after: u64,
+    pub checkpoint: &'static str,
 }
 
 #[derive(Debug)]
@@ -255,10 +271,78 @@ impl PksHandle {
         let db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY;",
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=16777216;",
         )?;
         migrate(&db)?;
         Ok(Self::from_connection(db))
+    }
+
+    /// Reuse free pages and reclaim an oversized WAL only when readers permit it.
+    /// This must run outside a write transaction, on the owning core executor.
+    /// Never VACUUM automatically or delete SQLite sidecar files.
+    pub fn maintain_embedded_storage(&self) -> rusqlite::Result<EmbeddedStorageMaintenance> {
+        if !self.db.is_autocommit() {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "maintenance requires autocommit".into(),
+            ));
+        }
+        let wal_bytes = || -> rusqlite::Result<u64> {
+            let Some(path) = self.db.path().filter(|path| !path.is_empty()) else {
+                return Ok(0);
+            };
+            let mut wal = std::ffi::OsString::from(path);
+            wal.push("-wal");
+            match std::fs::metadata(wal) {
+                Ok(meta) => Ok(meta.len()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+                Err(error) => Err(rusqlite::Error::ToSqlConversionFailure(Box::new(error))),
+            }
+        };
+        let page_size = self
+            .db
+            .pragma_query_value(None, "page_size", |r| r.get::<_, i64>(0))?
+            .max(0) as u64;
+        let page_count = self
+            .db
+            .pragma_query_value(None, "page_count", |r| r.get::<_, i64>(0))?
+            .max(0) as u64;
+        let freelist_count = self
+            .db
+            .pragma_query_value(None, "freelist_count", |r| r.get::<_, i64>(0))?
+            .max(0) as u64;
+        let wal_bytes_before = wal_bytes()?;
+        let mut checkpoint = "below_threshold";
+        if wal_bytes_before >= WAL_MAINTENANCE_BYTES {
+            // PASSIVE never waits on active readers. Only attempt truncation when
+            // all frames were checkpointed, and do not wait on a racing reader.
+            let (busy, log, copied): (i64, i64, i64) =
+                self.db
+                    .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                    })?;
+            checkpoint = "deferred";
+            if busy == 0 && log >= 0 && log == copied {
+                self.db.busy_timeout(Duration::ZERO)?;
+                let result = self
+                    .db
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                        r.get::<_, i64>(0)
+                    });
+                self.db.busy_timeout(Duration::from_secs(5))?;
+                if result? == 0 {
+                    checkpoint = "truncated";
+                }
+            }
+        }
+        Ok(EmbeddedStorageMaintenance {
+            page_size,
+            page_count,
+            freelist_count,
+            reclaimable_bytes: page_size.saturating_mul(freelist_count),
+            wal_bytes_before,
+            wal_bytes_after: wal_bytes()?,
+            checkpoint,
+        })
     }
 
     pub fn index_embedded_document(
@@ -486,6 +570,9 @@ impl PksHandle {
             contract_version: CONTRACT_VERSION,
             source_id: request.source_id.clone(),
             deleted,
+            // Finalization already committed; maintenance failure must not turn
+            // successful indexing into a reported failure. Null is unavailable.
+            maintenance: self.maintain_embedded_storage().ok(),
         })
     }
 }
