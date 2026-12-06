@@ -236,3 +236,11 @@
 "Move to Folder" = "移动到文件夹";
 "Workspace Root" = "工作区根目录";
 "New Handwritten Study Note" = "新建配套手写笔记";
+"Search PDF" = "搜索 PDF";
+"Search in PDF…" = "在 PDF 中搜索…";
+"Type keywords to search this PDF" = "输入关键词搜索当前 PDF";
+"No matches found" = "未找到匹配结果";
+"Highlights" = "高亮批注";
+"No highlights yet" = "暂无高亮批注";
+"Highlighted passage" = "已高亮段落";
+"Copy All" = "复制全部";

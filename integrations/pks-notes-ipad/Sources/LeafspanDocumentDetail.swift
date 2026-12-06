@@ -1098,6 +1098,12 @@ private struct PDFFilePreview: View {
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
     @State private var showsPDFOutline = false
+    @State private var pdfHighlights: [IPadPDFHighlightItem] = []
+    @State private var showsPDFHighlights = false
+    @State private var showsPDFSearch = false
+    @State private var pdfSearchQuery = ""
+    @State private var pdfSearchHits: [IPadPDFSearchHit] = []
+    @State private var focusedSelection: PDFSelection?
     @State private var highlightRequest: IPadPDFHighlightRequest?
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
@@ -1156,11 +1162,16 @@ private struct PDFFilePreview: View {
             if let loaded = loadedResult.0, loaded.pageCount > 0 {
                 document = loaded
                 pdfOutlineItems = IPadPDFOutlineItem.extract(from: loaded)
+                pdfHighlights = IPadPDFHighlightItem.extract(from: loaded)
+                pdfSearchQuery = ""
+                pdfSearchHits = []
+                focusedSelection = nil
                 if let initialPage {
                     currentPage = min(max(1, initialPage), loaded.pageCount)
                 }
             } else {
                 pdfOutlineItems = []
+                pdfHighlights = []
                 loadFailed = true
             }
         }
@@ -1208,7 +1219,9 @@ private struct PDFFilePreview: View {
                     document: document,
                     currentPage: $currentPage,
                     highlightRequest: $highlightRequest,
+                    focusedSelection: $focusedSelection,
                     onDidAnnotate: {
+                        pdfHighlights = IPadPDFHighlightItem.extract(from: document)
                         savePDFAnnotations(document)
                     }
                 )
@@ -1279,6 +1292,20 @@ private struct PDFFilePreview: View {
                             .frame(width: 1, height: 18)
                             .padding(.horizontal, 4)
 
+                        Button {
+                            showsPDFSearch.toggle()
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(showsPDFSearch ? appearance.theme.accent : appearance.theme.ink)
+                                .frame(width: 38, height: 38)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Search PDF"))
+                        .popover(isPresented: $showsPDFSearch) {
+                            pdfSearchPopover(for: document)
+                        }
+
                         if !pdfOutlineItems.isEmpty {
                             Button {
                                 showsPDFOutline.toggle()
@@ -1316,6 +1343,18 @@ private struct PDFFilePreview: View {
                             } label: {
                                 Label(String(localized: "Pink"), systemImage: "highlighter")
                             }
+                            Divider()
+                            Button {
+                                pdfHighlights = IPadPDFHighlightItem.extract(from: document)
+                                showsPDFHighlights = true
+                            } label: {
+                                Label(
+                                    pdfHighlights.isEmpty
+                                        ? String(localized: "Highlights")
+                                        : "\(String(localized: "Highlights")) (\(pdfHighlights.count))",
+                                    systemImage: "list.bullet.rectangle"
+                                )
+                            }
                         } label: {
                             Image(systemName: "highlighter")
                                 .font(.system(size: 14, weight: .semibold))
@@ -1325,6 +1364,9 @@ private struct PDFFilePreview: View {
                             highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemYellow.withAlphaComponent(0.45))
                         }
                         .accessibilityLabel(String(localized: "Highlight"))
+                        .popover(isPresented: $showsPDFHighlights) {
+                            pdfHighlightsPopover(for: document)
+                        }
 
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -1632,6 +1674,218 @@ private struct PDFFilePreview: View {
         .frame(width: 320, height: 420)
     }
 
+    private func pdfSearchPopover(for doc: PDFDocument) -> some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(appearance.theme.mutedInk)
+                    TextField(String(localized: "Search in PDF…"), text: $pdfSearchQuery)
+                        .textFieldStyle(.plain)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            runPDFSearch(in: doc, query: pdfSearchQuery)
+                        }
+                    if !pdfSearchQuery.isEmpty {
+                        Button {
+                            pdfSearchQuery = ""
+                            pdfSearchHits = []
+                            focusedSelection = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(12)
+
+                Divider()
+
+                if pdfSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Spacer()
+                    Text(String(localized: "Type keywords to search this PDF"))
+                        .font(.subheadline)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                    Spacer()
+                } else if pdfSearchHits.isEmpty {
+                    Spacer()
+                    Text(String(localized: "No matches found"))
+                        .font(.subheadline)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(pdfSearchHits) { hit in
+                                Button {
+                                    currentPage = hit.pageNumber
+                                    focusedSelection = hit.selection
+                                    showsPDFSearch = false
+                                } label: {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text(hit.excerpt)
+                                            .font(.subheadline)
+                                            .foregroundStyle(appearance.theme.ink)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 8)
+                                        Text("p.\(hit.pageNumber)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(appearance.theme.accent)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(appearance.theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Search PDF"))
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: pdfSearchQuery) { _, newValue in
+                runPDFSearch(in: doc, query: newValue)
+            }
+        }
+        .frame(width: 340, height: 420)
+    }
+
+    private func runPDFSearch(in doc: PDFDocument, query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 1 else {
+            pdfSearchHits = []
+            return
+        }
+        let rawMatches = doc.findString(trimmed, withOptions: .caseInsensitive)
+        var hits: [IPadPDFSearchHit] = []
+        hits.reserveCapacity(min(rawMatches.count, 100))
+        for (idx, sel) in rawMatches.prefix(100).enumerated() {
+            guard let page = sel.pages.first else { continue }
+            let pageIndex = doc.index(for: page)
+            guard pageIndex != NSNotFound else { continue }
+            let lineSel = sel.copy() as? PDFSelection
+            lineSel?.extendForLineBoundaries()
+            let rawText = (lineSel?.string ?? sel.string ?? trimmed)
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            hits.append(IPadPDFSearchHit(
+                id: "\(idx)-\(pageIndex)",
+                pageNumber: pageIndex + 1,
+                excerpt: rawText.isEmpty ? trimmed : rawText,
+                selection: sel
+            ))
+        }
+        pdfSearchHits = hits
+    }
+
+    private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
+        NavigationStack {
+            Group {
+                if pdfHighlights.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "highlighter")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                        Text(String(localized: "No highlights yet"))
+                            .font(.subheadline)
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(pdfHighlights) { item in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Button {
+                                        currentPage = item.pageNumber
+                                        showsPDFHighlights = false
+                                    } label: {
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Circle()
+                                                .fill(Color(uiColor: item.color).opacity(0.9))
+                                                .frame(width: 9, height: 9)
+                                                .padding(.top, 5)
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(item.excerpt)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(appearance.theme.ink)
+                                                    .lineLimit(3)
+                                                    .multilineTextAlignment(.leading)
+                                                Text("p.\(item.pageNumber)")
+                                                    .font(.caption2.monospacedDigit())
+                                                    .foregroundStyle(appearance.theme.mutedInk)
+                                            }
+                                            Spacer(minLength: 4)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button(role: .destructive) {
+                                        item.page.removeAnnotation(item.annotation)
+                                        pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
+                                        savePDFAnnotations(doc)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption)
+                                            .foregroundStyle(.red.opacity(0.8))
+                                            .frame(width: 30, height: 30)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Delete"))
+                                }
+                                .padding(10)
+                                .background(appearance.theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Highlights"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !pdfHighlights.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Copy All")) {
+                            copyAllHighlightsAsMarkdown()
+                            showsPDFHighlights = false
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+                }
+            }
+        }
+        .frame(width: 340, height: 420)
+    }
+
+    private func copyAllHighlightsAsMarkdown() {
+        let lines = pdfHighlights.map { item -> String in
+            let ref: String
+            if let workspaceRoot {
+                ref = LeafspanPDFPageReference.markdown(for: url, page: item.pageNumber, root: workspaceRoot) ?? "p.\(item.pageNumber)"
+            } else {
+                ref = "p.\(item.pageNumber)"
+            }
+            return "> \(item.excerpt)\n\(ref)"
+        }
+        let combined = lines.joined(separator: "\n\n")
+        if showsStudyNote, let noteURL = studyNoteURL, noteURL.pathExtension.lowercased() != "leafnote" {
+            pendingPageReference = combined
+        } else {
+            platform.copyText(combined)
+        }
+    }
+
     private func savePDFAnnotations(_ doc: PDFDocument) {
         let targetURL = url
         Task.detached(priority: .utility) {
@@ -1685,10 +1939,50 @@ private struct IPadPDFOutlineItem: Identifiable {
     }
 }
 
+private struct IPadPDFSearchHit: Identifiable {
+    let id: String
+    let pageNumber: Int
+    let excerpt: String
+    let selection: PDFSelection
+}
+
+private struct IPadPDFHighlightItem: Identifiable {
+    let id: String
+    let pageNumber: Int
+    let excerpt: String
+    let color: UIColor
+    let page: PDFPage
+    let annotation: PDFAnnotation
+
+    static func extract(from document: PDFDocument) -> [IPadPDFHighlightItem] {
+        var items: [IPadPDFHighlightItem] = []
+        for idx in 0..<document.pageCount {
+            guard let page = document.page(at: idx) else { continue }
+            for (aIdx, ann) in page.annotations.enumerated() {
+                guard ann.type == "Highlight" else { continue }
+                let rawText = page.selection(for: ann.bounds)?.string? 
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let excerpt = rawText.isEmpty ? String(localized: "Highlighted passage") : rawText
+                items.append(IPadPDFHighlightItem(
+                    id: "\(idx)-\(aIdx)-\(ObjectIdentifier(ann).hashValue)",
+                    pageNumber: idx + 1,
+                    excerpt: excerpt,
+                    color: ann.color,
+                    page: page,
+                    annotation: ann
+                ))
+            }
+        }
+        return items
+    }
+}
+
 private struct PDFKitReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
     @Binding var highlightRequest: IPadPDFHighlightRequest?
+    @Binding var focusedSelection: PDFSelection?
     var onDidAnnotate: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
@@ -1715,8 +2009,14 @@ private struct PDFKitReader: UIViewRepresentable {
             max(0, currentPage - 1),
             max(0, document.pageCount - 1)
         )
-        if let targetPage = document.page(at: targetIndex),
-           view.currentPage !== targetPage {
+        if let selection = focusedSelection {
+            view.go(to: selection)
+            view.setCurrentSelection(selection, animate: true)
+            DispatchQueue.main.async {
+                focusedSelection = nil
+            }
+        } else if let targetPage = document.page(at: targetIndex),
+                  view.currentPage !== targetPage {
             view.go(to: targetPage)
         }
         if let request = highlightRequest,
