@@ -664,3 +664,57 @@ test('Chinese substring FTS fallback finds exact phrases inside longer Chinese t
     assert.ok(!results.some((r) => r.uri === unrelated), 'unrelated character overlap must not be treated as an exact phrase');
     x.svc.db.close();
 });
+test('syncRoot soft-delete physically removes chunks and FTS rows, not just the tombstone', async () => {
+    // Regression for DL-03 (TS host path): deleting a document from the scan set
+    // must delete derived rows from chunks and chunks_fts, not only set deleted_at.
+    const { unlink } = await import('node:fs/promises');
+    const x = await setup();
+    const source = join(x.docs, 'deleted-source.md');
+    await writeFile(source, '# Knowledge Note\nThis is indexable content that should leave no trace after deletion.');
+    await x.svc.sync();
+    // Confirm the document is indexed and has at least one chunk + FTS row.
+    const doc = x.svc.db.db.prepare('SELECT id FROM documents WHERE uri=? AND deleted_at IS NULL').get(source);
+    assert.ok(doc, 'document must be indexed before deletion');
+    const chunksBefore = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks WHERE document_id=?').get(doc.id);
+    assert.ok(chunksBefore.n > 0, 'document must have at least one chunk before deletion');
+    const ftsBefore = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id);
+    assert.ok(ftsBefore.n > 0, 'document must have at least one FTS row before deletion');
+    // Remove the file from disk so the next scan marks it deleted.
+    await unlink(source);
+    await x.svc.sync();
+    // The document row must be tombstoned.
+    const tombstone = x.svc.db.db.prepare('SELECT deleted_at FROM documents WHERE id=?').get(doc.id);
+    assert.ok(tombstone?.deleted_at, 'document row must carry a deleted_at tombstone');
+    // Derived data must be physically gone — zero rows, not just invisible.
+    const chunksAfter = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks WHERE document_id=?').get(doc.id);
+    assert.equal(chunksAfter.n, 0, 'chunks must be physically deleted when the source document is soft-deleted');
+    const ftsAfter = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id);
+    assert.equal(ftsAfter.n, 0, 'chunks_fts rows must be physically deleted when the source document is soft-deleted');
+    x.svc.db.close();
+});
+test('syncNotionSnapshot soft-delete physically removes chunks and FTS rows for removed Notion pages', async () => {
+    // Regression for DL-03 (TS host path, Notion code path): same guarantees as
+    // syncRoot but exercised through the Notion metadata snapshot reconciliation loop.
+    const x = await setup();
+    const snapshot = join(x.root, 'notion-dl03.json');
+    x.svc.cfg.notion = { enabled: true, auth: 'notion_snapshot', snapshotPath: snapshot, contentMode: 'metadata', workspaceId: 'ws-dl03' };
+    // First sync: index a single Notion page.
+    await writeFile(snapshot, JSON.stringify({ schemaVersion: 1, mode: 'metadata', workspaceId: 'ws-dl03', workspaceName: 'DL03', fetchedAt: '2026-08-20T00:00:00Z', results: [{ object: 'page', id: 'dl03-page-1', title: 'DL03 Test Page', last_edited_time: '2026-08-19T00:00:00Z', url: 'https://www.notion.so/dl03-page-1', parent: { type: 'workspace', workspace: true } }] }));
+    await x.svc.sync();
+    const doc = x.svc.db.db.prepare("SELECT id FROM documents WHERE uri='notion://dl03-page-1' AND deleted_at IS NULL").get();
+    assert.ok(doc, 'Notion page must be indexed before removal');
+    const chunksBefore = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks WHERE document_id=?').get(doc.id);
+    assert.ok(chunksBefore.n > 0, 'Notion page must have at least one chunk before removal');
+    const ftsBefore = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id);
+    assert.ok(ftsBefore.n > 0, 'Notion page must have at least one FTS row before removal');
+    // Second sync: snapshot no longer contains the page → reconciliation marks it deleted.
+    await writeFile(snapshot, JSON.stringify({ schemaVersion: 1, mode: 'metadata', workspaceId: 'ws-dl03', workspaceName: 'DL03', fetchedAt: '2026-08-20T01:00:00Z', results: [] }));
+    await x.svc.sync();
+    const tombstone = x.svc.db.db.prepare("SELECT deleted_at FROM documents WHERE id=?").get(doc.id);
+    assert.ok(tombstone?.deleted_at, 'Notion page must be tombstoned after removal from snapshot');
+    const chunksAfter = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks WHERE document_id=?').get(doc.id);
+    assert.equal(chunksAfter.n, 0, 'chunks must be physically deleted when a Notion page is soft-deleted');
+    const ftsAfter = x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id);
+    assert.equal(ftsAfter.n, 0, 'chunks_fts rows must be physically deleted when a Notion page is soft-deleted');
+    x.svc.db.close();
+});

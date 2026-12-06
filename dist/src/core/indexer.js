@@ -117,8 +117,11 @@ export class Indexer {
         if (!scanFailed) {
             const rows = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL').all(sourceId);
             for (const r of rows) {
-                if (!seen.has(r.uri))
+                if (!seen.has(r.uri)) {
                     this.db.db.prepare('UPDATE documents SET deleted_at=?,index_status=? WHERE id=?').run(now, 'deleted', r.id);
+                    this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?').run(r.id);
+                    this.db.db.prepare('DELETE FROM chunks WHERE document_id=?').run(r.id);
+                }
             }
         }
         this.db.db.prepare(`INSERT INTO sync_state(source_id,last_scan_at,stats_json,last_error) VALUES(?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET last_scan_at=excluded.last_scan_at,stats_json=excluded.stats_json,last_error=excluded.last_error`).run(sourceId, now, JSON.stringify(stats), scanFailed ? JSON.stringify(stats.errors[0]) : null);
@@ -228,8 +231,11 @@ export class Indexer {
         }
         const rows = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL').all(sourceId);
         for (const r of rows) {
-            if (!seen.has(r.uri))
+            if (!seen.has(r.uri)) {
                 this.db.db.prepare('UPDATE documents SET deleted_at=?,index_status=? WHERE id=?').run(now, 'deleted', r.id);
+                this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?').run(r.id);
+                this.db.db.prepare('DELETE FROM chunks WHERE document_id=?').run(r.id);
+            }
         }
     }
     catch (e) {
