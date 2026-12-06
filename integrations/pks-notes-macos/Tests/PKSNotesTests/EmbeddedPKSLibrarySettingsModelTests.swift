@@ -114,5 +114,38 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         let message = try XCTUnwrap(model.statusMessage)
         XCTAssertTrue(message.contains("已扫描") || message.contains("Scanned"))
     }
+
+    @MainActor
+    func testRefreshAllCapturesMaintenanceAndRunsThrottledExpiredPurge() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-RefreshAll-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "# Notes\nMaintenance and purge integration.".write(
+            to: root.appendingPathComponent("Doc.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-Library-Settings-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(registry: registry, core: core)
+
+        let registered = await model.add(folder: root, excludingWorkspace: nil)
+        XCTAssertTrue(registered)
+        XCTAssertNotNil(model.lastMaintenanceReport)
+        XCTAssertNil(model.lastExpiredPurgeAt)
+
+        await model.refreshAll()
+        XCTAssertFalse(model.statusIsError)
+        let firstPurgeAt = try XCTUnwrap(model.lastExpiredPurgeAt)
+        XCTAssertEqual(model.lastExpiredPurgeResult?.contractVersion, 1)
+
+        await model.refreshAll()
+        XCTAssertEqual(model.lastExpiredPurgeAt, firstPurgeAt)
+    }
     #endif
 }

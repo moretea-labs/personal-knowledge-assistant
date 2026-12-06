@@ -8,6 +8,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var statusIsError = false
     @Published private(set) var workingSourceID: String?
     @Published private(set) var isRefreshingAll = false
+    @Published private(set) var lastMaintenanceReport: EmbeddedPKSStorageMaintenance?
+    @Published private(set) var lastExpiredPurgeResult: EmbeddedPKSExpiredIndexPurgeResult?
+
+    static let expiredPurgeCooldown: TimeInterval = 24 * 60 * 60
 
     // All settings windows share the same embedded index and source registry.
     // MainActor reentrancy across awaits must not permit refresh/remove overlap.
@@ -16,6 +20,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     private let registry: EmbeddedPKSLibrarySourceRegistry
     private var core: EmbeddedPKSCore?
     private var indexer: EmbeddedPKSLibraryIndexer?
+    private(set) var lastExpiredPurgeAt: Date?
 
     init(
         registry: EmbeddedPKSLibrarySourceRegistry = EmbeddedPKSLibrarySourceRegistry(),
@@ -83,6 +88,9 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         do {
             let indexer = try ensureIndexer()
             let summary = try await indexer.refresh(source)
+            if let maintenance = summary.maintenance {
+                lastMaintenanceReport = maintenance
+            }
             statusMessage = Self.summaryMessage(summary)
             statusIsError = false
             return summary
@@ -129,8 +137,17 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 indexedContentFiles: totalContent,
                 metadataOnlyFiles: totalMetadata,
                 deferredFiles: totalDeferred,
-                deletedDocuments: totalDeleted
+                deletedDocuments: totalDeleted,
+                maintenance: lastMaintenanceReport
             ))
+            let now = Date()
+            let shouldPurge = lastExpiredPurgeAt.map { now.timeIntervalSince($0) >= Self.expiredPurgeCooldown } ?? true
+            if shouldPurge, let indexer {
+                if let purge = await indexer.purgeExpiredIndexData(retentionDays: 30) {
+                    lastExpiredPurgeResult = purge
+                    lastExpiredPurgeAt = now
+                }
+            }
         } catch is CancellationError {
             return
         } catch {

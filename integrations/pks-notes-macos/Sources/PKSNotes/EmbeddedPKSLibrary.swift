@@ -150,6 +150,23 @@ struct EmbeddedPKSLibraryIndexSummary: Equatable, Sendable {
     let metadataOnlyFiles: Int
     let deferredFiles: Int
     let deletedDocuments: Int
+    let maintenance: EmbeddedPKSStorageMaintenance?
+
+    init(
+        scannedFiles: Int,
+        indexedContentFiles: Int,
+        metadataOnlyFiles: Int,
+        deferredFiles: Int,
+        deletedDocuments: Int,
+        maintenance: EmbeddedPKSStorageMaintenance? = nil
+    ) {
+        self.scannedFiles = scannedFiles
+        self.indexedContentFiles = indexedContentFiles
+        self.metadataOnlyFiles = metadataOnlyFiles
+        self.deferredFiles = deferredFiles
+        self.deletedDocuments = deletedDocuments
+        self.maintenance = maintenance
+    }
 }
 
 actor EmbeddedPKSLibraryIndexer {
@@ -276,14 +293,19 @@ actor EmbeddedPKSLibraryIndexer {
         }
 
         try Task.checkCancellation()
-        let deleted = try await core.finalize(sourceId: source.id, seenURIs: seen)
+        let report = try await core.finalizeWithReport(sourceId: source.id, seenURIs: seen)
         return EmbeddedPKSLibraryIndexSummary(
             scannedFiles: scanned,
             indexedContentFiles: contentIndexed,
             metadataOnlyFiles: metadataOnly,
             deferredFiles: deferred,
-            deletedDocuments: deleted
+            deletedDocuments: report.deleted,
+            maintenance: report.maintenance
         )
+    }
+
+    func purgeExpiredIndexData(retentionDays: UInt32 = 30) async -> EmbeddedPKSExpiredIndexPurgeResult? {
+        try? await core.purgeExpiredIndexData(retentionDays: retentionDays)
     }
 
     private static func enumeratedFiles(
