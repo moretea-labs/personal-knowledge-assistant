@@ -10,19 +10,25 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
     public private(set) var draft: String
     public private(set) var baseline: String
     public private(set) var revision: UInt64
+    public private(set) var diskModifiedAt: Date?
+    public private(set) var lastConflictCopyURL: URL?
 
     public init(
         fileURL: URL? = nil,
         anonymousDraftID: UUID? = nil,
         draft: String = "",
         baseline: String? = nil,
-        revision: UInt64 = 0
+        revision: UInt64 = 0,
+        diskModifiedAt: Date? = nil,
+        lastConflictCopyURL: URL? = nil
     ) {
         self.fileURL = fileURL
         self.anonymousDraftID = anonymousDraftID
         self.draft = draft
         self.baseline = baseline ?? draft
         self.revision = revision
+        self.diskModifiedAt = diskModifiedAt
+        self.lastConflictCopyURL = lastConflictCopyURL
     }
 
     public var isDirty: Bool {
@@ -48,23 +54,36 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
         fileURL = url
     }
 
-    public mutating func markSaved(to url: URL? = nil) {
+    public mutating func markSaved(to url: URL? = nil, diskModifiedAt: Date? = nil) {
         if let url {
             fileURL = url
             anonymousDraftID = nil
         }
+        if let diskModifiedAt {
+            self.diskModifiedAt = diskModifiedAt
+        }
+        lastConflictCopyURL = nil
+        baseline = draft
+    }
+
+    public mutating func markConflictSaved(conflictURL: URL, diskModifiedAt: Date?) {
+        self.diskModifiedAt = diskModifiedAt
+        self.lastConflictCopyURL = conflictURL
         baseline = draft
     }
 
     public mutating func reset(
         to url: URL?,
         content: String,
-        anonymousDraftID: UUID? = nil
+        anonymousDraftID: UUID? = nil,
+        diskModifiedAt: Date? = nil
     ) {
         fileURL = url
         self.anonymousDraftID = anonymousDraftID
         draft = content
         baseline = content
+        self.diskModifiedAt = diskModifiedAt
+        lastConflictCopyURL = nil
         revision &+= 1
     }
 }
@@ -73,7 +92,8 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
 public enum LeafspanMarkdownFileIO {
     public static func load(from url: URL) throws -> LeafspanMarkdownDocumentState {
         let content = try String(contentsOf: url, encoding: .utf8)
-        return LeafspanMarkdownDocumentState(fileURL: url, draft: content)
+        let mod = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+        return LeafspanMarkdownDocumentState(fileURL: url, draft: content, diskModifiedAt: mod)
     }
 
     @discardableResult
@@ -84,9 +104,18 @@ public enum LeafspanMarkdownFileIO {
         guard let target = url ?? state.fileURL else {
             throw CocoaError(.fileNoSuchFile)
         }
-        try state.draft.write(to: target, atomically: true, encoding: .utf8)
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            state.draft,
+            to: target,
+            expectedModifiedAt: state.diskModifiedAt
+        )
         var saved = state
-        saved.markSaved(to: target)
+        switch outcome {
+        case .written(let modifiedAt):
+            saved.markSaved(to: target, diskModifiedAt: modifiedAt)
+        case .conflictSaved(let conflictURL, let modifiedAt):
+            saved.markConflictSaved(conflictURL: conflictURL, diskModifiedAt: modifiedAt)
+        }
         return saved
     }
 }

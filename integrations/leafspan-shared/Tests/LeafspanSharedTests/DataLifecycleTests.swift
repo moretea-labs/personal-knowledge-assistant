@@ -90,4 +90,26 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# External Edit")
         XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "# Local Draft")
     }
+
+    func testMarkdownFileIODetectsExternalChangeAndSavesConflictCopy() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-MDConflict-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Doc.md")
+        try "# V1".write(to: noteURL, atomically: true, encoding: .utf8)
+        var state = try LeafspanMarkdownFileIO.load(from: noteURL)
+        let originalMod = try XCTUnwrap(state.diskModifiedAt)
+
+        try "# V2 External".write(to: noteURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: originalMod.addingTimeInterval(15)], ofItemAtPath: noteURL.path)
+
+        state.updateDraft("# V2 Local")
+        let saved = try LeafspanMarkdownFileIO.save(state)
+        let conflict = try XCTUnwrap(saved.lastConflictCopyURL)
+        XCTAssertFalse(saved.isDirty)
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# V2 External")
+        XCTAssertEqual(try String(contentsOf: conflict, encoding: .utf8), "# V2 Local")
+    }
 }

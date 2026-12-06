@@ -176,6 +176,7 @@ private struct MarkdownFilePreview: View {
     @State private var loadErrorDetail: String?
     @State private var reloadToken = 0
     @State private var saveFailed = false
+    @State private var conflictCopyFilename: String?
     @State private var loadedURL: URL?
     @State private var showsOutlinePopover = false
     @State private var scrollToHeadingID: Int?
@@ -374,6 +375,19 @@ private struct MarkdownFilePreview: View {
             isPresented: $saveFailed
         ) {
             Button(String(localized: "OK"), role: .cancel) {}
+        }
+        .alert(
+            String(localized: "External Change Detected"),
+            isPresented: Binding(
+                get: { conflictCopyFilename != nil },
+                set: { if !$0 { conflictCopyFilename = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        } message: {
+            if let conflictCopyFilename {
+                Text("This file changed on disk, so your edits were saved as a conflict copy: \(conflictCopyFilename).")
+            }
         }
         .focusedSceneValue(
             \.leafspanDocumentCommands,
@@ -956,6 +970,10 @@ private struct MarkdownFilePreview: View {
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
                 if document.revision == snapshot.revision {
                     document = saved
+                }
+                if let conflictURL = saved.lastConflictCopyURL {
+                    conflictCopyFilename = conflictURL.lastPathComponent
+                    workspace.refresh()
                 }
                 saveFailed = false
             } catch {
