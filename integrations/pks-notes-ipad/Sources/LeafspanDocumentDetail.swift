@@ -161,6 +161,8 @@ private struct MarkdownFilePreview: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
+    @State private var markdownUndoStack: [String] = []
+    @State private var markdownRedoStack: [String] = []
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var mode: IPadMarkdownMode = .read
@@ -449,6 +451,11 @@ private struct MarkdownFilePreview: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
+                            Button { performMarkdownUndo() } label: { Image(systemName: "arrow.uturn.backward") }
+                                .disabled(markdownUndoStack.isEmpty && undoManager?.canUndo != true)
+                            Button { performMarkdownRedo() } label: { Image(systemName: "arrow.uturn.forward") }
+                                .disabled(markdownRedoStack.isEmpty && undoManager?.canRedo != true)
+                            Divider().frame(height: 16)
                             Button("H2") { appendMarkdownSnippet("\n## ") }
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                             Button { appendMarkdownSnippet("**text**") } label: { Image(systemName: "bold") }
@@ -481,6 +488,37 @@ private struct MarkdownFilePreview: View {
         IPadFloatingGlassPill(cornerRadius: 16) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
+                    Button {
+                        performMarkdownUndo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle((!markdownUndoStack.isEmpty || undoManager?.canUndo == true) ? appearance.theme.ink : appearance.theme.mutedInk)
+                            .frame(minWidth: 36, minHeight: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(markdownUndoStack.isEmpty && undoManager?.canUndo != true)
+                    .accessibilityLabel(String(localized: "Undo"))
+
+                    Button {
+                        performMarkdownRedo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle((!markdownRedoStack.isEmpty || undoManager?.canRedo == true) ? appearance.theme.ink : appearance.theme.mutedInk)
+                            .frame(minWidth: 36, minHeight: 38)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(markdownRedoStack.isEmpty && undoManager?.canRedo != true)
+                    .accessibilityLabel(String(localized: "Redo"))
+
+                    Rectangle()
+                        .fill(appearance.theme.hairline)
+                        .frame(width: 1, height: 18)
+                        .padding(.horizontal, 2)
+
                     quickInsertButton(label: "H1", snippet: "\n# ")
                     quickInsertButton(label: "H2", snippet: "\n## ")
                     quickInsertButton(symbol: "bold", snippet: "**text**", accessibility: String(localized: "Bold"))
@@ -490,16 +528,26 @@ private struct MarkdownFilePreview: View {
                     quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
                     quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
                     quickInsertButton(symbol: "link.badge.plus", snippet: "[[]]", accessibility: String(localized: "Wiki Link"))
-                    Button {
-                        insertLinkedSketch()
+                    Menu {
+                        Button {
+                            insertLinkedSketch(template: .flowchart)
+                        } label: {
+                            Label(String(localized: "Flowchart"), systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        Button {
+                            insertLinkedSketch(template: .blank)
+                        } label: {
+                            Label(String(localized: "Blank"), systemImage: "pencil.and.scribble")
+                        }
                     } label: {
                         Image(systemName: "pencil.and.scribble")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(appearance.theme.accent)
                             .frame(minWidth: 40, minHeight: 38)
                             .contentShape(Rectangle())
+                    } primaryAction: {
+                        insertLinkedSketch(template: .flowchart)
                     }
-                    .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Insert Sketch"))
                 }
                 .padding(.horizontal, 8)
@@ -536,8 +584,37 @@ private struct MarkdownFilePreview: View {
         .accessibilityLabel(accessibility)
     }
 
+    private func pushMarkdownUndoSnapshot(_ text: String) {
+        if markdownUndoStack.last != text {
+            markdownUndoStack.append(text)
+            if markdownUndoStack.count > 40 {
+                markdownUndoStack.removeFirst(markdownUndoStack.count - 40)
+            }
+        }
+        markdownRedoStack.removeAll()
+    }
+
+    private func performMarkdownUndo() {
+        if let prev = markdownUndoStack.popLast() {
+            markdownRedoStack.append(document.draft)
+            document.updateDraft(prev)
+        } else {
+            undoManager?.undo()
+        }
+    }
+
+    private func performMarkdownRedo() {
+        if let next = markdownRedoStack.popLast() {
+            markdownUndoStack.append(document.draft)
+            document.updateDraft(next)
+        } else {
+            undoManager?.redo()
+        }
+    }
+
     private func appendMarkdownSnippet(_ snippet: String) {
         let current = document.draft
+        pushMarkdownUndoSnapshot(current)
         if snippet.hasPrefix("\n") && (current.isEmpty || current.hasSuffix("\n")) {
             document.updateDraft(current + String(snippet.dropFirst()))
         } else {
@@ -545,8 +622,9 @@ private struct MarkdownFilePreview: View {
         }
     }
 
-    private func insertLinkedSketch() {
-        let baseTitle = url.deletingPathExtension().lastPathComponent + " Sketch"
+    private func insertLinkedSketch(template: IPadWorkspaceCoordinator.HandwrittenStarterTemplate = .flowchart) {
+        let suffix = template == .flowchart ? " Flowchart" : " Sketch"
+        let baseTitle = url.deletingPathExtension().lastPathComponent + suffix
         let folder = url.deletingLastPathComponent()
         Task {
             if let created = await workspace.createNewHandwrittenNote(
@@ -554,6 +632,7 @@ private struct MarkdownFilePreview: View {
                 canvasMode: .infinite,
                 paperPreset: .infinite,
                 orientation: .landscape,
+                starterTemplate: template,
                 inDirectory: folder,
                 selectImmediately: false
             ) {
