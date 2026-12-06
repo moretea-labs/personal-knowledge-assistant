@@ -15,6 +15,9 @@ PksHandle *pks_open(const char *database_path);
  */
 PksHandle *pks_open_embedded(const char *database_path);
 
+/* Quarantines a corrupt derived embedded DB and recreates a clean schema; idempotent. */
+char *pks_recover_embedded_json(const char *database_path);
+
 /* SearchRequest JSON in; versioned SearchResponse JSON out. Returned memory is
  * owned by PKS and must be released with pks_string_free. NULL means error.
  */

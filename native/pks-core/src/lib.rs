@@ -1,7 +1,8 @@
 mod embedded;
 
 pub use embedded::{
-    EmbeddedDocumentRequest, EmbeddedIndexResponse, EmbeddedStorageMaintenance,
+    EmbeddedDocumentRequest, EmbeddedIndexResponse, EmbeddedRecoveryResult,
+    EmbeddedStorageMaintenance,
     ExpiredIndexPurgeResult, FinalizeSourceRequest, FinalizeSourceResponse,
     PurgeExpiredIndexDataRequest, PurgeExpiredIndexDataResponse, PurgeSourceRequest,
     MaintainStorageRequest, MaintainStorageResponse, PurgeSourceResponse,

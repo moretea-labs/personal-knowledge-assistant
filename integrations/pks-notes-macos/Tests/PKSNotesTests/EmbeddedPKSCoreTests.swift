@@ -124,5 +124,27 @@ final class EmbeddedPKSCoreTests: XCTestCase {
         XCTAssertEqual(retry.purgedDocuments, 0)
         XCTAssertEqual(retry.purgedChunks, 0)
     }
+
+    func testRecoverIfCorruptQuarantinesGarbageDatabaseAndRebuilds() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-EmbeddedPKS-Recover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dbURL = root.appendingPathComponent("knowledge.db")
+        try Data("not a sqlite file".utf8).write(to: dbURL)
+
+        let recovery = try EmbeddedPKSCore.recoverIfCorrupt(databaseURL: dbURL)
+        XCTAssertTrue(recovery.recovered)
+        let quarantined = try XCTUnwrap(recovery.quarantinedPath)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: quarantined))
+
+        let core = try EmbeddedPKSCore(databaseURL: dbURL)
+        let maint = try await core.maintainStorage()
+        XCTAssertEqual(maint.checkpoint, "below_threshold")
+
+        let second = try EmbeddedPKSCore.recoverIfCorrupt(databaseURL: dbURL)
+        XCTAssertFalse(second.recovered)
+        XCTAssertNil(second.quarantinedPath)
+    }
 #endif
 }

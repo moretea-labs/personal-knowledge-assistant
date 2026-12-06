@@ -250,3 +250,29 @@ fn maintain_embedded_storage_compacts_freelist_and_respects_low_disk_and_readers
     drop(core);
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn recover_corrupt_embedded_database_quarantines_corrupt_file_and_is_idempotent() {
+    let root = std::env::temp_dir().join(format!("pks-recover-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("knowledge.db");
+    fs::write(&path, b"not a sqlite database at all").unwrap();
+
+    let res = PksHandle::recover_corrupt_embedded_database(&path).unwrap();
+    assert!(res.recovered);
+    let q_path = res.quarantined_path.expect("quarantined path");
+    assert!(std::path::Path::new(&q_path).exists());
+    assert_eq!(fs::read(&q_path).unwrap(), b"not a sqlite database at all");
+
+    let core = PksHandle::open_embedded(&path).unwrap();
+    core.check_embedded_integrity().unwrap();
+    drop(core);
+
+    let second = PksHandle::recover_corrupt_embedded_database(&path).unwrap();
+    assert!(!second.recovered);
+    assert!(second.quarantined_path.is_none());
+
+    fs::remove_dir_all(root).unwrap();
+}

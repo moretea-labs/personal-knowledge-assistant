@@ -59,6 +59,12 @@ struct EmbeddedPKSFinalizeReport: Sendable, Equatable {
     let maintenance: EmbeddedPKSStorageMaintenance?
 }
 
+struct EmbeddedPKSRecoveryResult: Decodable, Sendable, Equatable {
+    let contractVersion: Int
+    let recovered: Bool
+    let quarantinedPath: String?
+}
+
 struct EmbeddedPKSPurgeSourceResult: Decodable, Sendable, Equatable {
     let contractVersion: Int
     let sourceId: String
@@ -174,6 +180,19 @@ actor EmbeddedPKSCore {
 
     deinit {
         pks_close(handle)
+    }
+
+    static func recoverIfCorrupt(databaseURL: URL) throws -> EmbeddedPKSRecoveryResult {
+        guard let raw = databaseURL.path.withCString({ pks_recover_embedded_json($0) }) else {
+            throw EmbeddedPKSCoreError.operationFailed
+        }
+        defer { pks_string_free(raw) }
+        let data = Data(String(cString: raw).utf8)
+        let result = try JSONDecoder().decode(EmbeddedPKSRecoveryResult.self, from: data)
+        guard result.contractVersion == 1 else {
+            throw EmbeddedPKSCoreError.unsupportedContract
+        }
+        return result
     }
 
     static func defaultDatabaseURL(fileManager: FileManager = .default) throws -> URL {
@@ -309,6 +328,10 @@ actor EmbeddedPKSCore {
     static let isAvailable = false
 
     init(databaseURL: URL) throws {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    static func recoverIfCorrupt(databaseURL: URL) throws -> EmbeddedPKSRecoveryResult {
         throw EmbeddedPKSCoreError.unavailable
     }
 

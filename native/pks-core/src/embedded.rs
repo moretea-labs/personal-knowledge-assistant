@@ -95,6 +95,14 @@ pub struct MaintainStorageResponse {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct EmbeddedRecoveryResult {
+    pub contract_version: u32,
+    pub recovered: bool,
+    pub quarantined_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ExpiredIndexPurgeResult {
     pub purged_documents: usize,
     pub purged_chunks: usize,
@@ -339,6 +347,76 @@ impl PksHandle {
         )?;
         migrate(&db)?;
         Ok(Self::from_connection(db))
+    }
+
+    pub fn check_embedded_integrity(&self) -> rusqlite::Result<()> {
+        let quick: String = self
+            .db
+            .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if quick != "ok" {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(quick),
+            ));
+        }
+        self.db
+            .execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')", [])?;
+        Ok(())
+    }
+
+    pub fn recover_corrupt_embedded_database(
+        path: impl AsRef<Path>,
+    ) -> rusqlite::Result<EmbeddedRecoveryResult> {
+        let path = path.as_ref();
+        if path.exists()
+            && let Ok(handle) = Self::open_embedded(path)
+            && handle.check_embedded_integrity().is_ok()
+        {
+            return Ok(EmbeddedRecoveryResult {
+                contract_version: CONTRACT_VERSION,
+                recovered: false,
+                quarantined_path: None,
+            });
+        }
+
+        if !path.exists() {
+            let _ = Self::open_embedded(path)?;
+            return Ok(EmbeddedRecoveryResult {
+                contract_version: CONTRACT_VERSION,
+                recovered: false,
+                quarantined_path: None,
+            });
+        }
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("knowledge.db");
+        let quarantine = path.with_file_name(format!("{file_name}.corrupt-{stamp}"));
+        std::fs::rename(path, &quarantine)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = std::ffi::OsString::from(path);
+            sidecar.push(suffix);
+            let sidecar_path = Path::new(&sidecar);
+            if sidecar_path.exists() {
+                let mut q_sidecar = std::ffi::OsString::from(&quarantine);
+                q_sidecar.push(suffix);
+                let _ = std::fs::rename(sidecar_path, Path::new(&q_sidecar));
+            }
+        }
+
+        let _ = Self::open_embedded(path)?;
+        Ok(EmbeddedRecoveryResult {
+            contract_version: CONTRACT_VERSION,
+            recovered: true,
+            quarantined_path: Some(quarantine.display().to_string()),
+        })
     }
 
     /// Reuse free pages and reclaim an oversized WAL only when readers permit it.
@@ -813,6 +891,15 @@ fn json_result<T: Serialize>(value: rusqlite::Result<T>) -> *mut c_char {
         .and_then(|result| serde_json::to_string(&result).ok())
         .and_then(|json| CString::new(json).ok())
         .map_or(ptr::null_mut(), CString::into_raw)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pks_recover_embedded_json(path: *const c_char) -> *mut c_char {
+    if path.is_null() {
+        return ptr::null_mut();
+    }
+    let path = unsafe { CStr::from_ptr(path) }.to_string_lossy();
+    json_result(PksHandle::recover_corrupt_embedded_database(path.as_ref()))
 }
 
 #[unsafe(no_mangle)]

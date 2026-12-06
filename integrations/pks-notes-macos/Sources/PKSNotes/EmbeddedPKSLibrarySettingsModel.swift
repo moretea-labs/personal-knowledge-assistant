@@ -191,10 +191,24 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     private func ensureCore() throws -> EmbeddedPKSCore {
         if let core { return core }
         let url = try EmbeddedPKSCore.defaultDatabaseURL()
-        let opened = try EmbeddedPKSCore(databaseURL: url)
-        core = opened
-        indexer = EmbeddedPKSLibraryIndexer(core: opened)
-        return opened
+        do {
+            let opened = try EmbeddedPKSCore(databaseURL: url)
+            core = opened
+            indexer = EmbeddedPKSLibraryIndexer(core: opened)
+            return opened
+        } catch {
+            let recovery = try EmbeddedPKSCore.recoverIfCorrupt(databaseURL: url)
+            let opened = try EmbeddedPKSCore(databaseURL: url)
+            core = opened
+            indexer = EmbeddedPKSLibraryIndexer(core: opened)
+            if recovery.recovered {
+                statusIsError = false
+                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                    ? "检测到本地索引损坏，已隔离旧索引并准备重建。"
+                    : "Corrupt local index was quarantined and reset for rebuild."
+            }
+            return opened
+        }
     }
 
     private func ensureIndexer() throws -> EmbeddedPKSLibraryIndexer {
