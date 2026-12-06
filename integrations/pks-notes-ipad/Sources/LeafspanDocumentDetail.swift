@@ -1607,7 +1607,7 @@ private struct LocalImagePreview: View {
         }
         isSavingAnnotation = true
         Task.detached(priority: .userInitiated) {
-            let baseImage = UIImage(contentsOfFile: targetURL.path) ?? fallbackImage
+            let baseImage = (try? IPadCoordinatedFileReader.readData(from: targetURL)).flatMap { UIImage(data: $0) } ?? fallbackImage
             guard let baseImage else {
                 await MainActor.run {
                     isSavingAnnotation = false
@@ -1640,7 +1640,32 @@ private struct LocalImagePreview: View {
                 return
             }
             do {
-                try data.write(to: targetURL, options: .atomic)
+                let scoped = targetURL.startAccessingSecurityScopedResource()
+                defer {
+                    if scoped {
+                        targetURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+                var coordinationError: NSError?
+                var writeError: Error?
+                let coordinator = NSFileCoordinator(filePresenter: nil)
+                coordinator.coordinate(
+                    writingItemAt: targetURL,
+                    options: .forReplacing,
+                    error: &coordinationError
+                ) { coordinatedURL in
+                    do {
+                        try data.write(to: coordinatedURL, options: .atomic)
+                    } catch {
+                        writeError = error
+                    }
+                }
+                if let writeError {
+                    throw writeError
+                }
+                if let coordinationError {
+                    throw coordinationError
+                }
                 await MainActor.run {
                     isSavingAnnotation = false
                     IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
