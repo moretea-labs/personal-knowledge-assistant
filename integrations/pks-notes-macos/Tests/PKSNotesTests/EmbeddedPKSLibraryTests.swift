@@ -328,5 +328,44 @@ final class EmbeddedPKSLibraryTests: XCTestCase {
         let deletedHits = try await core.search("Alpha", mode: "metadata", source: source.id)
         XCTAssertTrue(deletedHits.isEmpty)
     }
+
+    func testReconcilerRespectsCooldownAndDetectsExternalChanges() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Reconciler-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "# Note\nInitial reconciler text.".write(
+            to: root.appendingPathComponent("Alpha.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-Reconciler-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        _ = try await registry.add(folder: root, excludingWorkspace: nil)
+
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let reconciler = EmbeddedPKSLibraryReconciler(
+            registry: registry,
+            core: core,
+            cooldown: 600
+        )
+
+        let first = await reconciler.reconcileIfNeeded()
+        XCTAssertEqual(first?.scannedFiles, 1)
+        let hits1 = try await core.search("Initial reconciler")
+        XCTAssertEqual(hits1.count, 1)
+
+        try "# Note\nExternal update added.".write(
+            to: root.appendingPathComponent("Beta.md"), atomically: true, encoding: .utf8
+        )
+        let skipped = await reconciler.reconcileIfNeeded()
+        XCTAssertNil(skipped)
+
+        let forced = await reconciler.reconcileIfNeeded(force: true)
+        XCTAssertEqual(forced?.scannedFiles, 2)
+        let hits2 = try await core.search("External update")
+        XCTAssertEqual(hits2.count, 1)
+    }
 #endif
 }

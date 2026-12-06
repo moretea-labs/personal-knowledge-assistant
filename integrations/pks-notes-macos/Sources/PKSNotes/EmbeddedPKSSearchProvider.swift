@@ -43,6 +43,9 @@ actor EmbeddedPKSSearchProvider: LibrarySearchProviding {
         excludeURI: String? = nil
     ) async throws -> [SearchHit] {
         try Task.checkCancellation()
+        if databaseURL == nil {
+            EmbeddedPKSLibraryReconciler.shared.scheduleReconcile()
+        }
         let core = try loadedCore()
         let results = try await core.search(
             query,

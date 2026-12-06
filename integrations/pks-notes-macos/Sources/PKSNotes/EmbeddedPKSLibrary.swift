@@ -350,3 +350,116 @@ actor EmbeddedPKSLibraryIndexer {
         return files
     }
 }
+
+
+/// Single-flight, cooldown-gated background reconciler for opted-in embedded libraries.
+/// Closes the launch & periodic reconciliation loop without blocking UI or reviving removed sources.
+actor EmbeddedPKSLibraryReconciler {
+    static let shared = EmbeddedPKSLibraryReconciler()
+    static let defaultCooldown: TimeInterval = 15 * 60
+    static let defaultExpiredPurgeCooldown: TimeInterval = 24 * 60 * 60
+
+    private let registry: EmbeddedPKSLibrarySourceRegistry
+    private var core: EmbeddedPKSCore?
+    private let cooldown: TimeInterval
+    private let now: @Sendable () -> Date
+    private var isReconciling = false
+    private(set) var lastReconciledAt: Date?
+    private var lastExpiredPurgeAt: Date?
+
+    init(
+        registry: EmbeddedPKSLibrarySourceRegistry = EmbeddedPKSLibrarySourceRegistry(),
+        core: EmbeddedPKSCore? = nil,
+        cooldown: TimeInterval = EmbeddedPKSLibraryReconciler.defaultCooldown,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.registry = registry
+        self.core = core
+        self.cooldown = cooldown
+        self.now = now
+    }
+
+    nonisolated func scheduleReconcile() {
+        Task.detached(priority: .utility) {
+            _ = await self.reconcileIfNeeded()
+        }
+    }
+
+    @discardableResult
+    func reconcileIfNeeded(force: Bool = false) async -> EmbeddedPKSLibraryIndexSummary? {
+        guard !isReconciling else { return nil }
+        let sources = await registry.sources()
+        guard !sources.isEmpty else { return nil }
+
+        let currentTime = now()
+        if !force, let lastReconciledAt, currentTime.timeIntervalSince(lastReconciledAt) < cooldown {
+            return nil
+        }
+
+        isReconciling = true
+        defer { isReconciling = false }
+
+        guard let core = resolveOrRecoverCore() else { return nil }
+        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+
+        var scanned = 0
+        var content = 0
+        var metadata = 0
+        var deferred = 0
+        var deleted = 0
+        var lastMaintenance: EmbeddedPKSStorageMaintenance?
+
+        for source in sources {
+            if Task.isCancelled { break }
+            // Re-verify registry membership before refreshing so a concurrently removed
+            // source cannot be resurrected.
+            let stillRegistered = await registry.sources().contains { $0.id == source.id }
+            guard stillRegistered else { continue }
+            if let summary = try? await indexer.refresh(source) {
+                scanned += summary.scannedFiles
+                content += summary.indexedContentFiles
+                metadata += summary.metadataOnlyFiles
+                deferred += summary.deferredFiles
+                deleted += summary.deletedDocuments
+                if let maintenance = summary.maintenance {
+                    lastMaintenance = maintenance
+                }
+            }
+        }
+
+        lastReconciledAt = now()
+
+        if lastExpiredPurgeAt == nil || currentTime.timeIntervalSince(lastExpiredPurgeAt!) >= Self.defaultExpiredPurgeCooldown {
+            if await indexer.purgeExpiredIndexData(retentionDays: 30) != nil {
+                lastExpiredPurgeAt = currentTime
+            }
+        }
+
+        return EmbeddedPKSLibraryIndexSummary(
+            scannedFiles: scanned,
+            indexedContentFiles: content,
+            metadataOnlyFiles: metadata,
+            deferredFiles: deferred,
+            deletedDocuments: deleted,
+            maintenance: lastMaintenance
+        )
+    }
+
+    private func resolveOrRecoverCore() -> EmbeddedPKSCore? {
+        if let core { return core }
+        guard EmbeddedPKSCore.isAvailable,
+              let url = try? EmbeddedPKSCore.defaultDatabaseURL() else {
+            return nil
+        }
+        if let opened = try? EmbeddedPKSCore(databaseURL: url) {
+            core = opened
+            return opened
+        }
+        _ = try? EmbeddedPKSCore.recoverIfCorrupt(databaseURL: url)
+        if let recovered = try? EmbeddedPKSCore(databaseURL: url) {
+            core = recovered
+            return recovered
+        }
+        return nil
+    }
+}

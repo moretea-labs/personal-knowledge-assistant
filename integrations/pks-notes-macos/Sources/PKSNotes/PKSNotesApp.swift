@@ -80,6 +80,10 @@ struct PKSNotesApp: App {
                 .environmentObject(purchases)
                 .environment(\.notesLanguage, language)
                 .environment(\.locale, language.locale)
+                .task {
+                    try? await Task.sleep(for: .seconds(3))
+                    _ = await EmbeddedPKSLibraryReconciler.shared.reconcileIfNeeded()
+                }
                 .onAppear {
                     NSApp.appearance = appearance.nsAppearance
                 }
