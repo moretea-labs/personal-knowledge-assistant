@@ -264,3 +264,6 @@
 "No" = "否";
 "Move Page Earlier" = "前移一页";
 "Move Page Later" = "后移一页";
+"Stroke" = "整笔擦";
+"Precision" = "局部擦";
+"Canvas Minimap" = "画布缩略导航";

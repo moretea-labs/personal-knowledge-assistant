@@ -8,14 +8,18 @@ import UIKit
 final class IPadInkHostState: ObservableObject {
     @Published var tool: LeafspanInkToolState
     @Published var inputPolicy: LeafspanInputPolicy
+    @Published var usesPixelEraser = false
     @Published private(set) var drawingPayload: Data
     @Published private(set) var externalLoadRevision = 0
     @Published private(set) var centerViewportRevision = 0
     @Published private(set) var resetViewportRevision = 0
+    @Published private(set) var panTargetPoint: CGPoint?
+    @Published private(set) var panTargetRevision = 0
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var contentOffset: CGPoint = .zero
     @Published private(set) var zoomScale: CGFloat = 1.0
+    @Published private(set) var viewportSize: CGSize = CGSize(width: 900, height: 700)
 
     var onDrawingChange: ((Data) -> Void)?
 
@@ -54,6 +58,11 @@ final class IPadInkHostState: ObservableObject {
         resetViewportRevision &+= 1
     }
 
+    func panToCanvasPoint(_ canvasPoint: CGPoint) {
+        panTargetPoint = canvasPoint
+        panTargetRevision &+= 1
+    }
+
     fileprivate func acceptCanvasChange(
         _ payload: Data,
         undoManager: UndoManager?
@@ -69,7 +78,7 @@ final class IPadInkHostState: ObservableObject {
         refreshUndoAvailability()
     }
 
-    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat) {
+    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport: CGSize? = nil) {
         let clampedZoom = max(0.2, zoom)
         if abs(contentOffset.x - offset.x) > 0.25
             || abs(contentOffset.y - offset.y) > 0.25 {
@@ -77,6 +86,10 @@ final class IPadInkHostState: ObservableObject {
         }
         if abs(zoomScale - clampedZoom) > 0.002 {
             zoomScale = clampedZoom
+        }
+        if let viewport, viewport.width > 50, viewport.height > 50,
+           (abs(viewportSize.width - viewport.width) > 1 || abs(viewportSize.height - viewport.height) > 1) {
+            viewportSize = viewport
         }
     }
 
@@ -154,7 +167,23 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             } else {
                 let targetOffset = CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top)
                 canvas.setContentOffset(targetOffset, animated: true)
-                host.updateViewport(offset: targetOffset, zoom: 1.0)
+                host.updateViewport(offset: targetOffset, zoom: 1.0, viewport: canvas.bounds.size)
+            }
+        }
+
+        if context.coordinator.appliedPanRevision != host.panTargetRevision,
+           let target = host.panTargetPoint {
+            context.coordinator.appliedPanRevision = host.panTargetRevision
+            let bounds = canvas.bounds
+            if bounds.width > 0, bounds.height > 0 {
+                let scale = max(canvas.zoomScale, 0.25)
+                let maxX = max(0, canvas.contentSize.width * scale - bounds.width)
+                let maxY = max(0, canvas.contentSize.height * scale - bounds.height)
+                let offsetX = max(0, min(maxX, target.x * scale - bounds.width / 2))
+                let offsetY = max(0, min(maxY, target.y * scale - bounds.height / 2))
+                let nextOffset = CGPoint(x: offsetX, y: offsetY)
+                canvas.setContentOffset(nextOffset, animated: true)
+                host.updateViewport(offset: nextOffset, zoom: scale, viewport: bounds.size)
             }
         }
     }
@@ -204,7 +233,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 width: host.tool.width
             )
         case .eraser:
-            return PKEraserTool(.vector)
+            return PKEraserTool(host.usesPixelEraser ? .bitmap : .vector)
         case .lasso:
             return PKLassoTool()
         }
@@ -244,6 +273,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var appliedExternalRevision = -1
         var appliedCenterRevision = 0
         var appliedResetRevision = 0
+        var appliedPanRevision = 0
         var didInitiallyPosition = false
         var isApplyingExternalDrawing = false
         var documentSize = CGSize(width: 1, height: 1)
@@ -261,11 +291,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale)
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale)
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
         }
 
         func normalizedPoint(

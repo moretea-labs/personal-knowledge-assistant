@@ -37,6 +37,7 @@ struct IPadHandwrittenNoteView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
+    @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
     @State private var hidesToolDocks = false
     @State private var isReadOnly = false
     @State private var isShapeSelectMode = false
@@ -240,6 +241,15 @@ struct IPadHandwrittenNoteView: View {
 
                     Spacer()
 
+                    if isInfiniteCanvas {
+                        HStack {
+                            Spacer()
+                            infiniteCanvasMinimap
+                                .padding(.trailing, 16)
+                                .padding(.bottom, 6)
+                        }
+                    }
+
                     bottomPageDock
                         .padding(.bottom, 12)
                         .padding(.horizontal, 14)
@@ -253,7 +263,11 @@ struct IPadHandwrittenNoteView: View {
         }
         .task(id: url) {
             inkState.inputPolicy.fingerDraws = fingerDrawsPreference
+            inkState.usesPixelEraser = pixelEraserPreference
             await loadPackage()
+        }
+        .onChange(of: inkState.usesPixelEraser) { _, newValue in
+            pixelEraserPreference = newValue
         }
         .onChange(of: inkState.inputPolicy.fingerDraws) { _, newValue in
             fingerDrawsPreference = newValue
@@ -455,7 +469,20 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .accessibilityLabel(String(localized: "Shapes"))
 
-                if inkState.tool.kind == .pen || inkState.tool.kind == .highlighter {
+                if !isShapeSelectMode && inkState.tool.kind == .eraser {
+                    dividerBar
+                    HStack(spacing: 3) {
+                        eraserModeChip(title: String(localized: "Stroke"), active: !inkState.usesPixelEraser) {
+                            inkState.usesPixelEraser = false
+                        }
+                        eraserModeChip(title: String(localized: "Precision"), active: inkState.usesPixelEraser) {
+                            inkState.usesPixelEraser = true
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+
+                if !isShapeSelectMode && (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter) {
                     dividerBar
 
                     HStack(spacing: 7) {
@@ -1301,6 +1328,76 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }
+    }
+
+    private func eraserModeChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(active ? .semibold : .medium))
+                .foregroundStyle(active ? appearance.theme.accent : appearance.theme.secondaryInk)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(active ? appearance.theme.selectionFill : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var infiniteCanvasMinimap: some View {
+        let mapW: CGFloat = 124
+        let mapH: CGFloat = 92
+        let canvasW = max(1, activeCanvasSize.width)
+        let canvasH = max(1, activeCanvasSize.height)
+        let safeZoom = max(0.2, inkState.zoomScale)
+        let visX = max(0, inkState.contentOffset.x / safeZoom)
+        let visY = max(0, inkState.contentOffset.y / safeZoom)
+        let visW = min(canvasW, inkState.viewportSize.width / safeZoom)
+        let visH = min(canvasH, inkState.viewportSize.height / safeZoom)
+
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(appearance.theme.canvas.opacity(0.92))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(appearance.theme.hairline, lineWidth: 1)
+                )
+
+            Canvas { ctx, size in
+                let sx = size.width / canvasW
+                let sy = size.height / canvasH
+                for node in activePageNodes {
+                    let rect = CGRect(
+                        x: (CGFloat(node.x) - CGFloat(node.width) / 2) * sx,
+                        y: (CGFloat(node.y) - CGFloat(node.height) / 2) * sy,
+                        width: max(4, CGFloat(node.width) * sx),
+                        height: max(3, CGFloat(node.height) * sy)
+                    )
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(appearance.theme.accent.opacity(0.45)))
+                }
+                let vpRect = CGRect(
+                    x: max(1, min(size.width - 8, visX * sx)),
+                    y: max(1, min(size.height - 8, visY * sy)),
+                    width: max(8, min(size.width - 2, visW * sx)),
+                    height: max(6, min(size.height - 2, visH * sy))
+                )
+                ctx.fill(Path(roundedRect: vpRect, cornerRadius: 2), with: .color(appearance.theme.accent.opacity(0.14)))
+                ctx.stroke(Path(roundedRect: vpRect, cornerRadius: 2), with: .color(appearance.theme.accent), lineWidth: 1.2)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .frame(width: mapW, height: mapH)
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onEnded { value in
+                    let nx = max(0, min(1, value.location.x / mapW))
+                    let ny = max(0, min(1, value.location.y / mapH))
+                    inkState.panToCanvasPoint(CGPoint(x: nx * canvasW, y: ny * canvasH))
+                }
+        )
+        .accessibilityLabel(String(localized: "Canvas Minimap"))
     }
 
     private var dividerBar: some View {
