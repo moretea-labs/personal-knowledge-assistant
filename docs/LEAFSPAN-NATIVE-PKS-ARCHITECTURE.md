@@ -123,7 +123,7 @@ Current content policy:
 - PDF in additional libraries: metadata-only for now.
 - Active-workspace PDF behavior remains the existing Leafspan implementation.
 
-The embedded library index currently refreshes on add/manual refresh. Continuous filesystem watching or automatic launch refresh is not yet claimed.
+The embedded library index refreshes on add/manual refresh, via a single-flight launch and background reconciler (`EmbeddedPKSLibraryReconciler`, 15-minute cooldown) using a per-source `mtime`/size fast path, and via bounded FSEvents watchers (`WatchedSource`, cap 8 sources, 2-second debounce).
 
 ## Build and packaging
 
@@ -177,7 +177,35 @@ The architecture is implemented, but the following are still separate acceptance
 2. **App Sandbox acceptance:** exercise persisted security-scoped bookmarks in the signed packaged app, including revoke/stale-bookmark recovery.
 3. **Signing/notarization/App Store packaging:** validate the generated universal native core inside the final signed artifact.
 4. **PDF content indexing for added libraries:** currently metadata-only; no claim of embedded PDF text extraction.
-5. **Refresh lifecycle:** decide and verify launch/background/watcher policy beyond add/manual refresh.
+5. **Refresh lifecycle (packaged sandbox):** verify launch/background/watcher behavior with security-scoped bookmarks in the signed sandboxed bundle.
+
+## Data Lifecycle & Maintenance Contract (Issue #47)
+
+### Store Ownership & Classification
+- **Canonical user files** (`.md`, `.leafnote`, `.pdf`, `.mindmap`, attachments): owned solely by the user's filesystem/workspace; never mutated or deleted by index maintenance or attachment auditing.
+- **Derived embedded index** (`pks-core` SQLite + FTS5 + vector tables, `EMBEDDED_INDEX_GENERATION = 1` via `PRAGMA user_version`): rebuildable cache owned by `EmbeddedPKSCore`.
+- **Host PKS database** (`KnowledgeDB`): derived index rows plus user-protected rows (`verified = 1` medical observations, latest `(target_id, field)` in `corrections`, latest `undone_at IS NULL` per `uri` in `mutations`).
+- **Transient UI/render caches**: in-memory `NSCache` stores and workspace-scoped `UserDefaults` study-note keys.
+
+### Purge, Compaction & History Budgets
+- **Library removal (`DL-03`)**: `EmbeddedPKSLibrarySettingsModel.remove(_:)` calls `EmbeddedPKSCore.purgeSource(sourceId:)` (`pks_purge_source_json`) to delete all source-scoped chunks, FTS, and vectors before removing the registry entry; `EmbeddedPKSLibraryReconciler` re-verifies registry membership prior to `finalizeWithReport`.
+- **Expired data & history (`DL-05`, `DL-07`)**: `purgeExpiredIndexData(retentionDays: 30)` runs on a 24-hour throttle in both macOS `EmbeddedPKSLibrarySettingsModel.refreshAll()` and host `PKSService.sync()`, protecting `verified = 1` observations; host `Indexer.pruneHistoryTables(retentionDays: 30)` prunes stale corrections and nulls expired mutation payloads while preserving active undo heads.
+- **WAL & compaction (`DL-05`)**: `maintainStorage()` runs `PASSIVE` checkpoint and `TRUNCATE` when WAL >= 16 MiB, and runs FTS5 `'optimize'` + `VACUUM` (zero busy timeout) only when reclaimable freelist >= 16 MiB and >= 25% of pages with >= `2x DB + 64 MiB` free disk headroom.
+- **Workspace preferences (`DL-07`)**: `LeafspanWorkspacePreferenceCleanup` prunes stale study-note `UserDefaults` keys when binding an active iPad workspace.
+
+### Crash, Corruption & File Safety (`DL-06`, `DL-08`)
+- **Corrupt embedded DB recovery**: `EmbeddedPKSCore.recoverIfCorrupt(databaseURL:)` (`pks_recover_embedded_json`) checks `PRAGMA quick_check(1)` and FTS5 `'integrity-check'`; on failure it quarantines the DB plus `-wal`/`-shm` to `.corrupt-<ms>` and rebuilds a clean schema.
+- **Atomic writes & conflict protection**: `LeafspanSafeFileWriter` and `LeafspanMarkdownFileIO` detect external disk modifications (`diskModifiedAt`) and save user edits to a conflict copy instead of silently overwriting; iPad `MarkdownFilePreview` surfaces an alert and refreshes the shelf.
+
+### Cache & Attachment Governance (`DL-09`, `DL-10`, `DL-12`)
+- **Memory-bounded caches**: iPad `IPadPDFDocumentMemoryCache` (96 MiB), `IPadPageThumbMemoryCache` (32 MiB), and `IPadEditorialMarkdownReader.preparedCache` (8 MiB) enforce byte-cost accounting and clear on `UIApplication.didReceiveMemoryWarningNotification`; macOS `LocalAttachmentImageCache` enforces a 96 MiB byte-cost budget.
+- **Read-only attachment audit**: `LeafspanAttachmentAuditor.audit(workspaceRoot:)` is wired into macOS Library Settings (`Check Orphaned Attachments`) and reports unreferenced assets without deleting files.
+- **Diagnostics & manual action**: macOS Library Settings displays derived index size (`.db` + `-wal` + `-shm`) and exposes **Optimize Index** (`purgeExpiredIndexData` + `maintainStorage`).
+
+### Benchmark & Churn Soak Baselines (`DL-15`, `DL-16`)
+- **Rust embedded benchmark**: `cargo run --manifest-path native/pks-core/Cargo.toml --release --example bench_embedded` (`SCALE=1000` and `SCALE=10000` baselines recorded on `main`).
+- **Rust 10-round soak**: `cargo test --manifest-path native/pks-core/Cargo.toml --release storage_maintenance` (bounded size, zero ghost hits).
+- **Host 5-round soak**: `npm test` (`tests/core.test.ts` multi-round churn soak).
 
 ## Source-of-truth principle
 
