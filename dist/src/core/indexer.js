@@ -61,6 +61,29 @@ export class Indexer {
         if (JSON.stringify(prev) !== JSON.stringify(next))
             this.db.db.prepare('UPDATE documents SET tags_json=? WHERE id=?').run(JSON.stringify(next), documentId);
     }
+    // The tombstone and its derived rows are one atomic state transition.
+    // A scan must not delete documents indexed by another writer after it began.
+    async finalizeMissingDocuments(sourceId, seen, scanStartedAt) {
+        await this.db.beginWrite();
+        try {
+            const rows = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL AND (last_indexed_at IS NULL OR last_indexed_at<=?)').all(sourceId, scanStartedAt);
+            const mark = this.db.db.prepare("UPDATE documents SET deleted_at=?,index_status='deleted' WHERE id=?");
+            const purgeFTS = this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?');
+            const purgeChunks = this.db.db.prepare('DELETE FROM chunks WHERE document_id=?');
+            for (const row of rows) {
+                if (!seen.has(row.uri)) {
+                    mark.run(new Date().toISOString(), row.id);
+                    purgeFTS.run(row.id);
+                    purgeChunks.run(row.id);
+                }
+            }
+            this.db.db.exec('COMMIT');
+        }
+        catch (error) {
+            this.db.db.exec('ROLLBACK');
+            throw error;
+        }
+    }
     async syncRoot(sourceId, sourceType, name, root, excludeRoots = []) {
         const now = new Date().toISOString();
         this.db.db.prepare(`INSERT INTO sources(id,type,name,root_uri,enabled,created_at,updated_at) VALUES(?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET type=excluded.type,name=excluded.name,root_uri=excluded.root_uri,updated_at=excluded.updated_at`).run(sourceId, sourceType, name, root, now, now);
@@ -115,14 +138,7 @@ export class Indexer {
             }
         }
         if (!scanFailed) {
-            const rows = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL').all(sourceId);
-            for (const r of rows) {
-                if (!seen.has(r.uri)) {
-                    this.db.db.prepare('UPDATE documents SET deleted_at=?,index_status=? WHERE id=?').run(now, 'deleted', r.id);
-                    this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?').run(r.id);
-                    this.db.db.prepare('DELETE FROM chunks WHERE document_id=?').run(r.id);
-                }
-            }
+            await this.finalizeMissingDocuments(sourceId, seen, now);
         }
         this.db.db.prepare(`INSERT INTO sync_state(source_id,last_scan_at,stats_json,last_error) VALUES(?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET last_scan_at=excluded.last_scan_at,stats_json=excluded.stats_json,last_error=excluded.last_error`).run(sourceId, now, JSON.stringify(stats), scanFailed ? JSON.stringify(stats.errors[0]) : null);
         return stats;
@@ -205,7 +221,10 @@ export class Indexer {
     } return documentId; }
     async syncNotionSnapshot(snapshotPath) { const sourceId = 'notion'; const now = new Date().toISOString(); const stats = { scanned: 0, indexed: 0, skipped: 0, errors: [] }; const seen = new Set(); try {
         const snapshot = JSON.parse(await readFile(snapshotPath, 'utf8'));
-        const pages = (snapshot.results || snapshot.pages || []).filter((x) => x?.object === 'page');
+        const entries = snapshot.results ?? snapshot.pages;
+        if (!Array.isArray(entries) || snapshot.has_more === true || entries.some((x) => !x || typeof x !== 'object' || (x.object === 'page' && (typeof x.id !== 'string' || !x.id.trim()))))
+            throw new Error('Incomplete or invalid Notion snapshot; existing index retained');
+        const pages = entries.filter((x) => x.object === 'page');
         const rootUri = snapshot.workspaceId ? `notion://workspace/${snapshot.workspaceId}` : 'notion://workspace';
         this.db.db.prepare(`INSERT INTO sources(id,type,name,root_uri,enabled,config_json,created_at,updated_at) VALUES(?,?,?,?,1,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,root_uri=excluded.root_uri,config_json=excluded.config_json,updated_at=excluded.updated_at`).run(sourceId, 'notion', snapshot.workspaceName ? `Notion · ${snapshot.workspaceName}` : 'Notion', rootUri, JSON.stringify({ mode: 'metadata_snapshot', snapshotPath, fetchedAt: snapshot.fetchedAt || null }), now, now);
         for (const page of pages) {
@@ -217,7 +236,7 @@ export class Indexer {
                 const modifiedAt = page.last_edited_time || snapshot.fetchedAt || now;
                 const text = title;
                 const hash = sha256Text(JSON.stringify({ title, modifiedAt, parent: page.parent || null, url: page.url || null }));
-                const existing = this.db.db.prepare('SELECT id,content_hash FROM documents WHERE uri=?').get(uri);
+                const existing = this.db.db.prepare('SELECT id,content_hash FROM documents WHERE uri=? AND deleted_at IS NULL').get(uri);
                 if (existing?.content_hash === hash) {
                     stats.skipped++;
                     continue;
@@ -229,14 +248,7 @@ export class Indexer {
                 stats.errors.push({ page: page.id, error: String(e?.message || e) });
             }
         }
-        const rows = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL').all(sourceId);
-        for (const r of rows) {
-            if (!seen.has(r.uri)) {
-                this.db.db.prepare('UPDATE documents SET deleted_at=?,index_status=? WHERE id=?').run(now, 'deleted', r.id);
-                this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?').run(r.id);
-                this.db.db.prepare('DELETE FROM chunks WHERE document_id=?').run(r.id);
-            }
-        }
+        await this.finalizeMissingDocuments(sourceId, seen, now);
     }
     catch (e) {
         stats.errors.push({ source: 'notion_snapshot', error: String(e?.message || e) });
@@ -256,7 +268,7 @@ export class Indexer {
                     const text = notion.blocksToText(blocks);
                     const uri = `notion://${page.id}`;
                     const hash = sha256Text(text);
-                    const existing = this.db.db.prepare('SELECT id,content_hash FROM documents WHERE uri=?').get(uri);
+                    const existing = this.db.db.prepare('SELECT id,content_hash FROM documents WHERE uri=? AND deleted_at IS NULL').get(uri);
                     if (existing?.content_hash === hash) {
                         stats.skipped++;
                         continue;

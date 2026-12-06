@@ -745,6 +745,46 @@ test('syncNotionSnapshot soft-delete physically removes chunks and FTS rows for 
   assert.equal(chunksAfter.n,0,'chunks must be physically deleted when a Notion page is soft-deleted');
   const ftsAfter=x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id) as any;
   assert.equal(ftsAfter.n,0,'chunks_fts rows must be physically deleted when a Notion page is soft-deleted');
+  // Restoring the exact previous snapshot must rebuild the purged rows.
+  await writeFile(snapshot,JSON.stringify({schemaVersion:1,mode:'metadata',workspaceId:'ws-dl03',workspaceName:'DL03',fetchedAt:'2026-08-20T00:00:00Z',results:[{object:'page',id:'dl03-page-1',title:'DL03 Test Page',last_edited_time:'2026-08-19T00:00:00Z',url:'https://www.notion.so/dl03-page-1',parent:{type:'workspace',workspace:true}}]}));
+  await x.svc.sync();
+  assert.equal((x.svc.db.db.prepare('SELECT deleted_at FROM documents WHERE id=?').get(doc.id) as any).deleted_at,null);
+  assert.ok((x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks WHERE document_id=?').get(doc.id) as any).n>0);
+  assert.ok((x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id) as any).n>0);
+  // An incomplete snapshot must not be interpreted as an intentional empty list.
+  for(const invalid of [{schemaVersion:1},{results:[],has_more:true},{results:[{object:'page'}]}]){
+    await writeFile(snapshot,JSON.stringify(invalid));
+    const result=await x.svc.sync();
+    assert.ok(result.errors.some((e:any)=>String(e.error).includes('invalid Notion snapshot')));
+    assert.equal((x.svc.db.db.prepare('SELECT deleted_at FROM documents WHERE id=?').get(doc.id) as any).deleted_at,null);
+  }
 
   x.svc.db.close();
+});
+
+
+test('source reconciliation rolls back tombstone and FTS purge together on failure',async()=>{
+  const {unlink}=await import('node:fs/promises');
+  const x=await setup();
+  try{
+    const source=join(x.docs,'atomic-purge.md');
+    await writeFile(source,'# Atomic purge fixture\nSearchable body.');
+    await x.svc.sync();
+    const db=x.svc.db.db;
+    const doc=db.prepare('SELECT id FROM documents WHERE uri=?').get(source) as any;
+    const count=(table:string)=>Number((db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE document_id=?`).get(doc.id) as any).n);
+    const chunks=count('chunks'),fts=count('chunks_fts');
+    assert.ok(chunks>0&&fts>0);
+    await unlink(source);
+    db.exec("CREATE TRIGGER fixture_purge_failure BEFORE DELETE ON chunks BEGIN SELECT RAISE(ABORT,'fixture purge failure'); END");
+    await assert.rejects(x.svc.sync(),/fixture purge failure/);
+    assert.equal((db.prepare('SELECT deleted_at FROM documents WHERE id=?').get(doc.id) as any).deleted_at,null);
+    assert.equal(count('chunks'),chunks);
+    assert.equal(count('chunks_fts'),fts);
+    db.exec('DROP TRIGGER fixture_purge_failure');
+    await x.svc.sync();
+    assert.ok((db.prepare('SELECT deleted_at FROM documents WHERE id=?').get(doc.id) as any).deleted_at);
+    assert.equal(count('chunks'),0);
+    assert.equal(count('chunks_fts'),0);
+  }finally{x.svc.db.close();}
 });
