@@ -994,9 +994,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         let targetLower = URL(fileURLWithPath: normalizedName).deletingPathExtension().lastPathComponent.lowercased()
-        return flattenedOpenableDocuments.first { doc in
-            doc.kind == .handwritten &&
-            (doc.name.lowercased() == targetLower || doc.url.lastPathComponent.lowercased() == normalizedName.lowercased())
+        let normalizedLower = normalizedName.lowercased()
+        return handwrittenDocuments.first { doc in
+            doc.name.lowercased() == targetLower || doc.url.lastPathComponent.lowercased() == normalizedLower
         }
     }
 

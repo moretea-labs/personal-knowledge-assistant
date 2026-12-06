@@ -1086,9 +1086,10 @@ private struct IPadInlineLeafnoteCard: View {
                 .fill(appearance.theme.hairline)
                 .frame(height: 0.5)
 
+            let activePreview = previewImage ?? resolvedDocument.flatMap { IPadShelfThumbnailCache.shared.cachedImage(for: $0.url) }
             Group {
-                if let previewImage {
-                    Image(uiImage: previewImage)
+                if let activePreview {
+                    Image(uiImage: activePreview)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 280)
@@ -1134,7 +1135,7 @@ private struct IPadInlineLeafnoteCard: View {
                 previewImage = cached
             } else {
                 let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: doc)
-                if !Task.isCancelled {
+                if !Task.isCancelled, let loaded {
                     previewImage = loaded
                 }
             }
