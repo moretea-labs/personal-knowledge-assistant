@@ -71,7 +71,7 @@ export class Indexer {
             stats.scanned++;
             seen.add(e.path);
             try {
-                const existing = this.db.db.prepare('SELECT id,content_hash,modified_at,size,index_status,last_indexed_at,tags_json FROM documents WHERE uri=?').get(e.path);
+                const existing = this.db.db.prepare('SELECT id,content_hash,modified_at,size,index_status,last_indexed_at,tags_json FROM documents WHERE uri=? AND deleted_at IS NULL').get(e.path);
                 if (existing)
                     this.refreshPathTags(existing.id, e.path);
                 const unchanged = existing && existing.modified_at === e.modifiedAt && Number(existing.size) === e.size;

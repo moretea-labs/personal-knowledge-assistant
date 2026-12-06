@@ -23,6 +23,26 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertTrue(saved.isEmpty)
     }
 
+    @MainActor
+    func testStaleSourceCannotRefreshAfterRegistryRemoval() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Stale-Source-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "Leafspan-Library-Settings-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let model = EmbeddedPKSLibrarySettingsModel(registry: registry)
+        try await registry.remove(id: source.id)
+        do {
+            _ = try await model.refresh(source)
+            XCTFail("Removed source must not be indexed by a stale window")
+        } catch EmbeddedPKSLibraryError.folderUnavailable {
+            XCTAssertNil(model.workingSourceID)
+        }
+    }
+
     #if canImport(PKSCore)
     @MainActor
     func testRegisteredButUnreadableFolderShowsRetryInsteadOfAddFailure() async throws {

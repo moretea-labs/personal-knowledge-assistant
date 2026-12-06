@@ -9,6 +9,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var workingSourceID: String?
     @Published private(set) var isRefreshingAll = false
 
+    // All settings windows share the same embedded index and source registry.
+    // MainActor reentrancy across awaits must not permit refresh/remove overlap.
+    private static var activeSourceOperations: Set<String> = []
+
     private let registry: EmbeddedPKSLibrarySourceRegistry
     private var core: EmbeddedPKSCore?
     private var indexer: EmbeddedPKSLibraryIndexer?
@@ -63,8 +67,19 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
 
     @discardableResult
     func refresh(_ source: EmbeddedPKSLibrarySource) async throws -> EmbeddedPKSLibraryIndexSummary {
+        guard workingSourceID == nil, Self.activeSourceOperations.insert(source.id).inserted else {
+            statusIsError = true
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "资料库正在处理，请完成后重试。"
+                : "Library operation in progress. Try again when it finishes."
+            throw EmbeddedPKSLibraryError.operationInProgress
+        }
+        defer { Self.activeSourceOperations.remove(source.id) }
         workingSourceID = source.id
         defer { workingSourceID = nil }
+        guard await registry.sources().contains(where: { $0.id == source.id }) else {
+            throw EmbeddedPKSLibraryError.folderUnavailable
+        }
         do {
             let indexer = try ensureIndexer()
             let summary = try await indexer.refresh(source)
@@ -127,6 +142,14 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     }
 
     func remove(_ source: EmbeddedPKSLibrarySource) async {
+        guard Self.activeSourceOperations.insert(source.id).inserted else {
+            statusIsError = true
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "资料库正在处理，请完成后重试。"
+                : "Library operation in progress. Try again when it finishes."
+            return
+        }
+        defer { Self.activeSourceOperations.remove(source.id) }
         statusMessage = nil
         statusIsError = false
         do {

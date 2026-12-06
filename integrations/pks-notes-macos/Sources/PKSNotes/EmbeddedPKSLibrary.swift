@@ -15,6 +15,7 @@ enum EmbeddedPKSLibraryError: Error {
     case folderUnavailable
     case datalessPlaceholder
     case enumerationFailed
+    case operationInProgress
 }
 
 actor EmbeddedPKSLibrarySourceRegistry {

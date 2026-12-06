@@ -701,6 +701,18 @@ test('syncRoot soft-delete physically removes chunks and FTS rows, not just the 
   const ftsAfter=x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id) as any;
   assert.equal(ftsAfter.n,0,'chunks_fts rows must be physically deleted when the source document is soft-deleted');
 
+  // Restore identical bytes and mtime: a tombstone must never hit either unchanged fast path.
+  const { utimes }=await import('node:fs/promises');
+  await writeFile(source,'# Knowledge Note\nThis is indexable content that should leave no trace after deletion.');
+  const previous=x.svc.db.db.prepare('SELECT modified_at FROM documents WHERE id=?').get(doc.id) as any;
+  const restoredTime=new Date(previous.modified_at);
+  await utimes(source,restoredTime,restoredTime);
+  await x.svc.sync();
+  const restored=x.svc.db.db.prepare('SELECT deleted_at,index_status FROM documents WHERE id=?').get(doc.id) as any;
+  assert.equal(restored.deleted_at,null);
+  assert.equal(restored.index_status,'indexed');
+  assert.ok((x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks WHERE document_id=?').get(doc.id) as any).n>0);
+  assert.ok((x.svc.db.db.prepare('SELECT COUNT(*) n FROM chunks_fts WHERE document_id=?').get(doc.id) as any).n>0);
   x.svc.db.close();
 });
 
