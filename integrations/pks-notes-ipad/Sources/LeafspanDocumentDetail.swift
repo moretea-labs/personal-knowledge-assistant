@@ -1120,6 +1120,7 @@ private struct PDFFilePreview: View {
     @State private var pendingPageReference: String?
     @State private var currentPage = 1
     @State private var pagePersistTask: Task<Void, Never>?
+    @State private var pdfSearchTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
@@ -1170,7 +1171,7 @@ private struct PDFFilePreview: View {
             let targetURL = url
             let prefKey = studyNotePreferenceKey
             let storedPath = UserDefaults.standard.string(forKey: prefKey)
-            let loadedResult = await Task.detached(priority: .userInitiated) { () -> (PDFDocument?, URL?) in
+            let loadedResult = await Task.detached(priority: .userInitiated) { () -> (PDFDocument?, URL?, [IPadPDFOutlineItem], [IPadPDFHighlightItem]) in
                 let adjacent = targetURL.deletingPathExtension().appendingPathExtension("md")
                 let resolvedNote: URL?
                 if let storedPath, FileManager.default.fileExists(atPath: storedPath) {
@@ -1180,15 +1181,20 @@ private struct PDFFilePreview: View {
                 } else {
                     resolvedNote = nil
                 }
-                let pdf = IPadCoordinatedFileReader.loadPDF(from: targetURL)
-                return (pdf, resolvedNote)
+                let pdf = IPadPDFDocumentMemoryCache.shared.load(url: targetURL)
+                guard let pdf, pdf.pageCount > 0 else {
+                    return (nil, resolvedNote, [], [])
+                }
+                let outlines = IPadPDFOutlineItem.extract(from: pdf)
+                let highlights = IPadPDFHighlightItem.extract(from: pdf)
+                return (pdf, resolvedNote, outlines, highlights)
             }.value
             guard !Task.isCancelled else { return }
             studyNoteURL = loadedResult.1
             if let loaded = loadedResult.0, loaded.pageCount > 0 {
                 document = loaded
-                pdfOutlineItems = IPadPDFOutlineItem.extract(from: loaded)
-                pdfHighlights = IPadPDFHighlightItem.extract(from: loaded)
+                pdfOutlineItems = loadedResult.2
+                pdfHighlights = loadedResult.3
                 pdfSearchQuery = ""
                 pdfSearchHits = []
                 focusedSelection = nil
@@ -1213,6 +1219,7 @@ private struct PDFFilePreview: View {
             onStudyModeChange?(active)
         }
         .onDisappear {
+            pdfSearchTask?.cancel()
             onStudyModeChange?(false)
         }
         .sheet(isPresented: $isChoosingStudyNote) {
@@ -1785,31 +1792,42 @@ private struct PDFFilePreview: View {
     }
 
     private func runPDFSearch(in doc: PDFDocument, query: String) {
+        pdfSearchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 1 else {
             pdfSearchHits = []
             return
         }
-        let rawMatches = doc.findString(trimmed, withOptions: .caseInsensitive)
-        var hits: [IPadPDFSearchHit] = []
-        hits.reserveCapacity(min(rawMatches.count, 100))
-        for (idx, sel) in rawMatches.prefix(100).enumerated() {
-            guard let page = sel.pages.first else { continue }
-            let pageIndex = doc.index(for: page)
-            guard pageIndex != NSNotFound else { continue }
-            let lineSel = sel.copy() as? PDFSelection
-            lineSel?.extendForLineBoundaries()
-            let rawText = (lineSel?.string ?? sel.string ?? trimmed)
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            hits.append(IPadPDFSearchHit(
-                id: "\(idx)-\(pageIndex)",
-                pageNumber: pageIndex + 1,
-                excerpt: rawText.isEmpty ? trimmed : rawText,
-                selection: sel
-            ))
+        pdfSearchTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let hits: [IPadPDFSearchHit] = await Task.detached(priority: .userInitiated) {
+                let rawMatches = doc.findString(trimmed, withOptions: .caseInsensitive)
+                guard !Task.isCancelled else { return [] }
+                var collected: [IPadPDFSearchHit] = []
+                collected.reserveCapacity(min(rawMatches.count, 100))
+                for (idx, sel) in rawMatches.prefix(100).enumerated() {
+                    if Task.isCancelled { break }
+                    guard let page = sel.pages.first else { continue }
+                    let pageIndex = doc.index(for: page)
+                    guard pageIndex != NSNotFound else { continue }
+                    let lineSel = sel.copy() as? PDFSelection
+                    lineSel?.extendForLineBoundaries()
+                    let rawText = (lineSel?.string ?? sel.string ?? trimmed)
+                        .replacingOccurrences(of: "\n", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    collected.append(IPadPDFSearchHit(
+                        id: "\(idx)-\(pageIndex)",
+                        pageNumber: pageIndex + 1,
+                        excerpt: rawText.isEmpty ? trimmed : rawText,
+                        selection: sel
+                    ))
+                }
+                return collected
+            }.value
+            guard !Task.isCancelled else { return }
+            pdfSearchHits = hits
         }
-        pdfSearchHits = hits
     }
 
     private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
@@ -1918,6 +1936,29 @@ private struct PDFFilePreview: View {
             _ = doc.write(to: targetURL)
             IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
         }
+    }
+}
+
+private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
+    static let shared = IPadPDFDocumentMemoryCache()
+
+    private let cache: NSCache<NSString, PDFDocument> = {
+        let c = NSCache<NSString, PDFDocument>()
+        c.countLimit = 4
+        return c
+    }()
+
+    func load(url: URL) -> PDFDocument? {
+        let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.standardizedFileURL.path)#\(Int64(mtime.rounded()))" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let loaded = IPadCoordinatedFileReader.loadPDF(from: url), loaded.pageCount > 0 else {
+            return nil
+        }
+        cache.setObject(loaded, forKey: key)
+        return loaded
     }
 }
 
