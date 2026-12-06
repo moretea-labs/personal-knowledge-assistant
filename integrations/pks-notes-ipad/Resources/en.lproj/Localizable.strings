@@ -376,3 +376,9 @@
 "Annotate" = "Annotate";
 "Copied image" = "Copied image";
 "Saved annotated image" = "Saved annotated image";
+"Recognize Handwriting" = "Recognize Handwriting";
+"No handwriting strokes on this page" = "No handwriting strokes on this page";
+"Recognizing handwriting…" = "Recognizing handwriting…";
+"No handwriting text detected" = "No handwriting text detected";
+"Recognized & copied handwriting" = "Recognized & copied handwriting";
+"Handwriting recognition failed" = "Handwriting recognition failed";

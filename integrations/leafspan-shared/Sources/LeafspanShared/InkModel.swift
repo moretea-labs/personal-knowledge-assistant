@@ -228,6 +228,18 @@ public enum LeafspanCanvasConnectorStyle: String, Codable, CaseIterable, Hashabl
     case dashed
 }
 
+public enum LeafspanCanvasFillStyle: String, Codable, CaseIterable, Hashable, Sendable {
+    case hachure
+    case crossHatch
+    case solid
+}
+
+public enum LeafspanCanvasFontFamily: String, Codable, CaseIterable, Hashable, Sendable {
+    case handwritten
+    case sans
+    case code
+}
+
 public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public var pageID: LeafspanInkPageID
@@ -239,6 +251,27 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
     public var height: Double
     public var fillColorHex: String?
     public var strokeColorHex: String?
+    public var fillStyle: LeafspanCanvasFillStyle?
+    public var fontFamily: LeafspanCanvasFontFamily?
+    public var roughness: Double?
+
+    public var effectiveFillStyle: LeafspanCanvasFillStyle {
+        if let fillStyle { return fillStyle }
+        switch shape {
+        case .sticky, .text:
+            return .solid
+        case .rectangle, .rounded, .diamond, .ellipse:
+            return .hachure
+        }
+    }
+
+    public var effectiveFontFamily: LeafspanCanvasFontFamily {
+        fontFamily ?? .handwritten
+    }
+
+    public var effectiveRoughness: Double {
+        max(0, min(2.0, roughness ?? 1.0))
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -250,7 +283,10 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         width: Double = 160,
         height: Double = 64,
         fillColorHex: String? = nil,
-        strokeColorHex: String? = nil
+        strokeColorHex: String? = nil,
+        fillStyle: LeafspanCanvasFillStyle? = nil,
+        fontFamily: LeafspanCanvasFontFamily? = nil,
+        roughness: Double? = nil
     ) {
         self.id = id
         self.pageID = pageID
@@ -262,10 +298,13 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         self.height = max(40, height)
         self.fillColorHex = fillColorHex
         self.strokeColorHex = strokeColorHex
+        self.fillStyle = fillStyle
+        self.fontFamily = fontFamily
+        self.roughness = roughness
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, pageID, shape, title, x, y, width, height, fillColorHex, strokeColorHex
+        case id, pageID, shape, title, x, y, width, height, fillColorHex, strokeColorHex, fillStyle, fontFamily, roughness
     }
 
     public init(from decoder: Decoder) throws {
@@ -280,6 +319,9 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         height = max(40, try c.decode(Double.self, forKey: .height))
         fillColorHex = try c.decodeIfPresent(String.self, forKey: .fillColorHex)
         strokeColorHex = try c.decodeIfPresent(String.self, forKey: .strokeColorHex)
+        fillStyle = try c.decodeIfPresent(LeafspanCanvasFillStyle.self, forKey: .fillStyle)
+        fontFamily = try c.decodeIfPresent(LeafspanCanvasFontFamily.self, forKey: .fontFamily)
+        roughness = try c.decodeIfPresent(Double.self, forKey: .roughness)
     }
 }
 
@@ -290,6 +332,11 @@ public struct LeafspanCanvasConnector: Identifiable, Codable, Equatable, Sendabl
     public var toNodeID: String
     public var label: String?
     public var style: LeafspanCanvasConnectorStyle
+    public var fontFamily: LeafspanCanvasFontFamily?
+
+    public var effectiveFontFamily: LeafspanCanvasFontFamily {
+        fontFamily ?? .handwritten
+    }
 
     public init(
         id: String = UUID().uuidString,
@@ -297,7 +344,8 @@ public struct LeafspanCanvasConnector: Identifiable, Codable, Equatable, Sendabl
         fromNodeID: String,
         toNodeID: String,
         label: String? = nil,
-        style: LeafspanCanvasConnectorStyle = .curved
+        style: LeafspanCanvasConnectorStyle = .curved,
+        fontFamily: LeafspanCanvasFontFamily? = nil
     ) {
         self.id = id
         self.pageID = pageID
@@ -305,10 +353,11 @@ public struct LeafspanCanvasConnector: Identifiable, Codable, Equatable, Sendabl
         self.toNodeID = toNodeID
         self.label = label
         self.style = style
+        self.fontFamily = fontFamily
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, pageID, fromNodeID, toNodeID, label, style
+        case id, pageID, fromNodeID, toNodeID, label, style, fontFamily
     }
 
     public init(from decoder: Decoder) throws {
@@ -319,6 +368,7 @@ public struct LeafspanCanvasConnector: Identifiable, Codable, Equatable, Sendabl
         toNodeID = try c.decode(String.self, forKey: .toNodeID)
         label = try c.decodeIfPresent(String.self, forKey: .label)
         style = try c.decodeIfPresent(LeafspanCanvasConnectorStyle.self, forKey: .style) ?? .curved
+        fontFamily = try c.decodeIfPresent(LeafspanCanvasFontFamily.self, forKey: .fontFamily)
     }
 }
 
@@ -333,6 +383,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public var layers: [LeafspanInkLayerDescriptor]
     public var nodes: [LeafspanCanvasNode]
     public var connectors: [LeafspanCanvasConnector]
+    public var recognizedTextByPage: [String: String]
 
     public init(
         schemaVersion: Int = currentSchemaVersion,
@@ -342,7 +393,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         pages: [LeafspanInkPageDescriptor],
         layers: [LeafspanInkLayerDescriptor],
         nodes: [LeafspanCanvasNode] = [],
-        connectors: [LeafspanCanvasConnector] = []
+        connectors: [LeafspanCanvasConnector] = [],
+        recognizedTextByPage: [String: String] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.canvasMode = canvasMode
@@ -352,6 +404,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         self.layers = layers
         self.nodes = nodes
         self.connectors = connectors
+        self.recognizedTextByPage = recognizedTextByPage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -363,6 +416,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         case layers
         case nodes
         case connectors
+        case recognizedTextByPage
     }
 
     public init(from decoder: Decoder) throws {
@@ -375,6 +429,33 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         layers = try container.decode([LeafspanInkLayerDescriptor].self, forKey: .layers)
         nodes = try container.decodeIfPresent([LeafspanCanvasNode].self, forKey: .nodes) ?? []
         connectors = try container.decodeIfPresent([LeafspanCanvasConnector].self, forKey: .connectors) ?? []
+        recognizedTextByPage = try container.decodeIfPresent([String: String].self, forKey: .recognizedTextByPage) ?? [:]
+    }
+
+    public var searchableText: String {
+        var parts: [String] = []
+        for node in nodes {
+            let trimmed = node.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append(trimmed) }
+        }
+        for connector in connectors {
+            if let label = connector.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                parts.append(label)
+            }
+        }
+        var seenPages: Set<String> = []
+        for page in pages {
+            let key = page.id.rawValue
+            seenPages.insert(key)
+            if let text = recognizedTextByPage[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                parts.append(text)
+            }
+        }
+        for (key, value) in recognizedTextByPage where !seenPages.contains(key) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append(trimmed) }
+        }
+        return parts.joined(separator: "\n")
     }
 }
 

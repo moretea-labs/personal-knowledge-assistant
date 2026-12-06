@@ -1,5 +1,6 @@
 import LeafspanShared
 import PencilKit
+import Vision
 import SwiftUI
 import UIKit
 
@@ -36,6 +37,7 @@ struct IPadHandwrittenNoteView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var platform: IPadPlatformServices
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
@@ -62,15 +64,20 @@ struct IPadHandwrittenNoteView: View {
     @State private var isExporting = false
     @State private var showsPagesPopover = false
     @State private var confirmsClearPage = false
+    @State private var pendingDeletePageIndex: Int?
     @State private var selectedNodeID: String?
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingNode: LeafspanCanvasNode?
     @State private var editingNodeTitle = ""
     @State private var editingNodeShape: LeafspanCanvasNodeShape = .rectangle
+    @State private var editingNodeFillStyle: LeafspanCanvasFillStyle = .hachure
+    @State private var editingNodeFontFamily: LeafspanCanvasFontFamily = .handwritten
+    @State private var editingNodeRoughness: Double = 1.0
     @State private var editingConnector: LeafspanCanvasConnector?
     @State private var editingConnectorLabel = ""
     @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
+    @State private var editingConnectorFontFamily: LeafspanCanvasFontFamily = .handwritten
     private struct DiagramSnapshot {
         let nodes: [LeafspanCanvasNode]
         let connectors: [LeafspanCanvasConnector]
@@ -370,6 +377,12 @@ struct IPadHandwrittenNoteView: View {
             saveTask?.cancel()
             flushCurrentPageSync()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background || phase == .inactive {
+                saveTask?.cancel()
+                flushCurrentPageSync()
+            }
+        }
         .onChange(of: paperTemplate) { _, newValue in
             UserDefaults.standard.set(newValue.rawValue, forKey: paperPreferenceKey)
         }
@@ -382,6 +395,26 @@ struct IPadHandwrittenNoteView: View {
                 clearCurrentPage()
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
+        }
+        .confirmationDialog(
+            String(localized: "Delete Page?"),
+            isPresented: Binding(
+                get: { pendingDeletePageIndex != nil },
+                set: { if !$0 { pendingDeletePageIndex = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Delete Page"), role: .destructive) {
+                if let idx = pendingDeletePageIndex {
+                    pendingDeletePageIndex = nil
+                    deletePage(at: idx)
+                }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                pendingDeletePageIndex = nil
+            }
+        } message: {
+            Text(String(localized: "This removes all ink and shapes on this page."))
         }
         .sheet(item: $editingNode) { node in
             NavigationStack {
@@ -396,8 +429,36 @@ struct IPadHandwrittenNoteView: View {
                             shapeChoicePill(.sticky, symbol: "note.text", label: String(localized: "Sticky Note"))
                         }
                     }
+
+                    HStack(spacing: 10) {
+                        if editingNodeShape != .text {
+                            Picker(String(localized: "Fill Style"), selection: $editingNodeFillStyle) {
+                                Text(String(localized: "Hachure")).tag(LeafspanCanvasFillStyle.hachure)
+                                Text(String(localized: "Cross-Hatch")).tag(LeafspanCanvasFillStyle.crossHatch)
+                                Text(String(localized: "Solid")).tag(LeafspanCanvasFillStyle.solid)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+
+                        Picker(String(localized: "Font Style"), selection: $editingNodeFontFamily) {
+                            Text(String(localized: "Handwritten")).tag(LeafspanCanvasFontFamily.handwritten)
+                            Text(String(localized: "Sans")).tag(LeafspanCanvasFontFamily.sans)
+                            Text(String(localized: "Code")).tag(LeafspanCanvasFontFamily.code)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    if editingNodeShape != .text {
+                        Picker(String(localized: "Sloppiness"), selection: $editingNodeRoughness) {
+                            Text(String(localized: "Architect")).tag(0.35)
+                            Text(String(localized: "Artist")).tag(1.0)
+                            Text(String(localized: "Cartoonist")).tag(1.65)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
                     TextEditor(text: $editingNodeTitle)
-                        .font(.body)
+                        .font(LeafspanSketchFont.swiftUIFont(for: editingNodeFontFamily, size: 17, bold: false))
                         .foregroundStyle(appearance.theme.ink)
                         .scrollContentBackground(.hidden)
                         .padding(12)
@@ -418,14 +479,21 @@ struct IPadHandwrittenNoteView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(String(localized: "Save")) {
-                            updateNode(node.id, title: editingNodeTitle, shape: editingNodeShape)
+                            updateNode(
+                                node.id,
+                                title: editingNodeTitle,
+                                shape: editingNodeShape,
+                                fillStyle: editingNodeFillStyle,
+                                fontFamily: editingNodeFontFamily,
+                                roughness: editingNodeRoughness
+                            )
                             editingNode = nil
                         }
                         .fontWeight(.semibold)
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .sheet(item: $editingConnector) { conn in
             NavigationStack {
@@ -437,8 +505,16 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    Picker(String(localized: "Font Style"), selection: $editingConnectorFontFamily) {
+                        Text(String(localized: "Handwritten")).tag(LeafspanCanvasFontFamily.handwritten)
+                        Text(String(localized: "Sans")).tag(LeafspanCanvasFontFamily.sans)
+                        Text(String(localized: "Code")).tag(LeafspanCanvasFontFamily.code)
+                    }
+                    .pickerStyle(.segmented)
+
                     HStack(spacing: 8) {
                         TextField(String(localized: "Condition or label (e.g. Yes / No)"), text: $editingConnectorLabel)
+                            .font(LeafspanSketchFont.swiftUIFont(for: editingConnectorFontFamily, size: 15, bold: false))
                             .textFieldStyle(.plain)
                         if !editingConnectorLabel.isEmpty {
                             Button {
@@ -501,14 +577,19 @@ struct IPadHandwrittenNoteView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(String(localized: "Save")) {
-                            updateConnector(conn.id, label: editingConnectorLabel, style: editingConnectorStyle)
+                            updateConnector(
+                                conn.id,
+                                label: editingConnectorLabel,
+                                style: editingConnectorStyle,
+                                fontFamily: editingConnectorFontFamily
+                            )
                             editingConnector = nil
                         }
                         .fontWeight(.semibold)
                     }
                 }
             }
-            .presentationDetents([.height(260)])
+            .presentationDetents([.height(310)])
         }
     }
 
@@ -899,6 +980,12 @@ struct IPadHandwrittenNoteView: View {
                     }
 
                     Button {
+                        recognizeCurrentPageHandwriting()
+                    } label: {
+                        Label(String(localized: "Recognize Handwriting"), systemImage: "text.viewfinder")
+                    }
+
+                    Button {
                         let embed = "![[\(url.lastPathComponent)]]"
                         platform.copyText(embed)
                         showTransientStatus(String(localized: "Copied Markdown Embed"))
@@ -937,28 +1024,6 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func recenterNodes(
-        in current: inout LeafspanInkDocumentDescriptor,
-        from oldSize: LeafspanInkCanvasSize,
-        to newSize: LeafspanInkCanvasSize,
-        clampInsidePaper: Bool
-    ) {
-        let dx = (newSize.width - oldSize.width) / 2
-        let dy = (newSize.height - oldSize.height) / 2
-        for idx in current.nodes.indices {
-            var nx = current.nodes[idx].x + dx
-            var ny = current.nodes[idx].y + dy
-            if clampInsidePaper {
-                let halfW = current.nodes[idx].width / 2 + 16
-                let halfH = current.nodes[idx].height / 2 + 16
-                nx = min(max(halfW, nx), max(halfW, newSize.width - halfW))
-                ny = min(max(halfH, ny), max(halfH, newSize.height - halfH))
-            }
-            current.nodes[idx].x = nx
-            current.nodes[idx].y = ny
-        }
-    }
-
     private func toggleCanvasMode() {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
@@ -979,7 +1044,7 @@ struct IPadHandwrittenNoteView: View {
         current.pages = current.pages.map {
             LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize))
         }
-        recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: current.canvasMode == .paged)
+        LeafspanDiagramLayoutEngine.recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: current.canvasMode == .paged)
         descriptor = current
         persistDescriptor(current)
         inkState.resetViewport()
@@ -1002,7 +1067,7 @@ struct IPadHandwrittenNoteView: View {
                 coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize)
             )
         }
-        recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: true)
+        LeafspanDiagramLayoutEngine.recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: true)
         descriptor = current
         persistDescriptor(current)
         inkState.resetViewport()
@@ -1020,6 +1085,8 @@ struct IPadHandwrittenNoteView: View {
             onMoveNode: { id, pt in moveNode(id, to: pt) },
             onResizeNode: { id, size in resizeNode(id, to: size) },
             onStyleNode: { id, fill, stroke in styleNode(id, fillHex: fill, strokeHex: stroke) },
+            onCycleFillStyle: { id in cycleFillStyle(id) },
+            onCycleFontFamily: { id in cycleFontFamily(id) },
             onDuplicateNode: { node in duplicateNode(node) },
             onSelectNode: { id in handleNodeTap(id) },
             onStartConnect: { id, style in
@@ -1029,6 +1096,9 @@ struct IPadHandwrittenNoteView: View {
             onEditNode: { node in
                 editingNodeTitle = node.title
                 editingNodeShape = node.shape
+                editingNodeFillStyle = node.effectiveFillStyle
+                editingNodeFontFamily = node.effectiveFontFamily
+                editingNodeRoughness = node.effectiveRoughness
                 editingNode = node
             },
             onDeleteNode: { id in deleteNode(id) },
@@ -1038,7 +1108,11 @@ struct IPadHandwrittenNoteView: View {
             onEditConnector: { conn in
                 editingConnectorLabel = conn.label ?? ""
                 editingConnectorStyle = conn.style
+                editingConnectorFontFamily = conn.effectiveFontFamily
                 editingConnector = conn
+            },
+            onQuickAddAtPoint: { pt in
+                addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process"), atCanvasPoint: pt)
             }
         )
     }
@@ -1066,7 +1140,6 @@ struct IPadHandwrittenNoteView: View {
 
     private func performUnifiedUndo() {
         isPerformingUndoRedo = true
-        defer { isPerformingUndoRedo = false }
         if let last = editUndoOrder.last {
             editUndoOrder.removeLast()
             if last == .diagram, let snap = diagramUndoStack.popLast(), var current = descriptor {
@@ -1078,15 +1151,18 @@ struct IPadHandwrittenNoteView: View {
                 selectedNodeID = nil
                 connectingFromNodeID = nil
                 persistDescriptor(current)
+                isPerformingUndoRedo = false
                 return
             } else if last == .ink, inkState.canUndo {
                 editRedoOrder.append(.ink)
                 inkState.undo()
+                DispatchQueue.main.async { self.isPerformingUndoRedo = false }
                 return
             }
         }
         if inkState.canUndo {
             inkState.undo()
+            DispatchQueue.main.async { self.isPerformingUndoRedo = false }
         } else if let snap = diagramUndoStack.popLast(), var current = descriptor {
             diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
             current.nodes = snap.nodes
@@ -1094,12 +1170,14 @@ struct IPadHandwrittenNoteView: View {
             descriptor = current
             selectedNodeID = nil
             persistDescriptor(current)
+            isPerformingUndoRedo = false
+        } else {
+            isPerformingUndoRedo = false
         }
     }
 
     private func performUnifiedRedo() {
         isPerformingUndoRedo = true
-        defer { isPerformingUndoRedo = false }
         if let last = editRedoOrder.last {
             editRedoOrder.removeLast()
             if last == .diagram, let snap = diagramRedoStack.popLast(), var current = descriptor {
@@ -1110,15 +1188,18 @@ struct IPadHandwrittenNoteView: View {
                 descriptor = current
                 selectedNodeID = nil
                 persistDescriptor(current)
+                isPerformingUndoRedo = false
                 return
             } else if last == .ink, inkState.canRedo {
                 editUndoOrder.append(.ink)
                 inkState.redo()
+                DispatchQueue.main.async { self.isPerformingUndoRedo = false }
                 return
             }
         }
         if inkState.canRedo {
             inkState.redo()
+            DispatchQueue.main.async { self.isPerformingUndoRedo = false }
         } else if let snap = diagramRedoStack.popLast(), var current = descriptor {
             diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
             current.nodes = snap.nodes
@@ -1126,100 +1207,50 @@ struct IPadHandwrittenNoteView: View {
             descriptor = current
             selectedNodeID = nil
             persistDescriptor(current)
+            isPerformingUndoRedo = false
+        } else {
+            isPerformingUndoRedo = false
         }
     }
 
     private func autoArrangeDiagramVertically() {
-        guard var current = descriptor else { return }
-        let pageNodes = current.nodes.filter { $0.pageID == currentPageID }
-        guard pageNodes.count >= 2 else { return }
+        guard let current = descriptor else { return }
+        guard activePageNodes.count >= 2 else { return }
+        var draft = current
+        let arranged = LeafspanDiagramLayoutEngine.autoArrangeVertically(
+            in: &draft,
+            pageID: currentPageID,
+            canvasSize: activeCanvasSize,
+            isInfinite: isInfiniteCanvas
+        )
+        guard arranged > 0 else { return }
         pushDiagramUndoSnapshot(from: current)
-
-        let pageConns = current.connectors.filter { $0.pageID == currentPageID }
-        var incomingCount: [String: Int] = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, 0) })
-        var outgoing: [String: [String]] = [:]
-        for c in pageConns {
-            if incomingCount[c.toNodeID] != nil && incomingCount[c.fromNodeID] != nil {
-                incomingCount[c.toNodeID, default: 0] += 1
-                outgoing[c.fromNodeID, default: []].append(c.toNodeID)
-            }
-        }
-
-        let sortedByY = pageNodes.sorted { $0.y < $1.y }
-        var levelOf: [String: Int] = [:]
-        var queue = sortedByY.filter { (incomingCount[$0.id] ?? 0) == 0 }.map(\.id)
-        if queue.isEmpty, let first = sortedByY.first { queue = [first.id] }
-        for id in queue { levelOf[id] = 0 }
-
-        var head = 0
-        while head < queue.count {
-            let cur = queue[head]
-            head += 1
-            let nextLevel = (levelOf[cur] ?? 0) + 1
-            for child in outgoing[cur] ?? [] {
-                if levelOf[child] == nil {
-                    levelOf[child] = nextLevel
-                    queue.append(child)
-                }
-            }
-        }
-        var maxLevel = levelOf.values.max() ?? 0
-        for node in sortedByY where levelOf[node.id] == nil {
-            maxLevel += 1
-            levelOf[node.id] = maxLevel
-        }
-
-        var rows: [[LeafspanCanvasNode]] = Array(repeating: [], count: maxLevel + 1)
-        for node in pageNodes.sorted(by: { $0.x < $1.x }) {
-            rows[levelOf[node.id] ?? 0].append(node)
-        }
-
-        let centerX = isInfiniteCanvas ? (pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count)) : Double(activeCanvasSize.width) / 2
-        var cursorY = isInfiniteCanvas ? max(180.0, (pageNodes.map(\.y).min() ?? 240.0)) : 160.0
-        let hGap = 44.0
-        let vGap = 64.0
-
-        for row in rows where !row.isEmpty {
-            let totalW = row.map(\.width).reduce(0, +) + hGap * Double(max(0, row.count - 1))
-            let maxH = row.map(\.height).max() ?? 60.0
-            var x = centerX - totalW / 2
-            for node in row {
-                let targetX = max(node.width / 2 + 16, x + node.width / 2)
-                let targetY = cursorY + maxH / 2
-                if let idx = current.nodes.firstIndex(where: { $0.id == node.id }) {
-                    current.nodes[idx].x = targetX
-                    current.nodes[idx].y = targetY
-                }
-                x += node.width + hGap
-            }
-            cursorY += maxH + vGap
-        }
-        descriptor = current
-        persistDescriptor(current)
+        descriptor = draft
+        persistDescriptor(draft)
     }
 
     private func alignDiagramCenterX() {
-        guard var current = descriptor else { return }
-        let pageNodes = current.nodes.filter { $0.pageID == currentPageID }
-        guard pageNodes.count >= 2 else { return }
+        guard let current = descriptor else { return }
+        var draft = current
+        guard LeafspanDiagramLayoutEngine.alignCenterX(in: &draft, pageID: currentPageID) else { return }
         pushDiagramUndoSnapshot(from: current)
-        let avgX = pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count)
-        for idx in current.nodes.indices where current.nodes[idx].pageID == currentPageID {
-            current.nodes[idx].x = max(current.nodes[idx].width / 2 + 16, avgX)
-        }
-        descriptor = current
-        persistDescriptor(current)
+        descriptor = draft
+        persistDescriptor(draft)
     }
 
-    private func addFlowchartNode(shape: LeafspanCanvasNodeShape, defaultTitle: String) {
+    private func addFlowchartNode(
+        shape: LeafspanCanvasNodeShape,
+        defaultTitle: String,
+        atCanvasPoint customPoint: CGPoint? = nil
+    ) {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
         let existingCount = activePageNodes.count
         let safeZoom = max(0.25, Double(inkState.zoomScale))
         let viewOriginX = max(0, Double(inkState.contentOffset.x)) / safeZoom
         let viewOriginY = max(0, Double(inkState.contentOffset.y)) / safeZoom
-        let rawX = viewOriginX + 200.0 + Double((existingCount % 3) * 175)
-        let rawY = viewOriginY + 190.0 + Double(((existingCount / 3) % 4) * 105)
+        let rawX = customPoint.map { Double($0.x) } ?? (viewOriginX + 200.0 + Double((existingCount % 3) * 175))
+        let rawY = customPoint.map { Double($0.y) } ?? (viewOriginY + 190.0 + Double(((existingCount / 3) % 4) * 105))
         let maxX = isInfiniteCanvas ? 4500.0 : max(140.0, Double(activeCanvasSize.width) - 110.0)
         let maxY = isInfiniteCanvas ? 3300.0 : max(140.0, Double(activeCanvasSize.height) - 90.0)
         let baseX = min(maxX, max(110.0, rawX))
@@ -1233,7 +1264,10 @@ struct IPadHandwrittenNoteView: View {
             x: baseX,
             y: baseY,
             width: width,
-            height: height
+            height: height,
+            fillStyle: shape == .sticky || shape == .text ? .solid : .hachure,
+            fontFamily: .handwritten,
+            roughness: 1.0
         )
         current.nodes.append(node)
         descriptor = current
@@ -1245,14 +1279,16 @@ struct IPadHandwrittenNoteView: View {
     private func handleNodeTap(_ id: String) {
         if let sourceID = connectingFromNodeID, sourceID != id {
             guard var current = descriptor else { return }
-            let exists = current.connectors.contains {
-                $0.pageID == currentPageID && $0.fromNodeID == sourceID && $0.toNodeID == id
-            }
-            if !exists {
+            var draft = current
+            if LeafspanDiagramMutator.connectNodes(
+                in: &draft,
+                pageID: currentPageID,
+                from: sourceID,
+                to: id,
+                style: pendingConnectorStyle
+            ) != nil {
                 pushDiagramUndoSnapshot(from: current)
-                current.connectors.append(
-                    LeafspanCanvasConnector(pageID: currentPageID, fromNodeID: sourceID, toNodeID: id, style: pendingConnectorStyle)
-                )
+                current = draft
                 descriptor = current
                 persistDescriptor(current)
             }
@@ -1296,21 +1332,46 @@ struct IPadHandwrittenNoteView: View {
         persistDescriptor(current)
     }
 
+    private func cycleFillStyle(_ id: String) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let order: [LeafspanCanvasFillStyle] = [.hachure, .crossHatch, .solid]
+        let cur = current.nodes[idx].effectiveFillStyle
+        let next = order[((order.firstIndex(of: cur) ?? 0) + 1) % order.count]
+        current.nodes[idx].fillStyle = next
+        descriptor = current
+        persistDescriptor(current)
+        let label: String = switch next {
+        case .hachure: String(localized: "Hachure")
+        case .crossHatch: String(localized: "Cross-Hatch")
+        case .solid: String(localized: "Solid")
+        }
+        showTransientStatus(label)
+    }
+
+    private func cycleFontFamily(_ id: String) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let order: [LeafspanCanvasFontFamily] = [.handwritten, .sans, .code]
+        let cur = current.nodes[idx].effectiveFontFamily
+        let next = order[((order.firstIndex(of: cur) ?? 0) + 1) % order.count]
+        current.nodes[idx].fontFamily = next
+        descriptor = current
+        persistDescriptor(current)
+        let label: String = switch next {
+        case .handwritten: String(localized: "Handwritten")
+        case .sans: String(localized: "Sans")
+        case .code: String(localized: "Code")
+        }
+        showTransientStatus(label)
+    }
+
     private func duplicateNode(_ source: LeafspanCanvasNode) {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
-        let clone = LeafspanCanvasNode(
-            pageID: source.pageID,
-            shape: source.shape,
-            title: source.title,
-            x: source.x + 36,
-            y: source.y + 36,
-            width: source.width,
-            height: source.height,
-            fillColorHex: source.fillColorHex,
-            strokeColorHex: source.strokeColorHex
-        )
-        current.nodes.append(clone)
+        let clone = LeafspanDiagramMutator.duplicateNode(source, in: &current)
         descriptor = current
         selectedNodeID = clone.id
         persistDescriptor(current)
@@ -1341,38 +1402,29 @@ struct IPadHandwrittenNoteView: View {
     private func addConnectedStep(from source: LeafspanCanvasNode) {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
-        let nextWidth: Double = 164
-        let nextHeight: Double = 60
-        let maxY = isInfiniteCanvas ? 3300.0 : max(140.0, Double(activeCanvasSize.height) - 60.0)
-        var targetX = source.x
-        var targetY = source.y + source.height / 2 + nextHeight / 2 + 56
-        if targetY > maxY {
-            targetY = source.y
-            targetX = source.x + source.width / 2 + nextWidth / 2 + 64
-        }
-        let nextNode = LeafspanCanvasNode(
-            pageID: source.pageID,
-            shape: .rectangle,
-            title: String(localized: "Next Step"),
-            x: targetX,
-            y: targetY,
-            width: nextWidth,
-            height: nextHeight,
-            fillColorHex: source.fillColorHex,
-            strokeColorHex: source.strokeColorHex
-        )
-        current.nodes.append(nextNode)
-        current.connectors.append(
-            LeafspanCanvasConnector(pageID: source.pageID, fromNodeID: source.id, toNodeID: nextNode.id, style: .curved)
+        let created = LeafspanDiagramMutator.addConnectedStep(
+            from: source,
+            in: &current,
+            nextTitle: String(localized: "Next Step"),
+            connectorStyle: .curved,
+            canvasSize: activeCanvasSize,
+            isInfinite: isInfiniteCanvas
         )
         descriptor = current
         isShapeSelectMode = true
-        selectedNodeID = nextNode.id
+        selectedNodeID = created.node.id
         connectingFromNodeID = nil
         persistDescriptor(current)
     }
 
-    private func updateNode(_ id: String, title newTitle: String, shape newShape: LeafspanCanvasNodeShape) {
+    private func updateNode(
+        _ id: String,
+        title newTitle: String,
+        shape newShape: LeafspanCanvasNodeShape,
+        fillStyle: LeafspanCanvasFillStyle,
+        fontFamily: LeafspanCanvasFontFamily,
+        roughness: Double
+    ) {
         let cleaned = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
               var current = descriptor,
@@ -1380,17 +1432,15 @@ struct IPadHandwrittenNoteView: View {
         pushDiagramUndoSnapshot(from: current)
         current.nodes[idx].title = cleaned
         current.nodes[idx].shape = newShape
+        current.nodes[idx].fillStyle = fillStyle
+        current.nodes[idx].fontFamily = fontFamily
+        current.nodes[idx].roughness = roughness
         let shape = newShape
         let padX: CGFloat = shape == .diamond ? 56 : 32
         let padY: CGFloat = shape == .diamond ? 36 : 24
         let maxInnerWidth: CGFloat = shape == .diamond ? 240 : 300
-        let font = UIFont.systemFont(ofSize: 14.5, weight: shape == .text ? .medium : .semibold)
-        let measured = (cleaned as NSString).boundingRect(
-            with: CGSize(width: maxInnerWidth, height: 1200),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font],
-            context: nil
-        )
+        let ctFont = LeafspanSketchFont.ctFont(for: fontFamily, size: 15.0, bold: shape != .text)
+        let measured = LeafspanSketchFont.measureText(cleaned, font: ctFont, maxWidth: maxInnerWidth)
         let neededWidth = ceil(measured.width) + padX
         let neededHeight = ceil(measured.height) + padY
         current.nodes[idx].width = max(current.nodes[idx].width, min(360, Double(neededWidth)))
@@ -1399,24 +1449,28 @@ struct IPadHandwrittenNoteView: View {
         persistDescriptor(current)
     }
 
-    private func updateConnector(_ id: String, label: String, style: LeafspanCanvasConnectorStyle) {
+    private func updateConnector(
+        _ id: String,
+        label: String,
+        style: LeafspanCanvasConnectorStyle,
+        fontFamily: LeafspanCanvasFontFamily
+    ) {
         guard var current = descriptor,
               let idx = current.connectors.firstIndex(where: { $0.id == id }) else { return }
         pushDiagramUndoSnapshot(from: current)
         let cleaned = label.trimmingCharacters(in: .whitespacesAndNewlines)
         current.connectors[idx].label = cleaned.isEmpty ? nil : cleaned
         current.connectors[idx].style = style
+        current.connectors[idx].fontFamily = fontFamily
         descriptor = current
         persistDescriptor(current)
     }
 
     private func reverseConnector(_ id: String) {
         guard var current = descriptor,
-              let idx = current.connectors.firstIndex(where: { $0.id == id }) else { return }
+              current.connectors.contains(where: { $0.id == id }) else { return }
         pushDiagramUndoSnapshot(from: current)
-        let originalFrom = current.connectors[idx].fromNodeID
-        current.connectors[idx].fromNodeID = current.connectors[idx].toNodeID
-        current.connectors[idx].toNodeID = originalFrom
+        LeafspanDiagramMutator.reverseConnector(id, in: &current)
         descriptor = current
         persistDescriptor(current)
     }
@@ -1432,7 +1486,7 @@ struct IPadHandwrittenNoteView: View {
     private func disconnectNode(_ id: String) {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
-        current.connectors.removeAll { $0.fromNodeID == id || $0.toNodeID == id }
+        LeafspanDiagramMutator.disconnectNode(id, in: &current)
         descriptor = current
         persistDescriptor(current)
     }
@@ -1440,8 +1494,7 @@ struct IPadHandwrittenNoteView: View {
     private func deleteNode(_ id: String) {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
-        current.nodes.removeAll { $0.id == id }
-        current.connectors.removeAll { $0.fromNodeID == id || $0.toNodeID == id }
+        LeafspanDiagramMutator.deleteNode(id, in: &current)
         descriptor = current
         if selectedNodeID == id { selectedNodeID = nil }
         if connectingFromNodeID == id { connectingFromNodeID = nil }
@@ -1452,8 +1505,14 @@ struct IPadHandwrittenNoteView: View {
         let targetStore = store
         let targetURL = url
         Task {
-            try? await targetStore.saveDocument(updated)
-            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            do {
+                try await targetStore.saveDocument(updated)
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            } catch {
+                await MainActor.run {
+                    showTransientStatus(error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -1846,9 +1905,15 @@ struct IPadHandwrittenNoteView: View {
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
-            try? await packageStore.savePayload(payload, for: layer)
-            try? await packageStore.saveDocument(doc)
-            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            do {
+                try await packageStore.savePayload(payload, for: layer)
+                try await packageStore.saveDocument(doc)
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            } catch {
+                await MainActor.run {
+                    showTransientStatus(error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -1859,9 +1924,75 @@ struct IPadHandwrittenNoteView: View {
         let packageStore = store
         let targetURL = url
         Task.detached(priority: .utility) {
-            try? await packageStore.savePayload(payload, for: layer)
-            try? await packageStore.saveDocument(doc)
-            await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
+            do {
+                try await packageStore.savePayload(payload, for: layer)
+                try await packageStore.saveDocument(doc)
+                await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
+            } catch {
+                await MainActor.run {
+                    self.showTransientStatus(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func recognizeCurrentPageHandwriting() {
+        guard let currentDesc = descriptor,
+              currentDesc.pages.indices.contains(currentPageIndex) else { return }
+        let page = currentDesc.pages[currentPageIndex]
+        let payload = inkState.drawingPayload
+        guard !payload.isEmpty,
+              let drawing = try? PKDrawing(data: payload),
+              !drawing.strokes.isEmpty else {
+            showTransientStatus(String(localized: "No handwriting strokes on this page"))
+            return
+        }
+        let bounds = drawing.bounds.insetBy(dx: -24, dy: -24)
+        guard bounds.width > 2, bounds.height > 2 else { return }
+        showTransientStatus(String(localized: "Recognizing handwriting…"))
+
+        Task.detached(priority: .userInitiated) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2.0
+            let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
+            let snapshot = renderer.image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: bounds.size))
+                let inkImg = drawing.image(from: bounds, scale: 2.0)
+                inkImg.draw(in: CGRect(origin: .zero, size: bounds.size))
+            }
+            guard let cgImage = snapshot.cgImage else { return }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+            request.usesLanguageCorrection = true
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([request])
+                let lines = (request.results ?? [])
+                    .compactMap { $0.topCandidates(1).first?.string }
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let recognized = lines.joined(separator: "\n")
+                await MainActor.run {
+                    guard !recognized.isEmpty else {
+                        showTransientStatus(String(localized: "No handwriting text detected"))
+                        return
+                    }
+                    if var updated = descriptor {
+                        updated.recognizedTextByPage[page.id.rawValue] = recognized
+                        descriptor = updated
+                        persistDescriptor(updated)
+                    }
+                    platform.copyText(recognized)
+                    showTransientStatus(String(localized: "Recognized & copied handwriting"))
+                }
+            } catch {
+                await MainActor.run {
+                    showTransientStatus(String(localized: "Handwriting recognition failed"))
+                }
+            }
         }
     }
 
@@ -1900,39 +2031,8 @@ struct IPadHandwrittenNoteView: View {
     private func copyDiagramAsMermaid() {
         let nodes = activePageNodes
         guard !nodes.isEmpty else { return }
-        var idMap: [String: String] = [:]
-        var lines: [String] = ["```mermaid", "flowchart TD"]
-        for (idx, node) in nodes.enumerated() {
-            let mID = "N\(idx + 1)"
-            idMap[node.id] = mID
-            let escaped = node.title
-                .replacingOccurrences(of: "\"", with: "'")
-                .replacingOccurrences(of: "\n", with: "<br/>")
-            let decl: String
-            switch node.shape {
-            case .rounded:
-                decl = "    \(mID)([\"\(escaped)\"])"
-            case .diamond:
-                decl = "    \(mID){\"\(escaped)\"}"
-            case .ellipse:
-                decl = "    \(mID)((\"\(escaped)\"))"
-            case .rectangle, .sticky, .text:
-                decl = "    \(mID)[\"\(escaped)\"]"
-            }
-            lines.append(decl)
-        }
-        for conn in activePageConnectors {
-            guard let fromID = idMap[conn.fromNodeID], let toID = idMap[conn.toNodeID] else { continue }
-            let arrow = conn.style == .dashed ? "-.->" : "-->"
-            if let raw = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                let safeLabel = raw.replacingOccurrences(of: "|", with: "-")
-                lines.append("    \(fromID) \(arrow)|\(safeLabel)| \(toID)")
-            } else {
-                lines.append("    \(fromID) \(arrow) \(toID)")
-            }
-        }
-        lines.append("```")
-        platform.copyText(lines.joined(separator: "\n"))
+        let mermaid = LeafspanDiagramExporter.mermaid(nodes: nodes, connectors: activePageConnectors)
+        platform.copyText(mermaid)
         showTransientStatus(String(localized: "Copied Mermaid flowchart"))
     }
 
@@ -2035,7 +2135,8 @@ struct IPadHandwrittenNoteView: View {
 
                                     if activePageCount > 1 {
                                         Button(role: .destructive) {
-                                            deletePage(at: index)
+                                            pendingDeletePageIndex = index
+                                            showsPagesPopover = false
                                         } label: {
                                             Image(systemName: "trash")
                                                 .font(.system(size: 10.5, weight: .medium))
@@ -2108,43 +2209,9 @@ struct IPadHandwrittenNoteView: View {
 
     private func duplicatePage(at index: Int) {
         flushCurrentPageSync()
-        guard var current = descriptor, current.pages.indices.contains(index) else { return }
-        let sourcePage = current.pages[index]
-        let newPageID = LeafspanInkPageID(rawValue: "page-\(current.pages.count + 1)-\(UUID().uuidString.prefix(6))")
-        let newLayerID = LeafspanInkLayerID(rawValue: "layer-\(newPageID.rawValue)")
-        let newPage = LeafspanInkPageDescriptor(id: newPageID, coordinateSpace: sourcePage.coordinateSpace)
-        let newLayer = LeafspanInkLayerDescriptor(id: newLayerID, pageID: newPageID)
+        guard var current = descriptor,
+              let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &current) else { return }
 
-        let insertAt = index + 1
-        current.pages.insert(newPage, at: insertAt)
-        current.layers.append(newLayer)
-
-        var idMap: [String: String] = [:]
-        let sourceNodes = current.nodes.filter { $0.pageID == sourcePage.id }
-        for node in sourceNodes {
-            let cloned = LeafspanCanvasNode(
-                pageID: newPageID,
-                shape: node.shape,
-                title: node.title,
-                x: node.x,
-                y: node.y,
-                width: node.width,
-                height: node.height,
-                fillColorHex: node.fillColorHex,
-                strokeColorHex: node.strokeColorHex
-            )
-            idMap[node.id] = cloned.id
-            current.nodes.append(cloned)
-        }
-        for conn in current.connectors where conn.pageID == sourcePage.id {
-            if let fromID = idMap[conn.fromNodeID], let toID = idMap[conn.toNodeID] {
-                current.connectors.append(
-                    LeafspanCanvasConnector(pageID: newPageID, fromNodeID: fromID, toNodeID: toID, style: conn.style)
-                )
-            }
-        }
-
-        let sourceLayer = current.layers.first { $0.pageID == sourcePage.id }
         let currentInk = (index == currentPageIndex) ? inkState.drawingPayload : nil
         let snapshot = current
         let packageStore = store
@@ -2155,36 +2222,46 @@ struct IPadHandwrittenNoteView: View {
             let payloadToCopy: Data
             if let currentInk {
                 payloadToCopy = currentInk
-            } else if let sourceLayer {
+            } else if let sourceLayer = result.sourceLayer {
                 payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
             } else {
                 payloadToCopy = Data()
             }
             if !payloadToCopy.isEmpty {
-                try? await packageStore.savePayload(payloadToCopy, for: newLayer)
+                try? await packageStore.savePayload(payloadToCopy, for: result.newLayer)
             }
             try? await packageStore.saveDocument(snapshot)
-            currentPageIndex = insertAt
+            currentPageIndex = result.insertIndex
         }
     }
 
     private func deletePage(at index: Int) {
-        guard var current = descriptor, current.pages.count > 1,
-              index >= 0, index < current.pages.count else { return }
-        let removedPage = current.pages.remove(at: index)
-        let removedLayers = current.layers.filter { $0.pageID == removedPage.id }
-        current.layers.removeAll { $0.pageID == removedPage.id }
-        current.nodes.removeAll { $0.pageID == removedPage.id }
-        current.connectors.removeAll { $0.pageID == removedPage.id }
+        guard var current = descriptor else { return }
+        let removedLayers = LeafspanDiagramMutator.deletePage(at: index, in: &current)
+        guard !removedLayers.isEmpty else { return }
         descriptor = current
+        selectedNodeID = nil
+        connectingFromNodeID = nil
+        diagramUndoStack.removeAll()
+        diagramRedoStack.removeAll()
+        editUndoOrder.removeAll()
+        editRedoOrder.removeAll()
 
         let packageStore = store
         let snapshot = current
+        let targetURL = url
         Task {
-            for layer in removedLayers {
-                try? await packageStore.deletePayload(for: layer)
+            do {
+                for layer in removedLayers {
+                    try await packageStore.deletePayload(for: layer)
+                }
+                try await packageStore.saveDocument(snapshot)
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            } catch {
+                await MainActor.run {
+                    showTransientStatus(error.localizedDescription)
+                }
             }
-            try? await packageStore.saveDocument(snapshot)
         }
 
         let nextIndex = min(currentPageIndex, current.pages.count - 1)
@@ -2287,189 +2364,14 @@ struct IPadHandwrittenNoteView: View {
                     inkImage.draw(in: CGRect(origin: .zero, size: size))
                 }
 
-                func uiColorFromHex(_ hex: String?) -> UIColor? {
-                    guard let hex, !hex.isEmpty else { return nil }
-                    let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                    var val: UInt64 = 0
-                    guard Scanner(string: cleaned).scanHexInt64(&val) else { return nil }
-                    return UIColor(
-                        red: CGFloat((val >> 16) & 0xFF) / 255.0,
-                        green: CGFloat((val >> 8) & 0xFF) / 255.0,
-                        blue: CGFloat(val & 0xFF) / 255.0,
-                        alpha: 1.0
-                    )
-                }
-
-                func exportAnchor(for node: LeafspanCanvasNode, toward target: CGPoint) -> CGPoint {
-                    let cx = CGFloat(node.x)
-                    let cy = CGFloat(node.y)
-                    let dx = target.x - cx
-                    let dy = target.y - cy
-                    let halfW = max(1, CGFloat(node.width) / 2) + 4
-                    let halfH = max(1, CGFloat(node.height) / 2) + 4
-                    if abs(dx) < 0.001 && abs(dy) < 0.001 { return CGPoint(x: cx, y: cy) }
-                    let t: CGFloat
-                    switch node.shape {
-                    case .diamond:
-                        let d = abs(dx) / halfW + abs(dy) / halfH
-                        t = d > 0.0001 ? 1.0 / d : 1.0
-                    case .ellipse:
-                        let nx = dx / halfW
-                        let ny = dy / halfH
-                        let d = sqrt(nx * nx + ny * ny)
-                        t = d > 0.0001 ? 1.0 / d : 1.0
-                    case .rectangle, .rounded, .sticky, .text:
-                        let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
-                        let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
-                        t = min(tx, ty)
-                    }
-                    return CGPoint(x: cx + dx * t, y: cy + dy * t)
-                }
-
-                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
-                let accent = UIColor.systemBlue
-
-                accent.withAlphaComponent(0.85).setStroke()
-                for conn in connectors {
-                    guard let from = nodesByID[conn.fromNodeID],
-                          let to = nodesByID[conn.toNodeID] else { continue }
-                    let c1 = CGPoint(x: from.x, y: from.y)
-                    let c2 = CGPoint(x: to.x, y: to.y)
-                    let start = exportAnchor(for: from, toward: c2)
-                    let end = exportAnchor(for: to, toward: c1)
-                    let path = UIBezierPath()
-                    path.move(to: start)
-                    let tipAngle: CGFloat
-                    switch conn.style {
-                    case .straight, .dashed:
-                        path.addLine(to: end)
-                        tipAngle = atan2(end.y - start.y, end.x - start.x)
-                    case .curved:
-                        let midY = (start.y + end.y) / 2
-                        let ctrl2 = CGPoint(x: end.x, y: midY)
-                        path.addCurve(to: end, controlPoint1: CGPoint(x: start.x, y: midY), controlPoint2: ctrl2)
-                        let dx = end.x - ctrl2.x
-                        let dy = end.y - ctrl2.y
-                        tipAngle = (abs(dx) < 0.5 && abs(dy) < 0.5) ? atan2(end.y - start.y, end.x - start.x) : atan2(dy, dx)
-                    }
-                    path.lineWidth = 2.0
-                    path.lineCapStyle = .round
-                    if conn.style == .dashed {
-                        let pattern: [CGFloat] = [7, 5]
-                        path.setLineDash(pattern, count: 2, phase: 0)
-                    }
-                    path.stroke()
-
-                    let arrowLen: CGFloat = 10.5
-                    let head = UIBezierPath()
-                    head.move(to: end)
-                    head.addLine(to: CGPoint(x: end.x - arrowLen * cos(tipAngle - .pi / 6), y: end.y - arrowLen * sin(tipAngle - .pi / 6)))
-                    head.move(to: end)
-                    head.addLine(to: CGPoint(x: end.x - arrowLen * cos(tipAngle + .pi / 6), y: end.y - arrowLen * sin(tipAngle + .pi / 6)))
-                    head.lineWidth = 2.0
-                    head.lineCapStyle = .round
-                    head.stroke()
-
-                    if let rawLabel = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !rawLabel.isEmpty {
-                        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-                        let lblAttrs: [NSAttributedString.Key: Any] = [
-                            .font: UIFont.systemFont(ofSize: 12, weight: .medium),
-                            .foregroundColor: UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0),
-                        ]
-                        let lblSize = (rawLabel as NSString).size(withAttributes: lblAttrs)
-                        let pillRect = CGRect(
-                            x: mid.x - lblSize.width / 2 - 7,
-                            y: mid.y - lblSize.height / 2 - 3,
-                            width: lblSize.width + 14,
-                            height: lblSize.height + 6
-                        )
-                        let pillPath = UIBezierPath(roundedRect: pillRect, cornerRadius: pillRect.height / 2)
-                        UIColor.white.setFill()
-                        pillPath.fill()
-                        UIColor.systemGray4.setStroke()
-                        pillPath.lineWidth = 0.8
-                        pillPath.stroke()
-                        (rawLabel as NSString).draw(at: CGPoint(x: pillRect.minX + 7, y: pillRect.minY + 3), withAttributes: lblAttrs)
-                    }
-                }
-
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.alignment = .center
-                let textAttrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
-                    .foregroundColor: UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0),
-                    .paragraphStyle: paragraph,
-                ]
-
-                for node in nodes {
-                    let rect = CGRect(
-                        x: node.x - node.width / 2,
-                        y: node.y - node.height / 2,
-                        width: node.width,
-                        height: node.height
-                    )
-                    let customFill = uiColorFromHex(node.fillColorHex)
-                    let customStroke = uiColorFromHex(node.strokeColorHex)
-                    let path: UIBezierPath
-                    switch node.shape {
-                    case .rectangle:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: 10)
-                        (customFill ?? UIColor.white).setFill()
-                    case .rounded:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: rect.height / 2)
-                        (customFill ?? accent.withAlphaComponent(0.12)).setFill()
-                    case .diamond:
-                        path = UIBezierPath()
-                        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-                        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-                        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-                        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
-                        path.close()
-                        (customFill ?? UIColor.secondarySystemBackground).setFill()
-                    case .ellipse:
-                        path = UIBezierPath(ovalIn: rect)
-                        (customFill ?? UIColor.white).setFill()
-                    case .text:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: 6)
-                        (customFill?.withAlphaComponent(0.6) ?? UIColor.clear).setFill()
-                    case .sticky:
-                        path = UIBezierPath(roundedRect: rect, cornerRadius: 12)
-                        (customFill ?? UIColor.systemYellow.withAlphaComponent(0.22)).setFill()
-                    }
-                    path.fill()
-                    if node.shape != .text || customStroke != nil {
-                        (customStroke ?? accent.withAlphaComponent(0.6)).setStroke()
-                        let sketchStrokes = LeafspanSketchGeometry.shapeStrokes(for: node.shape, in: rect, seed: node.id, roughness: 1.0)
-                        for s in sketchStrokes {
-                            guard let first = s.points.first else { continue }
-                            let sp = UIBezierPath()
-                            sp.move(to: first.cgPoint)
-                            for pt in s.points.dropFirst() { sp.addLine(to: pt.cgPoint) }
-                            if s.closed { sp.close() }
-                            sp.lineWidth = 1.5
-                            sp.lineCapStyle = .round
-                            sp.lineJoinStyle = .round
-                            sp.stroke()
-                        }
-                    }
-
-                    let padX: CGFloat = node.shape == .diamond ? 24 : 12
-                    let innerWidth = max(40, rect.width - padX * 2)
-                    let measured = (node.title as NSString).boundingRect(
-                        with: CGSize(width: innerWidth, height: max(20, rect.height - 12)),
-                        options: [.usesLineFragmentOrigin, .usesFontLeading],
-                        attributes: textAttrs,
-                        context: nil
-                    )
-                    let dy = max(6, (rect.height - ceil(measured.height)) / 2)
-                    let textRect = CGRect(
-                        x: rect.minX + padX,
-                        y: rect.minY + dy,
-                        width: innerWidth,
-                        height: max(ceil(measured.height), rect.height - dy * 2)
-                    )
-                    (node.title as NSString).draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: textAttrs, context: nil)
-                }
+                LeafspanSketchCGContextRenderer.drawDiagram(
+                    nodes: nodes,
+                    connectors: connectors,
+                    in: ctx.cgContext,
+                    scale: 1.0,
+                    originOffset: .zero,
+                    compactThumbnail: false
+                )
             }
         }.value
     }
@@ -2501,7 +2403,27 @@ private struct IPadHandwrittenPageThumb: View {
 
     private var cacheKey: String {
         let payloadLen = livePayload?.count ?? -1
-        return "\(documentPath)|\(page.id.rawValue)|\(payloadLen)|\(nodes.count)|\(connectors.count)"
+        var hasher = Hasher()
+        for n in nodes {
+            hasher.combine(n.id)
+            hasher.combine(n.title)
+            hasher.combine(n.shape.rawValue)
+            hasher.combine(Int(n.x.rounded()))
+            hasher.combine(Int(n.y.rounded()))
+            hasher.combine(Int(n.width.rounded()))
+            hasher.combine(Int(n.height.rounded()))
+            hasher.combine(n.fillColorHex)
+            hasher.combine(n.effectiveFillStyle.rawValue)
+            hasher.combine(n.effectiveFontFamily.rawValue)
+        }
+        for c in connectors {
+            hasher.combine(c.id)
+            hasher.combine(c.fromNodeID)
+            hasher.combine(c.toNodeID)
+            hasher.combine(c.label)
+            hasher.combine(c.style.rawValue)
+        }
+        return "\(documentPath)|\(page.id.rawValue)|\(payloadLen)|\(hasher.finalize())"
     }
 
     var body: some View {
@@ -2559,19 +2481,6 @@ private struct IPadHandwrittenPageThumb: View {
                 let scale = targetW / canvasW
                 let targetSize = CGSize(width: targetW, height: max(110, min(260, canvasH * scale)))
 
-                func uiColorFromHex(_ hex: String?) -> UIColor? {
-                    guard let hex, !hex.isEmpty else { return nil }
-                    let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                    var val: UInt64 = 0
-                    guard Scanner(string: cleaned).scanHexInt64(&val) else { return nil }
-                    return UIColor(
-                        red: CGFloat((val >> 16) & 0xFF) / 255.0,
-                        green: CGFloat((val >> 8) & 0xFF) / 255.0,
-                        blue: CGFloat(val & 0xFF) / 255.0,
-                        alpha: 1.0
-                    )
-                }
-
                 let renderer = UIGraphicsImageRenderer(size: targetSize)
                 return renderer.image { ctx in
                     UIColor.white.setFill()
@@ -2580,31 +2489,15 @@ private struct IPadHandwrittenPageThumb: View {
                         let inkThumb = drawing.image(from: CGRect(origin: .zero, size: CGSize(width: canvasW, height: canvasH)), scale: max(0.5, scale * 2.0))
                         inkThumb.draw(in: CGRect(origin: .zero, size: targetSize))
                     }
-                    let byID = Dictionary(uniqueKeysWithValues: nodesCopy.map { ($0.id, $0) })
-                    UIColor.systemBlue.withAlphaComponent(0.75).setStroke()
-                    for c in connsCopy {
-                        guard let a = byID[c.fromNodeID], let b = byID[c.toNodeID] else { continue }
-                        let path = UIBezierPath()
-                        path.move(to: CGPoint(x: CGFloat(a.x) * scale, y: CGFloat(a.y) * scale))
-                        path.addLine(to: CGPoint(x: CGFloat(b.x) * scale, y: CGFloat(b.y) * scale))
-                        path.lineWidth = 1.0
-                        path.stroke()
-                    }
-                    for n in nodesCopy {
-                        let r = CGRect(
-                            x: (CGFloat(n.x) - CGFloat(n.width) / 2) * scale,
-                            y: (CGFloat(n.y) - CGFloat(n.height) / 2) * scale,
-                            width: max(12, CGFloat(n.width) * scale),
-                            height: max(8, CGFloat(n.height) * scale)
+                    if !nodesCopy.isEmpty {
+                        LeafspanSketchCGContextRenderer.drawDiagram(
+                            nodes: nodesCopy,
+                            connectors: connsCopy,
+                            in: ctx.cgContext,
+                            scale: scale,
+                            originOffset: .zero,
+                            compactThumbnail: true
                         )
-                        let path = UIBezierPath(roundedRect: r, cornerRadius: 3)
-                        let fill = uiColorFromHex(n.fillColorHex)
-                            ?? (n.shape == .sticky ? UIColor.systemYellow.withAlphaComponent(0.3) : UIColor.secondarySystemBackground)
-                        fill.setFill()
-                        path.fill()
-                        (uiColorFromHex(n.strokeColorHex) ?? UIColor.systemBlue.withAlphaComponent(0.55)).setStroke()
-                        path.lineWidth = 0.8
-                        path.stroke()
                     }
                 }
             }.value

@@ -376,3 +376,9 @@
 "Annotate" = "标注";
 "Copied image" = "已复制图片";
 "Saved annotated image" = "已保存标注后的图片";
+"Recognize Handwriting" = "识别手写文字 (OCR)";
+"No handwriting strokes on this page" = "当前页暂无手写笔迹";
+"Recognizing handwriting…" = "正在识别手写文字…";
+"No handwriting text detected" = "未检测到可识别的手写文字";
+"Recognized & copied handwriting" = "已识别手写文字并复制（已接入全文搜索）";
+"Handwriting recognition failed" = "手写识别失败";

@@ -214,6 +214,68 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(conn1, conn2)
     }
 
+    func testExcalidrawSketchPathsHachureAndFontRoundTrip() throws {
+        let rect = CGRect(x: 10, y: 20, width: 180, height: 80)
+        for shape in [LeafspanCanvasNodeShape.rectangle, .rounded, .diamond, .ellipse] {
+            let pathsA = LeafspanSketchGeometry.shapePaths(for: shape, in: rect, seed: "shape-\(shape.rawValue)", roughness: 1.0)
+            let pathsB = LeafspanSketchGeometry.shapePaths(for: shape, in: rect, seed: "shape-\(shape.rawValue)", roughness: 1.0)
+            XCTAssertEqual(pathsA.count, 2)
+            XCTAssertEqual(pathsA, pathsB)
+
+            let hachure = LeafspanSketchGeometry.hachurePath(for: shape, in: rect, seed: "shape-\(shape.rawValue)", crossHatch: false)
+            let cross = LeafspanSketchGeometry.hachurePath(for: shape, in: rect, seed: "shape-\(shape.rawValue)", crossHatch: true)
+            XCTAssertFalse(hachure.ops.isEmpty)
+            XCTAssertGreaterThan(cross.ops.count, hachure.ops.count)
+        }
+
+        let sketch = LeafspanSketchGeometry.connectorSketch(from: .zero, to: CGPoint(x: 200, y: 120), style: .curved, seed: "edge-1")
+        XCTAssertFalse(sketch.curve.ops.isEmpty)
+        XCTAssertFalse(sketch.arrowhead.ops.isEmpty)
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let node = LeafspanCanvasNode(
+            id: "ex-1",
+            pageID: pageID,
+            shape: .diamond,
+            title: "决策分支",
+            x: 240,
+            y: 180,
+            fillStyle: .crossHatch,
+            fontFamily: .handwritten,
+            roughness: 1.65
+        )
+        let conn = LeafspanCanvasConnector(
+            id: "conn-1",
+            pageID: pageID,
+            fromNodeID: "ex-1",
+            toNodeID: "ex-1",
+            label: "是",
+            style: .dashed,
+            fontFamily: .code
+        )
+        let desc = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: .init(width: 840, height: 1188)))],
+            layers: [],
+            nodes: [node],
+            connectors: [conn]
+        )
+        let data = try JSONEncoder().encode(desc)
+        let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+        XCTAssertEqual(decoded.nodes.first?.fillStyle, .crossHatch)
+        XCTAssertEqual(decoded.nodes.first?.fontFamily, .handwritten)
+        XCTAssertEqual(decoded.nodes.first?.roughness, 1.65)
+        XCTAssertEqual(decoded.connectors.first?.fontFamily, .code)
+
+        // Legacy node JSON without new style keys uses Excalidraw defaults cleanly
+        let legacyNodeJSON = """
+        {"id":"old","pageID":"page-1","shape":"rectangle","title":"Legacy","x":100,"y":100,"width":160,"height":64}
+        """.data(using: .utf8)!
+        let legacyNode = try JSONDecoder().decode(LeafspanCanvasNode.self, from: legacyNodeJSON)
+        XCTAssertEqual(legacyNode.effectiveFillStyle, .hachure)
+        XCTAssertEqual(legacyNode.effectiveFontFamily, .handwritten)
+        XCTAssertEqual(legacyNode.effectiveRoughness, 1.0)
+    }
+
     func testWorkspaceScannerPopulatesModifiedAtAndPrecomputedMetadata() throws {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("leafspan-scan-test-\(UUID().uuidString)", isDirectory: true)
@@ -242,5 +304,138 @@ final class InkAndHandwrittenTests: XCTestCase {
             XCTAssertNotNil(doc.modifiedAt, "Scanner should capture contentModificationDate in single pass for \(doc.name)")
             XCTAssertEqual(doc.id, doc.url.standardizedFileURL.path)
         }
+    }
+
+    func testDiagramMutatorLayoutEngineAndMermaidExporter() {
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let l1 = LeafspanInkLayerID(rawValue: "layer-page-1")
+        let pageSize = LeafspanInkCanvasSize(width: 840, height: 1188)
+        var desc = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: p1, coordinateSpace: .init(canvasSize: pageSize))],
+            layers: [LeafspanInkLayerDescriptor(id: l1, pageID: p1)]
+        )
+
+        let n1 = LeafspanDiagramMutator.addNode(to: &desc, pageID: p1, shape: .rounded, title: "Start", x: 120, y: 120)
+        let step = LeafspanDiagramMutator.addConnectedStep(
+            from: n1,
+            in: &desc,
+            nextTitle: "Validate",
+            connectorStyle: .dashed,
+            canvasSize: CGSize(width: pageSize.width, height: pageSize.height),
+            isInfinite: false
+        )
+        let n3 = LeafspanDiagramMutator.duplicateNode(step.node, in: &desc)
+        XCTAssertEqual(desc.nodes.count, 3)
+        XCTAssertEqual(desc.connectors.count, 1)
+
+        // Reverse connector
+        let origFrom = desc.connectors[0].fromNodeID
+        let origTo = desc.connectors[0].toNodeID
+        LeafspanDiagramMutator.reverseConnector(desc.connectors[0].id, in: &desc)
+        XCTAssertEqual(desc.connectors[0].fromNodeID, origTo)
+        XCTAssertEqual(desc.connectors[0].toNodeID, origFrom)
+
+        // Duplicate page preserves connector label and fontFamily
+        desc.connectors[0].label = "Retry?"
+        desc.connectors[0].fontFamily = .code
+        guard let dup = LeafspanDiagramMutator.duplicatePage(at: 0, in: &desc) else {
+            return XCTFail("Expected duplicatePage to succeed")
+        }
+        XCTAssertEqual(dup.insertIndex, 1)
+        XCTAssertEqual(desc.pages.count, 2)
+        let newPageID = desc.pages[1].id
+        let copiedConns = desc.connectors.filter { $0.pageID == newPageID }
+        XCTAssertEqual(copiedConns.count, 1)
+        XCTAssertEqual(copiedConns.first?.label, "Retry?")
+        XCTAssertEqual(copiedConns.first?.fontFamily, .code)
+
+        // Auto-arrange and align center X
+        let arranged = LeafspanDiagramLayoutEngine.autoArrangeVertically(
+            in: &desc,
+            pageID: p1,
+            canvasSize: CGSize(width: pageSize.width, height: pageSize.height),
+            isInfinite: false
+        )
+        XCTAssertEqual(arranged, 3)
+        XCTAssertTrue(LeafspanDiagramLayoutEngine.alignCenterX(in: &desc, pageID: p1))
+
+        // Mermaid export includes dashed arrow + label
+        let page1Nodes = desc.nodes.filter { $0.pageID == p1 }
+        let page1Conns = desc.connectors.filter { $0.pageID == p1 }
+        let mermaid = LeafspanDiagramExporter.mermaid(nodes: page1Nodes, connectors: page1Conns)
+        XCTAssertTrue(mermaid.contains("flowchart TD"))
+        XCTAssertTrue(mermaid.contains("-.->|Retry?|"))
+
+        // Deleting node removes attached connectors
+        LeafspanDiagramMutator.deleteNode(n3.id, in: &desc)
+        LeafspanDiagramMutator.deleteNode(n1.id, in: &desc)
+        XCTAssertEqual(desc.connectors.filter { $0.pageID == p1 }.count, 0)
+
+        // Deleting page removes its layers, nodes, connectors
+        let removedLayers = LeafspanDiagramMutator.deletePage(at: 1, in: &desc)
+        XCTAssertEqual(removedLayers.count, 1)
+        XCTAssertEqual(desc.pages.count, 1)
+        XCTAssertTrue(desc.nodes.filter { $0.pageID == newPageID }.isEmpty)
+        XCTAssertTrue(desc.connectors.filter { $0.pageID == newPageID }.isEmpty)
+    }
+
+    func testHandwrittenStarterTemplates() {
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let size = LeafspanInkCanvasSize(width: 840, height: 1188)
+        let flow = LeafspanHandwrittenStarterTemplate.starterDiagram(for: .flowchart, pageID: p1, canvasSize: size)
+        XCTAssertEqual(flow.nodes.count, 5)
+        XCTAssertEqual(flow.connectors.count, 4)
+        XCTAssertTrue(LeafspanHandwrittenStarterTemplate.starterDiagram(for: .blank, pageID: p1, canvasSize: size).nodes.isEmpty)
+    }
+
+    func testWorkspaceSearchIndexesLeafnoteDiagramAndRecognizedHandwriting() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-search-leafnote-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("Architecture.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: noteURL, withIntermediateDirectories: true)
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: .init(width: 840, height: 1188)))],
+            layers: [LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: pageID)],
+            nodes: [
+                LeafspanCanvasNode(
+                    id: "n1",
+                    pageID: pageID,
+                    shape: .rounded,
+                    title: "Quantum Cache Layer",
+                    x: 100,
+                    y: 100,
+                    width: 180,
+                    height: 64
+                )
+            ],
+            connectors: [
+                LeafspanCanvasConnector(id: "c1", pageID: pageID, fromNodeID: "n1", toNodeID: "n1", label: "Warm Hit")
+            ],
+            recognizedTextByPage: [
+                pageID.rawValue: "手写会议纪要：季度架构评审结论"
+            ]
+        )
+        let encoded = try JSONEncoder().encode(descriptor)
+        try encoded.write(to: noteURL.appendingPathComponent("document.json"))
+
+        let doc = LeafspanSearchDocument(
+            url: noteURL,
+            name: noteURL.deletingPathExtension().lastPathComponent,
+            isMarkdown: false
+        )
+        let entries = [LeafspanSearchEntry(item: doc, insertionOrder: 0)]
+
+        let nodeHits = LeafspanWorkspaceSearch.search(entries: entries, root: tempRoot, query: "Quantum Cache")
+        XCTAssertEqual(nodeHits.hits.count, 1)
+        XCTAssertEqual(nodeHits.hits.first?.title, "Architecture")
+
+        let ocrHits = LeafspanWorkspaceSearch.search(entries: entries, root: tempRoot, query: "季度架构评审")
+        XCTAssertEqual(ocrHits.hits.count, 1)
+        XCTAssertEqual(ocrHits.hits.first?.title, "Architecture")
     }
 }

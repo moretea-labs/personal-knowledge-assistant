@@ -113,13 +113,32 @@ public enum LeafspanWorkspaceSearch {
             let nameMatch = fuzzyPathTerms || pathPinyinMatch
             var content: String?
             var containmentValidated = false
-            if searchBodies, !nameMatch, item.isMarkdown {
+            let isLeafnote = item.url.pathExtension.lowercased() == "leafnote"
+            if searchBodies, !nameMatch, (item.isMarkdown || isLeafnote) {
                 guard LeafspanSearchFileAccess.fileStampIfContained(
                     item.url, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
                 ) != nil else { continue }
                 containmentValidated = true
-                if item.url == draftURL, let draft {
+                if item.isMarkdown, item.url == draftURL, let draft {
                     content = draft
+                } else if isLeafnote {
+                    let descriptorURL = item.url.appendingPathComponent("document.json", isDirectory: false)
+                    if LeafspanSearchFileAccess.isDataless(descriptorURL) {
+                        result.coverage.skippedFiles += 1
+                    } else if attemptedFiles >= limits.files || remainingBytes <= 0 {
+                        result.coverage.limited = true
+                        result.coverage.skippedFiles += 1
+                    } else {
+                        attemptedFiles += 1
+                        let budget = min(max(0, limits.bytesPerFile), remainingBytes)
+                        if let read = readLeafnoteSearchableText(descriptorURL, maxBytes: budget) {
+                            remainingBytes -= read.bytes
+                            result.coverage.readFiles += 1
+                            content = read.text
+                        } else {
+                            result.coverage.skippedFiles += 1
+                        }
+                    }
                 } else if LeafspanSearchFileAccess.isDataless(item.url) {
                     result.coverage.skippedFiles += 1
                 } else if attemptedFiles >= limits.files || remainingBytes <= 0 {
@@ -429,6 +448,16 @@ public enum LeafspanWorkspaceSearch {
         let end = text.index(start, offsetBy: 240, limitedBy: text.endIndex) ?? text.endIndex
         return (start > text.startIndex ? "…" : "") + String(text[start..<end])
             + (end < text.endIndex ? "…" : "")
+    }
+
+    private static func readLeafnoteSearchableText(_ descriptorURL: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
+        guard maxBytes > 0,
+              let data = try? Data(contentsOf: descriptorURL, options: .mappedIfSafe),
+              data.count <= maxBytes,
+              let descriptor = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
+            return nil
+        }
+        return (descriptor.searchableText, data.count)
     }
 
     private static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
