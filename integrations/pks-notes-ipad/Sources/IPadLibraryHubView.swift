@@ -1191,6 +1191,7 @@ struct IPadLibraryHubView: View {
                         .padding(.vertical, 6)
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

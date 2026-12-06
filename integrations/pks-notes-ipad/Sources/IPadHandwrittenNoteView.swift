@@ -212,6 +212,7 @@ struct IPadHandwrittenNoteView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                     }
@@ -265,6 +266,7 @@ struct IPadHandwrittenNoteView: View {
                                         .background(Capsule().fill(Color.orange.opacity(0.14)))
                                 }
                                 .buttonStyle(.plain)
+                                .keyboardShortcut(.cancelAction)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
@@ -292,6 +294,7 @@ struct IPadHandwrittenNoteView: View {
                                         .background(Capsule().fill(appearance.theme.selectionFill))
                                 }
                                 .buttonStyle(.plain)
+                                .keyboardShortcut(.cancelAction)
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
@@ -670,6 +673,7 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
+                .keyboardShortcut("z", modifiers: .command)
 
                 Button {
                     performUnifiedRedo()
@@ -681,6 +685,7 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
+                .keyboardShortcut("z", modifiers: [.command, .shift])
 
                 dividerBar
 

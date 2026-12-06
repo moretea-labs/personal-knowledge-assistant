@@ -1501,6 +1501,7 @@ private struct PDFFilePreview: View {
                                 .frame(width: 38, height: 38)
                         }
                         .buttonStyle(.plain)
+                        .keyboardShortcut("f", modifiers: .command)
                         .accessibilityLabel(String(localized: "Search PDF"))
                         .popover(isPresented: $showsPDFSearch) {
                             pdfSearchPopover(for: document)
@@ -2195,6 +2196,7 @@ private struct PDFFilePreview: View {
                     .frame(width: 26, height: 26)
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -2913,6 +2915,7 @@ private struct IPadMindMapPreview: View {
                                 .buttonStyle(.plain)
                                 .disabled(undoManager?.canUndo != true)
                                 .foregroundStyle(undoManager?.canUndo == true ? appearance.theme.ink : appearance.theme.mutedInk)
+                                .keyboardShortcut("z", modifiers: .command)
                                 .accessibilityLabel(String(localized: "Undo"))
 
                                 Button {
@@ -2927,6 +2930,7 @@ private struct IPadMindMapPreview: View {
                                 .buttonStyle(.plain)
                                 .disabled(undoManager?.canRedo != true)
                                 .foregroundStyle(undoManager?.canRedo == true ? appearance.theme.ink : appearance.theme.mutedInk)
+                                .keyboardShortcut("z", modifiers: [.command, .shift])
                                 .accessibilityLabel(String(localized: "Redo"))
                             }
 
