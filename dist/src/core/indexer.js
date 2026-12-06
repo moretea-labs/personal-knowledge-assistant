@@ -32,6 +32,33 @@ export class Indexer {
         }
         return prepared;
     }
+    async purgeExpiredIndexData(retentionDays = 30) {
+        const days = Math.max(1, Math.floor(retentionDays));
+        const expired = this.db.db.prepare(`SELECT id FROM documents WHERE deleted_at IS NOT NULL AND julianday(deleted_at) < julianday('now') - ? AND NOT EXISTS (SELECT 1 FROM medical_observations m WHERE m.source_document_id = documents.id AND m.verified = 1)`).all(days);
+        await this.db.beginWrite();
+        try {
+            let purgedChunks = 0, purgedDocuments = 0;
+            const delFts = this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?');
+            const delChunks = this.db.db.prepare('DELETE FROM chunks WHERE document_id=?');
+            const delEnt = this.db.db.prepare('DELETE FROM document_entities WHERE document_id=?');
+            const delRec = this.db.db.prepare('DELETE FROM structured_records WHERE source_document_id=? AND authority != ?');
+            const delDoc = this.db.db.prepare('DELETE FROM documents WHERE id=?');
+            for (const row of expired) {
+                delFts.run(row.id);
+                purgedChunks += Number(delChunks.run(row.id).changes || 0);
+                delEnt.run(row.id);
+                delRec.run(row.id, 'user_correction');
+                purgedDocuments += Number(delDoc.run(row.id).changes || 0);
+            }
+            const purgedSyncStates = Number(this.db.db.prepare(`DELETE FROM sync_state WHERE julianday(last_scan_at) < julianday('now') - ? AND NOT EXISTS (SELECT 1 FROM documents WHERE documents.source_id = sync_state.source_id)`).run(days).changes || 0);
+            this.db.db.exec('COMMIT');
+            return { purgedDocuments, purgedChunks, purgedSyncStates };
+        }
+        catch (error) {
+            this.db.db.exec('ROLLBACK');
+            throw error;
+        }
+    }
     async syncAll() { const stats = { sources: 0, scanned: 0, indexed: 0, skipped: 0, errors: [] }; const roots = this.cfg.sourceRoots.filter(x => x.enabled !== false); for (const s of roots) {
         stats.sources++;
         const nestedExcludes = roots.filter(x => x.id !== s.id && resolve(x.root).startsWith(resolve(s.root) + '/')).map(x => x.root);

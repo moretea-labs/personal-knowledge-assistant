@@ -13,6 +13,9 @@ export class PKSService {
     cfg;
     syncPromise;
     watcher;
+    lastExpiredPurgeAt = 0;
+    lastMaintenanceReport = null;
+    lastExpiredPurgeResult = null;
     db;
     embeddings;
     indexer;
@@ -35,7 +38,16 @@ export class PKSService {
     }
     async open() { await this.db.open(); return this; }
     async sync() { if (this.syncPromise)
-        return this.syncPromise; this.syncPromise = (async () => { const r = await this.indexer.syncAll(); this.memory.build('health'); this.memory.build('books'); this.memory.build('movies'); return r; })(); try {
+        return this.syncPromise; this.syncPromise = (async () => { const r = await this.indexer.syncAll(); this.memory.build('health'); this.memory.build('books'); this.memory.build('movies'); try {
+        this.lastMaintenanceReport = this.db.maintainStorage();
+    }
+    catch { } if (Date.now() - this.lastExpiredPurgeAt >= 24 * 60 * 60 * 1000) {
+        try {
+            this.lastExpiredPurgeResult = await this.indexer.purgeExpiredIndexData(30);
+            this.lastExpiredPurgeAt = Date.now();
+        }
+        catch { }
+    } return r; })(); try {
         return await this.syncPromise;
     }
     finally {

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { DatabaseSync } from 'node:sqlite';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensureDir } from '../util/fs.js';
 export class KnowledgeDB {
@@ -61,6 +62,55 @@ CREATE TABLE IF NOT EXISTS document_collections(document_id TEXT NOT NULL,collec
                 await new Promise(resolve => setTimeout(resolve, 10));
             }
         }
+    }
+    maintainStorage(walThresholdBytes = 16 * 1024 * 1024) {
+        const pragmaNum = (name) => {
+            const row = this.db.prepare(`PRAGMA ${name}`).get();
+            return row ? Number(Object.values(row)[0] ?? 0) : 0;
+        };
+        const walPath = join(this.dataDir, 'knowledge.db-wal');
+        const readWalBytes = () => {
+            try {
+                return statSync(walPath).size;
+            }
+            catch {
+                return 0;
+            }
+        };
+        const pageSize = pragmaNum('page_size');
+        const pageCount = pragmaNum('page_count');
+        const freelistCount = pragmaNum('freelist_count');
+        const walBytesBefore = readWalBytes();
+        let walBytesAfter = walBytesBefore;
+        let checkpoint = 'below_threshold';
+        if (walBytesBefore >= walThresholdBytes) {
+            const passive = this.db.prepare('PRAGMA wal_checkpoint(PASSIVE)').get();
+            const busy = Number(passive?.busy ?? 1);
+            const log = Number(passive?.log ?? 0);
+            const checkpointed = Number(passive?.checkpointed ?? -1);
+            if (busy === 0 && log === checkpointed) {
+                try {
+                    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+                    walBytesAfter = readWalBytes();
+                    checkpoint = 'truncated';
+                }
+                catch {
+                    checkpoint = 'passive_deferred';
+                }
+            }
+            else {
+                checkpoint = 'passive_deferred';
+            }
+        }
+        return {
+            pageSize,
+            pageCount,
+            freelistCount,
+            reclaimableBytes: freelistCount * pageSize,
+            walBytesBefore,
+            walBytesAfter,
+            checkpoint,
+        };
     }
     close() { this.db?.close(); }
 }

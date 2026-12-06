@@ -771,3 +771,53 @@ test('source reconciliation rolls back tombstone and FTS purge together on failu
         x.svc.db.close();
     }
 });
+test('KnowledgeDB.maintainStorage checkpoints oversized WAL and skips below threshold', async () => {
+    const x = await setup();
+    try {
+        const below = x.svc.db.maintainStorage();
+        assert.ok(below.pageSize > 0);
+        assert.equal(below.checkpoint, 'below_threshold');
+        const p = join(x.docs, 'wal-seed.md');
+        await writeFile(p, '# WAL seed\n' + 'data '.repeat(2000));
+        await x.svc.sync();
+        const forced = x.svc.db.maintainStorage(1);
+        assert.equal(forced.checkpoint, 'truncated');
+        assert.equal(forced.walBytesAfter, 0);
+    }
+    finally {
+        x.svc.db.close();
+    }
+});
+test('Indexer.purgeExpiredIndexData removes expired tombstones and preserves verified observations', async () => {
+    const x = await setup();
+    try {
+        const db = x.svc.db.db;
+        db.exec(`
+      INSERT INTO sources (id, type, name, root_uri, created_at, updated_at)
+      VALUES ('src_old', 'local', 'Old', '/tmp/old', datetime('now', '-60 days'), datetime('now', '-60 days'));
+      INSERT INTO documents (id, source_id, source_type, uri, canonical_uri, title, index_status, deleted_at, created_at, modified_at)
+      VALUES
+        ('doc_exp', 'src_old', 'local', '/tmp/old/a.md', '/tmp/old/a.md', 'Exp', 'deleted', datetime('now', '-45 days'), datetime('now', '-60 days'), datetime('now', '-45 days')),
+        ('doc_verified', 'src_old', 'local', '/tmp/old/v.md', '/tmp/old/v.md', 'Verified', 'deleted', datetime('now', '-45 days'), datetime('now', '-60 days'), datetime('now', '-45 days')),
+        ('doc_recent', 'src_old', 'local', '/tmp/old/b.md', '/tmp/old/b.md', 'Recent', 'deleted', datetime('now', '-2 days'), datetime('now', '-10 days'), datetime('now', '-2 days'));
+      INSERT INTO chunks (id, document_id, ordinal, text, start_offset, end_offset, content_hash)
+      VALUES ('chk_exp', 'doc_exp', 0, 'orphan', 0, 6, 'h1');
+      INSERT INTO chunks_fts (chunk_id, document_id, title, text)
+      VALUES ('chk_exp', 'doc_exp', 'Exp', 'orphan');
+      INSERT INTO medical_observations (id, observation_type, value, unit, observed_at, source_document_id, extraction_method, confidence, verified, created_at)
+      VALUES ('obs_v', 'creatinine', 90, 'umol/L', '2026-01-01', 'doc_verified', 'manual', 1.0, 1, datetime('now', '-45 days'));
+      INSERT INTO sync_state (source_id, last_scan_at, stats_json)
+      VALUES ('src_old', datetime('now', '-45 days'), '{}');
+    `);
+        const res = await x.svc.indexer.purgeExpiredIndexData(30);
+        assert.equal(res.purgedDocuments, 1);
+        assert.equal(res.purgedChunks, 1);
+        assert.equal(res.purgedSyncStates, 0);
+        assert.equal(db.prepare("SELECT COUNT(*) n FROM documents WHERE id='doc_verified'").get().n, 1);
+        assert.equal(db.prepare("SELECT COUNT(*) n FROM medical_observations WHERE id='obs_v'").get().n, 1);
+        assert.equal(db.prepare("SELECT COUNT(*) n FROM chunks_fts WHERE document_id='doc_exp'").get().n, 0);
+    }
+    finally {
+        x.svc.db.close();
+    }
+});
