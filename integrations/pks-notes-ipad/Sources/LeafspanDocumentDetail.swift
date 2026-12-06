@@ -1132,6 +1132,10 @@ private struct PDFFilePreview: View {
     @State private var pdfSearchHits: [IPadPDFSearchHit] = []
     @State private var focusedSelection: PDFSelection?
     @State private var highlightRequest: IPadPDFHighlightRequest?
+    @State private var selectedAnnotation: IPadSelectedPDFAnnotation?
+    @State private var pdfUndoStack: [IPadPDFAnnotationUndoEntry] = []
+    @State private var pdfStatusMessage: String?
+    @State private var pdfStatusTask: Task<Void, Never>?
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
     var body: some View {
@@ -1198,6 +1202,8 @@ private struct PDFFilePreview: View {
                 pdfSearchQuery = ""
                 pdfSearchHits = []
                 focusedSelection = nil
+                selectedAnnotation = nil
+                pdfUndoStack = []
                 if let initialPage {
                     currentPage = min(max(1, initialPage), loaded.pageCount)
                 }
@@ -1220,6 +1226,7 @@ private struct PDFFilePreview: View {
         }
         .onDisappear {
             pdfSearchTask?.cancel()
+            pdfStatusTask?.cancel()
             onStudyModeChange?(false)
         }
         .sheet(isPresented: $isChoosingStudyNote) {
@@ -1253,16 +1260,60 @@ private struct PDFFilePreview: View {
                     currentPage: $currentPage,
                     highlightRequest: $highlightRequest,
                     focusedSelection: $focusedSelection,
-                    onDidAnnotate: {
-                        pdfHighlights = IPadPDFHighlightItem.extract(from: document)
-                        savePDFAnnotations(document)
+                    onSelectAnnotation: { tapped in
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            selectedAnnotation = tapped
+                        }
+                    },
+                    onDidAnnotate: { entry, feedback in
+                        if let entry {
+                            pdfUndoStack.append(entry)
+                            if pdfUndoStack.count > 30 {
+                                pdfUndoStack.removeFirst(pdfUndoStack.count - 30)
+                            }
+                            pdfHighlights = IPadPDFHighlightItem.extract(from: document)
+                            savePDFAnnotations(document)
+                        }
+                        if let feedback {
+                            showPDFStatus(feedback)
+                        }
                     }
                 )
                     .colorInvert(if: pdfDarkComfort)
                     .opacity(pdfDarkComfort ? 0.90 : 1.0)
                     .background(appearance.theme.canvas)
 
-                IPadFloatingGlassPill(cornerRadius: 20) {
+                VStack(spacing: 10) {
+                    if let status = pdfStatusMessage {
+                        HStack(spacing: 10) {
+                            Text(status)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(appearance.theme.ink)
+                            if !pdfUndoStack.isEmpty {
+                                Button {
+                                    undoLastPDFAnnotation(in: document)
+                                } label: {
+                                    Text(String(localized: "Undo"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if let activeAnn = selectedAnnotation {
+                        pdfSelectedAnnotationBar(activeAnn, in: document)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    IPadFloatingGlassPill(cornerRadius: 20) {
                     HStack(spacing: 4) {
                         Button {
                             goToPreviousPage()
@@ -1357,24 +1408,54 @@ private struct PDFFilePreview: View {
 
                         Menu {
                             Button {
-                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemYellow.withAlphaComponent(0.45))
+                                highlightRequest = .add(color: UIColor.systemYellow.withAlphaComponent(0.45), subtype: .highlight)
                             } label: {
                                 Label(String(localized: "Yellow"), systemImage: "highlighter")
                             }
                             Button {
-                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemGreen.withAlphaComponent(0.38))
+                                highlightRequest = .add(color: UIColor.systemGreen.withAlphaComponent(0.38), subtype: .highlight)
                             } label: {
                                 Label(String(localized: "Green"), systemImage: "highlighter")
                             }
                             Button {
-                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemBlue.withAlphaComponent(0.32))
+                                highlightRequest = .add(color: UIColor.systemBlue.withAlphaComponent(0.32), subtype: .highlight)
                             } label: {
                                 Label(String(localized: "Blue"), systemImage: "highlighter")
                             }
                             Button {
-                                highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemPink.withAlphaComponent(0.36))
+                                highlightRequest = .add(color: UIColor.systemPink.withAlphaComponent(0.36), subtype: .highlight)
                             } label: {
                                 Label(String(localized: "Pink"), systemImage: "highlighter")
+                            }
+                            Divider()
+                            Button {
+                                highlightRequest = .add(color: UIColor.systemBlue.withAlphaComponent(0.85), subtype: .underline)
+                            } label: {
+                                Label(String(localized: "Underline"), systemImage: "underline")
+                            }
+                            Button {
+                                highlightRequest = .add(color: UIColor.systemRed.withAlphaComponent(0.82), subtype: .strikeOut)
+                            } label: {
+                                Label(String(localized: "Strikethrough"), systemImage: "strikethrough")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                highlightRequest = .removeInSelection
+                            } label: {
+                                Label(String(localized: "Remove Highlight on Selection"), systemImage: "eraser")
+                            }
+                            if !pdfUndoStack.isEmpty {
+                                Button {
+                                    undoLastPDFAnnotation(in: document)
+                                } label: {
+                                    Label(String(localized: "Undo Last Markup"), systemImage: "arrow.uturn.backward")
+                                }
+                            }
+                            Button {
+                                highlightRequest = .clearSelection
+                                selectedAnnotation = nil
+                            } label: {
+                                Label(String(localized: "Clear Selection"), systemImage: "xmark.circle")
                             }
                             Divider()
                             Button {
@@ -1391,10 +1472,10 @@ private struct PDFFilePreview: View {
                         } label: {
                             Image(systemName: "highlighter")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(appearance.theme.ink)
+                                .foregroundStyle(selectedAnnotation != nil ? appearance.theme.accent : appearance.theme.ink)
                                 .frame(width: 38, height: 38)
                         } primaryAction: {
-                            highlightRequest = IPadPDFHighlightRequest(color: UIColor.systemYellow.withAlphaComponent(0.45))
+                            highlightRequest = .add(color: UIColor.systemYellow.withAlphaComponent(0.45), subtype: .highlight)
                         }
                         .accessibilityLabel(String(localized: "Highlight"))
                         .popover(isPresented: $showsPDFHighlights) {
@@ -1478,6 +1559,7 @@ private struct PDFFilePreview: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
+                    }
                 }
                 .padding(.bottom, 18)
             }
@@ -1496,12 +1578,7 @@ private struct PDFFilePreview: View {
     }
 
     private var availableNotes: [LeafspanDocument] {
-        func flatten(_ entries: [LeafspanDocument]) -> [LeafspanDocument] {
-            entries.flatMap { entry -> [LeafspanDocument] in
-                (entry.kind == .markdown ? [entry] : []) + flatten(entry.children)
-            }
-        }
-        return flatten(workspace.documents)
+        workspace.markdownDocuments
     }
 
     private func chooseStudyNote(_ selected: URL) {
@@ -1875,8 +1952,13 @@ private struct PDFFilePreview: View {
 
                                     Button(role: .destructive) {
                                         item.page.removeAnnotation(item.annotation)
+                                        pdfUndoStack.append(.removed([(item.page, item.annotation)]))
+                                        if selectedAnnotation?.annotation === item.annotation {
+                                            selectedAnnotation = nil
+                                        }
                                         pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
                                         savePDFAnnotations(doc)
+                                        showPDFStatus(String(localized: "Markup removed"))
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.caption)
@@ -1930,6 +2012,117 @@ private struct PDFFilePreview: View {
         }
     }
 
+    private func pdfSelectedAnnotationBar(_ active: IPadSelectedPDFAnnotation, in doc: PDFDocument) -> some View {
+        let swatches: [(id: String, uiColor: UIColor, preview: Color)] = [
+            ("yellow", UIColor.systemYellow.withAlphaComponent(0.45), .yellow),
+            ("green", UIColor.systemGreen.withAlphaComponent(0.38), .green),
+            ("blue", UIColor.systemBlue.withAlphaComponent(0.32), .blue),
+            ("pink", UIColor.systemPink.withAlphaComponent(0.36), .pink),
+        ]
+        return HStack(spacing: 10) {
+            HStack(spacing: 7) {
+                ForEach(swatches, id: \.id) { swatch in
+                    Button {
+                        active.annotation.color = swatch.uiColor
+                        pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
+                        savePDFAnnotations(doc)
+                        showPDFStatus(String(localized: "Highlight color updated"))
+                    } label: {
+                        Circle()
+                            .fill(swatch.preview.opacity(0.75))
+                            .frame(width: 22, height: 22)
+                            .overlay(Circle().strokeBorder(appearance.theme.ink.opacity(0.25), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+            if !active.excerpt.isEmpty {
+                Button {
+                    platform.copyText(active.excerpt)
+                    showPDFStatus(String(localized: "Copied highlight"))
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Copy"))
+            }
+            Button(role: .destructive) {
+                active.page.removeAnnotation(active.annotation)
+                pdfUndoStack.append(.removed([(active.page, active.annotation)]))
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    selectedAnnotation = nil
+                }
+                pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
+                savePDFAnnotations(doc)
+                showPDFStatus(String(localized: "Markup removed"))
+            } label: {
+                Label(String(localized: "Remove"), systemImage: "trash")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule(style: .continuous).fill(Color.red.opacity(0.11)))
+            }
+            .buttonStyle(.plain)
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    selectedAnnotation = nil
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
+        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.8))
+        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
+    }
+
+    private func undoLastPDFAnnotation(in doc: PDFDocument) {
+        guard let last = pdfUndoStack.popLast() else { return }
+        switch last {
+        case .added(let pairs):
+            for (page, ann) in pairs {
+                page.removeAnnotation(ann)
+                if selectedAnnotation?.annotation === ann {
+                    selectedAnnotation = nil
+                }
+            }
+        case .removed(let pairs):
+            for (page, ann) in pairs {
+                page.addAnnotation(ann)
+            }
+        }
+        pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
+        savePDFAnnotations(doc)
+        showPDFStatus(String(localized: "Undone"))
+    }
+
+    private func showPDFStatus(_ message: String) {
+        pdfStatusTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.16)) {
+            pdfStatusMessage = message
+        }
+        pdfStatusTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.6))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                if pdfStatusMessage == message {
+                    pdfStatusMessage = nil
+                }
+            }
+        }
+    }
+
     private func savePDFAnnotations(_ doc: PDFDocument) {
         let targetURL = url
         Task.detached(priority: .utility) {
@@ -1963,12 +2156,42 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
 }
 
 private struct IPadPDFHighlightRequest: Equatable {
+    enum Action {
+        case add(color: UIColor, subtype: PDFAnnotationSubtype)
+        case removeInSelection
+        case clearSelection
+    }
+
     let id = UUID()
-    let color: UIColor
+    let action: Action
+
+    static func add(color: UIColor, subtype: PDFAnnotationSubtype) -> IPadPDFHighlightRequest {
+        IPadPDFHighlightRequest(action: .add(color: color, subtype: subtype))
+    }
+
+    static var removeInSelection: IPadPDFHighlightRequest {
+        IPadPDFHighlightRequest(action: .removeInSelection)
+    }
+
+    static var clearSelection: IPadPDFHighlightRequest {
+        IPadPDFHighlightRequest(action: .clearSelection)
+    }
 
     static func == (lhs: IPadPDFHighlightRequest, rhs: IPadPDFHighlightRequest) -> Bool {
         lhs.id == rhs.id
     }
+}
+
+private struct IPadSelectedPDFAnnotation: Identifiable {
+    let id = UUID()
+    let page: PDFPage
+    let annotation: PDFAnnotation
+    let excerpt: String
+}
+
+private enum IPadPDFAnnotationUndoEntry {
+    case added([(PDFPage, PDFAnnotation)])
+    case removed([(PDFPage, PDFAnnotation)])
 }
 
 private struct IPadPDFOutlineItem: Identifiable {
@@ -2026,7 +2249,7 @@ private struct IPadPDFHighlightItem: Identifiable {
         for idx in 0..<document.pageCount {
             guard let page = document.page(at: idx) else { continue }
             for (aIdx, ann) in page.annotations.enumerated() {
-                guard ann.type == "Highlight" else { continue }
+                guard ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" else { continue }
                 let rawText = page.selection(for: ann.bounds)?.string? 
                     .replacingOccurrences(of: "\n", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -2050,10 +2273,11 @@ private struct PDFKitReader: UIViewRepresentable {
     @Binding var currentPage: Int
     @Binding var highlightRequest: IPadPDFHighlightRequest?
     @Binding var focusedSelection: PDFSelection?
-    var onDidAnnotate: (() -> Void)? = nil
+    var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)? = nil
+    var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(currentPage: $currentPage)
+        Coordinator(currentPage: $currentPage, onSelectAnnotation: onSelectAnnotation)
     }
 
     func makeUIView(context: Context) -> PDFView {
@@ -2067,6 +2291,7 @@ private struct PDFKitReader: UIViewRepresentable {
 
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.currentPage = $currentPage
+        context.coordinator.onSelectAnnotation = onSelectAnnotation
 
         if view.document !== document {
             view.document = document
@@ -2086,30 +2311,79 @@ private struct PDFKitReader: UIViewRepresentable {
                   view.currentPage !== targetPage {
             view.go(to: targetPage)
         }
-        if let request = highlightRequest,
-           let selection = view.currentSelection {
-            let lineSelections = selection.selectionsByLine()
-            var didAdd = false
-            for line in lineSelections {
-                for page in line.pages {
-                    let bounds = line.bounds(for: page)
-                    guard bounds.width > 1, bounds.height > 1 else { continue }
-                    let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
-                    annotation.color = request.color
-                    page.addAnnotation(annotation)
-                    didAdd = true
+
+        if let request = highlightRequest {
+            switch request.action {
+            case .clearSelection:
+                view.clearSelection()
+                DispatchQueue.main.async {
+                    highlightRequest = nil
                 }
-            }
-            view.clearSelection()
-            DispatchQueue.main.async {
-                highlightRequest = nil
-                if didAdd {
-                    onDidAnnotate?()
+            case .add(let color, let subtype):
+                if let selection = view.currentSelection {
+                    let lineSelections = selection.selectionsByLine()
+                    var created: [(PDFPage, PDFAnnotation)] = []
+                    for line in lineSelections {
+                        for page in line.pages {
+                            let bounds = line.bounds(for: page)
+                            guard bounds.width > 1, bounds.height > 1 else { continue }
+                            let annotation = PDFAnnotation(bounds: bounds, forType: subtype, withProperties: nil)
+                            annotation.color = color
+                            page.addAnnotation(annotation)
+                            created.append((page, annotation))
+                        }
+                    }
+                    view.clearSelection()
+                    DispatchQueue.main.async {
+                        highlightRequest = nil
+                        if !created.isEmpty {
+                            let label: String
+                            switch subtype {
+                            case .underline: label = String(localized: "Underlined")
+                            case .strikeOut: label = String(localized: "Strikethrough added")
+                            default: label = String(localized: "Highlighted")
+                            }
+                            onDidAnnotate?(.added(created), label)
+                        }
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        highlightRequest = nil
+                        onDidAnnotate?(nil, String(localized: "Select text first to highlight"))
+                    }
                 }
-            }
-        } else if highlightRequest != nil {
-            DispatchQueue.main.async {
-                highlightRequest = nil
+            case .removeInSelection:
+                if let selection = view.currentSelection {
+                    let lineSelections = selection.selectionsByLine()
+                    var removed: [(PDFPage, PDFAnnotation)] = []
+                    var seen = Set<ObjectIdentifier>()
+                    for line in lineSelections {
+                        for page in line.pages {
+                            let selRect = line.bounds(for: page).insetBy(dx: -2, dy: -2)
+                            for ann in page.annotations {
+                                guard ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" else { continue }
+                                if ann.bounds.intersects(selRect), seen.insert(ObjectIdentifier(ann)).inserted {
+                                    page.removeAnnotation(ann)
+                                    removed.append((page, ann))
+                                }
+                            }
+                        }
+                    }
+                    view.clearSelection()
+                    DispatchQueue.main.async {
+                        highlightRequest = nil
+                        if !removed.isEmpty {
+                            onDidAnnotate?(.removed(removed), String(localized: "Markup removed"))
+                        } else {
+                            onDidAnnotate?(nil, String(localized: "No highlight found in selection"))
+                        }
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        highlightRequest = nil
+                        onDidAnnotate?(nil, String(localized: "Select highlighted text or tap a highlight directly"))
+                    }
+                }
             }
         }
 
@@ -2120,13 +2394,19 @@ private struct PDFKitReader: UIViewRepresentable {
         coordinator.detach()
     }
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var currentPage: Binding<Int>
+        var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?
         private weak var view: PDFView?
         private var token: NSObjectProtocol?
+        private var tapRecognizer: UITapGestureRecognizer?
 
-        init(currentPage: Binding<Int>) {
+        init(
+            currentPage: Binding<Int>,
+            onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?
+        ) {
             self.currentPage = currentPage
+            self.onSelectAnnotation = onSelectAnnotation
         }
 
         func attach(to view: PDFView) {
@@ -2139,14 +2419,59 @@ private struct PDFKitReader: UIViewRepresentable {
                 guard let self, let view else { return }
                 self.publishPage(from: view)
             }
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handlePDFTap(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            view.addGestureRecognizer(tap)
+            self.tapRecognizer = tap
         }
 
         func detach() {
             if let token {
                 NotificationCenter.default.removeObserver(token)
             }
+            if let tapRecognizer, let view {
+                view.removeGestureRecognizer(tapRecognizer)
+            }
+            tapRecognizer = nil
             token = nil
             view = nil
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func handlePDFTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let view else { return }
+            let location = recognizer.location(in: view)
+            guard let page = view.page(for: location, nearest: false) else {
+                onSelectAnnotation?(nil)
+                return
+            }
+            let pagePoint = view.convert(location, to: page)
+            var matched: PDFAnnotation?
+            if let direct = page.annotation(at: pagePoint),
+               direct.type == "Highlight" || direct.type == "Underline" || direct.type == "StrikeOut" {
+                matched = direct
+            } else {
+                let hitBox = CGRect(x: pagePoint.x - 6, y: pagePoint.y - 6, width: 12, height: 12)
+                matched = page.annotations.first { ann in
+                    (ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut")
+                        && ann.bounds.intersects(hitBox)
+                }
+            }
+            if let ann = matched {
+                let excerpt = page.selection(for: ann.bounds)?.string?
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                onSelectAnnotation?(IPadSelectedPDFAnnotation(page: page, annotation: ann, excerpt: excerpt))
+            } else {
+                onSelectAnnotation?(nil)
+            }
         }
 
         func publishPage(from view: PDFView) {
