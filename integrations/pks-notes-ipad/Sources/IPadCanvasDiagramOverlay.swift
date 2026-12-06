@@ -192,6 +192,7 @@ struct IPadCanvasDiagramOverlay: View {
                         onSelectNode(node.id)
                     }
                     .allowsHitTesting(isInteractive && !isReadOnly)
+                    .zIndex(isSelected ? 10 : 1)
             }
 
             let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
@@ -262,6 +263,7 @@ struct IPadCanvasDiagramOverlay: View {
                         }
                         .position(x: mid.x, y: mid.y)
                         .allowsHitTesting(isInteractive && !isReadOnly)
+                        .zIndex(isAttachedToSelected ? 20 : 5)
                     }
                 }
             }

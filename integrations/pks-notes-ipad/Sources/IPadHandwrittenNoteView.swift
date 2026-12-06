@@ -847,30 +847,52 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
+    private func recenterNodes(
+        in current: inout LeafspanInkDocumentDescriptor,
+        from oldSize: LeafspanInkCanvasSize,
+        to newSize: LeafspanInkCanvasSize,
+        clampInsidePaper: Bool
+    ) {
+        let dx = (newSize.width - oldSize.width) / 2
+        let dy = (newSize.height - oldSize.height) / 2
+        for idx in current.nodes.indices {
+            var nx = current.nodes[idx].x + dx
+            var ny = current.nodes[idx].y + dy
+            if clampInsidePaper {
+                let halfW = current.nodes[idx].width / 2 + 16
+                let halfH = current.nodes[idx].height / 2 + 16
+                nx = min(max(halfW, nx), max(halfW, newSize.width - halfW))
+                ny = min(max(halfH, ny), max(halfH, newSize.height - halfH))
+            }
+            current.nodes[idx].x = nx
+            current.nodes[idx].y = ny
+        }
+    }
+
     private func toggleCanvasMode() {
         guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let oldSize = current.pages.first?.coordinateSpace.canvasSize
+            ?? current.paperPreset.canvasSize(orientation: current.orientation)
+        let newSize: LeafspanInkCanvasSize
         if current.canvasMode == .infinite {
             current.canvasMode = .paged
             if current.paperPreset == .infinite {
                 current.paperPreset = .a4
             }
-            let size = current.paperPreset.canvasSize(orientation: current.orientation)
-            current.pages = current.pages.map {
-                LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: size))
-            }
+            newSize = current.paperPreset.canvasSize(orientation: current.orientation)
         } else {
             current.canvasMode = .infinite
             current.paperPreset = .infinite
-            let size = LeafspanInkPaperPreset.infinite.canvasSize()
-            current.pages = current.pages.map {
-                LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: size))
-            }
+            newSize = LeafspanInkPaperPreset.infinite.canvasSize()
         }
+        current.pages = current.pages.map {
+            LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize))
+        }
+        recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: current.canvasMode == .paged)
         descriptor = current
         persistDescriptor(current)
-        if current.canvasMode == .infinite {
-            inkState.centerViewport()
-        }
+        inkState.resetViewport()
     }
 
     private func updatePaperFormat(
@@ -878,6 +900,9 @@ struct IPadHandwrittenNoteView: View {
         orientation: LeafspanInkPageOrientation
     ) {
         guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let oldSize = current.pages.first?.coordinateSpace.canvasSize
+            ?? current.paperPreset.canvasSize(orientation: current.orientation)
         let newSize = preset.canvasSize(orientation: orientation)
         current.paperPreset = preset
         current.orientation = orientation
@@ -887,11 +912,10 @@ struct IPadHandwrittenNoteView: View {
                 coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize)
             )
         }
+        recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: true)
         descriptor = current
-        let targetStore = store
-        Task {
-            try? await targetStore.saveDocument(current)
-        }
+        persistDescriptor(current)
+        inkState.resetViewport()
     }
 
     private var diagramOverlay: some View {
