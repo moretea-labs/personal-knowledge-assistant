@@ -124,6 +124,10 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newMindMap, object: nil)
                 }
                 .keyboardShortcut("n", modifiers: [.command, .option])
+                Button(language.text("New Whiteboard")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.newWhiteboard, object: nil)
+                }
+                .keyboardShortcut("w", modifiers: [.command, .option])
                 Menu(language.text("Import Mind Map")) {
                     Button(language.text("Import XMind File…")) {
                         NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)
@@ -614,6 +618,9 @@ struct NotesWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newMindMap)) { _ in
             beginNewMindMap()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newWhiteboard)) { _ in
+            beginNewWhiteboard()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importXMind)) { _ in
             importXMindIntoWorkspace()
@@ -1665,6 +1672,18 @@ struct NotesWindow: View {
         }
     }
 
+    private func beginNewWhiteboard(in folder: URL? = nil) {
+        if model.root == nil {
+            model.chooseWorkspace()
+            guard model.root != nil else { return }
+        }
+        let destination = folder ?? preferredCreationFolder ?? model.root
+        sidebarTab = .notes
+        Task { @MainActor in
+            _ = await model.createNewWhiteboard(in: destination)
+        }
+    }
+
     private func beginNewMindMap(in folder: URL? = nil) {
         guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else {
             showingProUpsell = true
@@ -1997,6 +2016,13 @@ struct NotesWindow: View {
                 symbol: "point.3.connected.trianglepath.dotted",
                 shortcut: "⌥⌘N",
                 keywords: ["new mind map", "mindmap", "导图"]
+            ),
+            .init(
+                id: .newWhiteboard,
+                title: language.text("New Whiteboard"),
+                symbol: "pencil.and.scribble",
+                shortcut: "⌥⌘W",
+                keywords: ["new whiteboard", "flowchart", "leafnote", "白板", "流程图"]
             )
         ])
 
@@ -2120,6 +2146,8 @@ struct NotesWindow: View {
                 beginNewFolderInPreferredLocation()
             case .newMindMap:
                 beginNewMindMap()
+            case .newWhiteboard:
+                beginNewWhiteboard()
             case .addWorkspace:
                 model.chooseWorkspace()
             case .quickOpen:
@@ -4384,6 +4412,9 @@ struct NotesWindow: View {
                         Divider()
                         Button(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted") {
                             beginNewMindMap()
+                        }
+                        Button(language.text("New Whiteboard"), systemImage: "pencil.and.scribble") {
+                            beginNewWhiteboard()
                         }
                         Menu(language.text("Import Mind Map"), systemImage: "square.and.arrow.down") {
                             Button(language.text("Import XMind File…")) {

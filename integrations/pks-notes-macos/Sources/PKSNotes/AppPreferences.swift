@@ -311,6 +311,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Saving Markdown automatically…": "正在自动保存 Markdown…",
         "Quick Open Note…": "快速打开笔记…",
         "New Mind Map": "新建思维导图",
+        "New Whiteboard": "新建流程图白板",
         "Open Source in Browser": "在浏览器中打开来源",
         "Copy Source Link": "复制来源链接",
         "File actions and workspace options": "文件操作与工作区选项",

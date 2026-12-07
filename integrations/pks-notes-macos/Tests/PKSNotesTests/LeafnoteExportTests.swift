@@ -57,4 +57,26 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertNotNil(pdf)
         XCTAssertEqual(String(data: (pdf ?? Data()).prefix(5), encoding: .ascii), "%PDF-")
     }
+
+    @MainActor
+    func testCreateNewWhiteboardCreatesLeafnotePackageAndSelectsIt() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Mac-Whiteboard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let model = NotesModel()
+        model.openWorkspace(base)
+
+        let created = await model.createNewWhiteboard(named: "Architecture Flow", in: base)
+        let whiteboardURL = try XCTUnwrap(created)
+        XCTAssertEqual(whiteboardURL.pathExtension, "leafnote")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: whiteboardURL.path))
+        XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, whiteboardURL.standardizedFileURL)
+
+        let rawLoaded = try await LeafspanInkPackageStore(rootURL: whiteboardURL).loadDocument()
+        let loaded = try XCTUnwrap(rawLoaded)
+        XCTAssertEqual(loaded.pages.count, 1)
+        XCTAssertEqual(loaded.orientation, .landscape)
+    }
 }

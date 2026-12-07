@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import Darwin
 import AppKit
 import SwiftUI
@@ -3071,6 +3072,67 @@ final class NotesModel: ObservableObject {
             try? handle.close()
             message = "\(AppLanguage.current.text("Could not add PDF page to note.")) \(error.localizedDescription)"
             return false
+        }
+    }
+
+    @discardableResult
+    @MainActor
+    func createNewWhiteboard(
+        named baseName: String = "Whiteboard",
+        in directory: URL? = nil
+    ) async -> URL? {
+        guard let root else { return nil }
+        let resolvedRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let targetDir = (directory ?? resolvedRoot).standardizedFileURL.resolvingSymlinksInPath()
+        guard targetDir == resolvedRoot || WorkspaceFiles.contains(targetDir, in: resolvedRoot) else {
+            message = AppLanguage.current.text("Invalid note path.")
+            return nil
+        }
+
+        let fm = FileManager.default
+        let trimmed = baseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stem = trimmed.isEmpty ? "Whiteboard" : trimmed
+        var candidate = targetDir.appendingPathComponent(stem + ".leafnote", isDirectory: true)
+        var suffix = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = targetDir.appendingPathComponent("\(stem) \(suffix).leafnote", isDirectory: true)
+            suffix += 1
+        }
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .paged,
+            paperPreset: .widescreen16x9,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkPaperPreset.widescreen16x9.canvasSize(orientation: .landscape)
+                    )
+                )
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                    pageID: pageID
+                )
+            ]
+        )
+
+        do {
+            let store = LeafspanInkPackageStore(rootURL: candidate)
+            try await store.saveDocument(descriptor)
+            let indexPatched = patchGlobalFileIndex { $0.adding([candidate]) }
+            scheduleFilesystemMutationRefresh(
+                parentFolders: [targetDir],
+                globalIndexHandled: indexPatched
+            )
+            openFile(candidate)
+            return candidate
+        } catch {
+            message = error.localizedDescription
+            return nil
         }
     }
 

@@ -140,6 +140,7 @@ enum NotesMenuEvent {
     static let newNote = Notification.Name("PKSNotesMenuNewNote")
     static let newFolder = Notification.Name("PKSNotesMenuNewFolder")
     static let newMindMap = Notification.Name("PKSNotesMenuNewMindMap")
+    static let newWhiteboard = Notification.Name("PKSNotesMenuNewWhiteboard")
     static let importXMind = Notification.Name("PKSNotesMenuImportXMind")
     static let importMindNode = Notification.Name("PKSNotesMenuImportMindNode")
     static let importOPML = Notification.Name("PKSNotesMenuImportOPML")

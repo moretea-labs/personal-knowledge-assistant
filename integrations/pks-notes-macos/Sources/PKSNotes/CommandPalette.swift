@@ -4,6 +4,7 @@ enum LeafspanCommandPaletteID: String, Identifiable, Hashable {
     case newNote
     case newFolder
     case newMindMap
+    case newWhiteboard
     case addWorkspace
     case quickOpen
     case searchWorkspace
