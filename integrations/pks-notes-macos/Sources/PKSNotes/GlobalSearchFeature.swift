@@ -1715,67 +1715,54 @@ private struct GlobalSearchPalette: View {
 
                 Spacer(minLength: 0)
 
-                VStack(spacing: 6) {
-                    Button {
+                HStack(spacing: 6) {
+                    compactTextActionButton(
+                        title: chinese ? "打开" : "Open",
+                        icon: "arrow.up.forward.app",
+                        shortcut: "↵"
+                    ) {
                         GlobalSearchController.shared.open(item)
-                    } label: {
-                        HStack {
-                            Image(systemName: "arrow.up.forward.app")
-                            Text(chinese ? "打开" : "Open")
-                                .fontWeight(.medium)
-                            Spacer()
-                            Text("↵")
-                                .font(.system(size: 11, weight: .medium))
-                                .opacity(0.8)
-                        }
-                        .font(.system(size: 12))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6.5)
-                        .foregroundStyle(.white)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
 
-                    HStack(spacing: 6) {
-                        if canLocateInLeafspan {
-                            secondaryActionButton(
-                                title: chinese ? "定位文件树" : "Reveal in Tree",
-                                icon: "sidebar.left"
-                            ) {
-                                GlobalSearchController.shared.locateInLeafspan(item)
-                            }
-                        } else if case .folder = item.kind, results.canSearch(in: item.url) {
-                            secondaryActionButton(
-                                title: chinese ? "搜此文件夹" : "Search Folder",
-                                icon: "folder.badge.magnifyingglass"
-                            ) {
-                                results.search(in: item.url)
-                            }
+                    if canLocateInLeafspan {
+                        compactIconActionButton(
+                            icon: "sidebar.left",
+                            help: chinese ? "在文件树中定位" : "Reveal in Tree"
+                        ) {
+                            GlobalSearchController.shared.locateInLeafspan(item)
                         }
-
-                        if item.supportsQuickLook {
-                            secondaryActionButton(
-                                title: chinese ? "快速查看 ⌘Y" : "Quick Look ⌘Y",
-                                icon: "eye"
-                            ) {
-                                GlobalSearchController.shared.preview(item)
-                            }
+                    } else if case .folder = item.kind, results.canSearch(in: item.url) {
+                        compactIconActionButton(
+                            icon: "folder.badge.magnifyingglass",
+                            help: chinese ? "在此文件夹中搜索" : "Search This Folder"
+                        ) {
+                            results.search(in: item.url)
                         }
                     }
 
-                    HStack(spacing: 6) {
-                        secondaryActionButton(
-                            title: chinese ? "Finder ⌘↵" : "Finder ⌘↵",
-                            icon: "folder"
+                    Spacer(minLength: 4)
+
+                    if item.supportsQuickLook {
+                        compactIconActionButton(
+                            icon: "eye",
+                            help: chinese ? "快速查看 (⌘Y)" : "Quick Look (⌘Y)"
                         ) {
-                            GlobalSearchController.shared.reveal(item)
+                            GlobalSearchController.shared.preview(item)
                         }
-                        secondaryActionButton(
-                            title: chinese ? "复制路径" : "Copy Path",
-                            icon: "doc.on.doc"
-                        ) {
-                            GlobalSearchController.shared.copyPath(item)
-                        }
+                    }
+
+                    compactIconActionButton(
+                        icon: "folder",
+                        help: chinese ? "在 Finder 中显示 (⌘↵)" : "Show in Finder (⌘↵)"
+                    ) {
+                        GlobalSearchController.shared.reveal(item)
+                    }
+
+                    compactIconActionButton(
+                        icon: "doc.on.doc",
+                        help: chinese ? "复制路径" : "Copy Path"
+                    ) {
+                        GlobalSearchController.shared.copyPath(item)
                     }
                 }
             }
@@ -1783,9 +1770,10 @@ private struct GlobalSearchPalette: View {
         }
     }
 
-    private func secondaryActionButton(
+    private func compactTextActionButton(
         title: String,
         icon: String,
+        shortcut: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -1793,16 +1781,34 @@ private struct GlobalSearchPalette: View {
                 Image(systemName: icon)
                     .font(.system(size: 10.5))
                 Text(title)
-                    .font(.system(size: 11.5))
-                    .lineLimit(1)
+                    .font(.system(size: 11.5, weight: .medium))
+                Text(shortcut)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.primary.opacity(0.85))
-            .frame(maxWidth: .infinity)
+            .foregroundStyle(.primary.opacity(0.9))
             .padding(.horizontal, 8)
-            .padding(.vertical, 5.5)
+            .frame(height: 27)
             .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    private func compactIconActionButton(
+        icon: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 27, height: 27)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private func itemBadge(for item: GlobalSearchItem, inWorkspace: Bool) -> String? {
@@ -1955,12 +1961,7 @@ private struct GlobalSearchPalette: View {
         let selected = results.selectedIndex == index
         let hovered = hoveredID == item.id && !selected
         return Button {
-            if selected {
-                GlobalSearchController.shared.open(item)
-            } else {
-                results.select(item)
-                GlobalSearchController.shared.open(item)
-            }
+            results.select(item)
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(nsImage: GlobalSearchIconCache.icon(for: item))
@@ -2034,8 +2035,13 @@ private struct GlobalSearchPalette: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
         .accessibilityValue(item.accessibilityDetails(chinese: chinese))
-        .accessibilityHint(chinese ? "打开此结果" : "Opens this result")
+        .accessibilityHint(chinese ? "选择此结果；按回车打开" : "Selects this result; press Return to open")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded {
+                GlobalSearchController.shared.open(item)
+            }
+        )
         .onHover { isHovering in
             hoveredID = isHovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
         }
