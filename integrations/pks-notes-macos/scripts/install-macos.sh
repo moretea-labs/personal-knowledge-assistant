@@ -17,13 +17,22 @@ if [[ ! -x "$binary" ]]; then
 fi
 destination="$HOME/Applications/Leafspan.app"
 staging="$HOME/Applications/.Leafspan-install.app"
-# No second app identity or binary replacement while another Leafspan/PKS app
-# (including legacy QA/acceptance) is running. Never kill a dirty editor.
-running="$(ps -axo pid=,command= | grep -E '[/](Leafspan|PKS Notes[^/]*)[.]app/Contents/MacOS/' | grep -v grep || true)"
-if [[ -n "$running" ]]; then
-  echo "Refusing to replace Leafspan while an existing Leafspan/PKS app is running:" >&2
-  echo "$running" >&2
-  exit 5
+# Gracefully quit any running Leafspan/PKS app before replacing the bundle.
+running_pids="$(ps -axo pid=,command= | grep -E '[/](Leafspan|PKS Notes[^/]*)[.]app/Contents/MacOS/' | grep -v grep | awk '{print $1}' || true)"
+if [[ -n "$running_pids" ]]; then
+  echo "Gracefully quitting running Leafspan/PKS app(s): $running_pids"
+  kill -TERM $running_pids 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    sleep 1
+    still="$(ps -axo pid=,command= | grep -E '[/](Leafspan|PKS Notes[^/]*)[.]app/Contents/MacOS/' | grep -v grep || true)"
+    [[ -z "$still" ]] && break
+  done
+  still="$(ps -axo pid=,command= | grep -E '[/](Leafspan|PKS Notes[^/]*)[.]app/Contents/MacOS/' | grep -v grep || true)"
+  if [[ -n "$still" ]]; then
+    echo "Leafspan/PKS app did not exit after SIGTERM:" >&2
+    echo "$still" >&2
+    exit 5
+  fi
 fi
 for legacy in "$HOME/Applications/PKS Notes.app" "$HOME/Applications/PKS Notes QA.app" "$HOME/Applications/PKS Notes QA Fixture.app"; do
   if [[ -e "$legacy" ]]; then
