@@ -5,15 +5,12 @@ import SwiftUI
 struct ReadingModePickerView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     let mode: ReadingMode
     let showingMindMap: Bool
     let showingMindMapSourcePane: Bool
     let allowsSplit: Bool
     let onSelect: (ReadingMode) -> Void
 
-    @Namespace private var readingModeNamespace
     @State private var hoveredReadingMode: ReadingMode?
 
     var body: some View {
@@ -42,7 +39,6 @@ struct ReadingModePickerView: View {
                                         x: 0,
                                         y: 1
                                     )
-                                    .matchedGeometryEffect(id: "reading-mode", in: readingModeNamespace)
                             } else if hoveredReadingMode == choice {
                                 Capsule()
                                     .fill(LeafspanSemanticTokens.modeHoverFill(for: colorScheme))
@@ -83,9 +79,6 @@ struct ReadingModePickerView: View {
                 )
                 .allowsHitTesting(false)
         }
-        // Animate only the selector capsule. Mode changes must not put the
-        // surrounding window toolbar/sidebar chrome into the same transaction.
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: mode)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showingMindMapSourcePane)
+        // Keep selected-state changes layout-neutral inside the native toolbar.
     }
 }

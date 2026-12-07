@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ImageIO
 import UniformTypeIdentifiers
 import LeafspanShared
 
@@ -269,7 +270,23 @@ enum MindMapTitleEmphasis {
 
 enum MindMapExportBudget {
     static let pngScale: CGFloat = 2
+    static let minimumPNGScale: CGFloat = 0.75
     static let maxRasterPixels: CGFloat = 20_000_000
+
+    /// Keep normal exports at 2×, but automatically reduce scale for large maps
+    /// instead of failing after the user has already opened the export flow.
+    static func recommendedPNGScale(size: CGSize) -> CGFloat? {
+        guard size.width > 0, size.height > 0,
+              size.width.isFinite, size.height.isFinite else {
+            return nil
+        }
+        let area = size.width * size.height
+        guard area.isFinite, area > 0 else { return nil }
+        let budgetScale = sqrt(maxRasterPixels / area)
+        let scale = min(pngScale, budgetScale)
+        guard scale.isFinite, scale >= minimumPNGScale else { return nil }
+        return scale
+    }
 
     static func allowsPNG(size: CGSize, scale: CGFloat = pngScale) -> Bool {
         guard size.width > 0, size.height > 0, scale > 0,
@@ -395,6 +412,13 @@ enum MindMapTaskAccessibility {
 }
 
 enum MindMapInitialSelectionResolver {
+    /// A mounted but hidden Markdown editor can retain its old end-of-document
+    /// caret while the user is in Read mode. Only visible editing surfaces own
+    /// a meaningful caret for initial map selection.
+    static func shouldCaptureEditorCaret(from mode: ReadingMode) -> Bool {
+        mode != .read
+    }
+
     static func resolve(
         preferredUTF16Offset: Int?,
         existingNodeID: Int?,
@@ -447,6 +471,7 @@ struct MindMapCanvas: View {
     let revision: UInt64
     let presentationIdentity: String
     let documentURL: URL?
+    let canvasBackground: Color
     let presentationStore: MindMapPresentationStore
     let semanticSnapshotProvider: (String, UInt64) async -> MarkdownSemanticSnapshot?
     let validateSource: (UInt64, String) -> Bool
@@ -504,6 +529,12 @@ struct MindMapCanvas: View {
     @State private var projectionReady = false
     @State private var projectedRevision: UInt64?
     @State private var projectedDocumentURL: URL?
+    @State private var projectionMutationPending = false
+    @State private var pendingNodeCreationCommands: [MindMapKeyboard.Command] = []
+    @State private var isExportingPNG = false
+    @State private var exportStatusMessage: String?
+    @State private var exportTask: Task<Void, Never>?
+    @State private var exportStatusDismissTask: Task<Void, Never>?
     @State private var restoredPresentationIdentity: String?
     @State private var restoredPresentationRevision: UInt64?
     @State private var restoredViewport = false
@@ -544,8 +575,15 @@ struct MindMapCanvas: View {
 
     private var projectionIsCurrent: Bool {
         projectionReady
+            && !projectionMutationPending
             && projectedRevision == revision
             && projectionBelongsToSelectedDocument
+    }
+
+    private func replaceSource(with updated: String) {
+        guard updated != source else { return }
+        projectionMutationPending = true
+        source = updated
     }
 
     /// The expensive node and connector tree does not change when the user pans
@@ -875,7 +913,7 @@ struct MindMapCanvas: View {
                             Text(language.text("The mind map is saved in the same Markdown note."))
                                 .foregroundStyle(.secondary)
                             Button(language.text("Create Mind Map")) {
-                                source = MindMapOutline.createMap()
+                                replaceSource(with: MindMapOutline.createMap())
                                 startEditingNode(0, title: "New Mind Map")
                             }
                             .buttonStyle(.borderedProminent)
@@ -1015,6 +1053,9 @@ struct MindMapCanvas: View {
                 }
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            exportStatusOverlay
+        }
         .confirmationDialog(
             language.text("Delete selected branch?"),
             isPresented: Binding(
@@ -1029,7 +1070,7 @@ struct MindMapCanvas: View {
                    let updated = MindMapOutline.deleteNodeSubtree(
                        in: source, nodeID: candidate.nodeID
                    ) {
-                    source = updated
+                    replaceSource(with: updated)
                     selectedID = nil
                 } else if branchDeleteCandidate != nil {
                     interchangeError = language.text(
@@ -1062,6 +1103,11 @@ struct MindMapCanvas: View {
             restorePresentationIfNeeded()
         }
         .onDisappear {
+            exportTask?.cancel()
+            exportStatusDismissTask?.cancel()
+            isExportingPNG = false
+            exportStatusMessage = nil
+            pendingNodeCreationCommands.removeAll()
             persistPresentation()
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -1078,6 +1124,7 @@ struct MindMapCanvas: View {
             let documentChanged = MindMapDocumentProjectionState.hasChanged(
                 from: projectedDocumentURL, to: documentURL
             )
+            if documentChanged { pendingNodeCreationCommands.removeAll() }
             let input = source
             let sourceRevision = revision
             let previousNodes = documentChanged ? [] : nodes
@@ -1223,10 +1270,12 @@ struct MindMapCanvas: View {
                 didInitializeViewport = focusOnRoot(viewport: viewportSize)
             }
             restoredPresentationRevision = sourceRevision
+            projectionMutationPending = false
             projectionReady = true
             syncSelectedNodeFromMarkdownEditor(
                 NSApp.keyWindow?.firstResponder as? NSTextView
             )
+            drainPendingNodeCreationCommands()
         }
         .onChange(of: collapsed) { oldValue, newValue in
             if suppressNextCollapsedReveal {
@@ -1339,6 +1388,10 @@ struct MindMapCanvas: View {
         .onChange(of: branchDeleteCandidate) { _, candidate in
             if candidate == nil { requestCanvasFocus() }
         }
+        // Status is an overlay so export feedback never changes canvas geometry.
+        .overlay(alignment: .bottomTrailing) {
+            exportStatusOverlay
+        }
     }
 
     private var toolbar: some View {
@@ -1350,7 +1403,6 @@ struct MindMapCanvas: View {
         .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
         .buttonStyle(.borderless)
         .controlSize(.small)
-        .disabled(!projectionIsCurrent)
         .popover(isPresented: $showingNodeDetails, arrowEdge: .bottom) {
             if let selectedID, let node = nodes.first(where: { $0.id == selectedID }) {
                 nodeDetails(node)
@@ -1377,23 +1429,23 @@ struct MindMapCanvas: View {
                 Divider().frame(height: 18)
             }
             Button {
-                addChild()
+                _ = performShortcut(.addChild)
             } label: {
                 Image(systemName: "plus")
                 .frame(width: 30, height: 30)
             }
-            .disabled(nodes.isEmpty)
+            .disabled(nodes.isEmpty || editingNodeID != nil)
             .help("\(language.text("Add Child")) · Tab")
             .accessibilityLabel(language.text("Add Child"))
             .accessibilityIdentifier("pks-mind-map-add-child")
 
             Button {
-                addSibling()
+                _ = performShortcut(.addSibling)
             } label: {
                 Image(systemName: "plus.square.on.square")
                 .frame(width: 30, height: 30)
             }
-            .disabled(nodes.isEmpty)
+            .disabled(nodes.isEmpty || editingNodeID != nil)
             .help("\(language.text("Add Sibling")) · Return")
             .accessibilityLabel(language.text("Add Sibling"))
             .accessibilityIdentifier("pks-mind-map-add-sibling")
@@ -1404,7 +1456,7 @@ struct MindMapCanvas: View {
                 Image(systemName: "pencil")
                 .frame(width: 30, height: 30)
             }
-            .disabled(selectedID == nil)
+            .disabled(selectedID == nil || editingNodeID != nil || !projectionIsCurrent)
             .help("\(language.text("Rename node")) · E")
             .accessibilityLabel(language.text("Rename node"))
             .accessibilityIdentifier("pks-mind-map-rename")
@@ -1509,6 +1561,7 @@ struct MindMapCanvas: View {
             }
             .help(language.text("Node Actions"))
             .accessibilityLabel(language.text("Node Actions"))
+            .disabled(!projectionIsCurrent)
             .accessibilityIdentifier("pks-mind-map-node-actions")
 
             Divider().frame(height: 18)
@@ -1552,6 +1605,7 @@ struct MindMapCanvas: View {
         }
         .help(language.text(sourcePaneVisible ? "Hide Markdown" : "Show Markdown Beside Map"))
         .accessibilityLabel(language.text(sourcePaneVisible ? "Hide Markdown" : "Show Markdown Beside Map"))
+        .disabled(!projectionIsCurrent)
         .accessibilityIdentifier("pks-mind-map-split-toggle")
     }
 
@@ -1632,6 +1686,7 @@ struct MindMapCanvas: View {
         .help("\(language.text("View Options")) · \(Int((zoom * 100).rounded()))%")
         .accessibilityLabel(language.text("View Options"))
         .accessibilityValue("\(Int((zoom * 100).rounded()))%")
+        .disabled(!projectionIsCurrent)
         .accessibilityIdentifier(accessibilityIdentifier)
         .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
             shortcutHelp
@@ -1734,6 +1789,7 @@ struct MindMapCanvas: View {
         .menuIndicator(.hidden)
         .help(language.text("Node Actions"))
         .accessibilityLabel(language.text("Node Actions"))
+        .disabled(!projectionIsCurrent)
         .accessibilityIdentifier("pks-mind-map-compact-node-actions")
     }
 
@@ -1786,6 +1842,7 @@ struct MindMapCanvas: View {
             .help(pathFullPath ?? pathBreadcrumb)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(pathBreadcrumb)
+            .disabled(!projectionIsCurrent)
             .accessibilityIdentifier("pks-mind-map-path")
         } else {
             Text(language.text("Mind Map"))
@@ -1813,6 +1870,7 @@ struct MindMapCanvas: View {
         .menuIndicator(.hidden)
         .help(language.text("Export Mind Map"))
         .accessibilityLabel(language.text("Export Mind Map"))
+        .disabled(nodes.isEmpty || !projectionIsCurrent || isLayoutRebuilding || isExportingPNG)
         .accessibilityIdentifier("pks-mind-map-export")
     }
 
@@ -1969,7 +2027,7 @@ struct MindMapCanvas: View {
                     )
                     return
                 }
-                source = updated
+                replaceSource(with: updated)
                 selectedID = nodeID
                 requestCanvasFocus()
             }
@@ -2017,7 +2075,7 @@ struct MindMapCanvas: View {
                     return
                 }
                 interchangeError = nil
-                source = updated
+                replaceSource(with: updated)
                 selectedID = nodeID
                 requestCanvasFocus()
             }
@@ -2057,7 +2115,17 @@ struct MindMapCanvas: View {
 
     @discardableResult
     private func performShortcut(_ command: MindMapKeyboard.Command) -> Bool {
-        guard projectionIsCurrent else { return false }
+        guard projectionIsCurrent else {
+            guard projectionReady, projectionBelongsToSelectedDocument else { return false }
+            switch command {
+            case .addChild, .addSibling:
+                guard pendingNodeCreationCommands.count < 8 else { return false }
+                pendingNodeCreationCommands.append(command)
+                return true
+            default:
+                return false
+            }
+        }
         switch command {
         case .previous, .next:
             guard !visible.isEmpty else { return false }
@@ -2107,13 +2175,13 @@ struct MindMapCanvas: View {
             guard let selectedID,
                   let updated = MindMapTaskNode.toggle(in: source, nodeID: selectedID)
             else { return false }
-            source = updated
+            replaceSource(with: updated)
         case .promote:
             guard let updated = shiftedSource(deeper: false) else { return false }
-            source = updated
+            replaceSource(with: updated)
         case .demote:
             guard let updated = shiftedSource(deeper: true) else { return false }
-            source = updated
+            replaceSource(with: updated)
         case .rename:
             guard selectedID != nil else { return false }
             beginRename()
@@ -2126,7 +2194,7 @@ struct MindMapCanvas: View {
         case .deleteLeaf:
             guard let selectedID, let updated = MindMapOutline.deleteLeaf(in: source, nodeID: selectedID)
             else { return false }
-            source = updated
+            replaceSource(with: updated)
             self.selectedID = nil
         case .deleteBranch:
             guard let selectedID, MindMapOutline.deleteNodeSubtree(in: source, nodeID: selectedID) != nil
@@ -2142,6 +2210,14 @@ struct MindMapCanvas: View {
         }
         if editingNodeID == nil, command != .deleteBranch { requestCanvasFocus() }
         return true
+    }
+
+    private func drainPendingNodeCreationCommands() {
+        guard projectionIsCurrent,
+              editingNodeID == nil,
+              !pendingNodeCreationCommands.isEmpty else { return }
+        let command = pendingNodeCreationCommands.removeFirst()
+        _ = performShortcut(command)
     }
 
     /// Node cards retain their map-sized coordinate space and native hit testing.
@@ -2316,7 +2392,7 @@ struct MindMapCanvas: View {
         let task = MindMapTaskNode.parse(presentation.title)
         let visibleTitle = task?.title ?? presentation.title
         let accent = mapStyle.branchColor(branch)
-        let scheme: ColorScheme = exporting ? .light : colorScheme
+        let scheme: ColorScheme = colorScheme
         let highlighted = !exporting && selectedID == node.id
         let cardRadius = mapStyle.cardRadius
         HStack(spacing: 9) {
@@ -2335,7 +2411,7 @@ struct MindMapCanvas: View {
                 } else {
                     Button {
                         if let updated = MindMapTaskNode.toggle(in: source, nodeID: node.id) {
-                            source = updated
+                            replaceSource(with: updated)
                             selectedID = node.id
                             requestCanvasFocus()
                         }
@@ -2354,7 +2430,7 @@ struct MindMapCanvas: View {
             }
             if hasChildren {
                 if exporting {
-                    Image(systemName: "chevron.down")
+                    Image(systemName: collapsed.contains(node.id) ? "chevron.right" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
                 } else {
                     let disclosureTitle = language.text(
@@ -2447,29 +2523,27 @@ struct MindMapCanvas: View {
             }
             Spacer(minLength: 0)
 
-            if !exporting, presentation.links.count == 1, let link = presentation.links.first {
-                Button {
-                    openLink(link.target)
-                } label: {
+            if presentation.links.count == 1, let link = presentation.links.first {
+                if exporting {
                     Image(systemName: "link")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("\(language.text("Open linked source")) · \(link.label)")
-                .accessibilityLabel("\(language.text("Open linked source")) \(link.label)")
-                .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
-            } else if !exporting, presentation.links.count > 1 {
-                Menu {
-                    ForEach(Array(presentation.links.enumerated()), id: \.offset) { _, link in
-                        Button {
-                            openLink(link.target)
-                        } label: {
-                            Label(link.label, systemImage: "link")
-                        }
-                        .help(link.target)
+                        .accessibilityHidden(true)
+                } else {
+                    Button {
+                        openLink(link.target)
+                    } label: {
+                        Image(systemName: "link")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                } label: {
+                    .buttonStyle(.plain)
+                    .help("\(language.text("Open linked source")) · \(link.label)")
+                    .accessibilityLabel("\(language.text("Open linked source")) \(link.label)")
+                    .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
+                }
+            } else if presentation.links.count > 1 {
+                if exporting {
                     HStack(spacing: 3) {
                         Image(systemName: "link")
                         Text("\(presentation.links.count)")
@@ -2480,12 +2554,35 @@ struct MindMapCanvas: View {
                     .padding(.horizontal, 6)
                     .frame(height: 22)
                     .background(Color.primary.opacity(0.055), in: Capsule())
+                    .accessibilityHidden(true)
+                } else {
+                    Menu {
+                        ForEach(Array(presentation.links.enumerated()), id: \.offset) { _, link in
+                            Button {
+                                openLink(link.target)
+                            } label: {
+                                Label(link.label, systemImage: "link")
+                            }
+                            .help(link.target)
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "link")
+                            Text("\(presentation.links.count)")
+                                .font(.caption2.monospacedDigit())
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 22)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .help(language.text("Open linked source"))
+                    .accessibilityLabel("\(language.text("Open linked source")) \(presentation.links.count)")
+                    .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .help(language.text("Open linked source"))
-                .accessibilityLabel("\(language.text("Open linked source")) \(presentation.links.count)")
-                .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
             }
         }
         .padding(.horizontal, 16)
@@ -2567,7 +2664,7 @@ struct MindMapCanvas: View {
                         return false
                     }
                     if placement == .child { collapsed.remove(node.id) }
-                    source = outcome.source
+                    replaceSource(with: outcome.source)
                     // Keep the original projected ID until the revision task
                     // rebases it to the moved node's new line index.
                     selectedID = draggedID
@@ -2713,12 +2810,13 @@ struct MindMapCanvas: View {
     private func toggleTitleEmphasis(nodeID: Int, marker: String) -> Bool {
         guard projectionIsCurrent,
               editingNodeID == nil,
-              let node = MindMapOutline.nodes(in: source).first(where: { $0.id == nodeID }),
+              let node = nodes.first(where: { $0.id == nodeID }),
               let updated = MindMapOutline.rename(
                 in: source, nodeID: nodeID,
-                to: MindMapTitleEmphasis.toggle(node.title, marker: marker)
+                to: MindMapTitleEmphasis.toggle(node.title, marker: marker),
+                cachedNodes: nodes, cachedLineStartOffsets: lineStartOffsets
               ) else { return false }
-        source = updated
+        replaceSource(with: updated)
         selectedID = nodeID
         requestCanvasFocus()
         return true
@@ -2728,17 +2826,22 @@ struct MindMapCanvas: View {
     private func addChild() -> Bool {
         guard projectionIsCurrent,
               let id = selectedID ?? nodes.first?.id else { return false }
-        guard let outcome = MindMapOutline.addChildWithOutcome(in: source, parentID: id) else {
+        guard let outcome = MindMapOutline.addChildWithOutcome(
+            in: source, parentID: id, cachedNodes: nodes,
+            cachedLineStartOffsets: lineStartOffsets
+        ) else {
             interchangeError = language.text(
                 "Cannot add a node here without changing attached Markdown. Use the editor."
             )
             return false
         }
-        collapsed.remove(id)
+        if collapsed.remove(id) != nil {
+            suppressNextCollapsedReveal = true
+        }
         startEditingNode(
             outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source
         )
-        source = outcome.source
+        replaceSource(with: outcome.source)
         return true
     }
 
@@ -2746,7 +2849,10 @@ struct MindMapCanvas: View {
     private func addSibling() -> Bool {
         guard projectionIsCurrent,
               let id = selectedID ?? nodes.first?.id else { return false }
-        guard let outcome = MindMapOutline.addSiblingWithOutcome(in: source, nodeID: id) else {
+        guard let outcome = MindMapOutline.addSiblingWithOutcome(
+            in: source, nodeID: id, cachedNodes: nodes,
+            cachedLineStartOffsets: lineStartOffsets
+        ) else {
             interchangeError = language.text(
                 "Cannot add a node here without changing attached Markdown. Use the editor."
             )
@@ -2755,14 +2861,14 @@ struct MindMapCanvas: View {
         startEditingNode(
             outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source
         )
-        source = outcome.source
+        replaceSource(with: outcome.source)
         return true
     }
 
     private func deleteSelectedLeaf() {
         guard let id = selectedID,
               let updated = MindMapOutline.deleteLeaf(in: source, nodeID: id) else { return }
-        source = updated
+        replaceSource(with: updated)
         selectedID = nil
     }
 
@@ -2811,37 +2917,114 @@ struct MindMapCanvas: View {
 
     /// Export a whole map, not a cropped screenshot of the current scroll viewport.
     /// Rendering uses the existing spatial layout and never modifies the source.
+    // Export the current visible map at full resolution, respecting collapsed
+    // branches and the same palette/background as the on-screen canvas.
     private func exportPNG() {
-        guard !nodes.isEmpty else { return }
-        // Export the complete Markdown outline, independent of the user's collapsed viewport.
-        let layout = MindMapSpatialLayout.layout(nodes, density: layoutDensity, style: mapStyle)
+        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingPNG else { return }
+        let layout = mapLayout
         let size = layout.size
-        guard MindMapExportBudget.allowsPNG(size: size) else {
+        guard let renderScale = MindMapExportBudget.recommendedPNGScale(size: size) else {
             interchangeError = language.text("This map is too large for a single PNG. Try PDF.")
             return
         }
-        let content = spatialCanvas(layout, exporting: true)
-            .background(Color.white)
-            .environment(\.colorScheme, .light)
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = MindMapExportBudget.pngScale
-        guard let image = renderer.nsImage,
-              let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let data = bitmap.representation(using: .png, properties: [:]) else {
-            interchangeError = language.text("Cannot render this mind map as an image.")
-            return
+
+        let panel = NSSavePanel()
+        panel.title = language.text("Export Mind Map")
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Mind Map.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        exportStatusDismissTask?.cancel()
+        isExportingPNG = true
+        exportStatusMessage = language.text("Rendering PNG…")
+        exportTask = Task { @MainActor in
+            // Give SwiftUI one committed frame to display progress before
+            // synchronous rasterization starts.
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else {
+                isExportingPNG = false
+                exportStatusMessage = nil
+                return
+            }
+
+            let content = spatialCanvas(layout, exporting: true)
+                .background {
+                    canvasBackground.overlay(
+                        Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
+                    )
+                }
+                .environment(\.colorScheme, colorScheme)
+                .frame(width: size.width, height: size.height)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = renderScale
+            renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
+            renderer.isOpaque = true
+
+            guard let image = renderer.cgImage else {
+                isExportingPNG = false
+                exportStatusMessage = nil
+                interchangeError = language.text("Cannot render this mind map as an image.")
+                return
+            }
+            guard !Task.isCancelled else {
+                isExportingPNG = false
+                exportStatusMessage = nil
+                return
+            }
+
+            exportStatusMessage = language.text("Encoding PNG…")
+            let pngData = await Task.detached(priority: .userInitiated) {
+                Self.encodePNG(image)
+            }.value
+            guard let pngData else {
+                isExportingPNG = false
+                exportStatusMessage = nil
+                interchangeError = language.text("Cannot render this mind map as an image.")
+                return
+            }
+            guard !Task.isCancelled else {
+                isExportingPNG = false
+                exportStatusMessage = nil
+                return
+            }
+
+            exportStatusMessage = language.text("Saving PNG…")
+            do {
+                try await Task.detached(priority: .utility) {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    try pngData.write(to: url, options: .atomic)
+                }.value
+                isExportingPNG = false
+                exportStatusMessage = language.text("PNG exported")
+                exportStatusDismissTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    exportStatusMessage = nil
+                }
+            } catch {
+                isExportingPNG = false
+                exportStatusMessage = nil
+                interchangeError = error.localizedDescription
+            }
         }
-        saveExport(data, type: .png, extensionName: "png")
     }
 
     private func exportPDF() {
-        guard !nodes.isEmpty else { return }
-        let layout = MindMapSpatialLayout.layout(nodes, density: layoutDensity, style: mapStyle)
+        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding else { return }
+        let layout = mapLayout
         let size = layout.size
         let content = spatialCanvas(layout, exporting: true)
-            .background(Color.white)
-            .environment(\.colorScheme, .light)
+            .background {
+                canvasBackground.overlay(
+                    Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
+                )
+            }
+            .environment(\.colorScheme, colorScheme)
             .frame(width: size.width, height: size.height)
         let view = NSHostingView(rootView: content)
         view.frame = NSRect(origin: .zero, size: size)
@@ -2852,6 +3035,43 @@ struct MindMapCanvas: View {
             return
         }
         saveExport(data, type: .pdf, extensionName: "pdf")
+    }
+
+    private nonisolated static func encodePNG(_ image: CGImage) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
+    @ViewBuilder
+    private var exportStatusOverlay: some View {
+        if let message = exportStatusMessage {
+            HStack(spacing: 8) {
+                if isExportingPNG {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                Text(message)
+                    .font(.caption)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .padding(14)
+            .accessibilityIdentifier("pks-mind-map-export-status")
+        }
     }
 
     private func saveExport(_ data: Data, type: UTType, extensionName: String) {
@@ -3032,10 +3252,27 @@ struct MindMapCanvas: View {
         guard let visibleRoot = mapLayout.placements.first(where: { $0.parentID == nil }),
               viewport.width > 0, viewport.height > 0 else { return false }
         commitWheelPan()
-        let initial = MindMapViewportGeometry.initialRootViewport(
-            root: visibleRoot, visiblePlacements: [visibleRoot],
-            mapSize: mapLayout.size, viewport: viewport
+        // Prefer a root + first-level overview when it remains readable. A
+        // very wide first level (for example, dozens of branches) would force
+        // every card below the readable zoom floor, so keep the root at 1× in
+        // that case and let pan/zoom reveal descendants progressively.
+        let firstLevelPlacements = mapLayout.placements.filter {
+            $0.parentID == visibleRoot.id
+        }
+        let branchOverview = MindMapViewportGeometry.initialRootViewport(
+            root: visibleRoot,
+            visiblePlacements: firstLevelPlacements,
+            mapSize: mapLayout.size,
+            viewport: viewport
         )
+        let initial = branchOverview.zoom >= MindMapViewportGeometry.minimumInitialZoom
+            ? branchOverview
+            : MindMapViewportGeometry.initialRootViewport(
+                root: visibleRoot,
+                visiblePlacements: [],
+                mapSize: mapLayout.size,
+                viewport: viewport
+            )
         zoom = initial.zoom
         viewportOffset = initial.offset
         return true
@@ -3164,12 +3401,13 @@ struct MindMapCanvas: View {
                     renameTitle, in: MindMapOutline.titleForInlineEditing(node.title)
                   ),
                   let updated = MindMapOutline.renameInlineTitle(
-                    in: source, nodeID: id, to: markdownTitle
+                    in: source, nodeID: id, to: markdownTitle,
+                    cachedNodes: nodes, cachedLineStartOffsets: lineStartOffsets
                   ) else {
                 interchangeError = language.text("Enter a nonempty, single-line node title.")
                 return
             }
-            source = updated
+            replaceSource(with: updated)
         } else {
             discardPendingCreationIfUnchanged()
         }
@@ -3181,6 +3419,7 @@ struct MindMapCanvas: View {
         Task { @MainActor in
             await Task.yield()
             canvasFocused = true
+            drainPendingNodeCreationCommands()
         }
     }
 
@@ -3190,7 +3429,7 @@ struct MindMapCanvas: View {
               let restored = MindMapPendingCreation.rollback(
                 in: source, expected: snapshot, nodeID: id
               ) else { return }
-        source = restored
+        replaceSource(with: restored)
         selectedID = nodes.first?.id
         editingCreatedNodeID = nil
         createdNodeDraftSnapshot = nil
@@ -3202,7 +3441,7 @@ struct MindMapCanvas: View {
                 in: source, nodeID: selectedID, direction: direction
               ) else { return false }
         // Keep the old projection's ID until the revision task maps it to the moved line.
-        source = outcome.source
+        replaceSource(with: outcome.source)
         return true
     }
 
@@ -3214,7 +3453,7 @@ struct MindMapCanvas: View {
     private func shiftSelected(deeper: Bool) {
         guard projectionIsCurrent,
               let updated = shiftedSource(deeper: deeper) else { return }
-        source = updated
+        replaceSource(with: updated)
     }
 }
 

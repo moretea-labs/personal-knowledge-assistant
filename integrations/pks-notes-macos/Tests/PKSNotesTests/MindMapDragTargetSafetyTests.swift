@@ -122,6 +122,19 @@ final class MindMapDragTargetSafetyTests: XCTestCase {
         )
     }
 
+
+    func testInitialMapEntryDoesNotCaptureHiddenReadModeEditorCaret() {
+        XCTAssertFalse(
+            MindMapInitialSelectionResolver.shouldCaptureEditorCaret(from: .read)
+        )
+        XCTAssertTrue(
+            MindMapInitialSelectionResolver.shouldCaptureEditorCaret(from: .edit)
+        )
+        XCTAssertTrue(
+            MindMapInitialSelectionResolver.shouldCaptureEditorCaret(from: .split)
+        )
+    }
+
     func testCollapsedBranchesRebaseWithinOneDocumentButResetAcrossDocuments() throws {
         let source = "# Plan\n- A\n  - A1\n- B\n"
         let inserted = "# Plan\n- A\n  - New\n  - A1\n- B\n"

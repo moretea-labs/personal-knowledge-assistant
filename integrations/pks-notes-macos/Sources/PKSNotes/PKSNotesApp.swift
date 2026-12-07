@@ -1674,6 +1674,10 @@ struct NotesWindow: View {
     }
 
     private func beginNewWhiteboard(in folder: URL? = nil) {
+        guard ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked) else {
+            showingProUpsell = true
+            return
+        }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return }
@@ -2016,14 +2020,16 @@ struct NotesWindow: View {
                 title: language.text("New Mind Map"),
                 symbol: "point.3.connected.trianglepath.dotted",
                 shortcut: "⌥⌘N",
-                keywords: ["new mind map", "mindmap", "导图"]
+                keywords: ["new mind map", "mindmap", "导图"],
+                showsProBadge: purchases.shouldShowBadge(for: .mindMap)
             ),
             .init(
                 id: .newWhiteboard,
                 title: language.text("New Whiteboard"),
                 symbol: "pencil.and.scribble",
                 shortcut: "⌥⌘W",
-                keywords: ["new whiteboard", "flowchart", "leafnote", "白板", "流程图"]
+                keywords: ["new whiteboard", "flowchart", "leafnote", "白板", "流程图"],
+                showsProBadge: purchases.shouldShowBadge(for: .whiteboardStudio)
             )
         ])
 
@@ -2087,7 +2093,8 @@ struct NotesWindow: View {
                     title: language.text("Mind Map"),
                     symbol: "point.3.connected.trianglepath.dotted",
                     shortcut: "⌥⌘M",
-                    keywords: ["mind map", "mindmap", "导图"]
+                    keywords: ["mind map", "mindmap", "导图"],
+                    showsProBadge: purchases.shouldShowBadge(for: .mindMap)
                 ))
             }
         }
@@ -2114,7 +2121,8 @@ struct NotesWindow: View {
                 title: language.text("Toggle Relationships"),
                 symbol: "link",
                 shortcut: "⇧⌘L",
-                keywords: ["relationships", "backlinks", "links", "关联", "反向链接"]
+                keywords: ["relationships", "backlinks", "links", "关联", "反向链接"],
+                showsProBadge: purchases.shouldShowBadge(for: .relationships)
             ))
         }
 
@@ -3950,12 +3958,10 @@ struct NotesWindow: View {
                 }.buttonStyle(.plain)
             }
 
-            ToolbarItemGroup(placement: .primaryAction) {
-                // Keep the mode control mounted for the full Markdown document
-                // lifecycle, including Mind Map. Removing it when the map opens
-                // reflows every following AppKit toolbar item and makes the whole
-                // chrome appear to flash. The picker already owns the map-state
-                // transition: Split toggles the source pane; Edit/Read leave Map.
+            // Isolate the mode selector as a stable AppKit toolbar item. A
+            // mode change should update this fixed-size control, not rebuild the
+            // surrounding primary-action group and remeasure the entire Chrome.
+            ToolbarItem(id: "reading-mode-picker", placement: .primaryAction) {
                 if model.hasActiveMarkdownDocument && model.externalBody == nil
                     && model.previewImage == nil
                     && !model.isTransientExternalDocument {
@@ -3973,31 +3979,41 @@ struct NotesWindow: View {
                         height: LeafspanRawTokens.ModePicker.toolbarHeight
                     )
                 }
+            }
 
+            // The Mind Map toggle changes active state when Read/Edit/Mind Map
+            // changes. Keep it in a stable, fixed-size toolbar item as well.
+            ToolbarItem(id: "mind-map-toggle", placement: .primaryAction) {
                 if model.hasActiveMarkdownDocument && model.externalBody == nil
                     && model.previewImage == nil
                     && !model.isTransientExternalDocument {
-                    LeafspanHoverIconButton(
-                        symbol: "point.3.connected.trianglepath.dotted",
-                        isActive: showingMindMap
-                    ) {
-                        // Toolbar mode entry is idempotent: clicking the active
-                        // Mind Map icon again must not exit to the previous
-                        // Markdown mode (for example Edit). Use the explicit
-                        // Read/Edit mode controls when leaving Mind Map.
-                        mindMapToggleBinding.wrappedValue = true
+                    HStack(spacing: 0) {
+                        LeafspanHoverIconButton(
+                            symbol: "point.3.connected.trianglepath.dotted",
+                            isActive: showingMindMap
+                        ) {
+                            // Toolbar mode entry is idempotent: clicking the active
+                            // Mind Map icon again must not exit to the previous
+                            // Markdown mode (for example Edit). Use the explicit
+                            // Read/Edit mode controls when leaving Mind Map.
+                            mindMapToggleBinding.wrappedValue = true
+                        }
+                        .frame(width: 30, height: 30)
+                        .help(language.text("Mind Map"))
+                        .accessibilityLabel(language.text("Mind Map"))
+                        .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
+                        .accessibilityIdentifier("pks-mind-map-toggle")
+
+                        Rectangle()
+                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
+                            .frame(width: 0.5, height: 15)
+                            .padding(.horizontal, 2)
                     }
-                    .help(language.text("Mind Map"))
-                    .accessibilityLabel(language.text("Mind Map"))
-                    .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
-                    .accessibilityIdentifier("pks-mind-map-toggle")
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
-                        .frame(width: 0.5, height: 15)
-                        .padding(.horizontal, 2)
+                    .frame(height: 34)
                 }
+            }
 
+            ToolbarItemGroup(placement: .primaryAction) {
                 if let pdf = model.previewPDF,
                    model.selected == nil,
                    model.externalBody == nil,
@@ -4093,6 +4109,12 @@ struct NotesWindow: View {
                     }
                 }
 
+            }
+
+            // The inspector control changes its symbol and label when Mind Map
+            // replaces the document outline. Keep that update out of the large
+            // toolbar group so its frame remains independently stable.
+            ToolbarItem(id: "outline-toggle", placement: .primaryAction) {
                 if ((model.hasActiveMarkdownDocument
                         && model.previewImage == nil
                         && !model.isTransientExternalDocument)
@@ -4105,6 +4127,7 @@ struct NotesWindow: View {
                     ) {
                         toggleOutline()
                     }
+                    .frame(width: 30, height: 30)
                     .disabled(!primaryInspectorAvailable)
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .help(language.text(showingMindMap ? "Node Details" : "Document Outline"))
@@ -4113,7 +4136,9 @@ struct NotesWindow: View {
                     .accessibilityAddTraits(showingOutline ? .isSelected : [])
                     .accessibilityIdentifier("pks-outline-menu")
                 }
+            }
 
+            ToolbarItemGroup(placement: .primaryAction) {
                 if ((model.hasActiveMarkdownDocument
                         && model.previewImage == nil
                         && !model.isTransientExternalDocument)
@@ -5602,7 +5627,9 @@ struct NotesWindow: View {
             LeafnoteCanvasView(
                 url: url,
                 targetPage: model.previewLeafnotePage,
-                navigationSequence: model.previewLeafnoteNavigationSequence
+                navigationSequence: model.previewLeafnoteNavigationSequence,
+                proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
+                onRequestPro: { showingProUpsell = true }
             )
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
@@ -5956,6 +5983,7 @@ struct NotesWindow: View {
             revision: model.draftRevision,
             presentationIdentity: sourceIdentity,
             documentURL: model.selected?.standardizedFileURL,
+            canvasBackground: theme.canvas,
             presentationStore: mindMapPresentationStore,
             semanticSnapshotProvider: { identity, revision in
                 await model.markdownSemanticSnapshot(
@@ -6210,6 +6238,10 @@ struct NotesWindow: View {
 
     @MainActor
     private func exportCurrentPDFAnnotationsToNote() {
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else {
+            showingProUpsell = true
+            return
+        }
         guard let pdf = model.previewPDF, let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
         let markdown = pdfAnnotationStore.exportMarkdown(for: pdf, in: root, chinese: isChinese)
@@ -6845,14 +6877,16 @@ struct NotesWindow: View {
                 activeAnonymousMindMapID = model.anonymousDraftID
             }
             showingMindMapSourcePane = false
-            if let textView = MarkdownNativeCommand.activeTextView()
-                ?? markdownTextView(in: NSApp.keyWindow?.contentView) {
-                // Capture intent only. The mounted Canvas resolves this caret
-                // against its shared semantic snapshot off the entry path.
+            if MindMapInitialSelectionResolver.shouldCaptureEditorCaret(from: modeBeforeMindMap),
+               let textView = MarkdownNativeCommand.activeTextView()
+                    ?? markdownTextView(in: NSApp.keyWindow?.contentView) {
+                // Capture intent only from a visible editing surface. Read mode
+                // keeps NSTextView mounted but hidden; its stale caret must never
+                // pull the newly opened map to the last Markdown node.
                 pendingMindMapSelectionUTF16Offset = textView.selectedRange().location
             }
-            // Without an active editor, retain any one-shot navigation intent
-            // captured by backlink/source navigation. The Canvas consumes it.
+            // If there is no visible editor, retain any one-shot navigation
+            // intent captured by backlink/source navigation. The Canvas consumes it.
             showingMindMap = true
             if model.previewPDF != nil {
                 compactStudyShowsStudyPane = true

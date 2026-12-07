@@ -108,6 +108,22 @@ final class MindMapLayoutDensityTests: XCTestCase {
         XCTAssertFalse(MindMapExportBudget.allowsPNG(size: .zero))
     }
 
+
+    func testPNGExportAdaptsScaleForLargeMapsWithinPixelBudget() {
+        XCTAssertEqual(
+            MindMapExportBudget.recommendedPNGScale(size: CGSize(width: 2_000, height: 2_500)),
+            2
+        )
+        XCTAssertEqual(
+            MindMapExportBudget.recommendedPNGScale(size: CGSize(width: 4_000, height: 5_000)) ?? 0,
+            1,
+            accuracy: 0.001
+        )
+        XCTAssertNil(
+            MindMapExportBudget.recommendedPNGScale(size: CGSize(width: 8_000, height: 5_000))
+        )
+    }
+
     func testMultipleRootLayoutPreservesMarkdownPreorderAndVerticalOrder() {
         let nodes = [
             MindMapNode(id: 10, depth: 0, title: "First root"),

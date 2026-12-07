@@ -1,0 +1,130 @@
+import XCTest
+@testable import LeafspanShared
+
+final class MindMapEditingCacheTests: XCTestCase {
+    func testCachedChildInsertionMatchesUncachedForLFCRLFAndUnicode() {
+        let fixtures: [(source: String, parentTitle: String, expected: String)] = [
+            (
+                "# Root\n- Parent\n- Sibling\n",
+                "Parent",
+                "# Root\n- Parent\n  - New idea\n- Sibling\n"
+            ),
+            (
+                "# 根\r\n- 父节点\r\n- 兄弟节点\r\n",
+                "父节点",
+                "# 根\r\n- 父节点\r\n  - New idea\r\n- 兄弟节点\r\n"
+            ),
+            (
+                "# Root\n## 🧭 Parent\n## Sibling",
+                "🧭 Parent",
+                "# Root\n## 🧭 Parent\n- New idea\n## Sibling"
+            )
+        ]
+
+        for fixture in fixtures {
+            let nodes = LeafspanMindMapProjection.nodes(in: fixture.source)
+            let offsets = LeafspanMindMapProjection.lineStartOffsets(in: fixture.source)
+            let parent = nodes.first(where: { $0.title == fixture.parentTitle })
+            XCTAssertNotNil(parent)
+
+            guard let parent else { continue }
+            let uncached = LeafspanMindMapEditing.addChildWithOutcome(
+                in: fixture.source,
+                parentID: parent.id
+            )
+            let cached = LeafspanMindMapEditing.addChildWithOutcome(
+                in: fixture.source,
+                parentID: parent.id,
+                cachedNodes: nodes,
+                cachedLineStartOffsets: offsets
+            )
+
+            XCTAssertEqual(cached?.source, fixture.expected)
+            XCTAssertEqual(cached?.source, uncached?.source)
+            XCTAssertEqual(cached?.nodeID, uncached?.nodeID)
+        }
+    }
+
+    func testCachedSiblingInsertionPreservesSubtreeAndUnicodeOffsets() {
+        let source = "# 根\n- 🧭 Parent\n  - Child\n- Sibling\n"
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        let offsets = LeafspanMindMapProjection.lineStartOffsets(in: source)
+        let parent = nodes.first(where: { $0.title == "🧭 Parent" })
+
+        XCTAssertNotNil(parent)
+        guard let parent else { return }
+
+        let result = LeafspanMindMapEditing.addSiblingWithOutcome(
+            in: source,
+            nodeID: parent.id,
+            cachedNodes: nodes,
+            cachedLineStartOffsets: offsets
+        )
+
+        XCTAssertEqual(
+            result?.source,
+            "# 根\n- 🧭 Parent\n  - Child\n- New idea\n- Sibling\n"
+        )
+        XCTAssertEqual(result?.nodeID, 3)
+    }
+
+    func testCachedRenamePreservesCRLFAndUTF16Offsets() {
+        let source = "# 根\r\n- 🧭 原始标题\r\n- Next\r\n"
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        let offsets = LeafspanMindMapProjection.lineStartOffsets(in: source)
+        let node = nodes.first(where: { $0.title == "🧭 原始标题" })
+
+        XCTAssertNotNil(node)
+        guard let node else { return }
+
+        let updated = LeafspanMindMapEditing.rename(
+            in: source,
+            nodeID: node.id,
+            to: "新标题",
+            cachedNodes: nodes,
+            cachedLineStartOffsets: offsets
+        )
+
+        XCTAssertEqual(updated, "# 根\r\n- 新标题\r\n- Next\r\n")
+    }
+
+
+    func testCachedChildInsertionAtEndPreservesMissingTrailingNewline() {
+        let source = "# Root\n- 🧭 Parent"
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        let offsets = LeafspanMindMapProjection.lineStartOffsets(in: source)
+        let parent = nodes.first(where: { $0.title == "🧭 Parent" })
+
+        XCTAssertNotNil(parent)
+        guard let parent else { return }
+
+        let result = LeafspanMindMapEditing.addChildWithOutcome(
+            in: source,
+            parentID: parent.id,
+            cachedNodes: nodes,
+            cachedLineStartOffsets: offsets
+        )
+
+        XCTAssertEqual(result?.source, "# Root\n- 🧭 Parent\n  - New idea")
+        XCTAssertEqual(result?.nodeID, 2)
+    }
+
+    func testChildInsertionRejectsUnindentedListContinuation() {
+        let source = "# Root\n- Parent\nDescription belongs to parent\n- Sibling\n"
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        let offsets = LeafspanMindMapProjection.lineStartOffsets(in: source)
+        let parent = nodes.first(where: { $0.title == "Parent" })
+
+        XCTAssertNotNil(parent)
+        guard let parent else { return }
+
+        let result = LeafspanMindMapEditing.addChildWithOutcome(
+            in: source,
+            parentID: parent.id,
+            cachedNodes: nodes,
+            cachedLineStartOffsets: offsets
+        )
+
+        XCTAssertNil(result)
+    }
+}

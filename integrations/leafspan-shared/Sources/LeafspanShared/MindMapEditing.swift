@@ -245,37 +245,45 @@ public enum LeafspanMindMapEditing {
         addSiblingWithOutcome(in: source, nodeID: nodeID, title: title)?.source
     }
 
+    /// Adds a sibling using a previously validated Markdown projection when supplied.
+    /// The cached nodes and offsets must have been produced from this exact source.
     public static func addSiblingWithOutcome(
         in source: String,
         nodeID: Int,
-        title: String = "New idea"
+        title: String = "New idea",
+        cachedNodes: [LeafspanMindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
     ) -> (source: String, nodeID: Int)? {
-        let parsed = LeafspanMindMapProjection.nodes(in: source)
-        guard let position = parsed.firstIndex(where: { $0.id == nodeID }) else { return nil }
-        var lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(nodeID) else { return nil }
-        let line = lines[nodeID]
+        let parsed = cachedNodes ?? LeafspanMindMapProjection.nodes(in: source)
+        let offsets = cachedLineStartOffsets ?? LeafspanMindMapProjection.lineStartOffsets(in: source)
+        guard let position = parsed.firstIndex(where: { $0.id == nodeID }),
+              let line = lineAt(nodeID, in: source, lineStartOffsets: offsets) else {
+            return nil
+        }
         let insertion = subtreeEndLine(
             at: position,
             nodes: parsed,
-            lineCount: contentLineCount(in: source, lines: lines)
+            lineCount: contentLineCount(in: source, lineStartOffsets: offsets)
         )
 
+        let insertedLine: String
         if let marker = listMarker(in: line) {
             let indent = leadingIndentColumns(in: line)
-            lines.insert(
-                String(repeating: " ", count: indent) + marker.newItemPrefix + title,
-                at: insertion
-            )
+            insertedLine = String(repeating: " ", count: indent) + marker.newItemPrefix + title
         } else {
             guard let level = headingLevel(in: line) else { return nil }
             let leading = String(line.prefix(while: \.isWhitespace))
-            lines.insert(
-                leading + String(repeating: "#", count: level) + " " + title,
-                at: insertion
-            )
+            insertedLine = leading + String(repeating: "#", count: level) + " " + title
         }
-        return (lines.joined(separator: "\n"), insertion)
+        guard let updated = insertingLine(
+            insertedLine,
+            at: insertion,
+            in: source,
+            lineStartOffsets: offsets
+        ) else {
+            return nil
+        }
+        return (updated, insertion)
     }
 
     public static func addChild(
@@ -286,24 +294,29 @@ public enum LeafspanMindMapEditing {
         addChildWithOutcome(in: source, parentID: parentID, title: title)?.source
     }
 
+    /// Adds a child without reparsing or splitting the whole document when the
+    /// caller already owns a projection for this exact Markdown source.
     public static func addChildWithOutcome(
         in source: String,
         parentID: Int,
-        title: String = "New idea"
+        title: String = "New idea",
+        cachedNodes: [LeafspanMindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
     ) -> (source: String, nodeID: Int)? {
-        let parsed = LeafspanMindMapProjection.nodes(in: source)
-        guard let position = parsed.firstIndex(where: { $0.id == parentID }) else { return nil }
-        var lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(parentID) else { return nil }
+        let parsed = cachedNodes ?? LeafspanMindMapProjection.nodes(in: source)
+        let offsets = cachedLineStartOffsets ?? LeafspanMindMapProjection.lineStartOffsets(in: source)
+        guard let position = parsed.firstIndex(where: { $0.id == parentID }),
+              let parentLine = lineAt(parentID, in: source, lineStartOffsets: offsets) else {
+            return nil
+        }
 
-        let parentLine = lines[parentID]
         let parentMarker = listMarker(in: parentLine)
         let isList = parentMarker != nil
         let indent = leadingIndentColumns(in: parentLine)
         let endLine = subtreeEndLine(
             at: position,
             nodes: parsed,
-            lineCount: contentLineCount(in: source, lines: lines)
+            lineCount: contentLineCount(in: source, lineStartOffsets: offsets)
         )
         let insertion = firstDescendantLine(
             at: position,
@@ -312,7 +325,8 @@ public enum LeafspanMindMapEditing {
         )
 
         if isList && !hasSafelyIndentedListContent(
-            lines,
+            in: source,
+            lineStartOffsets: offsets,
             from: parentID + 1,
             to: insertion,
             baseIndent: indent
@@ -324,18 +338,24 @@ public enum LeafspanMindMapEditing {
             ? (listContinuationIndent(in: parentLine) ?? (indent + 2))
             : 0
         let childPrefix = parentMarker?.newItemPrefix ?? "- "
-        lines.insert(
-            String(repeating: " ", count: childIndent) + childPrefix + title,
-            at: insertion
-        )
-        return (lines.joined(separator: "\n"), insertion)
+        let insertedLine = String(repeating: " ", count: childIndent) + childPrefix + title
+        guard let updated = insertingLine(
+            insertedLine,
+            at: insertion,
+            in: source,
+            lineStartOffsets: offsets
+        ) else {
+            return nil
+        }
+        return (updated, insertion)
     }
-
 
     public static func rename(
         in source: String,
         nodeID: Int,
-        to name: String
+        to name: String,
+        cachedNodes: [LeafspanMindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
     ) -> String? {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty,
@@ -343,21 +363,22 @@ public enum LeafspanMindMapEditing {
               !title.contains("\r") else {
             return nil
         }
-        var lines = source.components(separatedBy: "\n")
-        guard LeafspanMindMapProjection.nodes(in: source)
-            .contains(where: { $0.id == nodeID }),
-              lines.indices.contains(nodeID) else {
+        let parsed = cachedNodes ?? LeafspanMindMapProjection.nodes(in: source)
+        let offsets = cachedLineStartOffsets ?? LeafspanMindMapProjection.lineStartOffsets(in: source)
+        guard parsed.contains(where: { $0.id == nodeID }),
+              let line = lineAt(nodeID, in: source, lineStartOffsets: offsets) else {
             return nil
         }
 
-        let line = lines[nodeID]
-        let leadingWhitespace = line.prefix {
+        let lineEnding = line.hasSuffix("\r") ? "\r" : ""
+        let contentLine = lineEnding.isEmpty ? line : String(line.dropLast())
+        let leadingWhitespace = contentLine.prefix {
             $0 == " " || $0 == "\t"
         }
         let leadingIndent = indentationColumns(
             in: String(leadingWhitespace)
         )
-        let trimmed = String(line.dropFirst(leadingWhitespace.count))
+        let trimmed = String(contentLine.dropFirst(leadingWhitespace.count))
         let hashes = trimmed.prefix(while: { $0 == "#" }).count
         let prefix: String
         if hashes > 0 {
@@ -368,9 +389,14 @@ public enum LeafspanMindMapEditing {
             return nil
         }
 
-        lines[nodeID] = String(repeating: " ", count: leadingIndent)
-            + prefix + title
-        return lines.joined(separator: "\n")
+        let updatedLine = String(repeating: " ", count: leadingIndent)
+            + prefix + title + lineEnding
+        return replacingLine(
+            updatedLine,
+            at: nodeID,
+            in: source,
+            lineStartOffsets: offsets
+        )
     }
 
     public static func deleteLeaf(
@@ -1100,6 +1126,105 @@ public enum LeafspanMindMapEditing {
             + content.dropFirst(marker.markdownPrefix.count)
     }
 
+
+    private static func lineAt(
+        _ lineIndex: Int,
+        in source: String,
+        lineStartOffsets: [Int]
+    ) -> String? {
+        guard lineStartOffsets.indices.contains(lineIndex) else { return nil }
+        let ns = source as NSString
+        let start = lineStartOffsets[lineIndex]
+        let end = lineIndex + 1 < lineStartOffsets.count
+            ? lineStartOffsets[lineIndex + 1] - 1
+            : ns.length
+        guard start >= 0, end >= start, end <= ns.length else { return nil }
+        return ns.substring(with: NSRange(location: start, length: end - start))
+    }
+
+    private static func contentLineCount(
+        in source: String,
+        lineStartOffsets: [Int]
+    ) -> Int {
+        max(0, lineStartOffsets.count - (source.hasSuffix("\n") ? 1 : 0))
+    }
+
+    private static func insertingLine(
+        _ line: String,
+        at lineIndex: Int,
+        in source: String,
+        lineStartOffsets: [Int]
+    ) -> String? {
+        let ns = source as NSString
+        guard lineIndex >= 0 else { return nil }
+        let offset: Int
+        if lineStartOffsets.indices.contains(lineIndex) {
+            offset = lineStartOffsets[lineIndex]
+        } else if lineIndex == lineStartOffsets.count {
+            offset = ns.length
+        } else {
+            return nil
+        }
+        guard offset >= 0, offset <= ns.length else { return nil }
+        let insertionIndex = String.Index(utf16Offset: offset, in: source)
+        let separator = source.contains("\r\n") ? "\r\n" : "\n"
+        let appendingAfterUnterminatedLine = lineIndex == lineStartOffsets.count
+            && !source.isEmpty
+            && !source.hasSuffix("\n")
+        let prefix = appendingAfterUnterminatedLine ? separator : ""
+        let suffix = appendingAfterUnterminatedLine ? "" : separator
+        return String(source[..<insertionIndex])
+            + prefix
+            + line
+            + suffix
+            + String(source[insertionIndex...])
+    }
+
+    private static func replacingLine(
+        _ line: String,
+        at lineIndex: Int,
+        in source: String,
+        lineStartOffsets: [Int]
+    ) -> String? {
+        guard lineStartOffsets.indices.contains(lineIndex) else { return nil }
+        let ns = source as NSString
+        let start = lineStartOffsets[lineIndex]
+        let end = lineIndex + 1 < lineStartOffsets.count
+            ? lineStartOffsets[lineIndex + 1] - 1
+            : ns.length
+        guard start >= 0, end >= start, end <= ns.length else { return nil }
+        return ns.replacingCharacters(
+            in: NSRange(location: start, length: end - start),
+            with: line
+        )
+    }
+
+    private static func hasSafelyIndentedListContent(
+        in source: String,
+        lineStartOffsets: [Int],
+        from start: Int,
+        to end: Int,
+        baseIndent: Int
+    ) -> Bool {
+        let lineCount = contentLineCount(in: source, lineStartOffsets: lineStartOffsets)
+        guard start >= 0, start <= end, end <= lineCount else { return false }
+        let continuationIndent = start > 0
+            ? (lineAt(start - 1, in: source, lineStartOffsets: lineStartOffsets)
+                .flatMap(listContinuationIndent(in:)) ?? (baseIndent + 2))
+            : baseIndent + 2
+        for index in start..<end {
+            guard let line = lineAt(index, in: source, lineStartOffsets: lineStartOffsets) else {
+                return false
+            }
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                continue
+            }
+            guard leadingIndentColumns(in: line) >= continuationIndent else {
+                return false
+            }
+        }
+        return true
+    }
 
     private static func hasSafelyIndentedListContent(
         _ lines: [String],

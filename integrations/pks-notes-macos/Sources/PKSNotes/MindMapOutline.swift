@@ -605,28 +605,35 @@ extension MindMapOutline {
     static func addSiblingWithOutcome(
         in source: String,
         nodeID: Int,
-        title: String = "New idea"
+        title: String = "New idea",
+        cachedNodes: [MindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
     ) -> (source: String, nodeID: Int)? {
         LeafspanMindMapEditing.addSiblingWithOutcome(
             in: source,
             nodeID: nodeID,
-            title: title
+            title: title,
+            cachedNodes: cachedNodes,
+            cachedLineStartOffsets: cachedLineStartOffsets
         )
     }
 
     static func rename(
         in source: String,
         nodeID: Int,
-        to name: String
+        to name: String,
+        cachedNodes: [MindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
     ) -> String? {
         LeafspanMindMapEditing.rename(
             in: source,
             nodeID: nodeID,
-            to: name
+            to: name,
+            cachedNodes: cachedNodes,
+            cachedLineStartOffsets: cachedLineStartOffsets
         )
     }
 
-    /// Delete a leaf only: never silently discard child nodes or prose attached to a heading.
     static func deleteLeaf(in source: String, nodeID: Int) -> String? {
         LeafspanMindMapEditing.deleteLeaf(
             in: source,
@@ -695,12 +702,16 @@ extension MindMapOutline {
     static func addChildWithOutcome(
         in source: String,
         parentID: Int,
-        title: String = "New idea"
+        title: String = "New idea",
+        cachedNodes: [MindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
     ) -> (source: String, nodeID: Int)? {
         LeafspanMindMapEditing.addChildWithOutcome(
             in: source,
             parentID: parentID,
-            title: title
+            title: title,
+            cachedNodes: cachedNodes,
+            cachedLineStartOffsets: cachedLineStartOffsets
         )
     }
 
@@ -914,8 +925,15 @@ extension MindMapOutline {
         inlineTitleParts(rawTitle).label
     }
 
-    static func renameInlineTitle(in source: String, nodeID: Int, to label: String) -> String? {
-        guard let node = nodes(in: source).first(where: { $0.id == nodeID }) else { return nil }
+    static func renameInlineTitle(
+        in source: String,
+        nodeID: Int,
+        to label: String,
+        cachedNodes: [MindMapNode]? = nil,
+        cachedLineStartOffsets: [Int]? = nil
+    ) -> String? {
+        let parsed = cachedNodes ?? nodes(in: source)
+        guard let node = parsed.first(where: { $0.id == nodeID }) else { return nil }
         let parts = inlineTitleParts(node.title)
         if let primaryLink = parts.primaryLink {
             let cleanLabel = (MindMapTaskNode.parse(node.title) != nil
@@ -930,12 +948,23 @@ extension MindMapOutline {
                 ? "[[\(target)|\(escapedLabel)]]"
                 : "[\(escapedLabel)](\(target))"
             let updatedTitle = rawTitle.replacingCharacters(in: primaryLink.range, with: replacement)
-            return rename(in: source, nodeID: nodeID, to: updatedTitle)
+            return rename(
+                in: source,
+                nodeID: nodeID,
+                to: updatedTitle,
+                cachedNodes: parsed,
+                cachedLineStartOffsets: cachedLineStartOffsets
+            )
         }
-        return rename(in: source, nodeID: nodeID, to: label + parts.links)
+        return rename(
+            in: source,
+            nodeID: nodeID,
+            to: label + parts.links,
+            cachedNodes: parsed,
+            cachedLineStartOffsets: cachedLineStartOffsets
+        )
     }
 
-    /// Display-only WikiLink conversion; Markdown source is never changed.
     static func previewMarkdown(in source: String) -> String {
         let linkedLines = Set(linkOccurrences(in: source).map(\.lineIndex))
         guard !linkedLines.isEmpty else { return source }
