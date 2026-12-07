@@ -3957,7 +3957,9 @@ final class NotesModel: ObservableObject {
 
     private func isInside(_ url: URL?, item: URL) -> Bool {
         guard let url else { return false }
-        return url == item || url.path.hasPrefix(item.path + "/")
+        let lhs = url.standardizedFileURL.path
+        let rhs = item.standardizedFileURL.path
+        return lhs == rhs || lhs.hasPrefix(rhs + "/")
     }
 
     /// Returns the actual macOS Trash destination, which can be restored by
@@ -3999,6 +4001,7 @@ final class NotesModel: ObservableObject {
                 previewPDF = nil
                 previewImage = nil
                 previewLeafnote = nil
+                previewLeafnotePage = nil
                 draft = ""
                 baseline = ""
                 savedFileStamp = nil
@@ -4008,6 +4011,7 @@ final class NotesModel: ObservableObject {
                 activeMatch = nil
             }
             let indexPatched = applyPathRemoval(.init(url: target))
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
             if targetIsDirectory { discardLoadedSubtree(target) }
             scheduleFilesystemMutationRefresh(
                 parentFolders: [target.deletingLastPathComponent()],
@@ -4038,7 +4042,8 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Enter a filename without slashes or special path characters.")
             return nil
         }
-        let isFolder = (try? target.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        let isOpaquePackage = WorkspaceFiles.isOpaqueDocumentPackage(target)
+        let isFolder = !isOpaquePackage && ((try? target.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
         let suffix = isFolder || target.pathExtension.isEmpty ? "" : "." + target.pathExtension
         let bareName = !suffix.isEmpty && stem.lowercased().hasSuffix(suffix.lowercased())
             ? String(stem.dropLast(suffix.count)) : stem
@@ -4055,11 +4060,13 @@ final class NotesModel: ObservableObject {
         let oldSelected = selected
         let oldPDF = previewPDF
         let oldImage = previewImage
+        let oldLeafnote = previewLeafnote
         let oldRequested = requestedNote
         let oldDraftRevision = draftRevision
         let affected = isInside(oldSelected, item: target)
             || isInside(oldPDF, item: target)
             || isInside(oldImage, item: target)
+            || isInside(oldLeafnote, item: target)
             || isInside(oldRequested, item: target)
         if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
         if !affected && isDirty {
@@ -4116,6 +4123,7 @@ final class NotesModel: ObservableObject {
             }
         }
         guard selected == oldSelected, previewPDF == oldPDF, previewImage == oldImage,
+              previewLeafnote == oldLeafnote,
               requestedNote == oldRequested,
               (!affected || draftRevision == oldDraftRevision),
               (selectedRelatedEdit == nil || (!isDirty && draftRevision == oldDraftRevision)),
@@ -4129,8 +4137,10 @@ final class NotesModel: ObservableObject {
 
         func rebased(_ url: URL?) -> URL? {
             guard let url, isInside(url, item: target) else { return nil }
-            if url == target { return destination }
-            return destination.appendingPathComponent(String(url.path.dropFirst(target.path.count + 1)))
+            let lhs = url.standardizedFileURL.path
+            let rhs = target.standardizedFileURL.path
+            if lhs == rhs { return destination }
+            return destination.appendingPathComponent(String(lhs.dropFirst(rhs.count + 1)))
         }
 
         do {
@@ -4153,7 +4163,11 @@ final class NotesModel: ObservableObject {
                 previewPDF = newPDF
             } else if let newImage = rebased(oldImage) {
                 previewImage = newImage
+            } else if let newLeafnote = rebased(oldLeafnote) {
+                previewLeafnote = newLeafnote
             }
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
             let indexPatched = applyPathMutation(
                 .init(oldURL: target, newURL: destination)
             )
@@ -4375,11 +4389,13 @@ final class NotesModel: ObservableObject {
         let oldSelected = selected
         let oldPDF = previewPDF
         let oldImage = previewImage
+        let oldLeafnote = previewLeafnote
         let oldRequested = requestedNote
         let oldDraftRevision = draftRevision
         let affected = isInside(oldSelected, item: target)
             || isInside(oldPDF, item: target)
             || isInside(oldImage, item: target)
+            || isInside(oldLeafnote, item: target)
             || isInside(oldRequested, item: target)
         if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
         if !affected && isDirty {
@@ -4436,6 +4452,7 @@ final class NotesModel: ObservableObject {
             }
         }
         guard selected == oldSelected, previewPDF == oldPDF, previewImage == oldImage,
+              previewLeafnote == oldLeafnote,
               requestedNote == oldRequested,
               (!affected || draftRevision == oldDraftRevision),
               (selectedRelatedEdit == nil || (!isDirty && draftRevision == oldDraftRevision)),
@@ -4449,8 +4466,10 @@ final class NotesModel: ObservableObject {
 
         func rebased(_ url: URL?) -> URL? {
             guard let url, isInside(url, item: target) else { return nil }
-            if url == target { return destination }
-            return destination.appendingPathComponent(String(url.path.dropFirst(target.path.count + 1)))
+            let lhs = url.standardizedFileURL.path
+            let rhs = target.standardizedFileURL.path
+            if lhs == rhs { return destination }
+            return destination.appendingPathComponent(String(lhs.dropFirst(rhs.count + 1)))
         }
 
         do {
@@ -4473,7 +4492,11 @@ final class NotesModel: ObservableObject {
                 previewPDF = newPDF
             } else if let newImage = rebased(oldImage) {
                 previewImage = newImage
+            } else if let newLeafnote = rebased(oldLeafnote) {
+                previewLeafnote = newLeafnote
             }
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
             let indexPatched = applyPathMutation(
                 .init(oldURL: target, newURL: destination)
             )

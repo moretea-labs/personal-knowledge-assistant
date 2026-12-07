@@ -209,4 +209,32 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(model.previewLeafnotePage, 3)
         XCTAssertGreaterThan(model.previewLeafnoteNavigationSequence, seq1)
     }
+
+    @MainActor
+    func testRenamingAndMovingOpenLeafnoteRebasesPreviewLeafnote() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Leafnote-Move-\(UUID().uuidString)", isDirectory: true)
+        let folderA = base.appendingPathComponent("Drafts", isDirectory: true)
+        let folderB = base.appendingPathComponent("Archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let model = NotesModel()
+        model.openWorkspace(base)
+
+        let rawBoard = await model.createNewWhiteboard(named: "Initial Flow", in: folderA)
+        let boardURL = try XCTUnwrap(rawBoard)
+        XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, boardURL.standardizedFileURL)
+
+        let renamed = await model.renameItem(boardURL, to: "Final Flow")
+        let renamedURL = try XCTUnwrap(renamed)
+        XCTAssertEqual(renamedURL.lastPathComponent, "Final Flow.leafnote")
+        XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, renamedURL.standardizedFileURL)
+
+        let moved = await model.moveItem(renamedURL, to: folderB)
+        let movedURL = try XCTUnwrap(moved)
+        XCTAssertEqual(movedURL.deletingLastPathComponent().standardizedFileURL, folderB.standardizedFileURL)
+        XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, movedURL.standardizedFileURL)
+    }
 }
