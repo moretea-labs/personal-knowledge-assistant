@@ -1069,7 +1069,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         dismiss()
         results.start()
         let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 650, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 500),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
@@ -1080,10 +1080,15 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.hidesOnDeactivate = true
+        window.isMovableByWindowBackground = true
+        window.collectionBehavior = [.transient, .fullScreenAuxiliary]
+        window.standardWindowButton(.closeButton)?.isHidden = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentView = NSHostingView(rootView: GlobalSearchPalette(results: results))
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
-            window.setFrameOrigin(NSPoint(x: frame.midX - 325, y: frame.maxY - 540))
+            window.setFrameOrigin(NSPoint(x: frame.midX - 340, y: frame.maxY - 570))
         } else {
             window.center()
         }
@@ -1269,248 +1274,422 @@ private struct GlobalSearchPalette: View {
     @ObservedObject var results: GlobalSearchResults
     @FocusState private var searchFocused: Bool
 
-    var body: some View {
-        let chinese = AppLanguage.current.resolved == .simplifiedChinese
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(AppLanguage.current.resolved == .simplifiedChinese
-                          ? "搜索应用、文件和文档内容" : "Search apps, files and document contents", text: $results.query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 21))
-                    .focused($searchFocused)
-                    .onSubmit { if let item = results.selected { GlobalSearchController.shared.open(item) } }
-                    .accessibilityLabel(chinese ? "搜索应用、文件和文档内容" : "Search apps, files and document contents")
-                    .accessibilityIdentifier("leafspan-global-search-input")
-                if results.loading { ProgressView().controlSize(.small) }
-                Button(AppLanguage.current.resolved == .simplifiedChinese ? "取消" : "Cancel") {
-                    GlobalSearchController.shared.dismiss()
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(chinese ? "取消" : "Cancel")
-                .accessibilityIdentifier("leafspan-global-search-cancel")
-            }
-            .padding(.horizontal, 23)
-            .padding(.top, 32)
-            .padding(.bottom, 18)
-            HStack(spacing: 14) {
-                Menu {
-                    Button {
-                        results.setScope(.global)
-                    } label: {
-                        if results.scope == .global && results.directoryScope == nil {
-                            Label(chinese ? "全局" : "Global", systemImage: "checkmark")
-                        } else {
-                            Text(chinese ? "全局" : "Global")
-                        }
-                    }
-                    Button {
-                        results.setScope(.workspace)
-                    } label: {
-                        if results.scope == .workspace {
-                            Label(chinese ? "当前工作区" : "This Workspace", systemImage: "checkmark")
-                        } else {
-                            Text(chinese ? "当前工作区" : "This Workspace")
-                        }
-                    }
-                    .disabled(!results.hasActiveWorkspace)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: results.directoryScope == nil ? "scope" : "folder")
-                        Text(results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .accessibilityLabel(chinese ? "搜索范围" : "Search scope")
-                .accessibilityValue(results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese))
-                .accessibilityIdentifier("leafspan-global-search-scope-filter")
+    private var chinese: Bool {
+        AppLanguage.current.resolved == .simplifiedChinese
+    }
 
-                Menu {
-                    ForEach(results.availableTypeFilters) { filter in
-                        Button {
-                            results.setTypeFilter(filter)
-                        } label: {
-                            if results.typeFilter == filter {
-                                Label(filter.title(chinese: chinese), systemImage: "checkmark")
-                            } else {
-                                Text(filter.title(chinese: chinese))
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "line.3.horizontal.decrease")
-                        Text(results.typeFilter.title(chinese: chinese))
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-                    }
-                }
-                .menuStyle(.borderlessButton)
-                .accessibilityLabel(chinese ? "结果类型" : "Result type")
-                .accessibilityValue(results.typeFilter.title(chinese: chinese))
-                .accessibilityIdentifier("leafspan-global-search-type-filter")
-                Spacer(minLength: 0)
-                if results.directoryScope != nil {
-                    Button(chinese ? "清除目录" : "Clear Folder") {
-                        results.clearDirectoryScope()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(chinese ? "清除文件夹范围" : "Clear folder scope")
-                    .accessibilityIdentifier("leafspan-global-search-clear-folder-scope")
-                }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        if results.showsNoMatches {
-                            Text(AppLanguage.current.text("No matches"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.vertical, 48)
-                                .accessibilityIdentifier("leafspan-global-search-no-results")
-                        }
-                        ForEach(Array(results.items.enumerated()), id: \.element.id) { index, item in
-                            let workspaceRoot = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
-                            let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(
-                                item, in: workspaceRoot
-                            )
-                            if item.isRelated &&
-                                (index == 0 || !results.items[index - 1].isRelated) {
-                                Text(AppLanguage.current.resolved == .simplifiedChinese
-                                     ? "可能相关" : "Possibly related")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.top, 11)
-                                    .accessibilityAddTraits(.isHeader)
-                            }
-                            Button {
-                                GlobalSearchController.shared.open(item)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(nsImage: GlobalSearchIconCache.icon(for: item))
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .scaledToFit()
-                                        .frame(width: 24, height: 24)
-                                        .accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.title).lineLimit(1).font(.system(size: 14, weight: .medium))
-                                        Text(item.subtitle).lineLimit(1).font(.system(size: 11))
-                                            .foregroundStyle(.secondary)
-                                        if let snippet = item.snippet, !snippet.isEmpty, snippet != item.subtitle {
-                                            Text(snippet).lineLimit(1).font(.system(size: 11))
-                                                .foregroundStyle(.secondary)
-                                        } else if item.spotlightContentMatch {
-                                            Text(AppLanguage.current.resolved == .simplifiedChinese
-                                                 ? "正文匹配" : "Content match")
-                                                .lineLimit(1).font(.system(size: 11))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer(minLength: 5)
-                                    if results.selectedIndex == index {
-                                        Text("↵").foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(results.selectedIndex == index ? Color.accentColor.opacity(0.10) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 8))
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(item.title)
-                            .accessibilityValue(item.accessibilityDetails(chinese: chinese))
-                            .accessibilityHint(chinese ? "打开此结果" : "Opens this result")
-                            .accessibilityAddTraits(results.selectedIndex == index ? .isSelected : [])
-                            .onHover { hovering in
-                                if hovering { results.select(item) }
-                            }
-                            .contextMenu {
-                                let chinese = AppLanguage.current.resolved == .simplifiedChinese
-                                if case .folder = item.kind, results.canSearch(in: item.url) {
-                                    Button(chinese ? "在此文件夹中搜索" : "Search in This Folder") {
-                                        results.search(in: item.url)
-                                    }
-                                    .accessibilityIdentifier("leafspan-global-search-folder-scope")
-                                }
-                                if canLocateInLeafspan {
-                                    Button(chinese ? "在 Leafspan 文件树中定位" : "Reveal in Leafspan") {
-                                        GlobalSearchController.shared.locateInLeafspan(item)
-                                    }
-                                    .accessibilityIdentifier("leafspan-global-search-locate-in-tree")
-                                }
-                                Button(chinese ? "打开" : "Open") { GlobalSearchController.shared.open(item) }
-                                if item.supportsQuickLook {
-                                    Button(chinese ? "快速查看" : "Quick Look") {
-                                        GlobalSearchController.shared.preview(item)
-                                    }
-                                    .accessibilityIdentifier("leafspan-global-search-preview")
-                                }
-                                Button(chinese ? "在 Finder 中显示" : "Show in Finder") {
-                                    GlobalSearchController.shared.reveal(item)
-                                }
-                                Button(chinese ? "复制路径" : "Copy Path") {
-                                    GlobalSearchController.shared.copyPath(item)
-                                }
-                                Button(chinese ? "复制名称" : "Copy Name") {
-                                    GlobalSearchController.shared.copyName(item)
-                                }
-                            }
-                            .id(item.id)
-                            .accessibilityIdentifier("leafspan-global-result-\(index)")
-                        }
-                    }
-                    .padding(.leading, 9)
-                    .padding(.trailing, 17)
-                    .padding(.vertical, 7)
-                }
-                .onChange(of: results.keyboardNavigationSequence) { _, _ in
-                    let index = results.selectedIndex
-                    guard results.items.indices.contains(index) else { return }
-                    withAnimation(.none) { proxy.scrollTo(results.items[index].id, anchor: .center) }
-                }
-            }
-            if let status = results.statusMessage {
-                Divider()
-                HStack(spacing: 10) {
-                    Text(status)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if results.canRetrySearch {
-                        Button(AppLanguage.current.text("Retry")) {
-                            results.retrySearch()
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12, weight: .medium))
-                        .accessibilityIdentifier("leafspan-global-search-retry")
-                    }
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 10)
-            }
+    private var trimmedQuery: String {
+        results.query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var resultCountText: String {
+        chinese ? "\(results.items.count) 个结果" : "\(results.items.count) results"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchHeader
+            filterBar
+            Divider().opacity(0.55)
+            resultArea
+            footer
         }
         .onAppear {
             DispatchQueue.main.async { searchFocused = true }
         }
-        .frame(width: 650, height: 470)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: 680, height: 500)
+        .background(.regularMaterial)
+    }
+
+    private var searchHeader: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField(
+                chinese ? "搜索应用、文件和文档内容" : "Search apps, files and document contents",
+                text: $results.query
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 18, weight: .regular))
+            .focused($searchFocused)
+            .onSubmit {
+                if let item = results.selected {
+                    GlobalSearchController.shared.open(item)
+                }
+            }
+            .accessibilityLabel(chinese ? "搜索应用、文件和文档内容" : "Search apps, files and document contents")
+            .accessibilityIdentifier("leafspan-global-search-input")
+
+            if results.loading {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(chinese ? "正在搜索" : "Searching")
+            }
+
+            if !results.query.isEmpty {
+                Button {
+                    results.query = ""
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(chinese ? "清除搜索" : "Clear Search")
+                .accessibilityLabel(chinese ? "清除搜索" : "Clear search")
+                .accessibilityIdentifier("leafspan-global-search-clear-query")
+            }
+
+            Button {
+                GlobalSearchController.shared.dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(chinese ? "关闭" : "Close")
+            .accessibilityLabel(chinese ? "关闭全局搜索" : "Close global search")
+            .accessibilityIdentifier("leafspan-global-search-cancel")
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 20)
+        .padding(.bottom, 14)
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 12) {
+            Menu {
+                Button {
+                    results.setScope(.global)
+                } label: {
+                    if results.scope == .global && results.directoryScope == nil {
+                        Label(chinese ? "全局" : "Global", systemImage: "checkmark")
+                    } else {
+                        Text(chinese ? "全局" : "Global")
+                    }
+                }
+                Button {
+                    results.setScope(.workspace)
+                } label: {
+                    if results.scope == .workspace {
+                        Label(chinese ? "当前工作区" : "This Workspace", systemImage: "checkmark")
+                    } else {
+                        Text(chinese ? "当前工作区" : "This Workspace")
+                    }
+                }
+                .disabled(!results.hasActiveWorkspace)
+            } label: {
+                Label(
+                    results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese),
+                    systemImage: results.directoryScope == nil ? "scope" : "folder"
+                )
+                .lineLimit(1)
+                .truncationMode(.middle)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel(chinese ? "搜索范围" : "Search scope")
+            .accessibilityValue(results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese))
+            .accessibilityIdentifier("leafspan-global-search-scope-filter")
+
+            Menu {
+                ForEach(results.availableTypeFilters) { filter in
+                    Button {
+                        results.setTypeFilter(filter)
+                    } label: {
+                        if results.typeFilter == filter {
+                            Label(filter.title(chinese: chinese), systemImage: "checkmark")
+                        } else {
+                            Text(filter.title(chinese: chinese))
+                        }
+                    }
+                }
+            } label: {
+                Label(results.typeFilter.title(chinese: chinese), systemImage: "line.3.horizontal.decrease")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel(chinese ? "结果类型" : "Result type")
+            .accessibilityValue(results.typeFilter.title(chinese: chinese))
+            .accessibilityIdentifier("leafspan-global-search-type-filter")
+
+            if results.directoryScope != nil {
+                Button {
+                    results.clearDirectoryScope()
+                } label: {
+                    Label(chinese ? "清除文件夹" : "Clear Folder", systemImage: "xmark")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(chinese ? "清除文件夹范围" : "Clear folder scope")
+                .accessibilityIdentifier("leafspan-global-search-clear-folder-scope")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    private var resultArea: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    stateView
+
+                    ForEach(Array(results.items.enumerated()), id: \.element.id) { index, item in
+                        let workspaceRoot = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
+                        let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(item, in: workspaceRoot)
+
+                        if item.isRelated && (index == 0 || !results.items[index - 1].isRelated) {
+                            Text(chinese ? "可能相关" : "Possibly related")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 12)
+                                .padding(.bottom, 3)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+
+                        resultRow(item: item, index: index, canLocateInLeafspan: canLocateInLeafspan)
+                            .id(item.id)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: results.keyboardNavigationSequence) { _, _ in
+                let index = results.selectedIndex
+                guard results.items.indices.contains(index) else { return }
+                withAnimation(.none) {
+                    proxy.scrollTo(results.items[index].id, anchor: .center)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var stateView: some View {
+        if trimmedQuery.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(chinese ? "输入关键词开始搜索" : "Type to search")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(chinese ? "可搜索应用、当前工作区与已索引资料" : "Apps, your workspace, and indexed library files")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 78)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("leafspan-global-search-idle")
+        } else if results.loading && results.items.isEmpty {
+            HStack(spacing: 9) {
+                ProgressView().controlSize(.small)
+                Text(chinese ? "正在搜索…" : "Searching…")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 72)
+            .accessibilityIdentifier("leafspan-global-search-loading")
+        } else if results.items.isEmpty, let status = results.statusMessage {
+            VStack(spacing: 7) {
+                Image(systemName: "exclamationmark.magnifyingglass")
+                    .font(.system(size: 23, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(chinese ? "搜索未完全可用" : "Search is partially unavailable")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(status)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 68)
+            .padding(.horizontal, 48)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("leafspan-global-search-unavailable")
+        } else if results.showsNoMatches {
+            VStack(spacing: 7) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 23, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(AppLanguage.current.text("No matches"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(chinese ? "尝试更短的关键词或切换搜索范围" : "Try a shorter query or a different scope")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 68)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("leafspan-global-search-no-results")
+        }
+    }
+
+    private func resultRow(
+        item: GlobalSearchItem,
+        index: Int,
+        canLocateInLeafspan: Bool
+    ) -> some View {
+        let selected = results.selectedIndex == index
+        return Button {
+            GlobalSearchController.shared.open(item)
+        } label: {
+            HStack(alignment: .top, spacing: 11) {
+                Image(nsImage: GlobalSearchIconCache.icon(for: item))
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .lineLimit(1)
+                        .font(.system(size: 13.5, weight: .medium))
+
+                    Text(item.subtitle)
+                        .lineLimit(1)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+
+                    if let snippet = item.snippet,
+                       !snippet.isEmpty,
+                       snippet != item.subtitle {
+                        Text(snippet)
+                            .lineLimit(2)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    } else if item.spotlightContentMatch {
+                        Text(chinese ? "正文匹配" : "Content match")
+                            .lineLimit(1)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                if selected {
+                    Text("↵")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                selected ? Color.accentColor.opacity(0.12) : .clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(item.accessibilityDetails(chinese: chinese))
+        .accessibilityHint(chinese ? "打开此结果" : "Opens this result")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { hovering in
+            if hovering { results.select(item) }
+        }
+        .contextMenu {
+            if case .folder = item.kind, results.canSearch(in: item.url) {
+                Button(chinese ? "在此文件夹中搜索" : "Search in This Folder") {
+                    results.search(in: item.url)
+                }
+                .accessibilityIdentifier("leafspan-global-search-folder-scope")
+            }
+            if canLocateInLeafspan {
+                Button(chinese ? "在 Leafspan 文件树中定位" : "Reveal in Leafspan") {
+                    GlobalSearchController.shared.locateInLeafspan(item)
+                }
+                .accessibilityIdentifier("leafspan-global-search-locate-in-tree")
+            }
+            Button(chinese ? "打开" : "Open") {
+                GlobalSearchController.shared.open(item)
+            }
+            if item.supportsQuickLook {
+                Button(chinese ? "快速查看" : "Quick Look") {
+                    GlobalSearchController.shared.preview(item)
+                }
+                .accessibilityIdentifier("leafspan-global-search-preview")
+            }
+            Button(chinese ? "在 Finder 中显示" : "Show in Finder") {
+                GlobalSearchController.shared.reveal(item)
+            }
+            Button(chinese ? "复制路径" : "Copy Path") {
+                GlobalSearchController.shared.copyPath(item)
+            }
+            Button(chinese ? "复制名称" : "Copy Name") {
+                GlobalSearchController.shared.copyName(item)
+            }
+        }
+        .accessibilityIdentifier("leafspan-global-result-\(index)")
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        if let status = results.statusMessage {
+            Divider().opacity(0.55)
+            HStack(spacing: 10) {
+                Text(status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if results.canRetrySearch {
+                    Button(AppLanguage.current.text("Retry")) {
+                        results.retrySearch()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .accessibilityIdentifier("leafspan-global-search-retry")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        } else if !results.items.isEmpty {
+            Divider().opacity(0.4)
+            HStack(spacing: 10) {
+                Text(resultCountText)
+                    .foregroundStyle(.tertiary)
+
+                Spacer(minLength: 0)
+
+                Text(chinese ? "↑↓ 选择" : "↑↓ Select")
+                Text(chinese ? "↵ 打开" : "↵ Open")
+                Text("Esc")
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .accessibilityHidden(true)
+        }
     }
 }
 
