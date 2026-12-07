@@ -472,7 +472,10 @@ private struct MarkdownFilePreview: View {
         if #available(iOS 18.0, *) {
             let selectionBinding = Binding<TextSelection?>(
                 get: { editorSelectionBox as? TextSelection },
-                set: { editorSelectionBox = $0 }
+                set: { newValue in
+                    guard (editorSelectionBox as? TextSelection) != newValue else { return }
+                    editorSelectionBox = newValue
+                }
             )
             TextEditor(text: draftBinding, selection: selectionBinding)
         } else {
@@ -2335,6 +2338,7 @@ private struct PDFFilePreview: View {
                         .buttonStyle(.plain)
                         .keyboardShortcut("f", modifiers: .command)
                         .accessibilityLabel(String(localized: "Search PDF"))
+                        .accessibilityIdentifier("leafspan.pdf.search")
                         .popover(isPresented: $showsPDFSearch) {
                             pdfSearchPopover(for: document)
                         }
@@ -2461,6 +2465,7 @@ private struct PDFFilePreview: View {
                             highlightRequest = .add(color: preset.color, subtype: preset.subtype)
                         }
                         .accessibilityLabel(String(localized: "Highlight"))
+                        .accessibilityIdentifier("leafspan.pdf.highlight")
                         .popover(isPresented: $showsPDFHighlights) {
                             pdfHighlightsPopover(for: document)
                         }
@@ -2485,6 +2490,7 @@ private struct PDFFilePreview: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Draw on PDF"))
+                        .accessibilityIdentifier("leafspan.pdf.ink")
 
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
@@ -2560,6 +2566,7 @@ private struct PDFFilePreview: View {
                             }
                         }
                         .accessibilityLabel(String(localized: "Study Notes"))
+                        .accessibilityIdentifier("leafspan.pdf.studyNote")
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)

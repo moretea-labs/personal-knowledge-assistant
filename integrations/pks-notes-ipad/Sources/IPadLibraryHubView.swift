@@ -350,8 +350,7 @@ struct IPadLibraryHubView: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.canvas.opacity(0.8)))
                 }
                 .buttonStyle(.plain)
-
-                Spacer(minLength: 0)
+                .accessibilityIdentifier("leafspan.library.quickOpen")
 
                 Button { workspace.refresh() } label: {
                     Image(systemName: "arrow.clockwise")
@@ -570,14 +569,19 @@ struct IPadLibraryHubView: View {
                 .foregroundStyle(appearance.theme.ink)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
+                .accessibilityIdentifier("leafspan.library.searchField")
 
                 if isSearchActive {
-                    Button { workspace.updateSearch("") } label: {
+                    Button {
+                        workspace.updateSearch("")
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 14))
                             .foregroundStyle(appearance.theme.mutedInk)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.library.searchClear")
                 }
             }
             .padding(.horizontal, 12)
@@ -660,15 +664,19 @@ struct IPadLibraryHubView: View {
                 Button { onCreateNote(currentFolder?.url) } label: {
                     Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
                 }
+                .accessibilityIdentifier("leafspan.library.newTextNote")
                 Button { onCreateHandwritten(currentFolder?.url) } label: {
                     Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
                 }
+                .accessibilityIdentifier("leafspan.library.newHandwrittenNote")
                 Button { onCreateMindMap(currentFolder?.url) } label: {
                     Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
                 }
+                .accessibilityIdentifier("leafspan.library.newMindMap")
                 Button { onCreateFolder(currentFolder?.url) } label: {
                     Label(String(localized: "New Folder"), systemImage: "folder.badge.plus")
                 }
+                .accessibilityIdentifier("leafspan.library.newFolder")
                 Divider()
                 Button { onImportFile(currentFolder?.url) } label: {
                     Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
@@ -689,6 +697,7 @@ struct IPadLibraryHubView: View {
                         .shadow(color: appearance.theme.accent.opacity(0.24), radius: 6, y: 2)
                 )
             }
+            .accessibilityIdentifier("leafspan.library.newMenu")
         }
         .padding(.horizontal, 26)
         .padding(.vertical, 16)
@@ -795,6 +804,7 @@ struct IPadLibraryHubView: View {
         }
         .buttonStyle(IPadShelfCardButtonStyle())
         .hoverEffect(.lift)
+        .accessibilityIdentifier("leafspan.library.card.\(item.url.lastPathComponent)")
         .contextMenu { documentContextMenu(for: item) }
     }
 
@@ -868,6 +878,7 @@ struct IPadLibraryHubView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.library.row.\(item.url.lastPathComponent)")
 
             if item.kind.opensInsideLeafspan {
                 Button {

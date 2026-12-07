@@ -8,22 +8,72 @@ struct LeafspanIPadRootView: View {
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
-    @State private var isCreatingNote = false
-    @State private var newNoteTitle = ""
-    @State private var isCreatingMindMap = false
-    @State private var newMindMapTitle = ""
+    private enum RootTextPrompt: Identifiable {
+        case newNote(parentURL: URL?)
+        case newFolder(parentURL: URL?)
+        case newMindMap(parentURL: URL?)
+        case rename(LeafspanDocument)
+
+        var id: String {
+            switch self {
+            case .newNote: "newNote"
+            case .newFolder: "newFolder"
+            case .newMindMap: "newMindMap"
+            case .rename(let doc): "rename-\(doc.id)"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .newNote: String(localized: "New Note")
+            case .newFolder: String(localized: "New Folder")
+            case .newMindMap: String(localized: "New Mind Map")
+            case .rename: String(localized: "Rename")
+            }
+        }
+
+        var fieldPlaceholder: String {
+            switch self {
+            case .newNote: String(localized: "Note Title")
+            case .newFolder: String(localized: "Folder Name")
+            case .newMindMap: String(localized: "Mind Map Title")
+            case .rename: String(localized: "Document Name")
+            }
+        }
+
+        var confirmTitle: String {
+            switch self {
+            case .newNote, .newFolder, .newMindMap: String(localized: "Create")
+            case .rename: String(localized: "Save")
+            }
+        }
+    }
+
+    @State private var activeTextPrompt: RootTextPrompt?
+    @State private var textPromptInput = ""
     @State private var isCreatingHandwritten = false
     @State private var newHandwrittenTitle = ""
-    @State private var isCreatingFolder = false
-    @State private var newFolderTitle = ""
     @State private var newFolderParentURL: URL?
     @State private var showsAppearancePopover = false
-    @State private var renamingDocument: LeafspanDocument?
-    @State private var renameDocumentTitle = ""
     @State private var deletingDocument: LeafspanDocument?
 
-    var body: some View {
-        ZStack {
+        var body: some View {
+            contentStack
+                .alert(
+                    String(localized: "Unable to Open Workspace"),
+                    isPresented: Binding(
+                        get: { workspace.errorMessage != nil },
+                        set: { if !$0 { workspace.errorMessage = nil } }
+                    )
+                ) {
+                    Button(String(localized: "OK"), role: .cancel) { workspace.errorMessage = nil }
+                } message: {
+                    Text(workspace.errorMessage ?? "")
+                }
+        }
+
+        private var contentStack: some View {
+            ZStack {
             if workspace.root == nil {
                 NavigationStack {
                     IPadWelcomeStudioView(
@@ -58,9 +108,8 @@ struct LeafspanIPadRootView: View {
                         }
                     },
                     onCreateNote: { parentURL in
-                        newFolderParentURL = parentURL
-                        newNoteTitle = ""
-                        isCreatingNote = true
+                        textPromptInput = ""
+                        activeTextPrompt = .newNote(parentURL: parentURL)
                     },
                     onCreateHandwritten: { parentURL in
                         newFolderParentURL = parentURL
@@ -68,22 +117,20 @@ struct LeafspanIPadRootView: View {
                         isCreatingHandwritten = true
                     },
                     onCreateMindMap: { parentURL in
-                        newFolderParentURL = parentURL
-                        newMindMapTitle = ""
-                        isCreatingMindMap = true
+                        textPromptInput = ""
+                        activeTextPrompt = .newMindMap(parentURL: parentURL)
                     },
                     onCreateFolder: { parentURL in
-                        newFolderParentURL = parentURL
-                        newFolderTitle = ""
-                        isCreatingFolder = true
+                        textPromptInput = ""
+                        activeTextPrompt = .newFolder(parentURL: parentURL)
                     },
                     onImportFile: { parentURL in
                         newFolderParentURL = parentURL
                         platform.requestDocumentImporter()
                     },
                     onRenameDocument: { doc in
-                        renameDocumentTitle = doc.name
-                        renamingDocument = doc
+                        textPromptInput = doc.name
+                        activeTextPrompt = .rename(doc)
                     },
                     onDeleteDocument: { doc in
                         deletingDocument = doc
@@ -117,9 +164,8 @@ struct LeafspanIPadRootView: View {
                 platform.requestWorkspacePicker()
                 return
             }
-            newFolderParentURL = nil
-            newNoteTitle = ""
-            isCreatingNote = true
+            textPromptInput = ""
+            activeTextPrompt = .newNote(parentURL: nil)
         }
         .modifier(
             IPadKeyboardShortcutBridge(
@@ -136,7 +182,14 @@ struct LeafspanIPadRootView: View {
             workspace.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
                 foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
             }
-            workspace.restoreLastWorkspaceIfAvailable()
+            let args = ProcessInfo.processInfo.arguments
+            if let flagIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_WORKSPACE"),
+               args.indices.contains(flagIndex + 1) {
+                let testPath = args[flagIndex + 1]
+                workspace.openWorkspaceForUITest(URL(fileURLWithPath: testPath, isDirectory: true))
+            } else {
+                workspace.restoreLastWorkspaceIfAvailable()
+            }
         }
         .background {
             Color.clear
@@ -181,51 +234,37 @@ struct LeafspanIPadRootView: View {
                 .environmentObject(appearance)
                 .presentationDetents([.medium, .large])
         }
-        .alert(String(localized: "New Note"), isPresented: $isCreatingNote) {
-            TextField(String(localized: "Note Title"), text: $newNoteTitle)
-            Button(String(localized: "Cancel"), role: .cancel) {
-                newNoteTitle = ""
-                newFolderParentURL = nil
-            }
-            Button(String(localized: "Create")) {
-                let title = newNoteTitle
-                let parent = newFolderParentURL
-                newNoteTitle = ""
-                newFolderParentURL = nil
-                if let created = workspace.createNewNote(title: title, inDirectory: parent) {
-                    foundation.updateSession(document: created) { $0.presentationMode = .edit }
+        .sheet(item: $activeTextPrompt) { prompt in
+            IPadTextPromptSheet(
+                title: prompt.title,
+                placeholder: prompt.fieldPlaceholder,
+                confirmTitle: prompt.confirmTitle,
+                initialValue: textPromptInput,
+                onConfirm: { value in
+                    textPromptInput = ""
+                    activeTextPrompt = nil
+                    switch prompt {
+                    case .newNote(let parentURL):
+                        if let created = workspace.createNewNote(title: value, inDirectory: parentURL) {
+                            foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                        }
+                    case .newFolder(let parentURL):
+                        _ = workspace.createNewFolder(name: value, inDirectory: parentURL)
+                    case .newMindMap(let parentURL):
+                        if let created = workspace.createNewMindMap(title: value, inDirectory: parentURL) {
+                            foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
+                        }
+                    case .rename(let doc):
+                        workspace.renameDocument(doc, to: value)
+                    }
+                },
+                onCancel: {
+                    textPromptInput = ""
+                    activeTextPrompt = nil
                 }
-            }
-        }
-        .alert(String(localized: "New Folder"), isPresented: $isCreatingFolder) {
-            TextField(String(localized: "Folder Name"), text: $newFolderTitle)
-            Button(String(localized: "Cancel"), role: .cancel) {
-                newFolderTitle = ""
-                newFolderParentURL = nil
-            }
-            Button(String(localized: "Create")) {
-                let name = newFolderTitle
-                let parent = newFolderParentURL
-                newFolderTitle = ""
-                newFolderParentURL = nil
-                _ = workspace.createNewFolder(name: name, inDirectory: parent)
-            }
-        }
-        .alert(String(localized: "New Mind Map"), isPresented: $isCreatingMindMap) {
-            TextField(String(localized: "Mind Map Title"), text: $newMindMapTitle)
-            Button(String(localized: "Cancel"), role: .cancel) {
-                newMindMapTitle = ""
-                newFolderParentURL = nil
-            }
-            Button(String(localized: "Create")) {
-                let title = newMindMapTitle
-                let parent = newFolderParentURL
-                newMindMapTitle = ""
-                newFolderParentURL = nil
-                if let created = workspace.createNewMindMap(title: title, inDirectory: parent) {
-                    foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
-                }
-            }
+            )
+            .environmentObject(appearance)
+            .presentationDetents([.height(220), .medium])
         }
         .sheet(isPresented: $isCreatingHandwritten) {
             IPadNewHandwrittenSheet(
@@ -255,22 +294,6 @@ struct LeafspanIPadRootView: View {
             .environmentObject(appearance)
             .presentationDetents([.medium])
         }
-        .alert(
-            String(localized: "Rename"),
-            isPresented: Binding(
-                get: { renamingDocument != nil },
-                set: { if !$0 { renamingDocument = nil } }
-            )
-        ) {
-            TextField(String(localized: "Document Name"), text: $renameDocumentTitle)
-            Button(String(localized: "Cancel"), role: .cancel) { renamingDocument = nil }
-            Button(String(localized: "Save")) {
-                if let doc = renamingDocument {
-                    workspace.renameDocument(doc, to: renameDocumentTitle)
-                }
-                renamingDocument = nil
-            }
-        }
         .confirmationDialog(
             String(localized: "Delete Document?"),
             isPresented: Binding(
@@ -293,17 +316,6 @@ struct LeafspanIPadRootView: View {
                 Text(deletingDocument?.name ?? "")
             }
         }
-        .alert(
-            String(localized: "Unable to Open Workspace"),
-            isPresented: Binding(
-                get: { workspace.errorMessage != nil },
-                set: { if !$0 { workspace.errorMessage = nil } }
-            )
-        ) {
-            Button(String(localized: "OK"), role: .cancel) { workspace.errorMessage = nil }
-        } message: {
-            Text(workspace.errorMessage ?? "")
-        }
     }
 
     private var appearanceToolbarButton: some View {
@@ -316,6 +328,60 @@ struct LeafspanIPadRootView: View {
         .popover(isPresented: $showsAppearancePopover) {
             IPadAppearancePopover()
                 .environmentObject(appearance)
+        }
+    }
+}
+
+private struct IPadTextPromptSheet: View {
+    let title: String
+    let placeholder: String
+    let confirmTitle: String
+    let onConfirm: (String) -> Void
+    let onCancel: () -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var text: String
+
+    init(
+        title: String,
+        placeholder: String,
+        confirmTitle: String,
+        initialValue: String,
+        onConfirm: @escaping (String) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.title = title
+        self.placeholder = placeholder
+        self.confirmTitle = confirmTitle
+        self.onConfirm = onConfirm
+        self.onCancel = onCancel
+        _text = State(initialValue: initialValue)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(placeholder, text: $text)
+                        .accessibilityIdentifier("leafspan.prompt.textField")
+                        .submitLabel(.done)
+                        .onSubmit { onConfirm(text) }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(appearance.theme.canvas)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel")) { onCancel() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(confirmTitle) { onConfirm(text) }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("leafspan.prompt.confirm")
+                }
+            }
         }
     }
 }

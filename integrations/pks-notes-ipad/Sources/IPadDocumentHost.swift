@@ -188,6 +188,7 @@ struct IPadDocumentHost: View {
                         }
                     }
                     .keyboardShortcut("[", modifiers: .command)
+                    .accessibilityIdentifier("leafspan.host.backToLibrary")
                 }
 
                 if foundation.isSplit {

@@ -39,6 +39,28 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B8FAE855FE36D3CEACBA80B7"
+               BuildableName = "LeafspanIPadTests.xctest"
+               BlueprintName = "LeafspanIPadTests"
+               ReferencedContainer = "container:LeafspanIPad.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "551F3653A4A4E6BD971E5858"
+               BuildableName = "LeafspanIPadUITests.xctest"
+               BlueprintName = "LeafspanIPadUITests"
+               ReferencedContainer = "container:LeafspanIPad.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

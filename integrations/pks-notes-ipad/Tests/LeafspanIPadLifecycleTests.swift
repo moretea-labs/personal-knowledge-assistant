@@ -1,0 +1,223 @@
+import Foundation
+import LeafspanShared
+import PDFKit
+import PencilKit
+import UIKit
+import XCTest
+@testable import Leafspan
+
+@MainActor
+final class LeafspanIPadLifecycleTests: XCTestCase {
+    private var tempWorkspace: URL!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        tempWorkspace = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanIPadTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempWorkspace, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        if let tempWorkspace {
+            try? FileManager.default.removeItem(at: tempWorkspace)
+        }
+        try await super.tearDown()
+    }
+
+    private func waitUntilScanned(_ coordinator: IPadWorkspaceCoordinator) async {
+        for _ in 0..<60 {
+            if !coordinator.isLoadingWorkspace && !coordinator.documents.isEmpty {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    func testWorkspaceFullCRUDCascadeAndFoundationMigration() async throws {
+        let initialSeed = tempWorkspace.appendingPathComponent("Seed.md")
+        try "# Seed".write(to: initialSeed, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
+            foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
+        }
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+
+        // Create folder + note with dot in name + handwritten starter flowchart
+        guard let folder = coordinator.createNewFolder(name: "Projects") else {
+            return XCTFail("Expected folder creation")
+        }
+        guard let note = coordinator.createNewNote(title: "v1.0 Notes", inDirectory: folder.url) else {
+            return XCTFail("Expected note creation")
+        }
+        guard let flow = await coordinator.createNewHandwrittenNote(
+            title: "System Flow",
+            canvasMode: .paged,
+            paperPreset: .a4,
+            orientation: .portrait,
+            starterTemplate: .flowchart,
+            inDirectory: folder.url,
+            selectImmediately: false
+        ) else {
+            return XCTFail("Expected handwritten flowchart creation")
+        }
+
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+        foundation.activatePrimary(note)
+        coordinator.toggleFavorite(note)
+        XCTAssertTrue(coordinator.isFavorite(note))
+        XCTAssertEqual(coordinator.selectedDocument?.id, note.id)
+
+        // Rename note preserving dots and .md extension
+        coordinator.renameDocument(note, to: "v1.2 Spec")
+        guard let renamedNote = coordinator.selectedDocument else {
+            return XCTFail("Expected selectedDocument after rename")
+        }
+        XCTAssertEqual(renamedNote.url.lastPathComponent, "v1.2 Spec.md")
+        XCTAssertTrue(coordinator.isFavorite(renamedNote))
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, renamedNote.id)
+
+        // Rename parent folder -> cascade migrates selectedDocument, favorites, openTabs, and foundation session
+        guard let liveFolder = coordinator.document(at: folder.url) else {
+            return XCTFail("Expected folder in coordinator tree")
+        }
+        coordinator.renameDocument(liveFolder, to: "Archive")
+        let archiveFolderURL = tempWorkspace.appendingPathComponent("Archive", isDirectory: true)
+        let migratedNoteURL = archiveFolderURL.appendingPathComponent("v1.2 Spec.md")
+        let migratedFlowURL = archiveFolderURL.appendingPathComponent("System Flow.leafnote")
+        XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, migratedNoteURL.standardizedFileURL)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, migratedNoteURL.standardizedFileURL.path)
+        XCTAssertTrue(coordinator.openTabs.contains(where: { $0.url.standardizedFileURL == migratedNoteURL.standardizedFileURL }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: migratedFlowURL.path))
+
+        // Duplicate note
+        guard let liveNote = coordinator.document(at: migratedNoteURL) else {
+            return XCTFail("Expected migrated note")
+        }
+        coordinator.duplicateDocument(liveNote)
+        let copyURL = archiveFolderURL.appendingPathComponent("v1.2 Spec Copy.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copyURL.path))
+
+        // Delete folder -> prunes selection, openTabs, favorites, and foundation primaryDocumentID
+        guard let archiveFolder = coordinator.document(at: archiveFolderURL) else {
+            return XCTFail("Expected Archive folder")
+        }
+        coordinator.deleteDocument(archiveFolder)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertNil(foundation.interaction.primaryDocumentID)
+        XCTAssertFalse(coordinator.openTabs.contains(where: { $0.url.path.hasPrefix(archiveFolderURL.path) }))
+    }
+
+    func testBacklinksDetectWikiAndEncodedMarkdownLinks() async throws {
+        let targetURL = tempWorkspace.appendingPathComponent("Design Architecture.md")
+        let referrerURL = tempWorkspace.appendingPathComponent("Daily Log.md")
+        let unrelatedURL = tempWorkspace.appendingPathComponent("Scratch.md")
+        try "# Design Architecture".write(to: targetURL, atomically: true, encoding: .utf8)
+        try "Linked from [[Design Architecture#Intro]] today.".write(to: referrerURL, atomically: true, encoding: .utf8)
+        try "No links here.".write(to: unrelatedURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        guard let targetDoc = coordinator.document(at: targetURL) else {
+            return XCTFail("Target doc missing")
+        }
+        let hits = await coordinator.backlinks(for: targetDoc)
+        XCTAssertEqual(hits.map(\.url.lastPathComponent), ["Daily Log.md"])
+    }
+
+    func testPDFAnnotationLifecycleAndDiskRoundTrip() throws {
+        let pdfURL = tempWorkspace.appendingPathComponent("Annotated.pdf")
+        let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { ctx in
+            ctx.beginPage()
+            ("Leafspan PDF Acceptance Line One" as NSString).draw(
+                at: CGPoint(x: 72, y: 120),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 18)]
+            )
+            ctx.beginPage()
+            ("Page Two Content" as NSString).draw(
+                at: CGPoint(x: 72, y: 120),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 18)]
+            )
+        }
+        try data.write(to: pdfURL, options: .atomic)
+
+        guard let doc = PDFDocument(url: pdfURL), let page1 = doc.page(at: 0) else {
+            return XCTFail("Unable to open generated PDF")
+        }
+
+        // Highlight + Note + Quadratic Bezier Ink annotation
+        let highlight = PDFAnnotation(bounds: CGRect(x: 70, y: 640, width: 220, height: 24), forType: .highlight, withProperties: nil)
+        highlight.color = UIColor.systemYellow.withAlphaComponent(0.45)
+        highlight.contents = "Important claim"
+        page1.addAnnotation(highlight)
+
+        let sticky = PDFAnnotation(bounds: CGRect(x: 320, y: 500, width: 28, height: 28), forType: .text, withProperties: nil)
+        sticky.color = UIColor.systemOrange
+        sticky.contents = "Follow up on experiment setup"
+        page1.addAnnotation(sticky)
+
+        let ink = PDFAnnotation(bounds: CGRect(x: 100, y: 400, width: 120, height: 60), forType: .ink, withProperties: nil)
+        let border = PDFBorder()
+        border.lineWidth = 3
+        ink.border = border
+        ink.color = UIColor.systemBlue
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 10, y: 10))
+        path.addQuadCurve(to: CGPoint(x: 100, y: 45), controlPoint: CGPoint(x: 55, y: 5))
+        ink.add(path)
+        page1.addAnnotation(ink)
+
+        XCTAssertTrue(doc.write(to: pdfURL))
+
+        guard let reopened = PDFDocument(url: pdfURL), let reopenedPage1 = reopened.page(at: 0) else {
+            return XCTFail("Failed reopening saved PDF")
+        }
+        XCTAssertEqual(reopened.pageCount, 2)
+        let types = Set(reopenedPage1.annotations.compactMap(\.type))
+        XCTAssertTrue(types.contains("Highlight"))
+        XCTAssertTrue(types.contains("Text"))
+        XCTAssertTrue(types.contains("Ink"))
+        XCTAssertTrue(reopenedPage1.annotations.contains(where: { $0.contents == "Follow up on experiment setup" }))
+    }
+
+    func testPencilKitPreviewRendererAndCGContextSketchDiagram() async throws {
+        let renderer = IPadPencilKitInkPreviewRenderer()
+        let page = LeafspanInkPageDescriptor(
+            id: LeafspanInkPageID(rawValue: "page-1"),
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 600, height: 800))
+        )
+        let pngData = try await renderer.render(
+            payload: Data(),
+            format: .pencilKitDrawingV1,
+            page: page,
+            output: .png
+        )
+        XCTAssertEqual(Array(pngData.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+
+        let starter = LeafspanHandwrittenStarterTemplate.starterDiagram(
+            for: .flowchart,
+            pageID: page.id,
+            canvasSize: page.coordinateSpace.canvasSize
+        )
+        let composite = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 800)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
+            LeafspanSketchCGContextRenderer.drawDiagram(
+                nodes: starter.nodes,
+                connectors: starter.connectors,
+                in: ctx.cgContext,
+                scale: 1.0,
+                originOffset: .zero,
+                compactThumbnail: false
+            )
+        }
+        let diagramPNG = try XCTUnwrap(composite.pngData())
+        XCTAssertGreaterThan(diagramPNG.count, 500)
+    }
+}

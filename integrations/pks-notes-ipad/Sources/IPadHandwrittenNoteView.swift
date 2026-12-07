@@ -757,6 +757,7 @@ struct IPadHandwrittenNoteView: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(String(localized: "Shapes"))
+                .accessibilityIdentifier("leafspan.handwritten.shapes")
 
                 if !isShapeSelectMode && inkState.tool.kind == .eraser {
                     dividerBar
@@ -856,6 +857,7 @@ struct IPadHandwrittenNoteView: View {
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
                 .keyboardShortcut("z", modifiers: .command)
+                .accessibilityIdentifier("leafspan.handwritten.undo")
 
                 Button {
                     performUnifiedRedo()
@@ -868,6 +870,7 @@ struct IPadHandwrittenNoteView: View {
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
+                .accessibilityIdentifier("leafspan.handwritten.redo")
 
                 dividerBar
 
@@ -921,6 +924,7 @@ struct IPadHandwrittenNoteView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.handwritten.addPage")
                 } else {
                     Button {
                         currentPageIndex = max(0, currentPageIndex - 1)
@@ -949,6 +953,7 @@ struct IPadHandwrittenNoteView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.handwritten.pages")
                     .popover(isPresented: $showsPagesPopover) {
                         pagesPopover
                     }
@@ -981,6 +986,7 @@ struct IPadHandwrittenNoteView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.handwritten.addPage")
                 }
 
                 IPadZoomResetBadge(

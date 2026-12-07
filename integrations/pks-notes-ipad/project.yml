@@ -33,4 +33,41 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: K848A29AJ5
     scheme:
-      testTargets: []
+      testTargets:
+        - LeafspanIPadTests
+        - LeafspanIPadUITests
+  LeafspanIPadTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: LeafspanIPad
+      - package: LeafspanShared
+        product: LeafspanShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moretea.pks.notes.tests
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "2"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Leafspan.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Leafspan"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: K848A29AJ5
+  LeafspanIPadUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: LeafspanIPad
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moretea.pks.notes.uitests
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "2"
+        TEST_TARGET_NAME: LeafspanIPad
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: K848A29AJ5

@@ -48,6 +48,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         activateWorkspace(url, persistBookmark: true)
     }
 
+    func openWorkspaceForUITest(_ url: URL) {
+        activateWorkspace(url, persistBookmark: false)
+    }
+
     func restoreLastWorkspaceIfAvailable() {
         guard !didAttemptWorkspaceRestore else { return }
         didAttemptWorkspaceRestore = true
