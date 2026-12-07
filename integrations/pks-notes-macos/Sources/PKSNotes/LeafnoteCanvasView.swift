@@ -2,6 +2,7 @@ import AppKit
 import LeafspanShared
 import PencilKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Native macOS reader and mouse/keyboard vector whiteboard editor for `.leafnote` packages.
 ///
@@ -313,6 +314,20 @@ struct LeafnoteCanvasView: View {
             }
             .buttonStyle(.borderless)
             .help("Copy Markdown embed link (![[...leafnote]])")
+
+            Menu {
+                Button("Export PNG…") {
+                    Task { await exportPNG() }
+                }
+                Button("Export PDF…") {
+                    Task { await exportPDF() }
+                }
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .font(.caption.weight(.medium))
+            }
+            .menuStyle(.borderlessButton)
+            .help("Export whiteboard as PNG or PDF")
 
             if let statusBanner {
                 Text(statusBanner)
@@ -745,5 +760,236 @@ struct LeafnoteCanvasView: View {
         Task {
             try? await targetStore.saveDocument(updated)
         }
+    }
+
+    @MainActor
+    private func exportPNG() async {
+        guard let page = activePage else { return }
+        let pageInk = await renderInkImage(for: page)
+        guard let data = LeafnoteCanvasExporter.pngData(
+            page: page,
+            inkImage: pageInk,
+            nodes: activeNodes,
+            connectors: activeConnectors
+        ) else {
+            flashStatus("Export failed")
+            return
+        }
+        presentSavePanel(
+            data: data,
+            suggestedFilename: url.deletingPathExtension().lastPathComponent + ".png",
+            contentType: .png
+        )
+    }
+
+    @MainActor
+    private func exportPDF() async {
+        guard let descriptor, !descriptor.pages.isEmpty else { return }
+        var pageInputs: [(page: LeafspanInkPageDescriptor, inkImage: NSImage?, nodes: [LeafspanCanvasNode], connectors: [LeafspanCanvasConnector])] = []
+        for page in descriptor.pages {
+            let pageInk = await renderInkImage(for: page)
+            let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
+            let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
+            pageInputs.append((page, pageInk, pageNodes, pageConnectors))
+        }
+        guard let data = LeafnoteCanvasExporter.pdfData(pages: pageInputs) else {
+            flashStatus("Export failed")
+            return
+        }
+        presentSavePanel(
+            data: data,
+            suggestedFilename: url.deletingPathExtension().lastPathComponent + ".pdf",
+            contentType: .pdf
+        )
+    }
+
+    private func renderInkImage(for page: LeafspanInkPageDescriptor) async -> NSImage? {
+        guard let descriptor,
+              let layer = descriptor.layers.first(where: { $0.pageID == page.id }),
+              let payload = try? await store.loadPayload(for: layer),
+              let drawing = try? PKDrawing(data: payload),
+              !drawing.bounds.isEmpty else {
+            return nil
+        }
+        let rect = CGRect(
+            x: 0,
+            y: 0,
+            width: max(320, page.coordinateSpace.canvasSize.width),
+            height: max(320, page.coordinateSpace.canvasSize.height)
+        )
+        return drawing.image(from: rect, scale: 2.0)
+    }
+
+    @MainActor
+    private func presentSavePanel(data: Data, suggestedFilename: String, contentType: UTType) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [contentType]
+        panel.nameFieldStringValue = suggestedFilename
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            try data.write(to: destination, options: .atomic)
+            flashStatus("Exported \(destination.lastPathComponent)")
+        } catch {
+            flashStatus(error.localizedDescription)
+        }
+    }
+}
+
+@MainActor
+enum LeafnoteCanvasExporter {
+    static func pngData(
+        page: LeafspanInkPageDescriptor,
+        inkImage: NSImage?,
+        nodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector]
+    ) -> Data? {
+        let size = CGSize(
+            width: max(320, page.coordinateSpace.canvasSize.width),
+            height: max(320, page.coordinateSpace.canvasSize.height)
+        )
+        let view = exportSurface(size: size, inkImage: inkImage, nodes: nodes, connectors: connectors)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2.0
+        guard let cgImage = renderer.cgImage else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    static func pdfData(
+        pages: [(page: LeafspanInkPageDescriptor, inkImage: NSImage?, nodes: [LeafspanCanvasNode], connectors: [LeafspanCanvasConnector])]
+    ) -> Data? {
+        guard !pages.isEmpty else { return nil }
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
+        var initialBox = CGRect(
+            origin: .zero,
+            size: CGSize(
+                width: max(320, pages[0].page.coordinateSpace.canvasSize.width),
+                height: max(320, pages[0].page.coordinateSpace.canvasSize.height)
+            )
+        )
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &initialBox, nil) else { return nil }
+
+        for entry in pages {
+            let size = CGSize(
+                width: max(320, entry.page.coordinateSpace.canvasSize.width),
+                height: max(320, entry.page.coordinateSpace.canvasSize.height)
+            )
+            var mediaBox = CGRect(origin: .zero, size: size)
+            let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size) as CFData
+            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
+            let view = exportSurface(size: size, inkImage: entry.inkImage, nodes: entry.nodes, connectors: entry.connectors)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2.0
+            renderer.render { _, draw in
+                draw(ctx)
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return data as Data
+    }
+
+    @ViewBuilder
+    private static func exportSurface(
+        size: CGSize,
+        inkImage: NSImage?,
+        nodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector]
+    ) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.white
+            if let inkImage {
+                Image(nsImage: inkImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: size.width, height: size.height)
+            }
+            Canvas { context, _ in
+                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                for conn in connectors {
+                    guard let from = nodesByID[conn.fromNodeID],
+                          let to = nodesByID[conn.toNodeID] else { continue }
+                    let c1 = CGPoint(x: from.x + from.width * 0.5, y: from.y + from.height * 0.5)
+                    let c2 = CGPoint(x: to.x + to.width * 0.5, y: to.y + to.height * 0.5)
+                    let s1 = CGSize(width: from.width, height: from.height)
+                    let s2 = CGSize(width: to.width, height: to.height)
+                    let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
+                    let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
+                    let sketch = LeafspanSketchGeometry.connectorSketch(
+                        from: start,
+                        to: end,
+                        style: conn.style,
+                        seed: conn.id,
+                        roughness: 1.0,
+                        arrowLength: 10
+                    )
+                    let strokeStyle: StrokeStyle = conn.style == .dashed
+                        ? StrokeStyle(lineWidth: 2, lineCap: .round, dash: [7, 5])
+                        : StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                    context.stroke(Path(sketch.curve.cgPath()), with: .color(.accentColor.opacity(0.85)), style: strokeStyle)
+                    context.stroke(Path(sketch.arrowhead.cgPath()), with: .color(.accentColor), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                }
+            }
+            .frame(width: size.width, height: size.height)
+
+            ForEach(nodes) { node in
+                let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
+                let stroke = LeafspanDiagramPalette.color(fromHex: node.strokeColorHex)
+                let fillStyle = node.effectiveFillStyle
+                let roughness = CGFloat(node.effectiveRoughness)
+                let washFill = fill ?? (node.shape == .sticky ? Color(red: 1.0, green: 0.96, blue: 0.72) : Color(red: 0.97, green: 0.97, blue: 0.98))
+                let outlineStroke = stroke ?? (node.shape == .sticky ? Color.orange.opacity(0.65) : Color(white: 0.22))
+                ZStack {
+                    if node.shape != .text {
+                        Group {
+                            switch node.shape {
+                            case .rectangle, .sticky:
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .rounded:
+                                Capsule()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .ellipse:
+                                Ellipse()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .diamond:
+                                LeafspanDiamondShape()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .text:
+                                Color.clear
+                            }
+                        }
+                        if fillStyle == .hachure || fillStyle == .crossHatch {
+                            LeafspanSketchHachureShape(
+                                shape: node.shape,
+                                seed: node.id,
+                                crossHatch: fillStyle == .crossHatch,
+                                roughness: roughness
+                            )
+                            .stroke(
+                                (fill ?? Color.accentColor.opacity(0.25)).opacity(0.68),
+                                style: StrokeStyle(lineWidth: 1.3, lineCap: .round)
+                            )
+                        }
+                        LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
+                            .stroke(outlineStroke, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                        LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
+                            .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                    }
+                    Text(node.title.isEmpty ? "Node" : node.title)
+                        .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: 13, bold: node.shape != .text))
+                        .foregroundStyle(Color(white: 0.12))
+                        .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                        .padding(.horizontal, node.shape == .diamond ? 20 : 10)
+                        .padding(.vertical, 6)
+                }
+                .frame(width: node.width, height: node.height)
+                .position(x: node.x + node.width * 0.5, y: node.y + node.height * 0.5)
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 }
