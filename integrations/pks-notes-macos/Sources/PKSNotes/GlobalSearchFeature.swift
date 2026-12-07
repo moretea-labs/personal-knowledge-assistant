@@ -1498,10 +1498,9 @@ private struct GlobalSearchPalette: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(
-                    isActive ? Color(nsColor: .controlBackgroundColor) : Color.clear,
+                    isActive ? Color.primary.opacity(0.10) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                 )
-                .shadow(color: isActive ? Color.black.opacity(0.08) : .clear, radius: 1, y: 0.5)
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -1523,12 +1522,8 @@ private struct GlobalSearchPalette: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 3.5)
                                 .background(
-                                    selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                                    selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04),
                                     in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(selected ? Color.accentColor.opacity(0.32) : .clear, lineWidth: 0.75)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -2029,13 +2024,9 @@ private struct GlobalSearchPalette: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 selected
-                    ? Color.accentColor.opacity(0.14)
+                    ? Color.accentColor.opacity(0.16)
                     : (hovered ? Color.primary.opacity(0.04) : .clear),
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor.opacity(0.28) : .clear, lineWidth: 0.75)
             )
             .contentShape(Rectangle())
         }
