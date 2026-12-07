@@ -6,3 +6,4 @@ pks.config.json
 xcuserdata/
 native/pks-core/target/
 .build/
+.forge/

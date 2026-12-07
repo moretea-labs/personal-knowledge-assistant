@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.moretea.leafspan.nightly</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>/Users/greyson/DevProjects/personal-knowledge-system/scripts/run_leafspan_nightly_regression.py</string>
+        <string>--source-mode</string>
+        <string>clean-head</string>
+        <string>--stages</string>
+        <string>all</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>3</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/Users/greyson/DevProjects/personal-knowledge-system/.forge/leafspan/nightly-regression/launchd.stdout.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/greyson/DevProjects/personal-knowledge-system/.forge/leafspan/nightly-regression/launchd.stderr.log</string>
+    <key>WorkingDirectory</key>
+    <string>/Users/greyson/DevProjects/personal-knowledge-system</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+</dict>
+</plist>
