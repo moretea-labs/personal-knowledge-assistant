@@ -2032,7 +2032,6 @@ private struct GlobalSearchPalette: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
         .accessibilityValue(item.accessibilityDetails(chinese: chinese))
         .accessibilityHint(chinese ? "选择此结果；按回车打开" : "Selects this result; press Return to open")
