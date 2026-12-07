@@ -833,11 +833,19 @@ impl PksHandle {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let mut purged_chunks = 0usize;
-        for id in &expired_ids {
-            tx.execute("DELETE FROM chunks_fts WHERE document_id=?1", params![id])?;
-            purged_chunks += tx.execute("DELETE FROM chunks WHERE document_id=?1", params![id])?;
-        }
+        // DL-03 historical & orphan derived-content purge: soft-deleted tombstones
+        // (even within the retention window) and dangling document_ids must never
+        // retain full body text in `chunks` or `chunks_fts`.
+        tx.execute(
+            "DELETE FROM chunks_fts
+             WHERE document_id NOT IN (SELECT id FROM documents WHERE deleted_at IS NULL)",
+            [],
+        )?;
+        let purged_chunks = tx.execute(
+            "DELETE FROM chunks
+             WHERE document_id NOT IN (SELECT id FROM documents WHERE deleted_at IS NULL)",
+            [],
+        )?;
 
         let mut purged_documents = 0usize;
         for id in &expired_ids {

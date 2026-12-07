@@ -37,17 +37,17 @@ export class Indexer {
         const expired = this.db.db.prepare(`SELECT id FROM documents WHERE deleted_at IS NOT NULL AND julianday(deleted_at) < julianday('now') - ? AND NOT EXISTS (SELECT 1 FROM medical_observations m WHERE m.source_document_id = documents.id AND m.verified = 1)`).all(days);
         await this.db.beginWrite();
         try {
-            let purgedChunks = 0, purgedDocuments = 0;
-            const delFts = this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?');
-            const delChunks = this.db.db.prepare('DELETE FROM chunks WHERE document_id=?');
-            const delEnt = this.db.db.prepare('DELETE FROM document_entities WHERE document_id=?');
-            const delRec = this.db.db.prepare('DELETE FROM structured_records WHERE source_document_id=? AND authority != ?');
+            // DL-03 historical & orphan derived-content purge: tombstones (even inside the
+            // retention window) and dangling document_ids must never retain derived body text
+            // in chunks/chunks_fts. User-verified medical observations and user_correction
+            // structured records are strictly preserved.
+            this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id NOT IN (SELECT id FROM documents WHERE deleted_at IS NULL)').run();
+            const purgedChunks = Number(this.db.db.prepare('DELETE FROM chunks WHERE document_id NOT IN (SELECT id FROM documents WHERE deleted_at IS NULL)').run().changes || 0);
+            this.db.db.prepare('DELETE FROM document_entities WHERE document_id NOT IN (SELECT id FROM documents WHERE deleted_at IS NULL)').run();
+            this.db.db.prepare('DELETE FROM structured_records WHERE authority != ? AND source_document_id NOT IN (SELECT id FROM documents WHERE deleted_at IS NULL)').run('user_correction');
+            let purgedDocuments = 0;
             const delDoc = this.db.db.prepare('DELETE FROM documents WHERE id=?');
             for (const row of expired) {
-                delFts.run(row.id);
-                purgedChunks += Number(delChunks.run(row.id).changes || 0);
-                delEnt.run(row.id);
-                delRec.run(row.id, 'user_correction');
                 purgedDocuments += Number(delDoc.run(row.id).changes || 0);
             }
             const purgedSyncStates = Number(this.db.db.prepare(`DELETE FROM sync_state WHERE julianday(last_scan_at) < julianday('now') - ? AND NOT EXISTS (SELECT 1 FROM documents WHERE documents.source_id = sync_state.source_id)`).run(days).changes || 0);

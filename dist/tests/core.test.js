@@ -821,6 +821,46 @@ test('Indexer.purgeExpiredIndexData removes expired tombstones and preserves ver
         x.svc.db.close();
     }
 });
+test('Indexer.purgeExpiredIndexData cleans historical soft-deleted and dangling orphan chunks idempotently', async () => {
+    const x = await setup();
+    try {
+        const db = x.svc.db.db;
+        db.exec(`
+      PRAGMA foreign_keys = OFF;
+      INSERT INTO sources (id, type, name, root_uri, created_at, updated_at)
+      VALUES ('src_hist', 'local', 'Hist', '/tmp/hist', datetime('now', '-10 days'), datetime('now', '-10 days'));
+      INSERT INTO documents (id, source_id, source_type, uri, canonical_uri, title, index_status, deleted_at, created_at, modified_at)
+      VALUES
+        ('doc_recent_del', 'src_hist', 'local', '/tmp/hist/del.md', '/tmp/hist/del.md', 'RecentDel', 'deleted', datetime('now', '-2 days'), datetime('now', '-10 days'), datetime('now', '-2 days')),
+        ('doc_active', 'src_hist', 'local', '/tmp/hist/live.md', '/tmp/hist/live.md', 'Active', 'indexed', NULL, datetime('now', '-10 days'), datetime('now', '-1 day'));
+      INSERT INTO chunks (id, document_id, ordinal, text, start_offset, end_offset, content_hash)
+      VALUES
+        ('chk_hist_del', 'doc_recent_del', 0, 'legacy soft-deleted body', 0, 24, 'h_del'),
+        ('chk_dangling', 'doc_ghost_missing', 0, 'dangling ghost body', 0, 19, 'h_ghost'),
+        ('chk_active', 'doc_active', 0, 'live active body', 0, 16, 'h_live');
+      INSERT INTO chunks_fts (chunk_id, document_id, title, text)
+      VALUES
+        ('chk_hist_del', 'doc_recent_del', 'RecentDel', 'legacy soft-deleted body'),
+        ('chk_dangling', 'doc_ghost_missing', 'Ghost', 'dangling ghost body'),
+        ('chk_active', 'doc_active', 'Active', 'live active body');
+      INSERT INTO medical_observations (id, observation_type, value, unit, observed_at, source_document_id, extraction_method, confidence, verified, created_at)
+      VALUES ('obs_hist_v', 'creatinine', 88, 'umol/L', '2026-01-01', 'doc_recent_del', 'manual', 1.0, 1, datetime('now', '-2 days'));
+      PRAGMA foreign_keys = ON;
+    `);
+        const first = await x.svc.indexer.purgeExpiredIndexData(30);
+        assert.equal(first.purgedDocuments, 0);
+        assert.equal(first.purgedChunks, 2);
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM chunks').get().n, 1);
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM chunks_fts').get().n, 1);
+        assert.equal(db.prepare("SELECT COUNT(*) n FROM medical_observations WHERE id='obs_hist_v'").get().n, 1);
+        const second = await x.svc.indexer.purgeExpiredIndexData(30);
+        assert.equal(second.purgedDocuments, 0);
+        assert.equal(second.purgedChunks, 0);
+    }
+    finally {
+        x.svc.db.close();
+    }
+});
 test('KnowledgeDB.maintainStorage vacuums fragmented freelist pages above threshold', async () => {
     const x = await setup();
     try {

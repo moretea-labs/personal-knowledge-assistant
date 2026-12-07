@@ -63,7 +63,8 @@ fn purge_expired_index_data_only_removes_tombstones_past_retention() {
     let writer = Connection::open(&path).unwrap();
     writer
         .execute_batch(
-            "INSERT INTO sources (id, type, name, root_uri, created_at, updated_at)
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO sources (id, type, name, root_uri, created_at, updated_at)
              VALUES ('src_old', 'local', 'Old', '/tmp/old', datetime('now', '-60 days'), datetime('now', '-60 days'));
              INSERT INTO documents (id, source_id, source_type, uri, canonical_uri, title, index_status, deleted_at, created_at, modified_at)
              VALUES
@@ -97,6 +98,59 @@ fn purge_expired_index_data_only_removes_tombstones_past_retention() {
         .query_row("SELECT COUNT(*) FROM chunks_fts WHERE document_id='doc_expired'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(remaining_fts, 0);
+
+    drop(writer);
+    drop(core);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn purge_expired_index_data_cleans_historical_soft_deleted_and_dangling_orphan_chunks() {
+    let root = std::env::temp_dir().join(format!("pks-purge-orphan-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let mut core = PksHandle::open_embedded(&path).unwrap();
+
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO sources (id, type, name, root_uri, created_at, updated_at)
+             VALUES ('src_hist', 'local', 'Hist', '/tmp/hist', datetime('now', '-10 days'), datetime('now', '-10 days'));
+             INSERT INTO documents (id, source_id, source_type, uri, canonical_uri, title, index_status, deleted_at, created_at, modified_at)
+             VALUES
+               ('doc_recent_del', 'src_hist', 'local', '/tmp/hist/del.md', '/tmp/hist/del.md', 'RecentDel', 'deleted', datetime('now', '-2 days'), datetime('now', '-10 days'), datetime('now', '-2 days')),
+               ('doc_active', 'src_hist', 'local', '/tmp/hist/live.md', '/tmp/hist/live.md', 'Active', 'indexed', NULL, datetime('now', '-10 days'), datetime('now', '-1 day'));
+             INSERT INTO chunks (id, document_id, ordinal, text, start_offset, end_offset, content_hash)
+             VALUES
+               ('chk_hist_del', 'doc_recent_del', 0, 'legacy soft-deleted body', 0, 24, 'h_del'),
+               ('chk_dangling', 'doc_ghost_missing', 0, 'dangling ghost body', 0, 19, 'h_ghost'),
+               ('chk_active', 'doc_active', 0, 'live active body', 0, 16, 'h_live');
+             INSERT INTO chunks_fts (chunk_id, document_id, title, text)
+             VALUES
+               ('chk_hist_del', 'doc_recent_del', 'RecentDel', 'legacy soft-deleted body'),
+               ('chk_dangling', 'doc_ghost_missing', 'Ghost', 'dangling ghost body'),
+               ('chk_active', 'doc_active', 'Active', 'live active body');"
+        )
+        .unwrap();
+
+    let first = core.purge_expired_index_data(30).unwrap();
+    assert_eq!(first.purged_documents, 0);
+    assert_eq!(first.purged_chunks, 2);
+
+    let remaining_chunks: i64 = writer
+        .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+        .unwrap();
+    let remaining_fts: i64 = writer
+        .query_row("SELECT COUNT(*) FROM chunks_fts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining_chunks, 1);
+    assert_eq!(remaining_fts, 1);
+
+    // Idempotent second call
+    let second = core.purge_expired_index_data(30).unwrap();
+    assert_eq!(second.purged_documents, 0);
+    assert_eq!(second.purged_chunks, 0);
 
     drop(writer);
     drop(core);
