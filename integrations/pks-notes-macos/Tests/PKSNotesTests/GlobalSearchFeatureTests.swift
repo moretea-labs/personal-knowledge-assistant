@@ -932,4 +932,50 @@ extension GlobalSearchFeatureTests {
         )
         XCTAssertEqual(ranked.map(\.title), ["Budget", "Budget plan.pdf", "notes.md"])
     }
+
+    @MainActor
+    func testActiveWorkspaceSearchAlwaysRunsWhenWorkspaceIsOpen() {
+        XCTAssertTrue(
+            GlobalSearchResults.shouldSearchActiveWorkspace(
+                shouldStartSearch: true,
+                hasActiveWorkspace: true
+            )
+        )
+        XCTAssertFalse(
+            GlobalSearchResults.shouldSearchActiveWorkspace(
+                shouldStartSearch: true,
+                hasActiveWorkspace: false
+            )
+        )
+        XCTAssertFalse(
+            GlobalSearchResults.shouldSearchActiveWorkspace(
+                shouldStartSearch: false,
+                hasActiveWorkspace: true
+            )
+        )
+    }
+
+    func testTwoCharacterCJKSpotlightQuerySearchesIndexedContent() {
+        let twoHan = GlobalSpotlightLookup.searchPredicate(for: "笔记")
+        XCTAssertTrue(twoHan.evaluate(with: [
+            NSMetadataItemFSNameKey: "untitled.md",
+            NSMetadataItemPathKey: "/Users/test/untitled.md",
+            "kMDItemTextContent": "这是一篇关于笔记架构的文档"
+        ]))
+        XCTAssertFalse(twoHan.evaluate(with: [
+            NSMetadataItemFSNameKey: "untitled.md",
+            NSMetadataItemPathKey: "/Users/test/untitled.md",
+            "kMDItemTextContent": "无关内容"
+        ]))
+    }
+
+    func testGlobalSearchHighlightMarksMatchingTerms() {
+        let highlighted = GlobalSearchHighlight.attributed(
+            "Leafspan 笔记搜索优化",
+            query: "leafspan 笔记",
+            baseFont: .body
+        )
+        let coloredRuns = highlighted.runs.filter { $0.foregroundColor != nil }
+        XCTAssertGreaterThanOrEqual(coloredRuns.count, 2)
+    }
 }

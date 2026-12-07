@@ -677,6 +677,24 @@ final class GlobalSearchResults: ObservableObject {
         scheduleSearch()
     }
 
+    func toggleScope() {
+        guard hasActiveWorkspace else { return }
+        if directoryScope != nil || scope == .workspace {
+            setScope(.global)
+        } else {
+            setScope(.workspace)
+        }
+    }
+
+    /// Active Leafspan workspace notes and bodies are always searchable whenever
+    /// a workspace is open, independent of the optional Additional Indexed Folders setting.
+    static func shouldSearchActiveWorkspace(
+        shouldStartSearch: Bool,
+        hasActiveWorkspace: Bool
+    ) -> Bool {
+        shouldStartSearch && hasActiveWorkspace
+    }
+
     func setTypeFilter(_ filter: GlobalSearchTypeFilter) {
         guard availableTypeFilters.contains(filter), typeFilter != filter else { return }
         typeFilter = filter
@@ -760,11 +778,13 @@ final class GlobalSearchResults: ObservableObject {
         let indexedFoldersEnabled = shouldSearch && UserDefaults.standard.bool(
             forKey: GlobalSearchPreferences.indexedFoldersEnabledKey
         )
-        let notesModel = shouldSearch && (indexedFoldersEnabled || workspaceOnly)
-            ? (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel
-            : nil
+        let activeModel = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel
+        let notesModel = Self.shouldSearchActiveWorkspace(
+            shouldStartSearch: shouldSearch,
+            hasActiveWorkspace: activeModel?.root != nil
+        ) ? activeModel : nil
         spotlightSearchPending = shouldSearch && !workspaceOnly
-        workspaceSearchPending = shouldSearch && notesModel != nil
+        workspaceSearchPending = notesModel != nil
         librarySearchPending = shouldSearch && indexedFoldersEnabled && !workspaceOnly
         updateLoadingState()
 
@@ -777,6 +797,31 @@ final class GlobalSearchResults: ObservableObject {
         spotlightHits = []
         publish()
         guard shouldSearch else { return }
+
+        // Start local active-workspace search quickly (35ms debounce) so note
+        // titles and bodies appear almost immediately without waiting on Spotlight.
+        if let notesModel {
+            self.workspaceSearchTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 35_000_000)
+                guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
+                let result = await notesModel.searchWorkspace(text, within: scopedDirectory) { [weak self] partial in
+                    guard let self, !Task.isCancelled, self.searchGeneration == generation,
+                          self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+                    self.workspaceHits = partial.hits
+                    self.workspaceCoverage = partial.coverage
+                    self.publish()
+                }
+                guard !Task.isCancelled, self.searchGeneration == generation,
+                      self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+                self.workspaceHits = result.hits
+                self.workspaceCoverage = result.coverage
+                self.updateStatusMessage()
+                self.publish()
+                self.workspaceSearchPending = false
+                self.workspaceSearchTask = nil
+                self.updateLoadingState()
+            }
+        }
 
         searchTask = Task { [weak self] in
             guard let self else { return }
@@ -796,31 +841,10 @@ final class GlobalSearchResults: ObservableObject {
                 // A slow or unavailable metadata index must not leave the palette
                 // looking stuck. Late Spotlight results are still accepted.
                 Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
                     guard let self, self.searchGeneration == generation,
                           self.spotlightSearchPending else { return }
                     self.spotlightSearchPending = false
-                    self.updateLoadingState()
-                }
-            }
-
-            if let notesModel {
-                self.workspaceSearchTask = Task { [weak self] in
-                    let result = await notesModel.searchWorkspace(text, within: scopedDirectory) { [weak self] partial in
-                        guard let self, !Task.isCancelled, self.searchGeneration == generation,
-                              self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                        self.workspaceHits = partial.hits
-                        self.workspaceCoverage = partial.coverage
-                        self.publish()
-                    }
-                    guard let self, !Task.isCancelled, self.searchGeneration == generation,
-                          self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                    self.workspaceHits = result.hits
-                    self.workspaceCoverage = result.coverage
-                    self.updateStatusMessage()
-                    self.publish()
-                    self.workspaceSearchPending = false
-                    self.workspaceSearchTask = nil
                     self.updateLoadingState()
                 }
             }
@@ -1069,7 +1093,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         dismiss()
         results.start()
         let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 520),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
@@ -1088,7 +1112,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         window.contentView = NSHostingView(rootView: GlobalSearchPalette(results: results))
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
-            window.setFrameOrigin(NSPoint(x: frame.midX - 340, y: frame.maxY - 570))
+            window.setFrameOrigin(NSPoint(x: frame.midX - 390, y: frame.maxY - 590))
         } else {
             window.center()
         }
@@ -1100,17 +1124,36 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                     eventWindowNumber: event.windowNumber,
                     panelWindowNumber: panel.windowNumber,
                     keyWindowNumber: NSApp.keyWindow?.windowNumber
-                  ),
-                  Self.shouldHandlePaletteKey(
-                    keyCode: event.keyCode,
-                    modifiers: event.modifierFlags
                   ) else { return event }
-            switch event.keyCode {
-            case 53: self.dismiss(); return nil
-            case 125: self.results.moveSelection(1); return nil
-            case 126: self.results.moveSelection(-1); return nil
-            default: return event
+
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift, .capsLock])
+
+            if Self.shouldHandlePaletteKey(keyCode: event.keyCode, modifiers: event.modifierFlags) {
+                switch event.keyCode {
+                case 53: self.dismiss(); return nil
+                case 125: self.results.moveSelection(1); return nil
+                case 126: self.results.moveSelection(-1); return nil
+                default: return event
+                }
             }
+
+            // Tab switches between Global and This Workspace when a workspace is active.
+            if event.keyCode == 48, mods.isEmpty, self.results.hasActiveWorkspace {
+                self.results.toggleScope()
+                return nil
+            }
+            // ⌘↵ reveals the selected file/folder/app in Finder.
+            if event.keyCode == 36, mods == .command, let selected = self.results.selected {
+                self.reveal(selected)
+                return nil
+            }
+            // ⌘Y opens Quick Look preview for the selected item when supported.
+            if event.keyCode == 16, mods == .command, let selected = self.results.selected,
+               selected.supportsQuickLook {
+                self.preview(selected)
+                return nil
+            }
+            return event
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -1270,9 +1313,50 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
 }
 
 
+enum GlobalSearchHighlight {
+    static func attributed(
+        _ text: String,
+        query: String,
+        baseFont: Font,
+        highlightColor: Color = .accentColor
+    ) -> AttributedString {
+        var result = AttributedString(text)
+        result.font = baseFont
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !text.isEmpty else { return result }
+
+        let tokens = trimmed
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+            .filter { !$0.isEmpty }
+        let terms = tokens.isEmpty ? [trimmed] : tokens
+
+        for term in terms {
+            var searchStart = text.startIndex
+            while searchStart < text.endIndex,
+                  let range = text.range(
+                    of: term,
+                    options: [.caseInsensitive, .diacriticInsensitive],
+                    range: searchStart..<text.endIndex
+                  ) {
+                if let attrLower = AttributedString.Index(range.lowerBound, within: result),
+                   let attrUpper = AttributedString.Index(range.upperBound, within: result) {
+                    result[attrLower..<attrUpper].foregroundColor = highlightColor
+                    result[attrLower..<attrUpper].backgroundColor = highlightColor.opacity(0.14)
+                }
+                searchStart = range.upperBound
+            }
+        }
+        return result
+    }
+}
+
 private struct GlobalSearchPalette: View {
     @ObservedObject var results: GlobalSearchResults
     @FocusState private var searchFocused: Bool
+    @State private var hoveredID: String?
+    @State private var previewExcerpt: String?
+    @State private var previewItemID: String?
 
     private var chinese: Bool {
         AppLanguage.current.resolved == .simplifiedChinese
@@ -1286,34 +1370,41 @@ private struct GlobalSearchPalette: View {
         chinese ? "\(results.items.count) 个结果" : "\(results.items.count) results"
     }
 
+    private var workspaceRoot: URL? {
+        (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             searchHeader
             filterBar
             Divider().opacity(0.55)
-            resultArea
+            resultBody
             footer
         }
         .onAppear {
             DispatchQueue.main.async { searchFocused = true }
         }
-        .frame(width: 680, height: 500)
+        .task(id: results.selected?.id) {
+            await loadPreviewForSelectedItem()
+        }
+        .frame(width: 780, height: 520)
         .background(.regularMaterial)
     }
 
     private var searchHeader: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 
             TextField(
-                chinese ? "搜索应用、文件和文档内容" : "Search apps, files and document contents",
+                chinese ? "搜索笔记正文、文件名、PDF 或应用…" : "Search note content, files, PDFs, or apps…",
                 text: $results.query
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 18, weight: .regular))
+            .font(.system(size: 17.5, weight: .regular))
             .focused($searchFocused)
             .onSubmit {
                 if let item = results.selected {
@@ -1326,6 +1417,7 @@ private struct GlobalSearchPalette: View {
             if results.loading {
                 ProgressView()
                     .controlSize(.small)
+                    .scaleEffect(0.85)
                     .accessibilityLabel(chinese ? "正在搜索" : "Searching")
             }
 
@@ -1344,124 +1436,180 @@ private struct GlobalSearchPalette: View {
                 .accessibilityIdentifier("leafspan-global-search-clear-query")
             }
 
+            scopeSegmentedControl
+
             Button {
                 GlobalSearchController.shared.dismiss()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
+                    .frame(width: 22, height: 22)
+                    .background(Color.primary.opacity(0.05), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help(chinese ? "关闭" : "Close")
+            .help(chinese ? "关闭 (Esc)" : "Close (Esc)")
             .accessibilityLabel(chinese ? "关闭全局搜索" : "Close global search")
             .accessibilityIdentifier("leafspan-global-search-cancel")
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 20)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    private var scopeSegmentedControl: some View {
+        HStack(spacing: 2) {
+            scopeSegmentButton(
+                title: chinese ? "全局" : "Global",
+                isActive: results.scope == .global && results.directoryScope == nil,
+                disabled: false
+            ) {
+                results.setScope(.global)
+                searchFocused = true
+            }
+            scopeSegmentButton(
+                title: chinese ? "工作区" : "Workspace",
+                isActive: results.scope == .workspace && results.directoryScope == nil,
+                disabled: !results.hasActiveWorkspace
+            ) {
+                results.setScope(.workspace)
+                searchFocused = true
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(chinese ? "搜索范围" : "Search scope")
+        .accessibilityValue(results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese))
+        .accessibilityIdentifier("leafspan-global-search-scope-filter")
+    }
+
+    private func scopeSegmentButton(
+        title: String,
+        isActive: Bool,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? Color.primary : (disabled ? Color.secondary.opacity(0.45) : Color.secondary))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    isActive ? Color(nsColor: .controlBackgroundColor) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                )
+                .shadow(color: isActive ? Color.black.opacity(0.08) : .clear, radius: 1, y: 0.5)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private var filterBar: some View {
-        HStack(spacing: 12) {
-            Menu {
-                Button {
-                    results.setScope(.global)
-                } label: {
-                    if results.scope == .global && results.directoryScope == nil {
-                        Label(chinese ? "全局" : "Global", systemImage: "checkmark")
-                    } else {
-                        Text(chinese ? "全局" : "Global")
-                    }
-                }
-                Button {
-                    results.setScope(.workspace)
-                } label: {
-                    if results.scope == .workspace {
-                        Label(chinese ? "当前工作区" : "This Workspace", systemImage: "checkmark")
-                    } else {
-                        Text(chinese ? "当前工作区" : "This Workspace")
-                    }
-                }
-                .disabled(!results.hasActiveWorkspace)
-            } label: {
-                Label(
-                    results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese),
-                    systemImage: results.directoryScope == nil ? "scope" : "folder"
-                )
-                .lineLimit(1)
-                .truncationMode(.middle)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel(chinese ? "搜索范围" : "Search scope")
-            .accessibilityValue(results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese))
-            .accessibilityIdentifier("leafspan-global-search-scope-filter")
-
-            Menu {
-                ForEach(results.availableTypeFilters) { filter in
-                    Button {
-                        results.setTypeFilter(filter)
-                    } label: {
-                        if results.typeFilter == filter {
-                            Label(filter.title(chinese: chinese), systemImage: "checkmark")
-                        } else {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(results.availableTypeFilters) { filter in
+                        let selected = results.typeFilter == filter
+                        Button {
+                            results.setTypeFilter(filter)
+                            searchFocused = true
+                        } label: {
                             Text(filter.title(chinese: chinese))
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(selected ? Color.accentColor.opacity(0.32) : .clear, lineWidth: 0.75)
+                                )
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-            } label: {
-                Label(results.typeFilter.title(chinese: chinese), systemImage: "line.3.horizontal.decrease")
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(chinese ? "结果类型" : "Result type")
             .accessibilityValue(results.typeFilter.title(chinese: chinese))
             .accessibilityIdentifier("leafspan-global-search-type-filter")
 
-            if results.directoryScope != nil {
-                Button {
-                    results.clearDirectoryScope()
-                } label: {
-                    Label(chinese ? "清除文件夹" : "Clear Folder", systemImage: "xmark")
+            if let folder = results.directoryScope {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 10))
+                    Text(folder.lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button {
+                        results.clearDirectoryScope()
+                        searchFocused = true
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(chinese ? "清除文件夹范围" : "Clear folder scope")
+                    .accessibilityIdentifier("leafspan-global-search-clear-folder-scope")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(chinese ? "清除文件夹范围" : "Clear folder scope")
-                .accessibilityIdentifier("leafspan-global-search-clear-folder-scope")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
             }
-
-            Spacer(minLength: 0)
         }
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .padding(.bottom, 9)
     }
 
-    private var resultArea: some View {
+    @ViewBuilder
+    private var resultBody: some View {
+        if results.items.isEmpty {
+            stateView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            HStack(spacing: 0) {
+                resultListPane
+                    .frame(width: 420)
+                Divider().opacity(0.5)
+                previewPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var resultListPane: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    stateView
-
+                    let root = workspaceRoot
                     ForEach(Array(results.items.enumerated()), id: \.element.id) { index, item in
-                        let workspaceRoot = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
-                        let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(item, in: workspaceRoot)
+                        let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(item, in: root)
 
                         if item.isRelated && (index == 0 || !results.items[index - 1].isRelated) {
                             Text(chinese ? "可能相关" : "Possibly related")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 12)
-                                .padding(.top, 12)
-                                .padding(.bottom, 3)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 10)
+                                .padding(.bottom, 2)
                                 .accessibilityAddTraits(.isHeader)
                         }
 
-                        resultRow(item: item, index: index, canLocateInLeafspan: canLocateInLeafspan)
-                            .id(item.id)
+                        resultRow(
+                            item: item,
+                            index: index,
+                            canLocateInLeafspan: canLocateInLeafspan
+                        )
+                        .id(item.id)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -1476,7 +1624,264 @@ private struct GlobalSearchPalette: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var previewPane: some View {
+        if let item = results.selected {
+            let root = workspaceRoot
+            let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(item, in: root)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 11) {
+                    Image(nsImage: GlobalSearchIconCache.icon(for: item))
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 34, height: 34)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(GlobalSearchHighlight.attributed(
+                            item.title,
+                            query: trimmedQuery,
+                            baseFont: .system(size: 14, weight: .semibold)
+                        ))
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        HStack(spacing: 5) {
+                            if let badge = itemBadge(for: item, inWorkspace: canLocateInLeafspan) {
+                                Text(badge)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            }
+                            if item.snippet != nil || item.spotlightContentMatch {
+                                Text(chinese ? "正文命中" : "Body match")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                            }
+                        }
+                    }
+                }
+
+                Text(abbreviatedParentPath(for: item))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+
+                Divider().opacity(0.45)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let snippet = item.snippet, !snippet.isEmpty {
+                            Text(chinese ? "匹配片段" : "Matched Excerpt")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                            Text(GlobalSearchHighlight.attributed(
+                                snippet,
+                                query: trimmedQuery,
+                                baseFont: .system(size: 12.5)
+                            ))
+                            .lineSpacing(3)
+                            .foregroundStyle(.primary.opacity(0.9))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                        } else if previewItemID == item.id, let excerpt = previewExcerpt, !excerpt.isEmpty {
+                            Text(chinese ? "内容预览" : "Note Preview")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                            Text(GlobalSearchHighlight.attributed(
+                                excerpt,
+                                query: trimmedQuery,
+                                baseFont: .system(size: 12)
+                            ))
+                            .lineSpacing(3)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                        } else {
+                            Text(previewFallbackHint(for: item))
+                                .font(.system(size: 12))
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(10)
+                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .scrollIndicators(.hidden)
+
+                Spacer(minLength: 0)
+
+                VStack(spacing: 6) {
+                    Button {
+                        GlobalSearchController.shared.open(item)
+                    } label: {
+                        HStack {
+                            Image(systemName: "arrow.up.forward.app")
+                            Text(chinese ? "打开" : "Open")
+                                .fontWeight(.medium)
+                            Spacer()
+                            Text("↵")
+                                .font(.system(size: 11, weight: .medium))
+                                .opacity(0.8)
+                        }
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6.5)
+                        .foregroundStyle(.white)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack(spacing: 6) {
+                        if canLocateInLeafspan {
+                            secondaryActionButton(
+                                title: chinese ? "定位文件树" : "Reveal in Tree",
+                                icon: "sidebar.left"
+                            ) {
+                                GlobalSearchController.shared.locateInLeafspan(item)
+                            }
+                        } else if case .folder = item.kind, results.canSearch(in: item.url) {
+                            secondaryActionButton(
+                                title: chinese ? "搜此文件夹" : "Search Folder",
+                                icon: "folder.badge.magnifyingglass"
+                            ) {
+                                results.search(in: item.url)
+                            }
+                        }
+
+                        if item.supportsQuickLook {
+                            secondaryActionButton(
+                                title: chinese ? "快速查看 ⌘Y" : "Quick Look ⌘Y",
+                                icon: "eye"
+                            ) {
+                                GlobalSearchController.shared.preview(item)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 6) {
+                        secondaryActionButton(
+                            title: chinese ? "Finder ⌘↵" : "Finder ⌘↵",
+                            icon: "folder"
+                        ) {
+                            GlobalSearchController.shared.reveal(item)
+                        }
+                        secondaryActionButton(
+                            title: chinese ? "复制路径" : "Copy Path",
+                            icon: "doc.on.doc"
+                        ) {
+                            GlobalSearchController.shared.copyPath(item)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func secondaryActionButton(
+        title: String,
+        icon: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5))
+                Text(title)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(.primary.opacity(0.85))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func itemBadge(for item: GlobalSearchItem, inWorkspace: Bool) -> String? {
+        if case .application = item.kind {
+            return chinese ? "应用" : "App"
+        }
+        if case .folder = item.kind {
+            return inWorkspace ? (chinese ? "工作区文件夹" : "Workspace Folder") : (chinese ? "文件夹" : "Folder")
+        }
+        if inWorkspace {
+            return chinese ? "当前工作区" : "Workspace"
+        }
+        let ext = item.url.pathExtension.uppercased()
+        return ext.isEmpty ? nil : ext
+    }
+
+    private func abbreviatedParentPath(for item: GlobalSearchItem) -> String {
+        let dir = item.url.deletingLastPathComponent().path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if dir.hasPrefix(home) {
+            return "~" + dir.dropFirst(home.count)
+        }
+        return dir
+    }
+
+    private func previewFallbackHint(for item: GlobalSearchItem) -> String {
+        switch item.kind {
+        case .application:
+            return chinese ? "按 ↵ 启动此应用程序，或按 ⌘↵ 在 Finder 中查看。" : "Press ↵ to launch this app, or ⌘↵ to reveal in Finder."
+        case .folder:
+            return chinese ? "按 ↵ 打开文件夹，右键可限定在此文件夹内搜索。" : "Press ↵ to open folder, or right-click to search inside."
+        case .file:
+            if item.spotlightContentMatch {
+                return chinese ? "Spotlight 索引命中正文内容，按 ↵ 打开定位。" : "Matched indexed content. Press ↵ to open."
+            }
+            return chinese ? "按 ↵ 打开文档，或按 ⌘Y 快速查看。" : "Press ↵ to open, or ⌘Y for Quick Look."
+        }
+    }
+
+    private func loadPreviewForSelectedItem() async {
+        guard let item = results.selected else {
+            previewExcerpt = nil
+            previewItemID = nil
+            return
+        }
+        if let snippet = item.snippet, !snippet.isEmpty {
+            previewExcerpt = nil
+            previewItemID = item.id
+            return
+        }
+        let ext = item.url.pathExtension.lowercased()
+        guard case .file = item.kind,
+              ["md", "markdown", "txt"].contains(ext),
+              GlobalSearchItem.isLeafspanWorkspaceItem(item, in: workspaceRoot) else {
+            previewExcerpt = nil
+            previewItemID = item.id
+            return
+        }
+        let targetURL = item.url
+        let targetID = item.id
+        let head = await Task.detached(priority: .utility) { () -> String? in
+            guard let handle = try? FileHandle(forReadingFrom: targetURL) else { return nil }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount: 1400),
+                  let text = String(data: data, encoding: .utf8) else { return nil }
+            let cleaned = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { return nil }
+            return String(cleaned.prefix(480))
+        }.value
+        guard !Task.isCancelled, results.selected?.id == targetID else { return }
+        previewExcerpt = head
+        previewItemID = targetID
     }
 
     @ViewBuilder
@@ -1484,17 +1889,22 @@ private struct GlobalSearchPalette: View {
         if trimmedQuery.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 24, weight: .light))
+                    .font(.system(size: 26, weight: .light))
                     .foregroundStyle(.tertiary)
                 Text(chinese ? "输入关键词开始搜索" : "Type to search")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(chinese ? "可搜索应用、当前工作区与已索引资料" : "Apps, your workspace, and indexed library files")
+                Text(chinese ? "实时搜索当前工作区笔记正文、文件名、PDF 与本机应用" : "Search active workspace note bodies, files, PDFs, and apps")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
+                if results.hasActiveWorkspace {
+                    Text(chinese ? "按 Tab 可快速切换「全局 / 工作区」范围" : "Press Tab to toggle Global / Workspace scope")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 78)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("leafspan-global-search-idle")
         } else if results.loading && results.items.isEmpty {
@@ -1505,15 +1915,14 @@ private struct GlobalSearchPalette: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 72)
             .accessibilityIdentifier("leafspan-global-search-loading")
         } else if results.items.isEmpty, let status = results.statusMessage {
             VStack(spacing: 7) {
                 Image(systemName: "exclamationmark.magnifyingglass")
-                    .font(.system(size: 23, weight: .light))
+                    .font(.system(size: 24, weight: .light))
                     .foregroundStyle(.tertiary)
                 Text(chinese ? "搜索未完全可用" : "Search is partially unavailable")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(status)
                     .font(.system(size: 11.5))
@@ -1522,24 +1931,22 @@ private struct GlobalSearchPalette: View {
                     .lineLimit(2)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 68)
             .padding(.horizontal, 48)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("leafspan-global-search-unavailable")
         } else if results.showsNoMatches {
             VStack(spacing: 7) {
                 Image(systemName: "doc.text.magnifyingglass")
-                    .font(.system(size: 23, weight: .light))
+                    .font(.system(size: 24, weight: .light))
                     .foregroundStyle(.tertiary)
                 Text(AppLanguage.current.text("No matches"))
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(chinese ? "尝试更短的关键词或切换搜索范围" : "Try a shorter query or a different scope")
+                Text(chinese ? "尝试更短的关键词，或按 Tab 切换搜索范围" : "Try a shorter query or press Tab to switch scope")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 68)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("leafspan-global-search-no-results")
         }
@@ -1551,10 +1958,16 @@ private struct GlobalSearchPalette: View {
         canLocateInLeafspan: Bool
     ) -> some View {
         let selected = results.selectedIndex == index
+        let hovered = hoveredID == item.id && !selected
         return Button {
-            GlobalSearchController.shared.open(item)
+            if selected {
+                GlobalSearchController.shared.open(item)
+            } else {
+                results.select(item)
+                GlobalSearchController.shared.open(item)
+            }
         } label: {
-            HStack(alignment: .top, spacing: 11) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(nsImage: GlobalSearchIconCache.icon(for: item))
                     .resizable()
                     .interpolation(.high)
@@ -1563,47 +1976,66 @@ private struct GlobalSearchPalette: View {
                     .padding(.top, 1)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 6) {
+                        Text(GlobalSearchHighlight.attributed(
+                            item.title,
+                            query: trimmedQuery,
+                            baseFont: .system(size: 13, weight: .medium)
+                        ))
                         .lineLimit(1)
-                        .font(.system(size: 13.5, weight: .medium))
+
+                        Spacer(minLength: 4)
+
+                        if let badge = itemBadge(for: item, inWorkspace: canLocateInLeafspan) {
+                            Text(badge)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05),
+                                    in: Capsule()
+                                )
+                        }
+                    }
 
                     Text(item.subtitle)
                         .lineLimit(1)
-                        .font(.system(size: 11))
+                        .truncationMode(.middle)
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
 
                     if let snippet = item.snippet,
                        !snippet.isEmpty,
                        snippet != item.subtitle {
-                        Text(snippet)
-                            .lineLimit(2)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                        Text(GlobalSearchHighlight.attributed(
+                            snippet,
+                            query: trimmedQuery,
+                            baseFont: .system(size: 11)
+                        ))
+                        .lineLimit(2)
+                        .foregroundStyle(.secondary.opacity(0.85))
                     } else if item.spotlightContentMatch {
                         Text(chinese ? "正文匹配" : "Content match")
                             .lineLimit(1)
-                            .font(.system(size: 11))
+                            .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)
                     }
                 }
-
-                Spacer(minLength: 6)
-
-                if selected {
-                    Text("↵")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 2)
-                        .accessibilityHidden(true)
-                }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7.5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                selected ? Color.accentColor.opacity(0.12) : .clear,
+                selected
+                    ? Color.accentColor.opacity(0.14)
+                    : (hovered ? Color.primary.opacity(0.04) : .clear),
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(selected ? Color.accentColor.opacity(0.28) : .clear, lineWidth: 0.75)
             )
             .contentShape(Rectangle())
         }
@@ -1613,8 +2045,8 @@ private struct GlobalSearchPalette: View {
         .accessibilityValue(item.accessibilityDetails(chinese: chinese))
         .accessibilityHint(chinese ? "打开此结果" : "Opens this result")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .onHover { hovering in
-            if hovering { results.select(item) }
+        .onHover { isHovering in
+            hoveredID = isHovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
         }
         .contextMenu {
             if case .folder = item.kind, results.canSearch(in: item.url) {
@@ -1653,13 +2085,13 @@ private struct GlobalSearchPalette: View {
 
     @ViewBuilder
     private var footer: some View {
-        if let status = results.statusMessage {
-            Divider().opacity(0.55)
-            HStack(spacing: 10) {
+        Divider().opacity(0.45)
+        HStack(spacing: 12) {
+            if let status = results.statusMessage {
                 Text(status)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(1)
 
                 if results.canRetrySearch {
                     Button(AppLanguage.current.text("Retry")) {
@@ -1667,29 +2099,36 @@ private struct GlobalSearchPalette: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
                     .accessibilityIdentifier("leafspan-global-search-retry")
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        } else if !results.items.isEmpty {
-            Divider().opacity(0.4)
-            HStack(spacing: 10) {
+            } else if !results.items.isEmpty {
                 Text(resultCountText)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(results.scope == .workspace ? (chinese ? "当前工作区" : "This Workspace") : (chinese ? "全局搜索" : "Global Search"))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
+            }
 
-                Spacer(minLength: 0)
+            Spacer(minLength: 0)
 
+            HStack(spacing: 10) {
                 Text(chinese ? "↑↓ 选择" : "↑↓ Select")
                 Text(chinese ? "↵ 打开" : "↵ Open")
+                Text(chinese ? "⌘↵ Finder" : "⌘↵ Finder")
+                if results.hasActiveWorkspace {
+                    Text(chinese ? "Tab 切换范围" : "Tab Scope")
+                }
                 Text("Esc")
             }
             .font(.system(size: 10.5))
             .foregroundStyle(.tertiary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
             .accessibilityHidden(true)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7.5)
     }
 }
 

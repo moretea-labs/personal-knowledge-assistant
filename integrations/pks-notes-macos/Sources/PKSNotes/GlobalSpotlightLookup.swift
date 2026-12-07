@@ -36,7 +36,7 @@ final class GlobalSpotlightLookup {
                 // long indexed bodies, so neither belongs on the UI executor.
                 var metadataByPath: [String: NSMetadataItem] = [:]
                 var hits: [GlobalSearchItem] = []
-                let gathered = metadata.results.prefix(5000)
+                let gathered = metadata.results.prefix(800)
                 hits.reserveCapacity(gathered.count)
                 for (index, value) in gathered.enumerated() {
                     // Metadata items belong to Spotlight's owning run loop. Keep
@@ -119,10 +119,17 @@ final class GlobalSpotlightLookup {
     }
 
     // Reuse macOS Spotlight's existing content index; no new disk crawl or
-    // document ingestion. Very short queries stay filename-only to avoid
-    // broad, low-signal full-text searches.
+    // document ingestion. Very short Latin/single-character queries stay
+    // filename/path-only to avoid noisy broad scans, while 2+ CJK characters
+    // form complete words and search indexed document bodies as well.
     nonisolated static func searchPredicate(for term: String) -> NSPredicate {
-        if term.count < 3 {
+        let hanCount = term.unicodeScalars.filter { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value)
+                || (0x3400...0x4DBF).contains(scalar.value)
+                || (0xF900...0xFAFF).contains(scalar.value)
+        }.count
+        let allowContentSearch = term.count >= 3 || hanCount >= 2
+        if !allowContentSearch {
             return NSPredicate(
                 format: "(%K CONTAINS[cd] %@) OR (%K CONTAINS[cd] %@)",
                 NSMetadataItemFSNameKey, term, NSMetadataItemPathKey, term
