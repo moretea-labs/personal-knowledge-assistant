@@ -54,6 +54,7 @@ struct IPadLibraryHubView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let onOpenDocument: (LeafspanDocument) -> Void
@@ -64,6 +65,7 @@ struct IPadLibraryHubView: View {
     let onImportFile: (URL?) -> Void
     let onRenameDocument: (LeafspanDocument) -> Void
     let onDeleteDocument: (LeafspanDocument) -> Void
+    let onShowProPaywall: () -> Void
 
     @State private var selectedSection: IPadLibrarySection = .all
     @State private var folderStack: [LeafspanDocument] = []
@@ -337,6 +339,33 @@ struct IPadLibraryHubView: View {
 
             Spacer(minLength: 0)
             Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+            Button {
+                onShowProPaywall()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: purchases.unlocked ? "checkmark.seal.fill" : "sparkles")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(purchases.unlocked ? Color.green : appearance.theme.accent)
+                    Text(purchases.unlocked ? String(localized: "Pro Unlocked") : String(localized: "Leafspan Pro"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                    Spacer(minLength: 4)
+                    if purchases.shouldShowProBadge(for: .mindMap) {
+                        LeafspanProBadge(compact: true)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(appearance.theme.accent.opacity(purchases.unlocked ? 0.06 : 0.10))
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .accessibilityIdentifier("leafspan.library.proButton")
 
             HStack(spacing: 8) {
                 Button { platform.requestQuickOpen() } label: {

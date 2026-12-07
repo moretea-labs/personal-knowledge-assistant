@@ -136,4 +136,20 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(state.inspector, .none)
         XCTAssertFalse(state.isInspectorPresented(.outline, for: "doc-b.pdf"))
     }
+
+    func testProAccessFeatureGatingAndBadgeVisibility() {
+        XCTAssertEqual(LeafspanProAccess.productID, "com.moretea.pks.notes.pro")
+        XCTAssertEqual(Set(LeafspanProAccess.benefits.map(\.feature)), Set(LeafspanProFeature.allCases))
+
+        for feature in LeafspanProFeature.allCases {
+            XCTAssertFalse(LeafspanProAccess.allows(feature, unlocked: false, isLocalQA: false))
+            XCTAssertTrue(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: false, isLocalQA: false))
+
+            XCTAssertTrue(LeafspanProAccess.allows(feature, unlocked: true, isLocalQA: false))
+            XCTAssertFalse(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: true, isLocalQA: false))
+
+            XCTAssertTrue(LeafspanProAccess.allows(feature, unlocked: false, isLocalQA: true))
+            XCTAssertFalse(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: false, isLocalQA: true))
+        }
+    }
 }

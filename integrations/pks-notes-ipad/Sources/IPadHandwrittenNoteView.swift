@@ -35,6 +35,8 @@ struct IPadHandwrittenNoteView: View {
     let url: URL
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var purchases: LeafspanProPurchases
+    @State private var showingProPaywall = false
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
@@ -535,6 +537,11 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showingProPaywall) {
+            IPadProPaywallView()
+                .environmentObject(purchases)
+                .environmentObject(appearance)
         }
         .sheet(isPresented: $showsRecognizedTextSheet) {
             NavigationStack {
@@ -1061,13 +1068,21 @@ struct IPadHandwrittenNoteView: View {
 
                 Menu {
                     Button {
-                        Task { await exportCurrentPagePNG() }
+                        if purchases.allows(.whiteboardStudio) {
+                            Task { await exportCurrentPagePNG() }
+                        } else {
+                            showingProPaywall = true
+                        }
                     } label: {
                         Label(String(localized: "Export PNG"), systemImage: "photo")
                     }
 
                     Button {
-                        Task { await exportDocumentPDF() }
+                        if purchases.allows(.whiteboardStudio) {
+                            Task { await exportDocumentPDF() }
+                        } else {
+                            showingProPaywall = true
+                        }
                     } label: {
                         Label(String(localized: "Export PDF"), systemImage: "doc.richtext")
                     }
@@ -1087,7 +1102,11 @@ struct IPadHandwrittenNoteView: View {
                     }
 
                     Button {
-                        recognizeCurrentPageHandwriting()
+                        if purchases.allows(.whiteboardStudio) {
+                            recognizeCurrentPageHandwriting()
+                        } else {
+                            showingProPaywall = true
+                        }
                     } label: {
                         Label(String(localized: "Recognize Handwriting"), systemImage: "text.viewfinder")
                     }

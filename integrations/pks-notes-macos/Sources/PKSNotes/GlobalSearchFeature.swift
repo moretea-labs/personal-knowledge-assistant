@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import LeafspanShared
 import QuickLookUI
 import SwiftUI
 
@@ -2132,8 +2133,10 @@ struct GlobalSearchSettingsView: View {
     @AppStorage(GlobalSearchPreferences.enabledKey) private var enabled = false
     @AppStorage(GlobalSearchPreferences.indexedFoldersEnabledKey) private var indexedFoldersEnabled = false
     @AppStorage(GlobalSearchPreferences.shortcutKey) private var shortcut = GlobalSearchShortcut.defaultChoice.rawValue
+    @EnvironmentObject private var purchases: ProPurchases
     @ObservedObject private var controller = GlobalSearchController.shared
     @StateObject private var librarySettings = EmbeddedPKSLibrarySettingsModel()
+    @State private var showingProUpsell = false
     @State private var recording = false
     @State private var recordingMonitor: Any?
     @State private var recordingHint: String?
@@ -2194,8 +2197,19 @@ struct GlobalSearchSettingsView: View {
                 }
 
                 HStack {
-                    Button(chinese ? "添加文件夹…" : "Add Folder…") {
-                        chooseLibraryFolder()
+                    Button {
+                        if ProAccess.allows(.indexedLibraries, unlocked: purchases.unlocked) {
+                            chooseLibraryFolder()
+                        } else {
+                            showingProUpsell = true
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(chinese ? "添加文件夹…" : "Add Folder…")
+                            if purchases.shouldShowBadge(for: .indexedLibraries) {
+                                LeafspanProBadge(compact: true)
+                            }
+                        }
                     }
                     .disabled(librarySettings.workingSourceID != nil || librarySettings.isRefreshingAll)
                     Button(chinese ? "全部刷新" : "Refresh All") {
@@ -2294,6 +2308,10 @@ struct GlobalSearchSettingsView: View {
         .onChange(of: enabled) { _, newValue in
             if !newValue { stopRecording() }
             controller.configure()
+        }
+        .sheet(isPresented: $showingProUpsell) {
+            ProSettingsView()
+                .environmentObject(purchases)
         }
     }
 

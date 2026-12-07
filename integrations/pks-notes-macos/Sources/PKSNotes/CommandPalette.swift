@@ -1,3 +1,4 @@
+import LeafspanShared
 import SwiftUI
 
 enum LeafspanCommandPaletteID: String, Identifiable, Hashable {
@@ -32,6 +33,7 @@ struct LeafspanCommandPaletteItem: Identifiable {
     let symbol: String
     let shortcut: String?
     let keywords: [String]
+    var showsProBadge: Bool = false
 }
 
 struct LeafspanCommandPalette: View {
@@ -160,6 +162,10 @@ struct LeafspanCommandPalette: View {
                     .font(.system(size: 13))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+
+                if item.showsProBadge {
+                    LeafspanProBadge(compact: true)
+                }
 
                 Spacer(minLength: 12)
 

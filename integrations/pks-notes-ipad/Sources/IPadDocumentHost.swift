@@ -10,6 +10,7 @@ struct IPadDocumentHost: View {
 
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @FocusedValue(\.leafspanDocumentCommands) private var documentCommands
@@ -17,6 +18,7 @@ struct IPadDocumentHost: View {
     @State private var showsAppearancePopover = false
     @State private var showsDocumentSwitcher = false
     @State private var isChoosingCompanion = false
+    @State private var showingProPaywall = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
 
     private var companionDocument: LeafspanDocument? {
@@ -118,6 +120,11 @@ struct IPadDocumentHost: View {
                 }
             )
             .environmentObject(appearance)
+        }
+        .sheet(isPresented: $showingProPaywall) {
+            IPadProPaywallView()
+                .environmentObject(purchases)
+                .environmentObject(appearance)
         }
         .sheet(
             isPresented: Binding(
@@ -299,7 +306,11 @@ struct IPadDocumentHost: View {
                         }
 
                         Button {
-                            foundation.setInspector(.relationships)
+                            if purchases.allows(.relationships) {
+                                foundation.setInspector(.relationships)
+                            } else {
+                                showingProPaywall = true
+                            }
                         } label: {
                             Label(String(localized: "Backlinks"), systemImage: "link")
                         }

@@ -1,9 +1,11 @@
+import LeafspanShared
 import StoreKit
 import SwiftUI
 
 enum ProAccess {
-    static let productID = "com.moretea.pks.notes.pro"
-    enum Feature { case mindMap, relationships }
+    static let productID = LeafspanProAccess.productID
+    typealias Feature = LeafspanProFeature
+
     static var isLocalQA: Bool {
         #if LEAFSPAN_LOCAL_REVIEW
         // Explicit, separately compiled local review build of the single
@@ -20,7 +22,11 @@ enum ProAccess {
     }
 
     static func allows(_ feature: Feature, unlocked: Bool) -> Bool {
-        unlocked || isLocalQA
+        LeafspanProAccess.allows(feature, unlocked: unlocked, isLocalQA: isLocalQA)
+    }
+
+    static func shouldShowBadge(for feature: Feature, unlocked: Bool) -> Bool {
+        LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: unlocked, isLocalQA: isLocalQA)
     }
 }
 
@@ -30,89 +36,58 @@ final class ProPurchases: ObservableObject {
     @Published private(set) var unlocked = false
     @Published private(set) var busy = false
     @Published private(set) var message: String?
-    private var updates: Task<Void, Never>?
+
+    private let core: LeafspanProPurchases
+    private var syncTask: Task<Void, Never>?
+
+    init() {
+        self.core = LeafspanProPurchases(isLocalQA: ProAccess.isLocalQA)
+    }
+
+    deinit {
+        syncTask?.cancel()
+    }
+
+    func allows(_ feature: ProAccess.Feature) -> Bool {
+        ProAccess.allows(feature, unlocked: unlocked)
+    }
+
+    func shouldShowBadge(for feature: ProAccess.Feature) -> Bool {
+        ProAccess.shouldShowBadge(for: feature, unlocked: unlocked)
+    }
+
+    private func mirrorCoreState() {
+        product = core.product
+        unlocked = core.unlocked
+        busy = core.busy
+        message = core.message
+    }
 
     func start() async {
-        guard !ProAccess.isLocalQA, updates == nil else { return }
-        updates = Task { [weak self] in
-            for await result in Transaction.updates {
-                guard let self, !Task.isCancelled else { return }
-                if case .verified(let transaction) = result {
-                    await self.refreshEntitlement()
-                    await transaction.finish()
-                } else {
-                    self.message = "A transaction could not be verified."
-                }
-            }
-        }
-        await refreshEntitlement()
-        await loadProduct()
+        await core.start()
+        mirrorCoreState()
     }
 
     func loadProduct() async {
-        guard !ProAccess.isLocalQA else { return }
-        do {
-            product = try await Product.products(for: [ProAccess.productID]).first {
-                $0.id == ProAccess.productID && $0.type == .nonConsumable
-            }
-            if product == nil { message = "Pro is not available in this App Store storefront yet." }
-            else { message = nil }
-        } catch {
-            message = "Unable to load Pro from the App Store. Please try again later."
-        }
+        await core.loadProduct()
+        mirrorCoreState()
     }
 
     func refreshEntitlement() async {
-        var verified = false
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result,
-                  transaction.productID == ProAccess.productID,
-                  transaction.productType == .nonConsumable,
-                  transaction.revocationDate == nil else { continue }
-            verified = true
-        }
-        unlocked = verified
+        await core.refreshEntitlement()
+        mirrorCoreState()
     }
 
     func purchase() async {
-        guard !ProAccess.isLocalQA, !busy else { return }
         busy = true
-        defer { busy = false }
-        message = nil
-        if product == nil { await loadProduct() }
-        guard let product else { return }
-        do {
-            switch try await product.purchase() {
-            case .success(.verified(let transaction)):
-                await refreshEntitlement()
-                await transaction.finish()
-                message = unlocked ? "Pro is unlocked." : "Purchase is being processed."
-            case .success(.unverified):
-                message = "Purchase verification failed. Pro remains locked."
-            case .pending:
-                message = "Purchase pending approval. Pro will unlock after verification."
-            case .userCancelled:
-                message = "Purchase cancelled."
-            @unknown default:
-                message = "Unexpected App Store purchase result."
-            }
-        } catch {
-            message = "Purchase failed. Your notes were not changed."
-        }
+        await core.purchase()
+        mirrorCoreState()
     }
 
     func restore() async {
-        guard !ProAccess.isLocalQA, !busy else { return }
         busy = true
-        defer { busy = false }
-        message = nil
-        do {
-            try await AppStore.sync()
-            await refreshEntitlement()
-            message = unlocked ? "Pro purchase restored." : "No Pro purchase found for this Apple Account."
-        } catch {
-            message = "Could not restore purchases. Try again when online."
-        }
+        await core.restore()
+        mirrorCoreState()
     }
 }
 
@@ -121,11 +96,18 @@ struct ProSettingsView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.dismiss) private var dismiss
 
+    private var chinese: Bool {
+        language.resolved == .simplifiedChinese
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Label(language.text("Leafspan Pro"), systemImage: "point.3.connected.trianglepath.dotted")
+            HStack(alignment: .center, spacing: 10) {
+                Label(language.text("Leafspan Pro"), systemImage: "sparkles")
                     .font(.title2.weight(.semibold))
+                if purchases.unlocked || ProAccess.isLocalQA {
+                    LeafspanProBadge()
+                }
                 Spacer(minLength: 8)
                 Button {
                     dismiss()
@@ -138,48 +120,98 @@ struct ProSettingsView: View {
                 .accessibilityIdentifier("pks-pro-close")
                 .keyboardShortcut(.cancelAction)
             }
+
+            Text(
+                chinese
+                    ? "一次性买断，无订阅。解锁 Mac 与 iPad 全部高级知识工作流，原始笔记文件始终自由读写。"
+                    : "One-time purchase, no subscription. Unlocks advanced knowledge workflows across Mac & iPad while your original files always remain free to read and edit."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
             Divider()
-            Label(language.text("Editable mind maps and MindNode interchange"), systemImage: "checkmark.circle")
-            Label(language.text("Backlinks and related knowledge"), systemImage: "checkmark.circle")
-            if ProAccess.isLocalQA {
-                Label(language.text("QA preview — purchases disabled"),
-                      systemImage: "hammer.circle")
-                    .foregroundStyle(.secondary).font(.headline)
-            } else if purchases.unlocked {
-                Label(language.text("Pro unlocked"), systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.green).font(.headline)
-            } else {
-                Button {
-                    Task { await purchases.purchase() }
-                } label: {
-                    if purchases.busy {
-                        ProgressView().controlSize(.small)
-                    } else if let product = purchases.product {
-                        Text("\(language.text("Unlock Pro")) · \(product.displayPrice)")
-                    } else {
-                        Text(language.text("Pro not currently available"))
+
+            VStack(alignment: .leading, spacing: 11) {
+                ForEach(LeafspanProAccess.benefits) { benefit in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: benefit.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 20, height: 20)
+                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(benefit.title(chinese: chinese))
+                                .font(.subheadline.weight(.medium))
+                            Text(benefit.detail(chinese: chinese))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(purchases.busy || purchases.product == nil)
-                .accessibilityIdentifier("pks-purchase-pro")
             }
-            if !ProAccess.isLocalQA && purchases.product == nil && !purchases.unlocked {
-                Button(language.text("Retry Loading Pro")) { Task { await purchases.loadProduct() } }
+
+            Divider()
+
+            HStack(spacing: 12) {
+                if ProAccess.isLocalQA {
+                    Label(
+                        language.text("QA preview — purchases disabled"),
+                        systemImage: "hammer.circle"
+                    )
+                    .foregroundStyle(.secondary)
+                    .font(.headline)
+                } else if purchases.unlocked {
+                    Label(
+                        language.text("Pro unlocked"),
+                        systemImage: "checkmark.seal.fill"
+                    )
+                    .foregroundStyle(.green)
+                    .font(.headline)
+                } else {
+                    Button {
+                        Task { await purchases.purchase() }
+                    } label: {
+                        if purchases.busy {
+                            ProgressView().controlSize(.small)
+                        } else if let product = purchases.product {
+                            Text("\(language.text("Unlock Pro")) · \(product.displayPrice)")
+                        } else {
+                            Text(language.text("Pro not currently available"))
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(purchases.busy || purchases.product == nil)
+                    .accessibilityIdentifier("pks-purchase-pro")
+                }
+
+                if !ProAccess.isLocalQA && purchases.product == nil && !purchases.unlocked {
+                    Button(language.text("Retry Loading Pro")) {
+                        Task { await purchases.loadProduct() }
+                    }
                     .disabled(purchases.busy)
-            }
-            if !ProAccess.isLocalQA {
-                Button(language.text("Restore Purchases")) { Task { await purchases.restore() } }
+                }
+
+                Spacer(minLength: 0)
+
+                if !ProAccess.isLocalQA {
+                    Button(language.text("Restore Purchases")) {
+                        Task { await purchases.restore() }
+                    }
                     .disabled(purchases.busy)
                     .accessibilityIdentifier("pks-restore-purchases")
+                }
             }
+
             if let message = purchases.message {
-                Text(language.text(message)).font(.callout).foregroundStyle(.secondary)
+                Text(language.text(message))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
         }
         .padding(24)
-        .frame(width: 440, height: 340)
+        .frame(width: 500)
         .task { await purchases.start() }
     }
 }

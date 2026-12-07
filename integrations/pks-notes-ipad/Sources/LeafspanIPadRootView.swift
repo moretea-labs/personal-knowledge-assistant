@@ -7,6 +7,7 @@ struct LeafspanIPadRootView: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var purchases: LeafspanProPurchases
 
     private enum RootTextPrompt: Identifiable {
         case newNote(parentURL: URL?)
@@ -55,6 +56,7 @@ struct LeafspanIPadRootView: View {
     @State private var newHandwrittenTitle = ""
     @State private var newFolderParentURL: URL?
     @State private var showsAppearancePopover = false
+    @State private var showingProPaywall = false
     @State private var deletingDocument: LeafspanDocument?
 
         var body: some View {
@@ -117,6 +119,10 @@ struct LeafspanIPadRootView: View {
                         isCreatingHandwritten = true
                     },
                     onCreateMindMap: { parentURL in
+                        guard purchases.allows(.mindMap) else {
+                            showingProPaywall = true
+                            return
+                        }
                         textPromptInput = ""
                         activeTextPrompt = .newMindMap(parentURL: parentURL)
                     },
@@ -134,10 +140,18 @@ struct LeafspanIPadRootView: View {
                     },
                     onDeleteDocument: { doc in
                         deletingDocument = doc
+                    },
+                    onShowProPaywall: {
+                        showingProPaywall = true
                     }
                 )
                 .transition(.opacity)
             }
+        }
+        .sheet(isPresented: $showingProPaywall) {
+            IPadProPaywallView()
+                .environmentObject(purchases)
+                .environmentObject(appearance)
         }
         .background(appearance.theme.canvas.ignoresSafeArea())
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.selectedDocument?.id)

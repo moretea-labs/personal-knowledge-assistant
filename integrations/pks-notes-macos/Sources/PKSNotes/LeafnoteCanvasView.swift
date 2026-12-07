@@ -12,6 +12,8 @@ struct LeafnoteCanvasView: View {
     let url: URL
     var targetPage: Int? = nil
     var navigationSequence: UInt64 = 0
+    var proUnlocked: Bool = true
+    var onRequestPro: (() -> Void)? = nil
 
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var currentPageIndex = 0
@@ -504,14 +506,27 @@ struct LeafnoteCanvasView: View {
 
             Menu {
                 Button("Export PNG…") {
-                    Task { await exportPNG() }
+                    if proUnlocked {
+                        Task { await exportPNG() }
+                    } else {
+                        onRequestPro?()
+                    }
                 }
                 Button("Export PDF…") {
-                    Task { await exportPDF() }
+                    if proUnlocked {
+                        Task { await exportPDF() }
+                    } else {
+                        onRequestPro?()
+                    }
                 }
             } label: {
-                Label("Export", systemImage: "square.and.arrow.up")
-                    .font(.caption.weight(.medium))
+                HStack(spacing: 4) {
+                    Label("Export", systemImage: "square.and.arrow.up")
+                        .font(.caption.weight(.medium))
+                    if !proUnlocked {
+                        LeafspanProBadge(compact: true)
+                    }
+                }
             }
             .menuStyle(.borderlessButton)
             .help("Export whiteboard as PNG or PDF")
