@@ -416,6 +416,7 @@ struct NotesWindow: View {
     @State private var pdfCaptureCreatesNewNote = false
     @State private var studyNoteDropTargeted = false
     @State private var pdfCaptureTask: Task<Void, Never>?
+    @State private var pdfOverlaySyncTask: Task<Void, Never>?
     @State private var mindMapImportTask: Task<Void, Never>?
     @State private var loadedPDFDocument: PDFDocument?
     @State private var loadedPDFLoadFailure: PDFDocumentLoadFailure?
@@ -6159,25 +6160,52 @@ struct NotesWindow: View {
 
     @MainActor
     private func syncPDFOverlays() {
+        pdfOverlaySyncTask?.cancel()
+        pdfOverlaySyncTask = nil
         guard let pdf = model.previewPDF else {
             pdfReaderController.syncOverlayAnnotations(highlights: [], citedRegions: [])
             return
         }
-        let highlights = pdfAnnotationStore.annotations(for: pdf, in: model.root)
-        let citedRegions: [PDFCitedRegion]
-        if let root = model.root {
-            citedRegions = PDFCitationReferenceComposer.extractCitedRegions(
-                for: pdf,
-                in: root,
-                backlinks: model.backlinks
+        let targetPDF = pdf.standardizedFileURL
+        let root = model.root?.standardizedFileURL
+        let highlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
+        let backlinks = model.backlinks
+        guard let root, !backlinks.isEmpty else {
+            pdfReaderController.syncOverlayAnnotations(
+                highlights: highlights,
+                citedRegions: []
             )
-        } else {
-            citedRegions = []
+            return
         }
+        // Apply in-memory highlights immediately without waiting on disk backlink scans,
+        // then extract cited regions off @MainActor so PDF switching never blocks UI.
         pdfReaderController.syncOverlayAnnotations(
             highlights: highlights,
-            citedRegions: citedRegions
+            citedRegions: []
         )
+        pdfOverlaySyncTask = Task { @MainActor in
+            let extractTask = Task.detached(priority: .userInitiated) {
+                PDFCitationReferenceComposer.extractCitedRegions(
+                    for: targetPDF,
+                    in: root,
+                    backlinks: backlinks
+                )
+            }
+            let citedRegions = await withTaskCancellationHandler {
+                await extractTask.value
+            } onCancel: {
+                extractTask.cancel()
+            }
+            guard !Task.isCancelled,
+                  model.previewPDF?.standardizedFileURL == targetPDF,
+                  model.root?.standardizedFileURL == root else { return }
+            let latestHighlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
+            pdfReaderController.syncOverlayAnnotations(
+                highlights: latestHighlights,
+                citedRegions: citedRegions
+            )
+            pdfOverlaySyncTask = nil
+        }
     }
 
     @MainActor

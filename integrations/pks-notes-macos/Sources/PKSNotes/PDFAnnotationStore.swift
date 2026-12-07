@@ -573,6 +573,7 @@ enum PDFCitationReferenceComposer {
         let refUseRegex = try? NSRegularExpression(pattern: #"\[[^\]]+\]\[([^\]]+)\]"#)
 
         for backlink in backlinks {
+            guard !Task.isCancelled else { return [] }
             guard let content = try? String(contentsOf: backlink.source, encoding: .utf8) else { continue }
             let defs = referenceDefinitions(in: content)
             let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

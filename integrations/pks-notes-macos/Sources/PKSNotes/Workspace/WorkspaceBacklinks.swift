@@ -6,7 +6,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import OSLog
 
-struct NoteBacklinkLocation: Identifiable, Equatable {
+struct NoteBacklinkLocation: Identifiable, Equatable, Sendable {
     let lineIndex: Int
     let count: Int
     let context: String
@@ -20,7 +20,7 @@ struct NoteBacklinkLocation: Identifiable, Equatable {
     var id: Int { lineIndex }
 }
 
-struct NoteBacklink: Identifiable, Equatable {
+struct NoteBacklink: Identifiable, Equatable, Sendable {
     let source: URL
     let sourceStamp: WorkspaceFileStamp
     let locations: [NoteBacklinkLocation]
