@@ -8,13 +8,17 @@ final class ProAccessTests: XCTestCase {
     }
 
     func testFreeTierKeepsAdvancedActionsLocked() {
-        XCTAssertFalse(ProAccess.allows(.mindMap, unlocked: false))
-        XCTAssertFalse(ProAccess.allows(.relationships, unlocked: false))
+        for feature in ProAccess.Feature.allCases {
+            XCTAssertFalse(ProAccess.allows(feature, unlocked: false))
+            XCTAssertTrue(ProAccess.shouldShowBadge(for: feature, unlocked: false))
+        }
     }
 
     func testVerifiedEntitlementUnlocksOnlyKnownAdvancedActions() {
-        XCTAssertTrue(ProAccess.allows(.mindMap, unlocked: true))
-        XCTAssertTrue(ProAccess.allows(.relationships, unlocked: true))
+        for feature in ProAccess.Feature.allCases {
+            XCTAssertTrue(ProAccess.allows(feature, unlocked: true))
+            XCTAssertFalse(ProAccess.shouldShowBadge(for: feature, unlocked: true))
+        }
     }
 
     func testStoreKitFixtureUsesTheProductionNonConsumableID() throws {

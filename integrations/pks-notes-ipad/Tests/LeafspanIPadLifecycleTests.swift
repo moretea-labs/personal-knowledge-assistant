@@ -220,4 +220,20 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let diagramPNG = try XCTUnwrap(composite.pngData())
         XCTAssertGreaterThan(diagramPNG.count, 500)
     }
+
+    func testProPurchasesGatingAndBadgeVisibilityOnIPad() {
+        let lockedPurchases = LeafspanProPurchases(isLocalQA: false)
+        XCTAssertFalse(lockedPurchases.unlocked)
+        for feature in LeafspanProFeature.allCases {
+            XCTAssertFalse(lockedPurchases.allows(feature))
+            XCTAssertTrue(lockedPurchases.shouldShowProBadge(for: feature))
+        }
+
+        let qaPurchases = LeafspanProPurchases(isLocalQA: true)
+        for feature in LeafspanProFeature.allCases {
+            XCTAssertTrue(qaPurchases.allows(feature))
+            XCTAssertFalse(qaPurchases.shouldShowProBadge(for: feature))
+        }
+        XCTAssertEqual(LeafspanProAccess.productID, "com.moretea.pks.notes.pro")
+    }
 }
