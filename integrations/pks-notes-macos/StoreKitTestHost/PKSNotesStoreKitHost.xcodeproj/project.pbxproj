@@ -14,6 +14,7 @@
 		977B39624B2B7F920DB41663 /* PKSNotes.storekit in Resources */ = {isa = PBXBuildFile; fileRef = 99B4A59BFA487026F6791600 /* PKSNotes.storekit */; };
 		9AB456D0CD2199970A07AC19 /* ProPurchases.swift in Sources */ = {isa = PBXBuildFile; fileRef = 775D5949F828F29BCECE9AF2 /* ProPurchases.swift */; };
 		9C61843AF211341B2322847D /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C8ED2B945DD4EF965AFD5BFF /* Cocoa.framework */; };
+		AA1122334455667788990003 /* LeafspanShared in Frameworks */ = {isa = PBXBuildFile; productRef = AA1122334455667788990002 /* LeafspanShared */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -51,6 +52,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				9C61843AF211341B2322847D /* Cocoa.framework in Frameworks */,
+				AA1122334455667788990003 /* LeafspanShared in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -127,6 +129,9 @@
 			dependencies = (
 			);
 			name = PKSNotesStoreKitHost;
+			packageProductDependencies = (
+				AA1122334455667788990002 /* LeafspanShared */,
+			);
 			productName = PKSNotesStoreKitHost;
 			productReference = 7F22C95CB95B1732E907BA1F /* PKSNotesStoreKitHost.app */;
 			productType = "com.apple.product-type.application";
@@ -167,6 +172,9 @@
 				Base,
 			);
 			mainGroup = 5A0AFFED520F144FFC0AE0BF;
+			packageReferences = (
+				AA1122334455667788990001 /* XCLocalSwiftPackageReference "../../leafspan-shared" */,
+			);
 			minimizedProjectReferenceProxies = 0;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 78026BE77546A4268E0B66B1 /* Products */;
@@ -436,6 +444,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+/* Begin XCLocalSwiftPackageReference section */
+		AA1122334455667788990001 /* XCLocalSwiftPackageReference "../../leafspan-shared" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "../../leafspan-shared";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA1122334455667788990002 /* LeafspanShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA1122334455667788990001 /* XCLocalSwiftPackageReference "../../leafspan-shared" */;
+			productName = LeafspanShared;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 2B8F71AF5A11E72DAC882152 /* Project object */;
 }
