@@ -79,4 +79,99 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(loaded.pages.count, 1)
         XCTAssertEqual(loaded.orientation, .landscape)
     }
+
+    func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
+        let pkgURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafnotePageOps-\(UUID().uuidString).leafnote", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: pkgURL) }
+
+        let store = LeafspanInkPackageStore(rootURL: pkgURL)
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let l1 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: p1)
+        var descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .paged,
+            paperPreset: .widescreen16x9,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: p1,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkPaperPreset.widescreen16x9.canvasSize(orientation: .landscape)
+                    )
+                )
+            ],
+            layers: [l1],
+            nodes: [
+                LeafspanCanvasNode(
+                    id: "n1",
+                    pageID: p1,
+                    shape: .diamond,
+                    title: "Decision",
+                    x: 240,
+                    y: 180,
+                    width: 160,
+                    height: 80,
+                    fillStyle: .crossHatch,
+                    fontFamily: .code
+                ),
+                LeafspanCanvasNode(
+                    id: "n2",
+                    pageID: p1,
+                    shape: .rounded,
+                    title: "Ship",
+                    x: 520,
+                    y: 180,
+                    width: 140,
+                    height: 56
+                )
+            ],
+            connectors: [
+                LeafspanCanvasConnector(
+                    pageID: p1,
+                    fromNodeID: "n1",
+                    toNodeID: "n2",
+                    label: "Yes",
+                    style: .dashed,
+                    fontFamily: .sans
+                )
+            ]
+        )
+        let inkBytes = Data("synthetic-ink-payload".utf8)
+        try await store.saveDocument(descriptor)
+        try await store.savePayload(inkBytes, for: l1)
+
+        // 1. Add blank page
+        let addedIndex = try await LeafnotePageOperations.addPage(to: &descriptor, store: store)
+        XCTAssertEqual(addedIndex, 1)
+        XCTAssertEqual(descriptor.pages.count, 2)
+
+        // 2. Duplicate page 0 -> clones nodes, connectors, styles, and ink payload
+        let dupIndex = try await LeafnotePageOperations.duplicatePage(at: 0, in: &descriptor, store: store)
+        XCTAssertEqual(dupIndex, 1)
+        XCTAssertEqual(descriptor.pages.count, 3)
+        let dupPageID = descriptor.pages[1].id
+        let dupLayer = try XCTUnwrap(descriptor.layers.first(where: { $0.pageID == dupPageID }))
+        let copiedInk = try await store.loadPayload(for: dupLayer)
+        XCTAssertEqual(copiedInk, inkBytes)
+        let dupNodes = descriptor.nodes.filter { $0.pageID == dupPageID }
+        let dupConns = descriptor.connectors.filter { $0.pageID == dupPageID }
+        XCTAssertEqual(dupNodes.count, 2)
+        XCTAssertEqual(dupConns.count, 1)
+        XCTAssertEqual(dupConns.first?.label, "Yes")
+        XCTAssertEqual(dupConns.first?.style, .dashed)
+        XCTAssertEqual(dupNodes.first(where: { $0.title == "Decision" })?.fillStyle, .crossHatch)
+        XCTAssertEqual(dupNodes.first(where: { $0.title == "Decision" })?.fontFamily, .code)
+
+        // 3. Delete duplicated page -> cleans up orphaned layer payload and persists
+        let nextIndex = try await LeafnotePageOperations.deletePage(at: 1, in: &descriptor, store: store)
+        XCTAssertEqual(nextIndex, 1)
+        XCTAssertEqual(descriptor.pages.count, 2)
+        let deletedInk = try await store.loadPayload(for: dupLayer)
+        XCTAssertNil(deletedInk)
+
+        let rawReloaded = try await store.loadDocument()
+        let reloaded = try XCTUnwrap(rawReloaded)
+        XCTAssertEqual(reloaded.pages.count, 2)
+        XCTAssertEqual(reloaded.nodes.count, 2)
+    }
 }

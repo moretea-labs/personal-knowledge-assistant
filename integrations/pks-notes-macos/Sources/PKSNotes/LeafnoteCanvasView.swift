@@ -25,7 +25,14 @@ struct LeafnoteCanvasView: View {
     @State private var editingShape: LeafspanCanvasNodeShape = .rectangle
     @State private var editingFillHex: String?
     @State private var editingStrokeHex: String?
+    @State private var editingFillStyle: LeafspanCanvasFillStyle = .hachure
+    @State private var editingFontFamily: LeafspanCanvasFontFamily = .handwritten
+    @State private var editingConnector: LeafspanCanvasConnector?
+    @State private var editingConnectorLabel = ""
+    @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
+    @State private var editingConnectorFont: LeafspanCanvasFontFamily = .handwritten
     @State private var loadError: String?
+    @State private var saveError: String?
     @State private var statusBanner: String?
     @State private var undoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
     @State private var redoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
@@ -82,6 +89,26 @@ struct LeafnoteCanvasView: View {
             topBar
             Divider()
 
+            if let saveError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Failed to save whiteboard: \(saveError)")
+                        .font(.caption)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Dismiss") {
+                        self.saveError = nil
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.12))
+                Divider()
+            }
+
             if let loadError {
                 ContentUnavailableView(
                     "Unable to Open Leafnote",
@@ -114,6 +141,10 @@ struct LeafnoteCanvasView: View {
                         // Vector flowchart connectors
                         connectorCanvas
                             .allowsHitTesting(false)
+
+                        if isEditingVectors {
+                            connectorHitHandles
+                        }
 
                         // Vector flowchart nodes
                         ForEach(activeNodes) { node in
@@ -184,6 +215,48 @@ struct LeafnoteCanvasView: View {
                     }
                 }
 
+                HStack(spacing: 8) {
+                    Text("Fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, alignment: .leading)
+                    ForEach(LeafspanCanvasFillStyle.allCases, id: \.self) { style in
+                        let selected = editingFillStyle == style
+                        Button {
+                            editingFillStyle = style
+                        } label: {
+                            Text(fillStyleLabel(style))
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text("Font")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 34, alignment: .leading)
+                    ForEach(LeafspanCanvasFontFamily.allCases, id: \.self) { font in
+                        let selected = editingFontFamily == font
+                        Button {
+                            editingFontFamily = font
+                        } label: {
+                            Text(fontFamilyLabel(font))
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 HStack {
                     Spacer()
                     Button("Cancel") { editingNode = nil }
@@ -193,7 +266,9 @@ struct LeafnoteCanvasView: View {
                             title: editingTitle,
                             shape: editingShape,
                             fillHex: editingFillHex,
-                            strokeHex: editingStrokeHex
+                            strokeHex: editingStrokeHex,
+                            fillStyle: editingFillStyle,
+                            fontFamily: editingFontFamily
                         )
                         editingNode = nil
                     }
@@ -205,6 +280,89 @@ struct LeafnoteCanvasView: View {
                 editingShape = node.shape
                 editingFillHex = node.fillColorHex
                 editingStrokeHex = node.strokeColorHex
+                editingFillStyle = node.effectiveFillStyle
+                editingFontFamily = node.effectiveFontFamily
+            }
+        }
+        .sheet(item: $editingConnector) { conn in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Edit Connector")
+                    .font(.headline)
+
+                TextField("Label (optional)", text: $editingConnectorLabel)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 300)
+
+                HStack(spacing: 8) {
+                    Text("Style")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .leading)
+                    ForEach(LeafspanCanvasConnectorStyle.allCases, id: \.self) { style in
+                        let selected = editingConnectorStyle == style
+                        Button {
+                            editingConnectorStyle = style
+                        } label: {
+                            Text(style.rawValue.capitalized)
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text("Font")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .leading)
+                    ForEach(LeafspanCanvasFontFamily.allCases, id: \.self) { font in
+                        let selected = editingConnectorFont == font
+                        Button {
+                            editingConnectorFont = font
+                        } label: {
+                            Text(fontFamilyLabel(font))
+                                .font(.caption.weight(selected ? .semibold : .regular))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack {
+                    Button("Reverse") {
+                        reverseConnector(conn.id)
+                        editingConnector = nil
+                    }
+                    Button("Delete", role: .destructive) {
+                        deleteConnector(conn.id)
+                        editingConnector = nil
+                    }
+                    Spacer()
+                    Button("Cancel") { editingConnector = nil }
+                    Button("Save") {
+                        updateConnector(
+                            conn.id,
+                            label: editingConnectorLabel,
+                            style: editingConnectorStyle,
+                            fontFamily: editingConnectorFont
+                        )
+                        editingConnector = nil
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(20)
+            .onAppear {
+                editingConnectorLabel = conn.label ?? ""
+                editingConnectorStyle = conn.style
+                editingConnectorFont = conn.effectiveFontFamily
             }
         }
     }
@@ -226,19 +384,43 @@ struct LeafnoteCanvasView: View {
 
             Spacer()
 
-            if descriptor?.canvasMode != .infinite && pageCount > 1 {
+            if descriptor?.canvasMode != .infinite && (pageCount > 1 || isEditingVectors) {
                 HStack(spacing: 4) {
-                    Button { currentPageIndex = max(0, currentPageIndex - 1) } label: {
-                        Image(systemName: "chevron.left")
+                    if pageCount > 1 {
+                        Button { currentPageIndex = max(0, currentPageIndex - 1) } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(currentPageIndex <= 0)
+                        Text("\(currentPageIndex + 1) / \(pageCount)")
+                            .font(.caption.monospacedDigit())
+                            .frame(minWidth: 42)
+                        Button { currentPageIndex = min(pageCount - 1, currentPageIndex + 1) } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(currentPageIndex + 1 >= pageCount)
                     }
-                    .disabled(currentPageIndex <= 0)
-                    Text("\(currentPageIndex + 1) / \(pageCount)")
-                        .font(.caption.monospacedDigit())
-                        .frame(minWidth: 42)
-                    Button { currentPageIndex = min(pageCount - 1, currentPageIndex + 1) } label: {
-                        Image(systemName: "chevron.right")
+
+                    if isEditingVectors {
+                        Menu {
+                            Button("Add Page") {
+                                Task { await addNewPage() }
+                            }
+                            Button("Duplicate Current Page") {
+                                Task { await duplicateCurrentPage() }
+                            }
+                            if pageCount > 1 {
+                                Divider()
+                                Button("Delete Current Page", role: .destructive) {
+                                    Task { await deleteCurrentPage() }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.caption.weight(.medium))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .help("Manage whiteboard pages")
                     }
-                    .disabled(currentPageIndex + 1 >= pageCount)
                 }
                 .buttonStyle(.borderless)
             }
@@ -417,6 +599,59 @@ struct LeafnoteCanvasView: View {
         }
     }
 
+    private var connectorHitHandles: some View {
+        let nodesByID = Dictionary(uniqueKeysWithValues: activeNodes.map { ($0.id, $0) })
+        return ZStack(alignment: .topLeading) {
+            ForEach(activeConnectors) { conn in
+                if let from = nodesByID[conn.fromNodeID],
+                   let to = nodesByID[conn.toNodeID] {
+                    let c1 = nodeCenter(from)
+                    let c2 = nodeCenter(to)
+                    let s1 = CGSize(width: from.width * zoomScale, height: from.height * zoomScale)
+                    let s2 = CGSize(width: to.width * zoomScale, height: to.height * zoomScale)
+                    let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
+                    let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
+                    let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                    Button {
+                        editingConnector = conn
+                    } label: {
+                        Circle()
+                            .fill(Color.accentColor.opacity(0.18))
+                            .frame(width: 18, height: 18)
+                            .overlay(
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Edit, reverse, or delete connector")
+                    .position(x: mid.x, y: mid.y)
+                }
+            }
+        }
+    }
+
+    private func fillStyleLabel(_ style: LeafspanCanvasFillStyle) -> String {
+        switch style {
+        case .hachure: "Hachure"
+        case .crossHatch: "Cross-Hatch"
+        case .solid: "Solid"
+        }
+    }
+
+    private func fontFamilyLabel(_ font: LeafspanCanvasFontFamily) -> String {
+        switch font {
+        case .handwritten: "Handwritten"
+        case .sans: "Sans"
+        case .code: "Code"
+        }
+    }
+
     private func nodeLayer(for node: LeafspanCanvasNode) -> some View {
         let isSelected = selectedNodeID == node.id && isEditingVectors
         let isSource = connectingFromNodeID == node.id && isEditingVectors
@@ -498,6 +733,10 @@ struct LeafnoteCanvasView: View {
                     } label: { Image(systemName: "plus.circle") }
                     .help("Add connected next step")
                     Button {
+                        duplicateNode(node)
+                    } label: { Image(systemName: "plus.square.on.square") }
+                    .help("Duplicate shape")
+                    Button {
                         connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id
                     } label: { Image(systemName: "arrow.right.circle") }
                     .help("Connect arrow to another shape")
@@ -568,6 +807,11 @@ struct LeafnoteCanvasView: View {
 
     private func loadPackage() async {
         loadError = nil
+        saveError = nil
+        selectedNodeID = nil
+        connectingFromNodeID = nil
+        undoStack.removeAll()
+        redoStack.removeAll()
         do {
             let loaded = try await store.loadDocument()
             descriptor = loaded
@@ -602,6 +846,7 @@ struct LeafnoteCanvasView: View {
 
     private func addNode(shape: LeafspanCanvasNodeShape, title: String) {
         guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
         let count = activeNodes.count
         let node = LeafspanDiagramMutator.addNode(
             to: &current,
@@ -618,16 +863,18 @@ struct LeafnoteCanvasView: View {
 
     private func handleNodeTap(_ id: String) {
         if let srcID = connectingFromNodeID, srcID != id {
-            guard var current = descriptor else { return }
+            guard let original = descriptor else { return }
+            var updated = original
             if LeafspanDiagramMutator.connectNodes(
-                in: &current,
+                in: &updated,
                 pageID: activePageID,
                 from: srcID,
                 to: id,
                 style: pendingConnectorStyle
             ) != nil {
-                descriptor = current
-                persist(current)
+                pushUndoSnapshot(original)
+                descriptor = updated
+                persist(updated)
             }
             connectingFromNodeID = nil
             selectedNodeID = id
@@ -652,7 +899,9 @@ struct LeafnoteCanvasView: View {
         title: String,
         shape: LeafspanCanvasNodeShape,
         fillHex: String?,
-        strokeHex: String?
+        strokeHex: String?,
+        fillStyle: LeafspanCanvasFillStyle,
+        fontFamily: LeafspanCanvasFontFamily
     ) {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty,
@@ -663,8 +912,117 @@ struct LeafnoteCanvasView: View {
         current.nodes[idx].shape = shape
         current.nodes[idx].fillColorHex = fillHex
         current.nodes[idx].strokeColorHex = strokeHex
+        current.nodes[idx].fillStyle = fillStyle
+        current.nodes[idx].fontFamily = fontFamily
         descriptor = current
         persist(current)
+    }
+
+    private func duplicateNode(_ source: LeafspanCanvasNode) {
+        guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        let clone = LeafspanDiagramMutator.duplicateNode(source, in: &current)
+        descriptor = current
+        selectedNodeID = clone.id
+        persist(current)
+        flashStatus("Duplicated shape")
+    }
+
+    private func updateConnector(
+        _ id: String,
+        label: String,
+        style: LeafspanCanvasConnectorStyle,
+        fontFamily: LeafspanCanvasFontFamily
+    ) {
+        guard var current = descriptor,
+              let idx = current.connectors.firstIndex(where: { $0.id == id }) else { return }
+        pushUndoSnapshot(current)
+        let cleaned = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        current.connectors[idx].label = cleaned.isEmpty ? nil : cleaned
+        current.connectors[idx].style = style
+        current.connectors[idx].fontFamily = fontFamily
+        descriptor = current
+        persist(current)
+        flashStatus("Updated connector")
+    }
+
+    private func reverseConnector(_ id: String) {
+        guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        LeafspanDiagramMutator.reverseConnector(id, in: &current)
+        descriptor = current
+        persist(current)
+        flashStatus("Reversed connector")
+    }
+
+    private func deleteConnector(_ id: String) {
+        guard var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        current.connectors.removeAll { $0.id == id }
+        descriptor = current
+        persist(current)
+        flashStatus("Deleted connector")
+    }
+
+    @MainActor
+    private func addNewPage() async {
+        guard var current = descriptor else { return }
+        do {
+            let newIndex = try await LeafnotePageOperations.addPage(to: &current, store: store)
+            descriptor = current
+            currentPageIndex = newIndex
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            saveError = nil
+            await loadInkForPage(at: newIndex)
+            flashStatus("Added page \(newIndex + 1)")
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func duplicateCurrentPage() async {
+        guard var current = descriptor else { return }
+        do {
+            guard let newIndex = try await LeafnotePageOperations.duplicatePage(
+                at: currentPageIndex,
+                in: &current,
+                store: store
+            ) else { return }
+            descriptor = current
+            currentPageIndex = newIndex
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            saveError = nil
+            await loadInkForPage(at: newIndex)
+            flashStatus("Duplicated page")
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func deleteCurrentPage() async {
+        guard var current = descriptor, current.pages.count > 1 else { return }
+        do {
+            guard let nextIndex = try await LeafnotePageOperations.deletePage(
+                at: currentPageIndex,
+                in: &current,
+                store: store
+            ) else { return }
+            descriptor = current
+            currentPageIndex = nextIndex
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            undoStack.removeAll()
+            redoStack.removeAll()
+            saveError = nil
+            await loadInkForPage(at: nextIndex)
+            flashStatus("Deleted page")
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 
     private func deleteNode(_ id: String) {
@@ -758,7 +1116,18 @@ struct LeafnoteCanvasView: View {
     private func persist(_ updated: LeafspanInkDocumentDescriptor) {
         let targetStore = store
         Task {
-            try? await targetStore.saveDocument(updated)
+            do {
+                try await targetStore.saveDocument(updated)
+                await MainActor.run {
+                    if saveError != nil {
+                        saveError = nil
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    saveError = error.localizedDescription
+                }
+            }
         }
     }
 
@@ -991,5 +1360,61 @@ enum LeafnoteCanvasExporter {
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+}
+
+enum LeafnotePageOperations {
+    @discardableResult
+    static func addPage(
+        to descriptor: inout LeafspanInkDocumentDescriptor,
+        store: LeafspanInkPackageStore
+    ) async throws -> Int {
+        let baseSize = descriptor.pages.last?.coordinateSpace.canvasSize
+            ?? descriptor.paperPreset.canvasSize(orientation: descriptor.orientation)
+        let newPageID = LeafspanInkPageID(rawValue: "page-\(descriptor.pages.count + 1)-\(UUID().uuidString.prefix(6))")
+        let newLayerID = LeafspanInkLayerID(rawValue: "layer-\(newPageID.rawValue)")
+        let newPage = LeafspanInkPageDescriptor(
+            id: newPageID,
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: baseSize)
+        )
+        let newLayer = LeafspanInkLayerDescriptor(id: newLayerID, pageID: newPageID)
+        descriptor.pages.append(newPage)
+        descriptor.layers.append(newLayer)
+        try await store.saveDocument(descriptor)
+        return descriptor.pages.count - 1
+    }
+
+    @discardableResult
+    static func duplicatePage(
+        at index: Int,
+        in descriptor: inout LeafspanInkDocumentDescriptor,
+        store: LeafspanInkPackageStore
+    ) async throws -> Int? {
+        guard let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &descriptor) else {
+            return nil
+        }
+        if let sourceLayer = result.sourceLayer,
+           let payload = try await store.loadPayload(for: sourceLayer) {
+            try await store.savePayload(payload, for: result.newLayer)
+        }
+        try await store.saveDocument(descriptor)
+        return result.insertIndex
+    }
+
+    @discardableResult
+    static func deletePage(
+        at index: Int,
+        in descriptor: inout LeafspanInkDocumentDescriptor,
+        store: LeafspanInkPackageStore
+    ) async throws -> Int? {
+        guard descriptor.pages.count > 1, descriptor.pages.indices.contains(index) else {
+            return nil
+        }
+        let removedLayers = LeafspanDiagramMutator.deletePage(at: index, in: &descriptor)
+        try await store.saveDocument(descriptor)
+        for layer in removedLayers {
+            try? await store.deletePayload(for: layer)
+        }
+        return min(index, descriptor.pages.count - 1)
     }
 }
