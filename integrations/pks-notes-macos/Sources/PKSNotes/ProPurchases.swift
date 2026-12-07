@@ -1,3 +1,4 @@
+import Combine
 import LeafspanShared
 import StoreKit
 import SwiftUI
@@ -38,14 +39,16 @@ final class ProPurchases: ObservableObject {
     @Published private(set) var message: String?
 
     private let core: LeafspanProPurchases
-    private var syncTask: Task<Void, Never>?
+    private var coreObserver: AnyCancellable?
 
     init() {
-        self.core = LeafspanProPurchases(isLocalQA: ProAccess.isLocalQA)
-    }
-
-    deinit {
-        syncTask?.cancel()
+        let core = LeafspanProPurchases(isLocalQA: ProAccess.isLocalQA)
+        self.core = core
+        self.coreObserver = core.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.mirrorCoreState()
+            }
+        }
     }
 
     func allows(_ feature: ProAccess.Feature) -> Bool {
