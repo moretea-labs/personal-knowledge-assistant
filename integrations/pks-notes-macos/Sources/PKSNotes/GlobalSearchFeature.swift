@@ -59,13 +59,13 @@ enum GlobalSearchTypeFilter: String, CaseIterable, Identifiable, Equatable, Send
             return false
         case .notes:
             guard case .file = item.kind else { return false }
-            return ["md", "markdown"].contains(item.url.pathExtension.lowercased())
+            return ["md", "markdown", "leafnote"].contains(item.url.pathExtension.lowercased())
         case .pdf:
             guard case .file = item.kind else { return false }
             return item.url.pathExtension.lowercased() == "pdf"
         case .otherFiles:
             guard case .file = item.kind else { return false }
-            return !["md", "markdown", "pdf"].contains(item.url.pathExtension.lowercased())
+            return !["md", "markdown", "leafnote", "pdf"].contains(item.url.pathExtension.lowercased())
         }
     }
 }
@@ -265,7 +265,7 @@ struct GlobalSearchItem: Identifiable, Sendable {
         guard case .file = item.kind,
               let root,
               WorkspaceFiles.contains(item.url, in: root) else { return false }
-        return ["md", "markdown", "pdf"].contains(item.url.pathExtension.lowercased())
+        return ["md", "markdown", "pdf", "leafnote"].contains(item.url.pathExtension.lowercased())
     }
 
     static func isLeafspanWorkspacePreviewableImage(_ item: GlobalSearchItem, in root: URL?) -> Bool {

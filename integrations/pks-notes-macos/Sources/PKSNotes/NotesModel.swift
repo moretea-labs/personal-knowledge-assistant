@@ -36,6 +36,8 @@ final class NotesModel: ObservableObject {
     @Published private(set) var previewPDF: URL?
     @Published private(set) var previewImage: URL?
     @Published private(set) var previewLeafnote: URL?
+    @Published private(set) var previewLeafnotePage: Int?
+    @Published private(set) var previewLeafnoteNavigationSequence: UInt64 = 0
     @Published private(set) var previewPDFPage: Int?
     @Published private(set) var previewPDFAnchor: PDFSourceAnchor?
     @Published private(set) var previewPDFNavigationSequence: UInt64 = 0
@@ -157,8 +159,15 @@ final class NotesModel: ObservableObject {
     private func navigateHistory(to index: Int, decision: UnsavedNoteDecision?) {
         guard !loadingNote, navigationVisits.indices.contains(index) else { return }
         let visit = navigationVisits[index]
-        openFile(visit.url, navigationDecision: decision, pdfPage: visit.page,
-                 pdfAnchor: visit.anchor, historyIndex: index)
+        let isLeafnote = visit.url.pathExtension.lowercased() == "leafnote"
+        openFile(
+            visit.url,
+            navigationDecision: decision,
+            pdfPage: isLeafnote ? nil : visit.page,
+            pdfAnchor: visit.anchor,
+            leafnotePage: isLeafnote ? visit.page : nil,
+            historyIndex: index
+        )
     }
 
     /// Called only after the canonical document load has succeeded. Failed or
@@ -2145,6 +2154,7 @@ final class NotesModel: ObservableObject {
         navigationDecision: UnsavedNoteDecision? = nil,
         pdfPage: Int? = nil,
         pdfAnchor: PDFSourceAnchor? = nil,
+        leafnotePage: Int? = nil,
         historyIndex: Int? = nil
     ) {
         cancelPendingLibraryWorkspaceOpen()
@@ -2270,8 +2280,13 @@ final class NotesModel: ObservableObject {
             recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
         } else if url.pathExtension.lowercased() == "leafnote" {
             cancelFilePrefetch()
+            let requestedPage = leafnotePage.map { max(1, $0) }
             if previewLeafnote == url {
-                recordNavigation(url, historyIndex: historyIndex)
+                if let requestedPage {
+                    previewLeafnotePage = requestedPage
+                    previewLeafnoteNavigationSequence &+= 1
+                }
+                recordNavigation(url, page: previewLeafnotePage, historyIndex: historyIndex)
                 return
             }
             guard confirmLeavingNote(decision: navigationDecision) else { return }
@@ -2286,6 +2301,7 @@ final class NotesModel: ObservableObject {
             previewPDFAnchor = nil
             previewImage = nil
             previewLeafnote = nil
+            previewLeafnotePage = nil
             baseline = ""
             if !draft.isEmpty { draft = "" }
             savedFileStamp = nil
@@ -2302,7 +2318,11 @@ final class NotesModel: ObservableObject {
             message = nil
 
             previewLeafnote = url
-            recordNavigation(url, historyIndex: historyIndex)
+            previewLeafnotePage = requestedPage
+            if requestedPage != nil {
+                previewLeafnoteNavigationSequence &+= 1
+            }
+            recordNavigation(url, page: requestedPage, historyIndex: historyIndex)
         } else if WorkspaceFiles.isSupportedImage(url) {
             cancelFilePrefetch()
             if previewImage == url {
@@ -3800,13 +3820,15 @@ final class NotesModel: ObservableObject {
             openSourceLink(external)
             return true
         }
-        guard let root, let selected else {
+        guard let root else {
             if let onUnresolved { onUnresolved() }
             else { message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
             return false
         }
+        let anchorSource = selected ?? previewLeafnote ?? previewPDF ?? root
 
         if value.hasPrefix("#"),
+           let selected,
            ["md", "markdown"].contains(selected.pathExtension.lowercased()),
            let fragment = WorkspaceFiles.knowledgeFragment(in: value) {
             requestMarkdownAnchor(fragment, note: selected)
@@ -3814,11 +3836,25 @@ final class NotesModel: ObservableObject {
             return true
         }
 
-        // Exact relative/root paths remain immediate. Basename fallback must only
-        // use a complete vault candidate set; a partially expanded sidebar can
-        // otherwise make an ambiguous basename look unique.
-        if let linkURL = URL(string: value),
-           let direct = WorkspaceFiles.resolve(linkURL, from: selected, in: root),
+        // Exact relative/root paths remain immediate (including filenames with spaces
+        // and #page-N / #heading fragments). Basename fallback must only use a complete
+        // vault candidate set; a partially expanded sidebar can otherwise make an
+        // ambiguous basename look unique.
+        let directURL: URL? = URL(string: value) ?? {
+            let parts = value.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let rawPath = parts.first,
+                  let encodedPath = String(rawPath).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                return nil
+            }
+            if parts.count == 2 {
+                let encodedFrag = String(parts[1]).addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
+                    ?? String(parts[1])
+                return URL(string: "\(encodedPath)#\(encodedFrag)")
+            }
+            return URL(string: encodedPath)
+        }()
+        if let linkURL = directURL,
+           let direct = WorkspaceFiles.resolve(linkURL, from: anchorSource, in: root),
            FileManager.default.fileExists(atPath: direct.path) {
             openResolvedKnowledgeLink(value, resolved: direct)
             return true
@@ -3826,7 +3862,7 @@ final class NotesModel: ObservableObject {
 
         if globalFileIndexReady,
            let fileIndex = globalFileIndexSnapshot,
-           let resolved = fileIndex.resolve(value, from: selected) {
+           let resolved = fileIndex.resolve(value, from: anchorSource) {
             openResolvedKnowledgeLink(value, resolved: resolved)
             return true
         }
@@ -3837,14 +3873,14 @@ final class NotesModel: ObservableObject {
             return false
         }
 
-        let sourceNote = selected
+        let sourceNote = anchorSource
         message = AppLanguage.current.text("Scanning files…")
         knowledgeLinkTask = Task { [weak self] in
             guard let self else { return }
             let indexReady = await self.ensureGlobalFileIndex()
             guard !Task.isCancelled,
                   self.root == root,
-                  self.selected == sourceNote else { return }
+                  (self.selected ?? self.previewLeafnote ?? self.previewPDF ?? root) == sourceNote else { return }
             guard indexReady else {
                 if let onUnresolved { onUnresolved() }
                 else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
@@ -3864,14 +3900,40 @@ final class NotesModel: ObservableObject {
         return true
     }
 
+    static func leafnotePage(fromFragment rawFragment: String?) -> Int? {
+        guard let rawFragment else { return nil }
+        let cleaned = rawFragment
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !cleaned.isEmpty else { return nil }
+        if cleaned.hasPrefix("page-"), let num = Int(cleaned.dropFirst(5)), num >= 1 {
+            return num
+        }
+        if cleaned.hasPrefix("page="), let num = Int(cleaned.dropFirst(5)), num >= 1 {
+            return num
+        }
+        if cleaned.hasPrefix("p"), let num = Int(cleaned.dropFirst(1)), num >= 1 {
+            return num
+        }
+        if let num = Int(cleaned), num >= 1 {
+            return num
+        }
+        return nil
+    }
+
     private func openResolvedKnowledgeLink(_ value: String, resolved: URL) {
         let linkURL = URL(string: value)
-        let isPDF = resolved.pathExtension.lowercased() == "pdf"
+        let ext = resolved.pathExtension.lowercased()
+        let isPDF = ext == "pdf"
+        let isLeafnote = ext == "leafnote"
         let anchor = isPDF ? linkURL.flatMap(PDFPageReference.anchor(from:)) : nil
         let page = isPDF ? anchor?.page ?? linkURL.flatMap(PDFPageReference.page(from:)) : nil
         let fragment = isPDF ? nil : WorkspaceFiles.knowledgeFragment(in: value)
-        openFile(resolved, pdfPage: page, pdfAnchor: anchor)
-        requestMarkdownAnchorIfNavigationStarted(fragment, note: resolved)
+        let leafnotePage = isLeafnote ? Self.leafnotePage(fromFragment: fragment) : nil
+        openFile(resolved, pdfPage: page, pdfAnchor: anchor, leafnotePage: leafnotePage)
+        if !isLeafnote {
+            requestMarkdownAnchorIfNavigationStarted(fragment, note: resolved)
+        }
     }
 
     /// Markdown preview and relationship panels use the same resolver, fallback

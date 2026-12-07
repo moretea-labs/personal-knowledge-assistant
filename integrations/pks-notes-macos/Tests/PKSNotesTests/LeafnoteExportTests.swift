@@ -174,4 +174,39 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(reloaded.pages.count, 2)
         XCTAssertEqual(reloaded.nodes.count, 2)
     }
+
+    @MainActor
+    func testLeafnotePageFragmentParserAndKnowledgeLinkNavigation() async throws {
+        XCTAssertEqual(NotesModel.leafnotePage(fromFragment: "page-2"), 2)
+        XCTAssertEqual(NotesModel.leafnotePage(fromFragment: "page=3"), 3)
+        XCTAssertEqual(NotesModel.leafnotePage(fromFragment: "p4"), 4)
+        XCTAssertEqual(NotesModel.leafnotePage(fromFragment: "5"), 5)
+        XCTAssertNil(NotesModel.leafnotePage(fromFragment: "page-0"))
+        XCTAssertNil(NotesModel.leafnotePage(fromFragment: "heading-intro"))
+
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Leafnote-Link-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let model = NotesModel()
+        model.openWorkspace(base)
+
+        let rawBoardURL = await model.createNewWhiteboard(named: "System Board", in: base)
+        let boardURL = try XCTUnwrap(rawBoardURL)
+        let noteURL = base.appendingPathComponent("Overview.md")
+        try "# Overview\n\nSee [[System Board.leafnote#page-2]].\n"
+            .write(to: noteURL, atomically: true, encoding: .utf8)
+        model.openFile(noteURL)
+
+        XCTAssertTrue(model.openKnowledgeLink("System Board.leafnote#page-2"))
+        XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, boardURL.standardizedFileURL)
+        XCTAssertEqual(model.previewLeafnotePage, 2)
+        let seq1 = model.previewLeafnoteNavigationSequence
+
+        XCTAssertTrue(model.openKnowledgeLink("System Board.leafnote#page-3"))
+        XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, boardURL.standardizedFileURL)
+        XCTAssertEqual(model.previewLeafnotePage, 3)
+        XCTAssertGreaterThan(model.previewLeafnoteNavigationSequence, seq1)
+    }
 }

@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 /// Apple Pencil sketches and Excalidraw-style vector diagrams stay 100% synced across devices.
 struct LeafnoteCanvasView: View {
     let url: URL
+    var targetPage: Int? = nil
+    var navigationSequence: UInt64 = 0
 
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var currentPageIndex = 0
@@ -162,6 +164,9 @@ struct LeafnoteCanvasView: View {
         }
         .task(id: url) {
             await loadPackage()
+        }
+        .onChange(of: navigationSequence) { _, _ in
+            applyRequestedTargetPage()
         }
         .onChange(of: currentPageIndex) { _, newIdx in
             Task { await loadInkForPage(at: newIdx) }
@@ -815,10 +820,24 @@ struct LeafnoteCanvasView: View {
         do {
             let loaded = try await store.loadDocument()
             descriptor = loaded
-            currentPageIndex = 0
-            await loadInkForPage(at: 0)
+            let requestedIndex = resolvedTargetPageIndex(for: loaded)
+            currentPageIndex = requestedIndex
+            await loadInkForPage(at: requestedIndex)
         } catch {
             loadError = error.localizedDescription
+        }
+    }
+
+    private func resolvedTargetPageIndex(for document: LeafspanInkDocumentDescriptor?) -> Int {
+        guard let document, !document.pages.isEmpty, let targetPage else { return 0 }
+        return max(0, min(document.pages.count - 1, targetPage - 1))
+    }
+
+    private func applyRequestedTargetPage() {
+        guard let descriptor, !descriptor.pages.isEmpty, let targetPage else { return }
+        let clamped = max(0, min(descriptor.pages.count - 1, targetPage - 1))
+        if currentPageIndex != clamped {
+            currentPageIndex = clamped
         }
     }
 
@@ -969,6 +988,7 @@ struct LeafnoteCanvasView: View {
         guard var current = descriptor else { return }
         do {
             let newIndex = try await LeafnotePageOperations.addPage(to: &current, store: store)
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
             descriptor = current
             currentPageIndex = newIndex
             selectedNodeID = nil
@@ -990,6 +1010,7 @@ struct LeafnoteCanvasView: View {
                 in: &current,
                 store: store
             ) else { return }
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
             descriptor = current
             currentPageIndex = newIndex
             selectedNodeID = nil
@@ -1011,6 +1032,7 @@ struct LeafnoteCanvasView: View {
                 in: &current,
                 store: store
             ) else { return }
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
             descriptor = current
             currentPageIndex = nextIndex
             selectedNodeID = nil
@@ -1115,9 +1137,11 @@ struct LeafnoteCanvasView: View {
 
     private func persist(_ updated: LeafspanInkDocumentDescriptor) {
         let targetStore = store
+        let packageURL = url
         Task {
             do {
                 try await targetStore.saveDocument(updated)
+                LeafspanWorkspaceSearchCache.shared.invalidate(path: packageURL.standardizedFileURL.path)
                 await MainActor.run {
                     if saveError != nil {
                         saveError = nil

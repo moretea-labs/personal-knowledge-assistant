@@ -61,7 +61,10 @@ final class GlobalSpotlightLookup {
                         forAttribute: NSMetadataQueryResultContentRelevanceAttribute
                     ) as? NSNumber)?.doubleValue ?? 0
                     hits.append(GlobalSearchItem.spotlight(
-                        url, title: name, isFolder: type == "public.folder", relevance: relevance
+                        url,
+                        title: name,
+                        isFolder: type == "public.folder" && !WorkspaceFiles.isOpaqueDocumentPackage(url),
+                        relevance: relevance
                     ))
                 }
 

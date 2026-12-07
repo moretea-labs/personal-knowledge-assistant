@@ -5598,7 +5598,11 @@ struct NotesWindow: View {
         case .transientImage(let url), .image(let url):
             ImageReaderView(url: url, language: language)
         case .leafnote(let url):
-            LeafnoteCanvasView(url: url)
+            LeafnoteCanvasView(
+                url: url,
+                targetPage: model.previewLeafnotePage,
+                navigationSequence: model.previewLeafnoteNavigationSequence
+            )
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
         case .transientMarkdown, .externalPreview:

@@ -978,4 +978,16 @@ extension GlobalSearchFeatureTests {
         let coloredRuns = highlighted.runs.filter { $0.foregroundColor != nil }
         XCTAssertGreaterThanOrEqual(coloredRuns.count, 2)
     }
+
+    func testLeafnoteIsClassifiedAsNoteAndOpensInsideLeafspanWorkspace() {
+        let root = URL(fileURLWithPath: "/Users/test/Workspace", isDirectory: true)
+        let leafnote = GlobalSearchItem.spotlight(
+            root.appendingPathComponent("Flowchart.leafnote", isDirectory: true),
+            title: "Flowchart.leafnote",
+            isFolder: false
+        )
+        XCTAssertTrue(GlobalSearchTypeFilter.notes.includes(leafnote))
+        XCTAssertFalse(GlobalSearchTypeFilter.otherFiles.includes(leafnote))
+        XCTAssertTrue(GlobalSearchItem.isLeafspanWorkspaceDocument(leafnote, in: root))
+    }
 }
