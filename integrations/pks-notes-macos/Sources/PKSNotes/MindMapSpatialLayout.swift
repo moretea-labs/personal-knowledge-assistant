@@ -416,11 +416,90 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
     }
 }
 
+enum MindMapNodeCardMetrics {
+    static let horizontalSpacing: CGFloat = 9
+    static let horizontalPadding: CGFloat = 16
+    static let verticalPadding: CGFloat = 12
+    static let branchAccentWidth: CGFloat = 4
+    static let taskAccessoryWidth: CGFloat = 20
+    static let disclosureAccessoryWidth: CGFloat = 24
+    static let linkIconWidth: CGFloat = 11
+    static let minimumTextWidth: CGFloat = 64
+
+    private static func reservedWidth(
+        depth: Int,
+        style: MindMapVisualStyle,
+        hasTask: Bool,
+        linkCount: Int
+    ) -> CGFloat {
+        var accessoryWidth = disclosureAccessoryWidth
+        var elementCount = 3 // disclosure, title and flexible spacer
+
+        if style.usesBranchColors && depth > 0 {
+            accessoryWidth += branchAccentWidth
+            elementCount += 1
+        }
+        if hasTask {
+            accessoryWidth += taskAccessoryWidth
+            elementCount += 1
+        }
+        if linkCount == 1 {
+            accessoryWidth += linkIconWidth
+            elementCount += 1
+        } else if linkCount > 1 {
+            let countFont = NSFont.monospacedDigitSystemFont(
+                ofSize: NSFont.smallSystemFontSize,
+                weight: .regular
+            )
+            let countWidth = ceil(
+                (String(linkCount) as NSString).size(withAttributes: [.font: countFont]).width
+            )
+            accessoryWidth += 12 + linkIconWidth + 3 + countWidth
+            elementCount += 1
+        }
+
+        return horizontalPadding * 2
+            + accessoryWidth
+            + CGFloat(elementCount - 1) * horizontalSpacing
+    }
+
+    static func minimumCardWidth(
+        depth: Int,
+        style: MindMapVisualStyle,
+        hasTask: Bool,
+        linkCount: Int
+    ) -> CGFloat {
+        reservedWidth(depth: depth, style: style, hasTask: hasTask, linkCount: linkCount)
+            + minimumTextWidth
+    }
+
+    /// Mirror the actual HStack accessories so measured title height matches
+    /// the width SwiftUI gives the rendered title on screen and in exports.
+    static func textWidth(
+        cardWidth: CGFloat,
+        depth: Int,
+        style: MindMapVisualStyle,
+        hasTask: Bool,
+        linkCount: Int
+    ) -> CGFloat {
+        max(
+            minimumTextWidth,
+            cardWidth - reservedWidth(
+                depth: depth,
+                style: style,
+                hasTask: hasTask,
+                linkCount: linkCount
+            )
+        )
+    }
+}
+
 enum MindMapSpatialLayout {
     static func layout(
         _ nodes: [MindMapNode],
         density: MindMapLayoutDensity = .standard,
-        style: MindMapVisualStyle = .classic
+        style: MindMapVisualStyle = .classic,
+        presentations: [Int: MindMapNodePresentation] = [:]
     ) -> MindMapLayoutSnapshot {
         let margin: CGFloat = 42 * density.scale
         let columnStride: CGFloat = 310 * density.scale
@@ -439,23 +518,37 @@ enum MindMapSpatialLayout {
         nodeSizes.reserveCapacity(nodes.count)
         for node in nodes {
             let isRoot = node.depth == 0
-            let width: CGFloat = (isRoot ? 230 : 244) * density.scale
+            let baseWidth: CGFloat = (isRoot ? 230 : 244) * density.scale
             let baseHeight: CGFloat = (isRoot ? 60 : 56) * density.scale
-            var height = baseHeight
-            if node.title.count > 8 {
-                let label = MindMapOutline.presentation(for: node.title).title
-                let font = style.measurementFont(
-                    ofSize: isRoot ? 16 : 14,
-                    weight: isRoot ? .semibold : .medium
+            let presentation = presentations[node.id] ?? MindMapOutline.presentation(for: node.title)
+            let task = MindMapTaskNode.parse(presentation.title)
+            let label = task?.title ?? presentation.title
+            let width = max(
+                baseWidth,
+                MindMapNodeCardMetrics.minimumCardWidth(
+                    depth: node.depth,
+                    style: style,
+                    hasTask: task != nil,
+                    linkCount: presentation.links.count
                 )
-                let textWidth = max(72, width - 78)
-                let bounds = (label as NSString).boundingRect(
-                    with: CGSize(width: textWidth, height: 10_000),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading],
-                    attributes: [.font: font]
-                )
-                height = max(baseHeight, ceil(bounds.height + 28))
-            }
+            )
+            let font = style.measurementFont(
+                ofSize: isRoot ? 16 : 14,
+                weight: isRoot ? .semibold : .medium
+            )
+            let textWidth = MindMapNodeCardMetrics.textWidth(
+                cardWidth: width,
+                depth: node.depth,
+                style: style,
+                hasTask: task != nil,
+                linkCount: presentation.links.count
+            )
+            let bounds = (label as NSString).boundingRect(
+                with: CGSize(width: textWidth, height: 10_000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font]
+            )
+            let height = max(baseHeight, ceil(bounds.height + 28))
             nodeSizes[node.id] = CGSize(width: width, height: height)
         }
 

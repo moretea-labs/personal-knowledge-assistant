@@ -611,7 +611,7 @@ struct MindMapCanvas: View {
     // only that edit, never one that was started in the same update.
     @State private var focusedTitleEditorNodeID: Int?
     @State private var shouldCommitInlineEditForPendingNodeCreation = false
-    @State private var isExportingPNG = false
+    @State private var isExportingMap = false
     @State private var exportStatusMessage: String?
     @State private var exportTask: Task<Void, Never>?
     @State private var exportStatusDismissTask: Task<Void, Never>?
@@ -1280,7 +1280,7 @@ struct MindMapCanvas: View {
         .onDisappear {
             exportTask?.cancel()
             exportStatusDismissTask?.cancel()
-            isExportingPNG = false
+            isExportingMap = false
             exportStatusMessage = nil
             pendingNodeCreationCommands.removeAll()
             shouldCommitInlineEditForPendingNodeCreation = false
@@ -2142,7 +2142,7 @@ struct MindMapCanvas: View {
         .menuIndicator(.hidden)
         .help(language.text("Export Mind Map"))
         .accessibilityLabel(language.text("Export Mind Map"))
-        .disabled(nodes.isEmpty || !projectionIsCurrent || isLayoutRebuilding || isExportingPNG)
+        .disabled(nodes.isEmpty || !projectionIsCurrent || isLayoutRebuilding || isExportingMap)
         .accessibilityIdentifier("pks-mind-map-export")
     }
 
@@ -2785,11 +2785,11 @@ struct MindMapCanvas: View {
         let scheme: ColorScheme = colorScheme
         let highlighted = !exporting && selectedID == node.id
         let cardRadius = mapStyle.cardRadius
-        HStack(spacing: 9) {
+        HStack(spacing: MindMapNodeCardMetrics.horizontalSpacing) {
             if mapStyle.usesBranchColors && node.depth > 0 {
                 Capsule()
                     .fill(accent)
-                    .frame(width: 4, height: 24)
+                    .frame(width: MindMapNodeCardMetrics.branchAccentWidth, height: 24)
                     .accessibilityHidden(true)
             }
             if let task {
@@ -2797,7 +2797,7 @@ struct MindMapCanvas: View {
                     Image(systemName: task.checked ? "checkmark.square.fill" : "square")
                         .foregroundStyle(task.checked ? accent : Color.secondary)
                         .font(.system(size: 14))
-                        .frame(width: 20, height: 24)
+                        .frame(width: MindMapNodeCardMetrics.taskAccessoryWidth, height: 24)
                         .accessibilityHidden(true)
                 } else {
                     Button {
@@ -2815,7 +2815,7 @@ struct MindMapCanvas: View {
                         Image(systemName: task.checked ? "checkmark.square.fill" : "square")
                             .foregroundStyle(task.checked ? accent : Color.secondary)
                             .font(.system(size: 14))
-                            .frame(minWidth: 20, minHeight: 24)
+                            .frame(minWidth: MindMapNodeCardMetrics.taskAccessoryWidth, minHeight: 24)
                     }
                     .buttonStyle(.plain)
                     .help(language.text(task.checked ? "Mark task incomplete" : "Mark task complete"))
@@ -2828,7 +2828,7 @@ struct MindMapCanvas: View {
                 if exporting {
                     Image(systemName: collapsed.contains(node.id) ? "chevron.right" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
+                        .frame(width: MindMapNodeCardMetrics.disclosureAccessoryWidth, height: 24)
                         .accessibilityHidden(true)
                 } else {
                     let disclosureTitle = language.text(
@@ -2841,7 +2841,7 @@ struct MindMapCanvas: View {
                     } label: {
                         Image(systemName: collapsed.contains(node.id) ? "chevron.right" : "chevron.down")
                             .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 24)
+                            .frame(width: MindMapNodeCardMetrics.disclosureAccessoryWidth, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -2855,7 +2855,7 @@ struct MindMapCanvas: View {
                     )
                 }
             } else {
-                Color.clear.frame(width: 24, height: 24)
+                Color.clear.frame(width: MindMapNodeCardMetrics.disclosureAccessoryWidth, height: 24)
             }
 
             if !exporting && editingNodeID == node.id {
@@ -2987,8 +2987,8 @@ struct MindMapCanvas: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, MindMapNodeCardMetrics.horizontalPadding)
+        .padding(.vertical, MindMapNodeCardMetrics.verticalPadding)
         .background(
             RoundedRectangle(cornerRadius: cardRadius)
                 .fill(
@@ -3377,12 +3377,11 @@ struct MindMapCanvas: View {
         }
     }
 
-    /// Export a whole map, not a cropped screenshot of the current scroll viewport.
-    /// Rendering uses the existing spatial layout and never modifies the source.
-    // Export the current visible map at full resolution, respecting collapsed
-    // branches and the same palette/background as the on-screen canvas.
+    /// Export the current visible map, not a cropped viewport screenshot.
+    /// Reuse the spatial layout, preserve collapsed branches, and adapt PNG
+    /// resolution to a bounded raster budget without modifying the source.
     private func exportPNG() {
-        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingPNG else { return }
+        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
         let layout = mapLayout
         let size = layout.size
         guard let renderScale = MindMapExportBudget.recommendedPNGScale(size: size) else {
@@ -3397,14 +3396,14 @@ struct MindMapCanvas: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         exportStatusDismissTask?.cancel()
-        isExportingPNG = true
+        isExportingMap = true
         exportStatusMessage = language.text("Rendering PNG…")
         exportTask = Task { @MainActor in
             // Give SwiftUI one committed frame to display progress before
             // synchronous rasterization starts.
             try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled else {
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = nil
                 return
             }
@@ -3423,13 +3422,13 @@ struct MindMapCanvas: View {
             renderer.isOpaque = true
 
             guard let image = renderer.cgImage else {
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = nil
                 interchangeError = language.text("Cannot render this mind map as an image.")
                 return
             }
             guard !Task.isCancelled else {
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = nil
                 return
             }
@@ -3439,13 +3438,13 @@ struct MindMapCanvas: View {
                 Self.encodePNG(image)
             }.value
             guard let pngData else {
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = nil
                 interchangeError = language.text("Cannot render this mind map as an image.")
                 return
             }
             guard !Task.isCancelled else {
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = nil
                 return
             }
@@ -3461,7 +3460,7 @@ struct MindMapCanvas: View {
                     }
                     try pngData.write(to: url, options: .atomic)
                 }.value
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = language.text("PNG exported")
                 exportStatusDismissTask = Task { @MainActor in
                     try? await Task.sleep(for: .seconds(2))
@@ -3469,7 +3468,7 @@ struct MindMapCanvas: View {
                     exportStatusMessage = nil
                 }
             } catch {
-                isExportingPNG = false
+                isExportingMap = false
                 exportStatusMessage = nil
                 interchangeError = error.localizedDescription
             }
@@ -3477,26 +3476,76 @@ struct MindMapCanvas: View {
     }
 
     private func exportPDF() {
-        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding else { return }
+        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
         let layout = mapLayout
         let size = layout.size
-        let content = spatialCanvas(layout, exporting: true)
-            .background {
-                canvasBackground.overlay(
-                    Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
-                )
+        let panel = NSSavePanel()
+        panel.title = language.text("Export Mind Map")
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "Mind Map.pdf"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        exportStatusDismissTask?.cancel()
+        isExportingMap = true
+        exportStatusMessage = language.text("Rendering PDF…")
+        exportTask = Task { @MainActor in
+            // Let SwiftUI commit the progress indicator before AppKit lays out
+            // and renders the complete map into its vector PDF representation.
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else {
+                isExportingMap = false
+                exportStatusMessage = nil
+                return
             }
-            .environment(\.colorScheme, colorScheme)
-            .frame(width: size.width, height: size.height)
-        let view = NSHostingView(rootView: content)
-        view.frame = NSRect(origin: .zero, size: size)
-        view.layoutSubtreeIfNeeded()
-        let data = view.dataWithPDF(inside: view.bounds)
-        guard !data.isEmpty else {
-            interchangeError = language.text("Cannot render this mind map as a PDF.")
-            return
+
+            let content = spatialCanvas(layout, exporting: true)
+                .background {
+                    canvasBackground.overlay(
+                        Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
+                    )
+                }
+                .environment(\.colorScheme, colorScheme)
+                .frame(width: size.width, height: size.height)
+            let view = NSHostingView(rootView: content)
+            view.frame = NSRect(origin: .zero, size: size)
+            view.layoutSubtreeIfNeeded()
+            let data = view.dataWithPDF(inside: view.bounds)
+            guard !data.isEmpty else {
+                isExportingMap = false
+                exportStatusMessage = nil
+                interchangeError = language.text("Cannot render this mind map as a PDF.")
+                return
+            }
+            guard !Task.isCancelled else {
+                isExportingMap = false
+                exportStatusMessage = nil
+                return
+            }
+
+            exportStatusMessage = language.text("Saving PDF…")
+            do {
+                try await Task.detached(priority: .utility) {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if accessed {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    try data.write(to: url, options: .atomic)
+                }.value
+                isExportingMap = false
+                exportStatusMessage = language.text("PDF exported")
+                exportStatusDismissTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    exportStatusMessage = nil
+                }
+            } catch {
+                isExportingMap = false
+                exportStatusMessage = nil
+                interchangeError = error.localizedDescription
+            }
         }
-        saveExport(data, type: .pdf, extensionName: "pdf")
     }
 
     private nonisolated static func encodePNG(_ image: CGImage) -> Data? {
@@ -3518,7 +3567,7 @@ struct MindMapCanvas: View {
     private var exportStatusOverlay: some View {
         if let message = exportStatusMessage {
             HStack(spacing: 8) {
-                if isExportingPNG {
+                if isExportingMap {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "checkmark.circle.fill")
@@ -3533,21 +3582,6 @@ struct MindMapCanvas: View {
             .background(.regularMaterial, in: Capsule())
             .padding(14)
             .accessibilityIdentifier("pks-mind-map-export-status")
-        }
-    }
-
-    private func saveExport(_ data: Data, type: UTType, extensionName: String) {
-        let panel = NSSavePanel()
-        panel.title = language.text("Export Mind Map")
-        panel.allowedContentTypes = [type]
-        panel.nameFieldStringValue = "Mind Map.\(extensionName)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try withSecurityScopedAccess(to: url) {
-                try data.write(to: url, options: .atomic)
-            }
-        } catch {
-            interchangeError = error.localizedDescription
         }
     }
 
@@ -3631,6 +3665,7 @@ struct MindMapCanvas: View {
     @MainActor
     private func rebuildVisibleLayout(animated: Bool = false) async {
         let inputNodes = nodes
+        let inputPresentations = nodePresentations
         let collapsedIDs = collapsed
         let density = layoutDensity
         let style = mapStyle
@@ -3643,7 +3678,12 @@ struct MindMapCanvas: View {
                 in: inputNodes,
                 collapsed: collapsedIDs
             )
-            let layout = MindMapSpatialLayout.layout(filtered, density: density, style: style)
+            let layout = MindMapSpatialLayout.layout(
+                filtered,
+                density: density,
+                style: style,
+                presentations: inputPresentations
+            )
             return (filtered, layout)
         }
         let (filtered, layout) = await withTaskCancellationHandler {
