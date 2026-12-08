@@ -65,6 +65,14 @@ struct IPadHandwrittenNoteView: View {
     @State private var strokeWidthTier = 1
     @State private var saveTask: Task<Void, Never>?
     @State private var pageLoadTask: Task<Void, Never>?
+    /// The ink layer whose payload is currently in `inkState`. Set only after
+    /// `replaceDrawingPayload` succeeded for that page and cleared while a page is
+    /// loading, so ink is never saved to a layer looked up by a (possibly stale) index.
+    @State private var loadedLayer: LeafspanInkLayerDescriptor?
+    /// Tail of the serial store-write queue; every package write waits for the previous one.
+    @State private var storeWriteTask: Task<Void, Never>?
+    /// Bumped by `loadPackage` so a debounced save can tell the document was reloaded.
+    @State private var packageGeneration = 0
     @State private var loadErrorMessage: String?
     @State private var packageReloadToken = 0
     @State private var statusMessage: String?
@@ -381,30 +389,23 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: inkState.inputPolicy.fingerDraws) { _, newValue in
             fingerDrawsPreference = newValue
         }
-        .onChange(of: currentPageIndex) { oldIndex, newIndex in
+        .onChange(of: currentPageIndex) { _, newIndex in
             if let workspaceDoc = workspace.document(at: url) {
                 foundation.updateSession(document: workspaceDoc) { session in
                     session.viewport.page = newIndex + 1
                 }
             }
+            // A page move/delete can shift the index of the page that is already loaded.
+            // The canvas still holds the right ink, so keep it instead of saving and reloading.
+            if let loaded = loadedLayer, layerForPage(at: newIndex)?.pageID == loaded.pageID {
+                return
+            }
             saveTask?.cancel()
             pageLoadTask?.cancel()
-            if let oldLayer = layerForPage(at: oldIndex), let doc = descriptor {
-                let payload = inkState.drawingPayload
-                let packageStore = store
-                let targetURL = url
-                Task.detached(priority: .utility) {
-                    do {
-                        try await packageStore.savePayload(payload, for: oldLayer)
-                        try await packageStore.saveDocument(doc)
-                        await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
-                    } catch {
-                        await MainActor.run {
-                            self.showTransientStatus(error.localizedDescription)
-                        }
-                    }
-                }
-            }
+            // Save the ink only to the layer it was loaded from, never to
+            // `layerForPage(at: oldIndex)` of a descriptor that may already have changed.
+            flushCurrentPageSync()
+            loadedLayer = nil
             selectedNodeID = nil
             connectingFromNodeID = nil
             diagramUndoStack.removeAll()
@@ -1629,15 +1630,25 @@ struct IPadHandwrittenNoteView: View {
 
     private func persistDescriptor(_ updated: LeafspanInkDocumentDescriptor) {
         let targetStore = store
-        let targetURL = url
-        Task {
+        enqueueStoreWrite(invalidating: url) {
+            try await targetStore.saveDocument(updated)
+        }
+    }
+
+    /// Runs package writes one after another, in the order they were requested, so an
+    /// older descriptor snapshot can never land on disk after a newer one.
+    private func enqueueStoreWrite(
+        invalidating targetURL: URL,
+        _ write: @escaping @MainActor () async throws -> Void
+    ) {
+        let previous = storeWriteTask
+        storeWriteTask = Task { @MainActor in
+            _ = await previous?.value
             do {
-                try await targetStore.saveDocument(updated)
+                try await write()
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
             } catch {
-                await MainActor.run {
-                    showTransientStatus(error.localizedDescription)
-                }
+                showTransientStatus(error.localizedDescription)
             }
         }
     }
@@ -1930,6 +1941,10 @@ struct IPadHandwrittenNoteView: View {
 
     private func loadPackage() async {
         loadErrorMessage = nil
+        // Nothing is loaded in the canvas until `loadPagePayload` finishes for this document.
+        pageLoadTask?.cancel()
+        loadedLayer = nil
+        packageGeneration &+= 1
         if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
            let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
             paperTemplate = savedTemplate
@@ -1994,21 +2009,46 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func loadPagePayload(at index: Int) async {
+        loadedLayer = nil
         guard let layer = layerForPage(at: index) else {
             guard !Task.isCancelled, currentPageIndex == index else { return }
             inkState.replaceDrawingPayload(Data())
             return
         }
+        // Let queued writes (e.g. the ink of the page just left, or a duplicated
+        // page's copy) land before reading the payload back.
+        _ = await storeWriteTask?.value
         let payload = (try? await store.loadPayload(for: layer)) ?? Data()
-        guard !Task.isCancelled, currentPageIndex == index else { return }
+        guard !Task.isCancelled,
+              layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }
         inkState.replaceDrawingPayload(payload)
+        loadedLayer = layer
+    }
+
+    /// Shows the page at `index`. When the index does not change (the page list changed
+    /// under it), `onChange(of: currentPageIndex)` does not fire, so load it here.
+    /// Callers flush the loaded ink and clear `loadedLayer` first.
+    private func showPage(at index: Int) {
+        guard index != currentPageIndex else {
+            pageLoadTask?.cancel()
+            loadedLayer = nil
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            diagramUndoStack.removeAll()
+            diagramRedoStack.removeAll()
+            editUndoOrder.removeAll()
+            editRedoOrder.removeAll()
+            pageLoadTask = Task {
+                await loadPagePayload(at: index)
+            }
+            return
+        }
+        currentPageIndex = index
     }
 
     private func addNewPage() {
         saveTask?.cancel()
         guard var current = descriptor else { return }
-        let previousLayer = layerForPage(at: currentPageIndex)
-        let previousPayload = inkState.drawingPayload
         let nextNumber = current.pages.count + 1
         let pageID = LeafspanInkPageID(rawValue: "page-\(nextNumber)-\(UUID().uuidString.prefix(6))")
         let layerID = LeafspanInkLayerID(rawValue: "layer-\(pageID.rawValue)")
@@ -2024,63 +2064,49 @@ struct IPadHandwrittenNoteView: View {
         current.layers.append(
             LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)
         )
-        let snapshot = current
-        let packageStore = store
-        let targetURL = url
         descriptor = current
-        currentPageIndex = current.pages.count - 1
-        Task {
-            do {
-                if let previousLayer {
-                    try await packageStore.savePayload(previousPayload, for: previousLayer)
-                }
-                try await packageStore.saveDocument(snapshot)
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-            } catch {
-                await MainActor.run {
-                    showTransientStatus(error.localizedDescription)
-                }
-            }
+        // Save the loaded page's ink (to the layer it came from) together with the new
+        // page list in one queued write, then let the index change load the new page.
+        if loadedLayer != nil {
+            flushCurrentPageSync()
+        } else {
+            persistDescriptor(current)
         }
+        loadedLayer = nil
+        currentPageIndex = current.pages.count - 1
     }
 
     private func scheduleSave(payload: Data) {
         saveTask?.cancel()
-        guard let layer = layerForPage(at: currentPageIndex),
-              let doc = descriptor else { return }
+        // While a page is loading nothing is loaded: those strokes belong to no layer yet
+        // and would otherwise be written to the page being loaded.
+        guard let layer = loadedLayer,
+              let scheduledDoc = descriptor else { return }
+        let generation = packageGeneration
         let packageStore = store
         let targetURL = url
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
-            do {
+            // Write the descriptor as it is now, not the copy taken when the stroke ended,
+            // so shape/paper edits made in the meantime are not rolled back on disk.
+            // If the package was reloaded meanwhile, fall back to the scheduled snapshot.
+            let doc = (generation == packageGeneration ? descriptor : nil) ?? scheduledDoc
+            enqueueStoreWrite(invalidating: targetURL) {
                 try await packageStore.savePayload(payload, for: layer)
                 try await packageStore.saveDocument(doc)
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-            } catch {
-                await MainActor.run {
-                    showTransientStatus(error.localizedDescription)
-                }
             }
         }
     }
 
     private func flushCurrentPageSync() {
-        guard let layer = layerForPage(at: currentPageIndex),
+        guard let layer = loadedLayer,
               let doc = descriptor else { return }
         let payload = inkState.drawingPayload
         let packageStore = store
-        let targetURL = url
-        Task.detached(priority: .utility) {
-            do {
-                try await packageStore.savePayload(payload, for: layer)
-                try await packageStore.saveDocument(doc)
-                await MainActor.run { IPadShelfThumbnailCache.shared.invalidate(url: targetURL) }
-            } catch {
-                await MainActor.run {
-                    self.showTransientStatus(error.localizedDescription)
-                }
-            }
+        enqueueStoreWrite(invalidating: url) {
+            try await packageStore.savePayload(payload, for: layer)
+            try await packageStore.saveDocument(doc)
         }
     }
 
@@ -2348,17 +2374,23 @@ struct IPadHandwrittenNoteView: View {
               current.pages.indices.contains(sourceIndex),
               current.pages.indices.contains(destinationIndex),
               sourceIndex != destinationIndex else { return }
-        flushCurrentPageSync()
+        let currentID: LeafspanInkPageID? = current.pages.indices.contains(currentPageIndex)
+            ? current.pages[currentPageIndex].id
+            : nil
         let moved = current.pages.remove(at: sourceIndex)
         current.pages.insert(moved, at: destinationIndex)
         descriptor = current
-        persistDescriptor(current)
-        if currentPageIndex == sourceIndex {
-            currentPageIndex = destinationIndex
-        } else if sourceIndex < currentPageIndex && destinationIndex >= currentPageIndex {
-            currentPageIndex -= 1
-        } else if sourceIndex > currentPageIndex && destinationIndex <= currentPageIndex {
-            currentPageIndex += 1
+        // One queued write with the loaded ink and the new page order, so an older
+        // snapshot can no longer overwrite the order afterwards.
+        saveTask?.cancel()
+        if loadedLayer != nil {
+            flushCurrentPageSync()
+        } else {
+            persistDescriptor(current)
+        }
+        // Stay on the same page (by ID); the canvas already holds its ink.
+        if let currentID, let newIndex = current.pages.firstIndex(where: { $0.id == currentID }) {
+            currentPageIndex = newIndex
         }
     }
 
@@ -2380,50 +2412,57 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func duplicatePage(at index: Int) {
-        saveTask?.cancel()
-        guard var current = descriptor else { return }
-        let previousLayer = layerForPage(at: currentPageIndex)
+        guard var current = descriptor, current.pages.indices.contains(index) else { return }
+        let sourcePageID = current.pages[index].id
+        let previousLayer = loadedLayer
         let previousPayload = inkState.drawingPayload
         guard let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &current) else { return }
+        saveTask?.cancel()
 
-        let currentInk = (index == currentPageIndex) ? previousPayload : nil
+        // The live canvas is the freshest copy of the source only when that page is the one loaded.
+        let currentInk = (previousLayer?.pageID == sourcePageID) ? previousPayload : nil
+        let sourceLayer = result.sourceLayer
+        let newLayer = result.newLayer
         let snapshot = current
         let packageStore = store
-        let targetURL = url
         descriptor = current
         showsPagesPopover = false
 
-        Task {
-            do {
-                if let previousLayer {
-                    try await packageStore.savePayload(previousPayload, for: previousLayer)
-                }
-                let payloadToCopy: Data
-                if let currentInk {
-                    payloadToCopy = currentInk
-                } else if let sourceLayer = result.sourceLayer {
-                    payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
-                } else {
-                    payloadToCopy = Data()
-                }
-                if !payloadToCopy.isEmpty {
-                    try await packageStore.savePayload(payloadToCopy, for: result.newLayer)
-                }
-                try await packageStore.saveDocument(snapshot)
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                currentPageIndex = result.insertIndex
-            } catch {
-                await MainActor.run {
-                    showTransientStatus(error.localizedDescription)
-                }
+        enqueueStoreWrite(invalidating: url) {
+            if let previousLayer {
+                try await packageStore.savePayload(previousPayload, for: previousLayer)
             }
+            let payloadToCopy: Data
+            if let currentInk {
+                payloadToCopy = currentInk
+            } else if let sourceLayer {
+                payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
+            } else {
+                payloadToCopy = Data()
+            }
+            if !payloadToCopy.isEmpty {
+                try await packageStore.savePayload(payloadToCopy, for: newLayer)
+            }
+            try await packageStore.saveDocument(snapshot)
         }
+        // Move to the new page in the same update as the descriptor change, so the index
+        // never points at a different page than the one shown. The load waits for the
+        // queued copy above.
+        loadedLayer = nil
+        showPage(at: result.insertIndex)
     }
 
     private func deletePage(at index: Int) {
-        guard var current = descriptor else { return }
+        guard var current = descriptor, current.pages.indices.contains(index) else { return }
+        let deletedPageID = current.pages[index].id
+        let deletesCurrentPage = index == currentPageIndex
         let removedLayers = LeafspanDiagramMutator.deletePage(at: index, in: &current)
         guard !removedLayers.isEmpty else { return }
+        // A pending debounced save must not run after the delete; the queued write below
+        // saves the loaded ink instead (unless that page is the one being deleted).
+        saveTask?.cancel()
+        let flushLayer: LeafspanInkLayerDescriptor? = (loadedLayer?.pageID == deletedPageID) ? nil : loadedLayer
+        let flushPayload = inkState.drawingPayload
         descriptor = current
         selectedNodeID = nil
         connectingFromNodeID = nil
@@ -2434,26 +2473,23 @@ struct IPadHandwrittenNoteView: View {
 
         let packageStore = store
         let snapshot = current
-        let targetURL = url
-        Task {
-            do {
-                for layer in removedLayers {
-                    try await packageStore.deletePayload(for: layer)
-                }
-                try await packageStore.saveDocument(snapshot)
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-            } catch {
-                await MainActor.run {
-                    showTransientStatus(error.localizedDescription)
-                }
+        enqueueStoreWrite(invalidating: url) {
+            if let flushLayer {
+                try await packageStore.savePayload(flushPayload, for: flushLayer)
             }
+            for layer in removedLayers {
+                try await packageStore.deletePayload(for: layer)
+            }
+            try await packageStore.saveDocument(snapshot)
         }
 
-        let nextIndex = min(currentPageIndex, current.pages.count - 1)
-        if nextIndex == currentPageIndex {
-            Task { await loadPagePayload(at: nextIndex) }
-        } else {
-            currentPageIndex = nextIndex
+        if deletesCurrentPage {
+            // The page in the canvas is gone: show its neighbour.
+            loadedLayer = nil
+            showPage(at: min(index, current.pages.count - 1))
+        } else if index < currentPageIndex {
+            // Same page, one slot earlier; the canvas keeps its ink.
+            currentPageIndex -= 1
         }
     }
 

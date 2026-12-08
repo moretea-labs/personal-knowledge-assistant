@@ -40,6 +40,8 @@ struct LeafnoteCanvasView: View {
     @State private var statusBanner: String?
     @State private var undoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
     @State private var redoStack: [([LeafspanCanvasNode], [LeafspanCanvasConnector])] = []
+    /// Tail of the serial save queue; each `persist` waits for the previous write.
+    @State private var persistTask: Task<Void, Never>?
 
     private var store: LeafspanInkPackageStore {
         LeafspanInkPackageStore(rootURL: url)
@@ -1002,9 +1004,19 @@ struct LeafnoteCanvasView: View {
     private func addNewPage() async {
         guard var current = descriptor else { return }
         do {
-            let newIndex = try await LeafnotePageOperations.addPage(to: &current, store: store)
+            let addedIndex = try await LeafnotePageOperations.addPage(to: &current, store: store)
             LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
-            descriptor = current
+            // Apply the new page to the latest descriptor: shape edits made while the store
+            // was writing must not be rolled back by the copy taken before the await.
+            var latest = descriptor ?? current
+            let newIndex = LeafnotePageOperations.mergeInsertedPage(
+                current.pages[addedIndex].id,
+                from: current,
+                into: &latest,
+                after: nil
+            ) ?? addedIndex
+            descriptor = latest
+            persist(latest)
             currentPageIndex = newIndex
             selectedNodeID = nil
             connectingFromNodeID = nil
@@ -1019,14 +1031,25 @@ struct LeafnoteCanvasView: View {
     @MainActor
     private func duplicateCurrentPage() async {
         guard var current = descriptor else { return }
+        let sourcePageID = activePage?.id
         do {
-            guard let newIndex = try await LeafnotePageOperations.duplicatePage(
+            guard let insertIndex = try await LeafnotePageOperations.duplicatePage(
                 at: currentPageIndex,
                 in: &current,
                 store: store
             ) else { return }
             LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
-            descriptor = current
+            // Apply the duplicated page to the latest descriptor instead of writing back
+            // the copy taken before the await.
+            var latest = descriptor ?? current
+            let newIndex = LeafnotePageOperations.mergeInsertedPage(
+                current.pages[insertIndex].id,
+                from: current,
+                into: &latest,
+                after: sourcePageID
+            ) ?? insertIndex
+            descriptor = latest
+            persist(latest)
             currentPageIndex = newIndex
             selectedNodeID = nil
             connectingFromNodeID = nil
@@ -1040,15 +1063,22 @@ struct LeafnoteCanvasView: View {
 
     @MainActor
     private func deleteCurrentPage() async {
-        guard var current = descriptor, current.pages.count > 1 else { return }
+        guard var current = descriptor, current.pages.count > 1,
+              let deletedPageID = activePage?.id else { return }
         do {
-            guard let nextIndex = try await LeafnotePageOperations.deletePage(
+            guard let deletedNextIndex = try await LeafnotePageOperations.deletePage(
                 at: currentPageIndex,
                 in: &current,
                 store: store
             ) else { return }
             LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
-            descriptor = current
+            // Remove the page from the latest descriptor instead of writing back the copy
+            // taken before the await.
+            var latest = descriptor ?? current
+            let nextIndex = LeafnotePageOperations.mergeDeletedPage(deletedPageID, into: &latest)
+                ?? max(0, min(deletedNextIndex, latest.pages.count - 1))
+            descriptor = latest
+            persist(latest)
             currentPageIndex = nextIndex
             selectedNodeID = nil
             connectingFromNodeID = nil
@@ -1153,7 +1183,10 @@ struct LeafnoteCanvasView: View {
     private func persist(_ updated: LeafspanInkDocumentDescriptor) {
         let targetStore = store
         let packageURL = url
-        Task {
+        let previous = persistTask
+        persistTask = Task {
+            // Wait for the previous save so writes land in the order they were requested.
+            _ = await previous?.value
             do {
                 try await targetStore.saveDocument(updated)
                 LeafspanWorkspaceSearchCache.shared.invalidate(path: packageURL.standardizedFileURL.path)
@@ -1455,5 +1488,50 @@ enum LeafnotePageOperations {
             try? await store.deletePayload(for: layer)
         }
         return min(index, descriptor.pages.count - 1)
+    }
+
+    /// Re-applies a page that `updated` gained (added or duplicated) onto `latest`, a newer
+    /// copy of the document that may hold shape edits made while the page operation was
+    /// awaiting the store. The page goes right after `anchorPageID` (or at the end) and
+    /// brings its layers, nodes, connectors and recognized text along.
+    /// Returns the page's index in `latest`, or nil if `updated` has no such page.
+    @discardableResult
+    static func mergeInsertedPage(
+        _ pageID: LeafspanInkPageID,
+        from updated: LeafspanInkDocumentDescriptor,
+        into latest: inout LeafspanInkDocumentDescriptor,
+        after anchorPageID: LeafspanInkPageID?
+    ) -> Int? {
+        if let existing = latest.pages.firstIndex(where: { $0.id == pageID }) {
+            return existing
+        }
+        guard let page = updated.pages.first(where: { $0.id == pageID }) else { return nil }
+        let insertIndex: Int
+        if let anchorPageID,
+           let anchorIndex = latest.pages.firstIndex(where: { $0.id == anchorPageID }) {
+            insertIndex = anchorIndex + 1
+        } else {
+            insertIndex = latest.pages.count
+        }
+        latest.pages.insert(page, at: insertIndex)
+        latest.layers.append(contentsOf: updated.layers.filter { $0.pageID == pageID })
+        latest.nodes.append(contentsOf: updated.nodes.filter { $0.pageID == pageID })
+        latest.connectors.append(contentsOf: updated.connectors.filter { $0.pageID == pageID })
+        if let text = updated.recognizedTextByPage[pageID.rawValue] {
+            latest.recognizedTextByPage[pageID.rawValue] = text
+        }
+        return insertIndex
+    }
+
+    /// Removes `pageID` (and its layers, nodes and connectors) from `latest`.
+    /// Returns the index of the page to show next, or nil if `latest` has no such page.
+    @discardableResult
+    static func mergeDeletedPage(
+        _ pageID: LeafspanInkPageID,
+        into latest: inout LeafspanInkDocumentDescriptor
+    ) -> Int? {
+        guard let index = latest.pages.firstIndex(where: { $0.id == pageID }) else { return nil }
+        _ = LeafspanDiagramMutator.deletePage(at: index, in: &latest)
+        return max(0, min(index, latest.pages.count - 1))
     }
 }
