@@ -2252,7 +2252,12 @@ struct MindMapCanvas: View {
                 if shouldCommitInlineEditForPendingNodeCreation {
                     guard projectionIsCurrent else { return true }
                     finishRename(save: true)
-                    return editingNodeID == nil
+                    guard editingNodeID == nil else {
+                        pendingNodeCreationCommands.removeAll()
+                        shouldCommitInlineEditForPendingNodeCreation = false
+                        return false
+                    }
+                    return true
                 }
                 guard enqueuePendingNodeCreationCommand(command) else { return false }
                 // Tab/Return in the inline editor means save this node and
@@ -3420,11 +3425,16 @@ struct MindMapCanvas: View {
             return
         }
 
-        viewportOffset.width += delta.width
-        viewportOffset.height += delta.height
+        let pinchScale = gestureBaseZoom != nil ? livePinchTranslationScale : 1
+        let scaledDelta = CGSize(
+            width: delta.width * pinchScale,
+            height: delta.height * pinchScale
+        )
+        viewportOffset.width += scaledDelta.width
+        viewportOffset.height += scaledDelta.height
         if gestureBaseZoom != nil {
-            gestureBaseOffset?.width += delta.width
-            gestureBaseOffset?.height += delta.height
+            gestureBaseOffset?.width += scaledDelta.width
+            gestureBaseOffset?.height += scaledDelta.height
         }
         dragRebaseTranslation = translation
     }
