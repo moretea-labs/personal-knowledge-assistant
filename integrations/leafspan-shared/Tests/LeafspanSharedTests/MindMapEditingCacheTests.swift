@@ -109,6 +109,34 @@ final class MindMapEditingCacheTests: XCTestCase {
         XCTAssertEqual(result?.nodeID, 2)
     }
 
+    func testMindMapEditTransactionReversesSourceAndSelectionForUndoRedo() throws {
+        let transaction = try XCTUnwrap(LeafspanMindMapEditTransaction(
+            beforeSource: "# Plan\n- A\n- B\n",
+            afterSource: "# Plan\n- B\n- A\n",
+            beforeSelectionID: 2,
+            afterSelectionID: 1,
+            action: .move
+        ))
+
+        let undo = transaction.reversed
+        XCTAssertEqual(undo.beforeSource, transaction.afterSource)
+        XCTAssertEqual(undo.afterSource, transaction.beforeSource)
+        XCTAssertEqual(undo.beforeSelectionID, transaction.afterSelectionID)
+        XCTAssertEqual(undo.afterSelectionID, transaction.beforeSelectionID)
+        XCTAssertEqual(undo.action, .move)
+        XCTAssertEqual(undo.reversed, transaction, "Redo must restore the original transaction.")
+    }
+
+    func testMindMapEditTransactionDoesNotRegisterNoOpChanges() {
+        XCTAssertNil(LeafspanMindMapEditTransaction(
+            beforeSource: "# Plan\n- A\n",
+            afterSource: "# Plan\n- A\n",
+            beforeSelectionID: 2,
+            afterSelectionID: 2,
+            action: .edit
+        ))
+    }
+
     func testChildInsertionRejectsUnindentedListContinuation() {
         let source = "# Root\n- Parent\nDescription belongs to parent\n- Sibling\n"
         let nodes = LeafspanMindMapProjection.nodes(in: source)

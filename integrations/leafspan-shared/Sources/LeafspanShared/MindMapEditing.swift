@@ -21,6 +21,7 @@ public enum LeafspanMindMapEditAction: String, Equatable, Sendable {
     case demote
     case deleteNode
     case deleteBranch
+    case edit
 }
 
 public struct LeafspanMindMapEditTransaction: Equatable, Sendable {

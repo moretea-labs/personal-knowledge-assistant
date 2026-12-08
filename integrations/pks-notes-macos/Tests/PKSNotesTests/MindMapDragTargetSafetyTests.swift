@@ -1,5 +1,6 @@
 import XCTest
 @testable import PKSNotes
+import LeafspanShared
 
 final class MindMapDragTargetSafetyTests: XCTestCase {
     private func rebaseCollapsed(_ indexes: Set<Int>, from oldSource: String, to newSource: String) -> Set<Int> {
@@ -122,6 +123,112 @@ final class MindMapDragTargetSafetyTests: XCTestCase {
         )
     }
 
+
+    func testUndoRedoSelectionUsesDestinationSourceWhenLineIDsCollide() throws {
+        let source = "# Plan\n- A\n- B\n"
+        let oldNodes = MindMapOutline.nodes(in: source)
+        let a = try XCTUnwrap(oldNodes.first { $0.title == "A" })
+        let outcome = try XCTUnwrap(
+            MindMapOutline.addSiblingWithOutcome(in: source, nodeID: a.id)
+        )
+        let newNodes = MindMapOutline.nodes(in: outcome.source)
+        let inserted = try XCTUnwrap(newNodes.first { $0.id == outcome.nodeID })
+        let oldIDs = Set(oldNodes.map(\.id))
+        let newIDs = Set(newNodes.map(\.id))
+        let lineIndexMap = MindMapOutline.lineIndexMap(from: oldNodes, to: newNodes)
+
+        XCTAssertTrue(oldIDs.contains(inserted.id))
+        XCTAssertNotEqual(
+            try XCTUnwrap(lineIndexMap[inserted.id]),
+            inserted.id,
+            "The inserted node reuses the old ID of B, which now maps to a later line."
+        )
+        XCTAssertEqual(
+            MindMapSelectionProjectionState.resolve(
+                selectedID: inserted.id,
+                oldNodeIDs: oldIDs,
+                newNodeIDs: newIDs,
+                lineIndexMap: lineIndexMap,
+                selectionTargetsNewSource: true
+            ),
+            inserted.id,
+            "Redo must preserve the inserted node rather than rebasing its ID as the old B node."
+        )
+        XCTAssertEqual(
+            MindMapSelectionProjectionState.resolve(
+                selectedID: a.id,
+                oldNodeIDs: newIDs,
+                newNodeIDs: oldIDs,
+                lineIndexMap: MindMapOutline.lineIndexMap(from: newNodes, to: oldNodes),
+                selectionTargetsNewSource: true
+            ),
+            a.id,
+            "Undo must resolve its selection directly in the restored source."
+        )
+        XCTAssertEqual(
+            MindMapSelectionProjectionState.resolve(
+                selectedID: a.id,
+                oldNodeIDs: oldIDs,
+                newNodeIDs: newIDs,
+                lineIndexMap: lineIndexMap,
+                selectionTargetsNewSource: false
+            ),
+            lineIndexMap[a.id],
+            "Ordinary source edits must continue rebasing selections from the old projection."
+        )
+    }
+
+    @MainActor
+    func testMindMapUndoTargetRegistersUndoRedoAndRejectsStaleSource() throws {
+        let original = "# Plan\n- A\n"
+        let updated = "# Plan\n- A\n- B\n"
+        let transaction = try XCTUnwrap(
+            LeafspanMindMapEditTransaction(
+                beforeSource: original,
+                afterSource: updated,
+                beforeSelectionID: 1,
+                afterSelectionID: 2,
+                action: .addSibling
+            )
+        )
+        let undoManager = UndoManager()
+        let target = MindMapUndoTarget()
+        var source = updated
+        var selectedID: Int? = 2
+        target.apply = { edit in
+            guard source == edit.beforeSource else { return false }
+            source = edit.afterSource
+            selectedID = edit.afterSelectionID
+            return true
+        }
+
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        target.registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: "Add Mind Map Node"
+        )
+        undoManager.endUndoGrouping()
+        XCTAssertTrue(undoManager.canUndo)
+
+        undoManager.undo()
+        XCTAssertEqual(source, original)
+        XCTAssertEqual(selectedID, 1)
+        XCTAssertTrue(undoManager.canRedo)
+
+        undoManager.redo()
+        XCTAssertEqual(source, updated)
+        XCTAssertEqual(selectedID, 2)
+        XCTAssertTrue(undoManager.canUndo)
+
+        source = "# Changed outside the undo history"
+        undoManager.undo()
+        XCTAssertEqual(
+            source, "# Changed outside the undo history",
+            "A stale mind-map undo must never overwrite a later document edit."
+        )
+    }
 
     func testInitialMapEntryDoesNotCaptureHiddenReadModeEditorCaret() {
         XCTAssertFalse(
@@ -538,9 +645,9 @@ final class MindMapDragTargetSafetyTests: XCTestCase {
         XCTAssertNil(MindMapOutline.addChild(in: source, parentID: target.id))
         XCTAssertEqual(
             AppLanguage.simplifiedChinese.text(
-                "Cannot move this branch without changing attached Markdown. Use the editor."
+                "This move is not valid here. Choose a different destination or edit the Markdown directly."
             ),
-            "移动会改变节点关联的 Markdown 正文或代码，请在编辑器中调整。"
+            "此位置不支持该移动。请选择其他位置，或直接在 Markdown 编辑器中调整。"
         )
     }
 

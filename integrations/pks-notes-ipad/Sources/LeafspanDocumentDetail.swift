@@ -984,6 +984,8 @@ private struct MarkdownFilePreview: View {
             return String(localized: "Delete Mind Map Node")
         case .deleteBranch:
             return String(localized: "Delete Mind Map Branch")
+        case .edit:
+            return String(localized: "Edit Mind Map")
         }
     }
 

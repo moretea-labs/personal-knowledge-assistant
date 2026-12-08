@@ -50,6 +50,8 @@ enum MarkdownNativeCommand {
               currentText == expectedText,
               textView.string == expectedText,
               !textView.hasMarkedText() else { return false }
+        // Markdown edits use the native window manager. Clear the old document's
+        // native history as a whole; mind-map transactions use a separate manager.
         textView.undoManager?.removeAllActions()
         return true
     }

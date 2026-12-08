@@ -24,7 +24,10 @@ var targets: [Target] = [
     ),
     .testTarget(
         name: "PKSNotesTests",
-        dependencies: ["PKSNotes"],
+        dependencies: [
+            "PKSNotes",
+            .product(name: "LeafspanShared", package: "leafspan-shared")
+        ],
         resources: [.process("Resources")]
     )
 ]

@@ -1,6 +1,12 @@
 import AppKit
+import SwiftUI
 import XCTest
+import LeafspanShared
 @testable import PKSNotes
+
+private final class MarkdownUndoProbe: NSObject {
+    var didUndo = false
+}
 
 final class MarkdownEditingTests: XCTestCase {
     func testEmphasisCommandsToggleLiveSelectionAndKeepCombinedStyles() {
@@ -346,6 +352,74 @@ extension MarkdownEditingTests {
     }
 
     @MainActor
+    func testMindMapUndoTargetRestoresMarkdownAndSelectionAcrossUndoRedo() throws {
+        var source = "# Plan\n- Before\n"
+        var selectionID: Int? = 1
+        let target = MindMapUndoTarget()
+        target.apply = { transaction in
+            guard source == transaction.beforeSource else { return false }
+            source = transaction.afterSource
+            selectionID = transaction.afterSelectionID
+            return true
+        }
+        let undoManager = UndoManager()
+        let transaction = try XCTUnwrap(LeafspanMindMapEditTransaction(
+            beforeSource: "# Plan\n- Before\n",
+            afterSource: "# Plan\n- After\n",
+            beforeSelectionID: 1,
+            afterSelectionID: 2,
+            action: .rename
+        ))
+
+        source = transaction.afterSource
+        selectionID = transaction.afterSelectionID
+        target.registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: "Rename Mind Map Node"
+        )
+        XCTAssertTrue(undoManager.canUndo)
+
+        undoManager.undo()
+        XCTAssertEqual(source, transaction.beforeSource)
+        XCTAssertEqual(selectionID, transaction.beforeSelectionID)
+        XCTAssertTrue(undoManager.canRedo)
+
+        undoManager.redo()
+        XCTAssertEqual(source, transaction.afterSource)
+        XCTAssertEqual(selectionID, transaction.afterSelectionID)
+    }
+
+    @MainActor
+    func testMindMapUndoTargetRejectsStaleSourceWithoutOverwritingIt() throws {
+        var source = "# Plan\n- Before\n"
+        let target = MindMapUndoTarget()
+        target.apply = { transaction in
+            guard source == transaction.beforeSource else { return false }
+            source = transaction.afterSource
+            return true
+        }
+        let undoManager = UndoManager()
+        let transaction = try XCTUnwrap(LeafspanMindMapEditTransaction(
+            beforeSource: "# Plan\n- Before\n",
+            afterSource: "# Plan\n- After\n",
+            beforeSelectionID: 1,
+            afterSelectionID: 1,
+            action: .rename
+        ))
+        target.registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: "Rename Mind Map Node"
+        )
+
+        source = "# Plan\n- External edit\n"
+        undoManager.undo()
+        XCTAssertEqual(source, "# Plan\n- External edit\n")
+        XCTAssertFalse(undoManager.canRedo)
+    }
+
+    @MainActor
     func testDeferredEditorUndoResetPreservesNewUserEdit() throws {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
@@ -403,6 +477,49 @@ extension MarkdownEditingTests {
             expectedRevision: 20, currentRevision: 20
         ))
         XCTAssertFalse(undo.canUndo)
+    }
+
+    @MainActor
+    func testDeferredEditorUndoResetPreservesSeparateMindMapHistory() throws {
+        let mapUndoManager = UndoManager()
+        let mapProbe = MarkdownUndoProbe()
+        mapUndoManager.registerUndo(withTarget: mapProbe) { target in
+            target.didUndo = true
+        }
+
+        var resolvedTextView: NSTextView?
+        let root = TextEditor(text: .constant("Same draft"))
+            .background {
+                EditorTextViewProbe { textView, _ in
+                    resolvedTextView = textView
+                }
+                .frame(width: 0, height: 0)
+            }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
+            styleMask: [], backing: .buffered, defer: true
+        )
+        window.contentView = NSHostingView(rootView: root)
+        window.makeKeyAndOrderFront(nil)
+        window.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        let textView = try XCTUnwrap(resolvedTextView)
+        let editorUndoManager = try XCTUnwrap(textView.undoManager)
+        let windowUndoManager = try XCTUnwrap(window.undoManager)
+        editorUndoManager.registerUndo(withTarget: textView) { _ in }
+        XCTAssertTrue(textView.undoManager === windowUndoManager)
+        XCTAssertTrue(editorUndoManager.canUndo)
+        XCTAssertTrue(mapUndoManager.canUndo)
+
+        XCTAssertTrue(MarkdownNativeCommand.resetUndoBaselineIfUnchanged(
+            in: textView, expectedText: "Same draft", currentText: "Same draft",
+            expectedRevision: 21, currentRevision: 21
+        ))
+        XCTAssertFalse(editorUndoManager.canUndo, "A new document must not inherit the previous Markdown undo history.")
+        XCTAssertTrue(mapUndoManager.canUndo, "Editor baseline resets must not erase map history.")
+        mapUndoManager.undo()
+        XCTAssertTrue(mapProbe.didUndo)
     }
 
     @MainActor

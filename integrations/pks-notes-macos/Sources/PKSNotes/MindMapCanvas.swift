@@ -94,6 +94,47 @@ enum MindMapPendingCreation {
     }
 }
 
+final class MindMapUndoTarget: NSObject, ObservableObject {
+    var apply: ((LeafspanMindMapEditTransaction) -> Bool)?
+
+    func registerUndo(
+        for transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager?,
+        actionName: String
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { [weak undoManager] target in
+            guard let undoManager else { return }
+            target.perform(
+                transaction.reversed,
+                undoManager: undoManager,
+                actionName: actionName
+            )
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    private func perform(
+        _ transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager,
+        actionName: String
+    ) {
+        // Do not overwrite Markdown edits made after this transaction. A stale
+        // undo entry is discarded rather than applying against a different draft.
+        guard apply?(transaction) == true else { return }
+        registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: actionName
+        )
+    }
+}
+
+private enum MindMapSelectionAfter {
+    case preserve
+    case set(Int?)
+}
+
 /// Visual-only preference: node hierarchy/links still come from Markdown.
 enum MindMapVisualStyle: String, CaseIterable, Identifiable, Equatable, Sendable {
     case classic, colorful, minimal
@@ -467,7 +508,7 @@ struct MindMapExpectedRebase: Equatable {
     let source: String
     /// The ID the edit left in selection/editing state before projection.
     let pendingNodeID: Int
-    /// The node's ID (line index) in `source`.
+    /// The node's ID (line index) in source.
     let nodeID: Int
 
     static func resolve(
@@ -532,6 +573,28 @@ enum MindMapEditingReveal {
     }
 }
 
+/// Resolves selection against the correct source revision. Undo/redo transactions
+/// already carry IDs from their destination Markdown; treating those IDs as old
+/// projection IDs can select a different node when an insertion reuses a line index.
+enum MindMapSelectionProjectionState {
+    static func resolve(
+        selectedID: Int?,
+        oldNodeIDs: Set<Int>,
+        newNodeIDs: Set<Int>,
+        lineIndexMap: [Int: Int],
+        selectionTargetsNewSource: Bool
+    ) -> Int? {
+        guard let selectedID else { return nil }
+        if selectionTargetsNewSource {
+            return newNodeIDs.contains(selectedID) ? selectedID : nil
+        }
+        if oldNodeIDs.contains(selectedID) {
+            return lineIndexMap[selectedID]
+        }
+        return newNodeIDs.contains(selectedID) ? selectedID : nil
+    }
+}
+
 /// An editable Markdown-backed mind-map canvas. Markdown remains the only document authority.
 struct MindMapCanvas: View {
     @Environment(\.notesLanguage) private var language
@@ -549,6 +612,7 @@ struct MindMapCanvas: View {
     let presentationStore: MindMapPresentationStore
     let semanticSnapshotProvider: (String, UInt64) async -> MarkdownSemanticSnapshot?
     let validateSource: (UInt64, String) -> Bool
+    let isDocumentCurrent: () -> Bool
     let hidesNodeDetails: Bool
     let sourcePaneVisible: Bool
     let allowsSourcePaneToggle: Bool
@@ -564,8 +628,13 @@ struct MindMapCanvas: View {
     let connectSection: (Int) -> Void
     let createLinkedNote: (Int) -> Void
     let revealSource: (Int) -> Void
+    let mindMapUndoTarget: MindMapUndoTarget
+    let mindMapUndoManager: UndoManager
     @State private var renameTitle = ""
     @State private var editingNodeID: Int?
+    @State private var pendingCreationUndoSource: String?
+    @State private var pendingCreationUndoSelectionID: Int?
+    @State private var pendingCreationUndoAction: LeafspanMindMapEditAction?
     @State private var editingCreatedNodeID: Int?
     // Exact transient draft guard: never remove a node from another note if
     // navigation replaces the model's draft while an inline edit is pending.
@@ -605,6 +674,7 @@ struct MindMapCanvas: View {
     @State private var projectedRevision: UInt64?
     @State private var projectedDocumentURL: URL?
     @State private var projectionMutationPending = false
+    @State private var selectionTargetsPendingProjection = false
     @State private var pendingNodeCreationCommands: [MindMapPendingNodeCreation] = []
     @State private var expectedRebase: MindMapExpectedRebase?
     // The node whose inline field actually held focus; a focus loss commits
@@ -660,15 +730,116 @@ struct MindMapCanvas: View {
             && projectionBelongsToSelectedDocument
     }
 
+    /// The canvas owns a dedicated manager, separate from the native Markdown
+    /// editor manager, so editor baseline resets cannot erase map history.
+    private var activeUndoManager: UndoManager? {
+        mindMapUndoManager
+    }
+
     private func replaceSource(
         with updated: String,
+        action: LeafspanMindMapEditAction = .edit,
+        selectionAfter: MindMapSelectionAfter = .preserve,
+        registerUndo: Bool = true,
         expecting expectation: MindMapExpectedRebase? = nil
     ) {
         guard updated != source else { return }
+
+        let beforeSource = source
+        let beforeSelectionID = selectedID
+        let projected = MindMapOutline.nodes(in: updated)
+        let projectedIDs = Set(projected.map(\.id))
+        let afterSelectionID: Int?
+        switch selectionAfter {
+        case .preserve:
+            if let beforeSelectionID {
+                let mapping = MindMapOutline.lineIndexMap(from: nodes, to: projected)
+                afterSelectionID = mapping[beforeSelectionID]
+                    ?? (projectedIDs.contains(beforeSelectionID) ? beforeSelectionID : projected.first?.id)
+            } else {
+                afterSelectionID = projected.first?.id
+            }
+        case .set(let requestedID):
+            if let requestedID, projectedIDs.contains(requestedID) {
+                afterSelectionID = requestedID
+            } else {
+                afterSelectionID = requestedID == nil ? nil : projected.first?.id
+            }
+        }
+
+        if registerUndo {
+            registerMindMapUndo(
+                beforeSource: beforeSource,
+                afterSource: updated,
+                beforeSelectionID: beforeSelectionID,
+                afterSelectionID: afterSelectionID,
+                action: action
+            )
+        }
+        selectionTargetsPendingProjection = false
         projectionMutationPending = true
         // Any other write supersedes an earlier exact expectation.
         expectedRebase = expectation
         source = updated
+    }
+
+    private func configureMindMapUndoTarget() {
+        let sourceBinding = $source
+        let selectionBinding = $selectedID
+        let mutationPendingBinding = $projectionMutationPending
+        let selectionTargetsPendingProjectionBinding = $selectionTargetsPendingProjection
+        let isDocumentCurrent = self.isDocumentCurrent
+        mindMapUndoTarget.apply = { transaction in
+            guard isDocumentCurrent(),
+                  sourceBinding.wrappedValue == transaction.beforeSource else { return false }
+            mutationPendingBinding.wrappedValue = true
+            selectionTargetsPendingProjectionBinding.wrappedValue = true
+            sourceBinding.wrappedValue = transaction.afterSource
+            selectionBinding.wrappedValue = transaction.afterSelectionID
+            return true
+        }
+    }
+
+    private func registerMindMapUndo(
+        beforeSource: String,
+        afterSource: String,
+        beforeSelectionID: Int?,
+        afterSelectionID: Int?,
+        action: LeafspanMindMapEditAction
+    ) {
+        guard let transaction = LeafspanMindMapEditTransaction(
+            beforeSource: beforeSource,
+            afterSource: afterSource,
+            beforeSelectionID: beforeSelectionID,
+            afterSelectionID: afterSelectionID,
+            action: action
+        ) else { return }
+        mindMapUndoTarget.registerUndo(
+            for: transaction,
+            undoManager: activeUndoManager,
+            actionName: mindMapUndoActionName(action)
+        )
+    }
+
+    private func mindMapUndoActionName(_ action: LeafspanMindMapEditAction) -> String {
+        switch action {
+        case .createMap:
+            return language.text("Create Mind Map")
+        case .addChild, .addSibling:
+            return language.text("Add Mind Map Node")
+        case .rename:
+            return language.text("Rename Mind Map Node")
+        case .move:
+            return language.text("Move Mind Map Node")
+        case .promote, .demote:
+            return language.text("Change Mind Map Level")
+        case .deleteNode:
+            return language.text("Delete Mind Map Node")
+        case .deleteBranch:
+            return language.text("Delete Mind Map Branch")
+        case .edit:
+            return language.text("Edit Mind Map")
+        }
     }
 
     /// The expensive node and connector tree does not change when the user pans
@@ -1103,7 +1274,11 @@ struct MindMapCanvas: View {
                             Text(language.text("The mind map is saved in the same Markdown note."))
                                 .foregroundStyle(.secondary)
                             Button(language.text("Create Mind Map")) {
-                                replaceSource(with: MindMapOutline.createMap())
+                                replaceSource(
+                                    with: MindMapOutline.createMap(),
+                                    action: .createMap,
+                                    selectionAfter: .set(0)
+                                )
                                 startEditingNode(0, title: "New Mind Map")
                             }
                             .buttonStyle(.borderedProminent)
@@ -1254,7 +1429,11 @@ struct MindMapCanvas: View {
                    let updated = MindMapOutline.deleteNodeSubtree(
                        in: source, nodeID: candidate.nodeID
                    ) {
-                    replaceSource(with: updated)
+                    replaceSource(
+                        with: updated,
+                        action: .deleteBranch,
+                        selectionAfter: .set(nil)
+                    )
                     selectedID = nil
                 } else if branchDeleteCandidate != nil {
                     interchangeError = language.text(
@@ -1283,7 +1462,9 @@ struct MindMapCanvas: View {
         .focusable()
         .focusEffectDisabled()
         .focused($canvasFocused)
+        .focusedValue(\.leafspanUndoManager, mindMapUndoManager)
         .onAppear {
+            configureMindMapUndoTarget()
             restorePresentationIfNeeded()
         }
         .onDisappear {
@@ -1291,6 +1472,7 @@ struct MindMapCanvas: View {
             exportStatusDismissTask?.cancel()
             isExportingMap = false
             exportStatusMessage = nil
+            discardPendingCreationIfUnchanged()
             pendingNodeCreationCommands.removeAll()
             shouldCommitInlineEditForPendingNodeCreation = false
             gestureBaseZoom = nil
@@ -1319,6 +1501,9 @@ struct MindMapCanvas: View {
             if documentChanged {
                 pendingNodeCreationCommands.removeAll()
                 shouldCommitInlineEditForPendingNodeCreation = false
+                pendingCreationUndoSource = nil
+                pendingCreationUndoSelectionID = nil
+                pendingCreationUndoAction = nil
             }
             let input = source
             let sourceRevision = revision
@@ -1411,14 +1596,22 @@ struct MindMapCanvas: View {
                     lineStartOffsets: projection.lineStartOffsets,
                     nodes: projection.nodes
                 )
+            } else if isEditingCreatedNode && selectedID == editingCreatedNodeID {
+                rebasedSelectedID = rebasedCreatedNodeID
             } else {
+                let fallbackSelectionID = MindMapSelectionProjectionState.resolve(
+                    selectedID: selectedID,
+                    oldNodeIDs: oldNodeIDs,
+                    newNodeIDs: newNodeIDs,
+                    lineIndexMap: projection.lineIndexMap,
+                    selectionTargetsNewSource: selectionTargetsPendingProjection
+                )
                 rebasedSelectedID = MindMapExpectedRebase.resolve(
                     selectedID,
                     expected: expectation,
                     projectedSource: input,
                     projectedNodeIDs: newNodeIDs,
-                    fallback: isEditingCreatedNode && selectedID == editingCreatedNodeID
-                        ? rebasedCreatedNodeID : rebaseNodeID(selectedID)
+                    fallback: fallbackSelectionID
                 )
             }
             let rebasedEditingNodeID = documentChanged ? nil : MindMapExpectedRebase.resolve(
@@ -1445,6 +1638,7 @@ struct MindMapCanvas: View {
             projectedRevision = sourceRevision
             projectedDocumentURL = documentURL
             selectedID = rebasedSelectedID
+            selectionTargetsPendingProjection = false
             if initialSelectionUTF16Offset != nil {
                 initialSelectionUTF16Offset = nil
             }
@@ -2323,7 +2517,7 @@ struct MindMapCanvas: View {
                     )
                     return
                 }
-                replaceSource(with: updated)
+                replaceSource(with: updated, selectionAfter: .set(nodeID))
                 selectedID = nodeID
                 requestCanvasFocus()
             }
@@ -2371,7 +2565,7 @@ struct MindMapCanvas: View {
                     return
                 }
                 interchangeError = nil
-                replaceSource(with: updated)
+                replaceSource(with: updated, selectionAfter: .set(nodeID))
                 selectedID = nodeID
                 requestCanvasFocus()
             }
@@ -2558,10 +2752,10 @@ struct MindMapCanvas: View {
             )
         case .promote:
             guard let updated = shiftedSource(deeper: false) else { return false }
-            replaceSource(with: updated)
+            replaceSource(with: updated, action: .promote)
         case .demote:
             guard let updated = shiftedSource(deeper: true) else { return false }
-            replaceSource(with: updated)
+            replaceSource(with: updated, action: .demote)
         case .rename:
             guard selectedID != nil else { return false }
             beginRename()
@@ -2574,7 +2768,11 @@ struct MindMapCanvas: View {
         case .deleteLeaf:
             guard let selectedID, let updated = MindMapOutline.deleteLeaf(in: source, nodeID: selectedID)
             else { return false }
-            replaceSource(with: updated)
+            replaceSource(
+                with: updated,
+                action: .deleteNode,
+                selectionAfter: .set(nil)
+            )
             self.selectedID = nil
         case .deleteBranch:
             guard let selectedID, MindMapOutline.deleteNodeSubtree(in: source, nodeID: selectedID) != nil
@@ -2828,6 +3026,7 @@ struct MindMapCanvas: View {
                         if let updated = MindMapTaskNode.toggle(in: source, nodeID: node.id) {
                             replaceSource(
                                 with: updated,
+                                selectionAfter: .set(node.id),
                                 expecting: MindMapExpectedRebase(
                                     source: updated, pendingNodeID: node.id, nodeID: node.id
                                 )
@@ -3097,6 +3296,8 @@ struct MindMapCanvas: View {
                     // projection of exactly this source selects it directly.
                     replaceSource(
                         with: outcome.source,
+                        action: .move,
+                        selectionAfter: .set(outcome.movedNodeID),
                         expecting: MindMapExpectedRebase(
                             source: outcome.source,
                             pendingNodeID: draggedID,
@@ -3265,6 +3466,7 @@ struct MindMapCanvas: View {
               ) else { return false }
         replaceSource(
             with: updated,
+            selectionAfter: .set(nodeID),
             expecting: MindMapExpectedRebase(source: updated, pendingNodeID: nodeID, nodeID: nodeID)
         )
         selectedID = nodeID
@@ -3299,12 +3501,17 @@ struct MindMapCanvas: View {
             collapsed.subtract(expanded)
             suppressNextCollapsedReveal = true
         }
+        pendingCreationUndoSource = source
+        pendingCreationUndoSelectionID = selectedID
+        pendingCreationUndoAction = .addChild
         startEditingNode(
             outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source,
             revealing: id
         )
         replaceSource(
             with: outcome.source,
+            selectionAfter: .set(outcome.nodeID),
+            registerUndo: false,
             expecting: MindMapExpectedRebase(
                 source: outcome.source, pendingNodeID: outcome.nodeID, nodeID: outcome.nodeID
             )
@@ -3338,12 +3545,17 @@ struct MindMapCanvas: View {
             collapsed.subtract(expanded)
             suppressNextCollapsedReveal = true
         }
+        pendingCreationUndoSource = source
+        pendingCreationUndoSelectionID = selectedID
+        pendingCreationUndoAction = .addSibling
         startEditingNode(
             outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source,
             revealing: id
         )
         replaceSource(
             with: outcome.source,
+            selectionAfter: .set(outcome.nodeID),
+            registerUndo: false,
             expecting: MindMapExpectedRebase(
                 source: outcome.source, pendingNodeID: outcome.nodeID, nodeID: outcome.nodeID
             )
@@ -3354,7 +3566,11 @@ struct MindMapCanvas: View {
     private func deleteSelectedLeaf() {
         guard let id = selectedID,
               let updated = MindMapOutline.deleteLeaf(in: source, nodeID: id) else { return }
-        replaceSource(with: updated)
+        replaceSource(
+            with: updated,
+            action: .deleteNode,
+            selectionAfter: .set(nil)
+        )
         selectedID = nil
     }
 
@@ -4051,15 +4267,34 @@ struct MindMapCanvas: View {
                 return
             }
             interchangeError = nil
-            // The edited node stays the anchor for "save and continue"
+            // The edited node stays the anchor for save-and-continue
             // (Tab/Return), whatever else moved the selection meanwhile.
             selectedID = id
             // A rename keeps the line index; record it so a duplicated title
             // cannot lose the selection when the projection is rebased.
-            replaceSource(
-                with: updated,
-                expecting: MindMapExpectedRebase(source: updated, pendingNodeID: id, nodeID: id)
-            )
+            if editingCreatedNodeID == id,
+               let beforeSource = pendingCreationUndoSource {
+                registerMindMapUndo(
+                    beforeSource: beforeSource,
+                    afterSource: updated,
+                    beforeSelectionID: pendingCreationUndoSelectionID,
+                    afterSelectionID: id,
+                    action: pendingCreationUndoAction ?? .addChild
+                )
+                replaceSource(
+                    with: updated,
+                    selectionAfter: .set(id),
+                    registerUndo: false,
+                    expecting: MindMapExpectedRebase(source: updated, pendingNodeID: id, nodeID: id)
+                )
+            } else {
+                replaceSource(
+                    with: updated,
+                    action: .rename,
+                    selectionAfter: .set(id),
+                    expecting: MindMapExpectedRebase(source: updated, pendingNodeID: id, nodeID: id)
+                )
+            }
         } else {
             // Escape cancels the active edit and any create commands queued
             // against that edit; never replay them against a fallback selection.
@@ -4070,6 +4305,9 @@ struct MindMapCanvas: View {
         editingNodeID = nil
         editingCreatedNodeID = nil
         createdNodeDraftSnapshot = nil
+        pendingCreationUndoSource = nil
+        pendingCreationUndoSelectionID = nil
+        pendingCreationUndoAction = nil
         shouldCommitInlineEditForPendingNodeCreation = false
         titleEditorFocused = false
         canvasFocused = false
@@ -4104,9 +4342,14 @@ struct MindMapCanvas: View {
               let snapshot = createdNodeDraftSnapshot,
               let restored = MindMapPendingCreation.rollback(
                 in: source, expected: snapshot, nodeID: id
-              ) else { return }
+              ) else {
+            pendingCreationUndoSource = nil
+            pendingCreationUndoSelectionID = nil
+            pendingCreationUndoAction = nil
+            return
+        }
         let parentFallbackID = LeafspanMindMapProjection.parentByID(in: nodes)[id]
-        replaceSource(with: restored)
+        replaceSource(with: restored, registerUndo: false)
         if let parentFallbackID, nodes.contains(where: { $0.id == parentFallbackID }) {
             selectedID = parentFallbackID
         } else if let currentSelectedID = selectedID,
@@ -4118,6 +4361,9 @@ struct MindMapCanvas: View {
         }
         editingCreatedNodeID = nil
         createdNodeDraftSnapshot = nil
+        pendingCreationUndoSource = nil
+        pendingCreationUndoSelectionID = nil
+        pendingCreationUndoAction = nil
     }
 
     private func moveSelectedSibling(_ direction: MindMapSiblingMoveDirection) -> Bool {
@@ -4129,6 +4375,8 @@ struct MindMapCanvas: View {
         // moved line; the reported line index wins over the title diff.
         replaceSource(
             with: outcome.source,
+            action: .move,
+            selectionAfter: .set(outcome.movedNodeID),
             expecting: MindMapExpectedRebase(
                 source: outcome.source,
                 pendingNodeID: selectedID,
@@ -4147,7 +4395,7 @@ struct MindMapCanvas: View {
         // A write during an inline create would break its exact-draft rollback.
         guard projectionIsCurrent, editingNodeID == nil,
               let updated = shiftedSource(deeper: deeper) else { return }
-        replaceSource(with: updated)
+        replaceSource(with: updated, action: deeper ? .demote : .promote)
     }
 }
 

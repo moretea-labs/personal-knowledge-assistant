@@ -30,6 +30,52 @@ private struct LeafspanPrimaryNoteCommand: View {
     }
 }
 
+struct LeafspanUndoManagerFocusKey: FocusedValueKey {
+    typealias Value = UndoManager
+}
+
+extension FocusedValues {
+    var leafspanUndoManager: UndoManager? {
+        get { self[LeafspanUndoManagerFocusKey.self] }
+        set { self[LeafspanUndoManagerFocusKey.self] = newValue }
+    }
+}
+
+/// Mind-map history is separate from the native Markdown editor manager.
+/// Route Edit commands to the map only while its canvas owns keyboard focus.
+private struct LeafspanUndoRedoCommands: Commands {
+    @FocusedValue(\.leafspanUndoManager) private var focusedUndoManager
+    let language: AppLanguage
+
+    private var activeUndoManager: UndoManager? {
+        focusedUndoManager ?? NSApp.keyWindow?.undoManager ?? NSApp.mainWindow?.undoManager
+    }
+
+    var body: some Commands {
+        CommandGroup(replacing: .undoRedo) {
+            Button(language.text("Undo")) {
+                if let activeUndoManager {
+                    activeUndoManager.undo()
+                } else {
+                    _ = NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                }
+            }
+            .keyboardShortcut("z", modifiers: .command)
+            .disabled(activeUndoManager.map { !$0.canUndo } ?? false)
+
+            Button(language.text("Redo")) {
+                if let activeUndoManager {
+                    activeUndoManager.redo()
+                } else {
+                    _ = NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+                }
+            }
+            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .disabled(activeUndoManager.map { !$0.canRedo } ?? false)
+        }
+    }
+}
+
 @MainActor
 final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
     weak var notesModel: NotesModel?
@@ -109,6 +155,8 @@ struct PKSNotesApp: App {
                 .environment(\.locale, language.locale)
         }
         .commands {
+            LeafspanUndoRedoCommands(language: language)
+
             // Notes, folders and workspace selection are native File-menu operations.
             CommandGroup(replacing: .newItem) {
                 Button(language.text("New Note")) {
@@ -380,6 +428,9 @@ struct NotesWindow: View {
     @State private var workbenchState = DualPaneWorkbenchState()
     @State private var secondarySession: DocumentSession?
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
+    @StateObject private var mindMapUndoTarget = MindMapUndoTarget()
+    @StateObject private var studyMindMapUndoTarget = MindMapUndoTarget()
+    @State private var mindMapUndoManager = UndoManager()
     @State private var splitScrollSynchronizer = SplitScrollSynchronizer()
     @State private var showingMindMap = false
     @State private var showingMindMapSourcePane = false
@@ -843,10 +894,20 @@ struct NotesWindow: View {
             }
         }
         .onChange(of: model.documentIdentity) { _, _ in
-            // A new identity owns a fresh Document Host. Persist and detach the
-            // old editor tracker here; the selected-note transition decides the
-            // new mode and restores that document exactly once.
+            // A new identity owns a fresh Document Host. Retire undo transactions
+            // from the previous Markdown note before the new canvas is mounted.
+            mindMapUndoManager.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoManager.removeAllActions(withTarget: studyMindMapUndoTarget)
+            mindMapUndoTarget.apply = nil
+            studyMindMapUndoTarget.apply = nil
             editorPositionTracker.detach()
+        }
+        .onChange(of: model.hasActiveMarkdownDocument) { _, active in
+            guard !active else { return }
+            mindMapUndoManager.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoManager.removeAllActions(withTarget: studyMindMapUndoTarget)
+            mindMapUndoTarget.apply = nil
+            studyMindMapUndoTarget.apply = nil
         }
         .onChange(of: model.pathMutation) { _, mutation in
             guard let mutation else { return }
@@ -6005,6 +6066,10 @@ struct NotesWindow: View {
                     && !model.loadingNote
                     && model.externalBody == nil
             },
+            isDocumentCurrent: {
+                model.documentIdentity == sourceIdentity
+                    && model.hasActiveMarkdownDocument
+            },
             hidesNodeDetails: false,
             sourcePaneVisible: showingMindMapSourcePane,
             allowsSourcePaneToggle: !embeddedInStudy,
@@ -6042,7 +6107,9 @@ struct NotesWindow: View {
                 } else {
                     revealMarkdownLine(line)
                 }
-            }
+            },
+            mindMapUndoTarget: embeddedInStudy ? studyMindMapUndoTarget : mindMapUndoTarget,
+            mindMapUndoManager: mindMapUndoManager
         )
         .id(model.documentIdentity)
     }
