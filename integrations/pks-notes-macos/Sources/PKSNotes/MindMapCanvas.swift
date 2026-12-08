@@ -736,6 +736,11 @@ struct MindMapCanvas: View {
         mindMapUndoManager
     }
 
+    private var focusedMindMapUndoManager: UndoManager? {
+        guard editingNodeID == nil else { return nil }
+        return mindMapUndoManager
+    }
+
     private func replaceSource(
         with updated: String,
         action: LeafspanMindMapEditAction = .edit,
@@ -1255,6 +1260,7 @@ struct MindMapCanvas: View {
                                 guard editingNodeID == nil else { return }
                             }
                             selectedID = nil
+                            requestCanvasFocus()
                         }
 
                     if !projectionReady || !projectionBelongsToSelectedDocument {
@@ -1462,7 +1468,9 @@ struct MindMapCanvas: View {
         .focusable()
         .focusEffectDisabled()
         .focused($canvasFocused)
-        .focusedValue(\.leafspanUndoManager, mindMapUndoManager)
+        // Inline node titles use the native text editor undo stack. Expose the
+        // map manager only outside an active rename so Cmd+Z edits the title first.
+        .focusedValue(\.leafspanUndoManager, focusedMindMapUndoManager)
         .onAppear {
             configureMindMapUndoTarget()
             restorePresentationIfNeeded()
@@ -4338,6 +4346,17 @@ struct MindMapCanvas: View {
     }
 
     private func discardPendingCreationIfUnchanged() {
+        // The old canvas can disappear after NotesModel has switched identities.
+        // Never roll its placeholder back into the new document, even if the
+        // new note happens to contain identical Markdown.
+        guard isDocumentCurrent() else {
+            editingCreatedNodeID = nil
+            createdNodeDraftSnapshot = nil
+            pendingCreationUndoSource = nil
+            pendingCreationUndoSelectionID = nil
+            pendingCreationUndoAction = nil
+            return
+        }
         guard let id = editingCreatedNodeID,
               let snapshot = createdNodeDraftSnapshot,
               let restored = MindMapPendingCreation.rollback(
