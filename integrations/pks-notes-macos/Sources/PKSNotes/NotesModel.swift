@@ -3121,14 +3121,14 @@ final class NotesModel: ObservableObject {
 
         let pageID = LeafspanInkPageID(rawValue: "page-1")
         let descriptor = LeafspanInkDocumentDescriptor(
-            canvasMode: .paged,
-            paperPreset: .widescreen16x9,
+            canvasMode: .infinite,
+            paperPreset: .infinite,
             orientation: .landscape,
             pages: [
                 LeafspanInkPageDescriptor(
                     id: pageID,
                     coordinateSpace: LeafspanInkCoordinateSpace(
-                        canvasSize: LeafspanInkPaperPreset.widescreen16x9.canvasSize(orientation: .landscape)
+                        canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
                     )
                 )
             ],

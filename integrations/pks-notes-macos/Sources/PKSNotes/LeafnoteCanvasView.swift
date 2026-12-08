@@ -4,11 +4,216 @@ import PencilKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum LeafnoteCanvasTool: String, CaseIterable {
+    case select
+    case pan
+}
+
+enum LeafnoteConnectorHandleSide: CaseIterable {
+    case top
+    case right
+    case bottom
+    case left
+
+    func unitOffset() -> CGPoint {
+        switch self {
+        case .top: CGPoint(x: 0, y: -0.5)
+        case .right: CGPoint(x: 0.5, y: 0)
+        case .bottom: CGPoint(x: 0, y: 0.5)
+        case .left: CGPoint(x: -0.5, y: 0)
+        }
+    }
+}
+
+/// Pure viewport math for the macOS infinite flowchart canvas.
+enum LeafnoteInfiniteViewportGeometry {
+    static let minZoom: CGFloat = 0.25
+    static let maxZoom: CGFloat = 3.0
+
+    static func clampZoom(_ zoom: CGFloat) -> CGFloat {
+        min(maxZoom, max(minZoom, zoom))
+    }
+
+    static func screenPoint(
+        fromWorld world: CGPoint,
+        panOffset: CGSize,
+        zoom: CGFloat
+    ) -> CGPoint {
+        CGPoint(
+            x: world.x * zoom + panOffset.width,
+            y: world.y * zoom + panOffset.height
+        )
+    }
+
+    static func worldPoint(
+        fromScreen screen: CGPoint,
+        panOffset: CGSize,
+        zoom: CGFloat
+    ) -> CGPoint {
+        let safeZoom = max(0.05, zoom)
+        return CGPoint(
+            x: (screen.x - panOffset.width) / safeZoom,
+            y: (screen.y - panOffset.height) / safeZoom
+        )
+    }
+
+    static func panOffsetPreservingAnchor(
+        _ panOffset: CGSize,
+        from oldZoom: CGFloat,
+        to newZoom: CGFloat,
+        screenAnchor: CGPoint
+    ) -> CGSize {
+        let worldAnchor = worldPoint(fromScreen: screenAnchor, panOffset: panOffset, zoom: oldZoom)
+        return CGSize(
+            width: screenAnchor.x - worldAnchor.x * newZoom,
+            height: screenAnchor.y - worldAnchor.y * newZoom
+        )
+    }
+
+    static func fittingViewport(
+        nodes: [LeafspanCanvasNode],
+        defaultCenter: CGPoint,
+        viewportSize: CGSize,
+        padding: CGFloat = 96
+    ) -> (zoom: CGFloat, panOffset: CGSize) {
+        let vw = max(240, viewportSize.width)
+        let vh = max(200, viewportSize.height)
+
+        guard !nodes.isEmpty else {
+            let zoom: CGFloat = 1.0
+            return (
+                zoom,
+                CGSize(
+                    width: vw * 0.5 - defaultCenter.x * zoom,
+                    height: vh * 0.5 - defaultCenter.y * zoom
+                )
+            )
+        }
+
+        var minX = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        for node in nodes {
+            let halfW = CGFloat(node.width) * 0.5
+            let halfH = CGFloat(node.height) * 0.5
+            minX = min(minX, CGFloat(node.x) - halfW)
+            maxX = max(maxX, CGFloat(node.x) + halfW)
+            minY = min(minY, CGFloat(node.y) - halfH)
+            maxY = max(maxY, CGFloat(node.y) + halfH)
+        }
+
+        let contentW = max(160, (maxX - minX) + padding * 2)
+        let contentH = max(120, (maxY - minY) + padding * 2)
+        let zoom = clampZoom(min(1.0, min(vw / contentW, vh / contentH)))
+        let centerX = (minX + maxX) * 0.5
+        let centerY = (minY + maxY) * 0.5
+        return (
+            zoom,
+            CGSize(
+                width: vw * 0.5 - centerX * zoom,
+                height: vh * 0.5 - centerY * zoom
+            )
+        )
+    }
+}
+
+/// Transparent AppKit gesture receiver for infinite-canvas trackpad scroll-panning,
+/// Cmd+scroll zooming, and trackpad pinch-to-zoom without hijacking node hit-testing.
+private struct LeafnoteViewportGestureCapture: NSViewRepresentable {
+    let isEnabled: Bool
+    let onPan: (CGSize) -> Void
+    let onZoom: (CGFloat, CGPoint) -> Void
+
+    func makeNSView(context: Context) -> GestureCaptureView {
+        let view = GestureCaptureView()
+        view.isEnabled = isEnabled
+        view.onPan = onPan
+        view.onZoom = onZoom
+        return view
+    }
+
+    func updateNSView(_ view: GestureCaptureView, context: Context) {
+        view.isEnabled = isEnabled
+        view.onPan = onPan
+        view.onZoom = onZoom
+    }
+
+    final class GestureCaptureView: NSView {
+        var isEnabled: Bool = true
+        var onPan: (CGSize) -> Void = { _ in }
+        var onZoom: (CGFloat, CGPoint) -> Void = { _, _ in }
+
+        private var scrollMonitor: Any?
+        private var magnifyMonitor: Any?
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            teardownMonitors()
+            guard window != nil else { return }
+
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, self.isEnabled, let window = self.window, event.window === window else {
+                    return event
+                }
+                let local = self.convert(event.locationInWindow, from: nil)
+                guard self.bounds.contains(local) else { return event }
+
+                if event.modifierFlags.contains(.command) {
+                    let deltaY = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
+                    if abs(deltaY) > 0.01 {
+                        let factor = exp(deltaY * 0.004)
+                        self.onZoom(factor, local)
+                    }
+                    return nil
+                }
+
+                let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+                let delta = CGSize(
+                    width: event.scrollingDeltaX * multiplier,
+                    height: event.scrollingDeltaY * multiplier
+                )
+                if delta != .zero {
+                    self.onPan(delta)
+                }
+                return nil
+            }
+
+            magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
+                guard let self, self.isEnabled, let window = self.window, event.window === window else {
+                    return event
+                }
+                let local = self.convert(event.locationInWindow, from: nil)
+                guard self.bounds.contains(local) else { return event }
+                let factor = max(0.5, min(2.0, 1.0 + event.magnification))
+                self.onZoom(factor, local)
+                return nil
+            }
+        }
+
+        private func teardownMonitors() {
+            if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+            if let magnifyMonitor { NSEvent.removeMonitor(magnifyMonitor) }
+            scrollMonitor = nil
+            magnifyMonitor = nil
+        }
+
+        deinit {
+            teardownMonitors()
+        }
+    }
+}
+
 /// Native macOS reader and mouse/keyboard vector whiteboard editor for `.leafnote` packages.
 ///
 /// Shares the exact `LeafspanInkDocumentDescriptor` schema with Leafspan iPad so
 /// Apple Pencil sketches and Excalidraw-style vector diagrams stay 100% synced across devices.
 struct LeafnoteCanvasView: View {
+    @Environment(\.notesLanguage) private var language
+
     let url: URL
     var targetPage: Int? = nil
     var navigationSequence: UInt64 = 0
@@ -18,23 +223,35 @@ struct LeafnoteCanvasView: View {
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var currentPageIndex = 0
     @State private var inkImage: NSImage?
-    @State private var zoomScale: CGFloat = 0.85
-    @State private var isEditingVectors = false
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var canvasDragBaseOffset: CGSize?
+    @State private var viewportSize: CGSize = CGSize(width: 960, height: 680)
+    @State private var hasFramedInitialViewport = false
+
+    @State private var isEditingVectors = true
+    @State private var activeTool: LeafnoteCanvasTool = .select
     @State private var selectedNodeID: String?
+    @State private var selectedConnectorID: String?
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
+
+    /// Live drag-to-connect state (from a node edge handle to cursor / target node).
+    @State private var dragConnectSourceID: String?
+    @State private var dragConnectWorldPoint: CGPoint?
+    @State private var dragConnectHoveredTargetID: String?
+
     @State private var dragOffsets: [String: CGSize] = [:]
-    @State private var editingNode: LeafspanCanvasNode?
-    @State private var editingTitle = ""
-    @State private var editingShape: LeafspanCanvasNodeShape = .rectangle
-    @State private var editingFillHex: String?
-    @State private var editingStrokeHex: String?
-    @State private var editingFillStyle: LeafspanCanvasFillStyle = .hachure
-    @State private var editingFontFamily: LeafspanCanvasFontFamily = .handwritten
-    @State private var editingConnector: LeafspanCanvasConnector?
+    @State private var inlineEditingNodeID: String?
+    @State private var inlineEditingText = ""
+    @FocusState private var inlineFieldFocused: Bool
+
+    @State private var stylePopoverNodeID: String?
+    @State private var connectorPopoverID: String?
     @State private var editingConnectorLabel = ""
     @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingConnectorFont: LeafspanCanvasFontFamily = .handwritten
+
     @State private var loadError: String?
     @State private var saveError: String?
     @State private var statusBanner: String?
@@ -45,6 +262,10 @@ struct LeafnoteCanvasView: View {
 
     private var store: LeafspanInkPackageStore {
         LeafspanInkPackageStore(rootURL: url)
+    }
+
+    private var isInfiniteCanvas: Bool {
+        descriptor?.canvasMode == .infinite
     }
 
     private var activePage: LeafspanInkPageDescriptor? {
@@ -60,7 +281,11 @@ struct LeafnoteCanvasView: View {
         if let size = activePage?.coordinateSpace.canvasSize {
             return CGSize(width: max(320, size.width), height: max(320, size.height))
         }
-        return CGSize(width: 840, height: 1188)
+        return CGSize(width: 4800, height: 3600)
+    }
+
+    private var defaultInfiniteCenter: CGPoint {
+        CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.5)
     }
 
     private var activeNodes: [LeafspanCanvasNode] {
@@ -76,18 +301,21 @@ struct LeafnoteCanvasView: View {
     }
 
     private var modeLabel: String {
-        guard let descriptor else { return "A4" }
+        guard let descriptor else { return language.text("Infinite Canvas") }
         if descriptor.canvasMode == .infinite {
-            return "Infinite Canvas"
+            return language.text("Infinite Canvas")
         }
         let preset: String = switch descriptor.paperPreset {
         case .a4: "A4"
         case .a3: "A3"
         case .b5: "B5"
         case .widescreen16x9: "16:9"
-        case .infinite: "Infinite"
+        case .infinite: language.text("Infinite")
         }
-        return "\(preset) · \(descriptor.orientation == .landscape ? "Landscape" : "Portrait")"
+        let orientation = descriptor.orientation == .landscape
+            ? language.text("Landscape")
+            : language.text("Portrait")
+        return "\(preset) · \(orientation)"
     }
 
     var body: some View {
@@ -99,11 +327,11 @@ struct LeafnoteCanvasView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                    Text("Failed to save whiteboard: \(saveError)")
+                    Text("\(language.text("Failed to save whiteboard")): \(saveError)")
                         .font(.caption)
                         .lineLimit(2)
                     Spacer()
-                    Button("Dismiss") {
+                    Button(language.text("Dismiss")) {
                         self.saveError = nil
                     }
                     .buttonStyle(.borderless)
@@ -117,54 +345,19 @@ struct LeafnoteCanvasView: View {
 
             if let loadError {
                 ContentUnavailableView(
-                    "Unable to Open Leafnote",
+                    language.text("Unable to Open Leafnote"),
                     systemImage: "exclamationmark.triangle",
                     description: Text(loadError)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if isInfiniteCanvas {
+                infiniteCanvasBody
             } else {
-                ScrollView([.horizontal, .vertical]) {
-                    ZStack(alignment: .topLeading) {
-                        // Paper / whiteboard sheet
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color(nsColor: .textBackgroundColor))
-                            .shadow(color: .black.opacity(0.08), radius: 14, y: 4)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                            )
-
-                        // PencilKit ink layer rendered natively on macOS
-                        if let inkImage {
-                            Image(nsImage: inkImage)
-                                .resizable()
-                                .interpolation(.high)
-                                .scaledToFit()
-                                .frame(width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale)
-                                .allowsHitTesting(false)
-                        }
-
-                        // Vector flowchart connectors
-                        connectorCanvas
-                            .allowsHitTesting(false)
-
-                        if isEditingVectors {
-                            connectorHitHandles
-                        }
-
-                        // Vector flowchart nodes
-                        ForEach(activeNodes) { node in
-                            nodeLayer(for: node)
-                        }
-                    }
-                    .frame(
-                        width: canvasSize.width * zoomScale,
-                        height: canvasSize.height * zoomScale
-                    )
-                    .padding(36)
-                }
-                .background(Color(nsColor: .underPageBackgroundColor))
+                pagedCanvasBody
             }
+        }
+        .background {
+            keyboardShortcutBridges
         }
         .task(id: url) {
             await loadPackage()
@@ -175,225 +368,407 @@ struct LeafnoteCanvasView: View {
         .onChange(of: currentPageIndex) { _, newIdx in
             Task { await loadInkForPage(at: newIdx) }
         }
-        .sheet(item: $editingNode) { node in
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Edit Shape")
-                    .font(.headline)
-
-                TextEditor(text: $editingTitle)
-                    .font(.body)
-                    .frame(width: 320, height: 84)
-                    .padding(6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
-
-                HStack(spacing: 6) {
-                    ForEach([LeafspanCanvasNodeShape.rectangle, .rounded, .diamond, .ellipse, .sticky, .text], id: \.self) { shape in
-                        let selected = editingShape == shape
-                        Button {
-                            editingShape = shape
-                        } label: {
-                            Text(shape.rawValue.capitalized)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    ForEach(LeafspanDiagramPalette.swatches) { swatch in
-                        let selected = editingFillHex == swatch.fillHex
-                        Button {
-                            editingFillHex = swatch.fillHex
-                            editingStrokeHex = swatch.strokeHex
-                        } label: {
-                            Circle()
-                                .fill(swatch.previewColor)
-                                .frame(width: 22, height: 22)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.2), lineWidth: selected ? 2.5 : 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(swatch.id.capitalized)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text("Fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .leading)
-                    ForEach(LeafspanCanvasFillStyle.allCases, id: \.self) { style in
-                        let selected = editingFillStyle == style
-                        Button {
-                            editingFillStyle = style
-                        } label: {
-                            Text(fillStyleLabel(style))
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text("Font")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 34, alignment: .leading)
-                    ForEach(LeafspanCanvasFontFamily.allCases, id: \.self) { font in
-                        let selected = editingFontFamily == font
-                        Button {
-                            editingFontFamily = font
-                        } label: {
-                            Text(fontFamilyLabel(font))
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack {
-                    Spacer()
-                    Button("Cancel") { editingNode = nil }
-                    Button("Save") {
-                        updateNode(
-                            node.id,
-                            title: editingTitle,
-                            shape: editingShape,
-                            fillHex: editingFillHex,
-                            strokeHex: editingStrokeHex,
-                            fillStyle: editingFillStyle,
-                            fontFamily: editingFontFamily
-                        )
-                        editingNode = nil
-                    }
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
-            .padding(20)
-            .onAppear {
-                editingShape = node.shape
-                editingFillHex = node.fillColorHex
-                editingStrokeHex = node.strokeColorHex
-                editingFillStyle = node.effectiveFillStyle
-                editingFontFamily = node.effectiveFontFamily
-            }
-        }
-        .sheet(item: $editingConnector) { conn in
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Edit Connector")
-                    .font(.headline)
-
-                TextField("Label (optional)", text: $editingConnectorLabel)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 300)
-
-                HStack(spacing: 8) {
-                    Text("Style")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .leading)
-                    ForEach(LeafspanCanvasConnectorStyle.allCases, id: \.self) { style in
-                        let selected = editingConnectorStyle == style
-                        Button {
-                            editingConnectorStyle = style
-                        } label: {
-                            Text(style.rawValue.capitalized)
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    Text("Font")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .leading)
-                    ForEach(LeafspanCanvasFontFamily.allCases, id: \.self) { font in
-                        let selected = editingConnectorFont == font
-                        Button {
-                            editingConnectorFont = font
-                        } label: {
-                            Text(fontFamilyLabel(font))
-                                .font(.caption.weight(selected ? .semibold : .regular))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
-                                .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                HStack {
-                    Button("Reverse") {
-                        reverseConnector(conn.id)
-                        editingConnector = nil
-                    }
-                    Button("Delete", role: .destructive) {
-                        deleteConnector(conn.id)
-                        editingConnector = nil
-                    }
-                    Spacer()
-                    Button("Cancel") { editingConnector = nil }
-                    Button("Save") {
-                        updateConnector(
-                            conn.id,
-                            label: editingConnectorLabel,
-                            style: editingConnectorStyle,
-                            fontFamily: editingConnectorFont
-                        )
-                        editingConnector = nil
-                    }
-                    .keyboardShortcut(.defaultAction)
-                }
-            }
-            .padding(20)
-            .onAppear {
-                editingConnectorLabel = conn.label ?? ""
-                editingConnectorStyle = conn.style
-                editingConnectorFont = conn.effectiveFontFamily
+        .onChange(of: inlineFieldFocused) { _, focused in
+            if !focused, inlineEditingNodeID != nil {
+                commitInlineEdit()
             }
         }
     }
 
+    // MARK: - Infinite Canvas Body
+
+    private var infiniteCanvasBody: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor)
+
+                // Crisp dot grid synced to pan & zoom
+                infiniteDotGrid(in: geo.size)
+                    .allowsHitTesting(false)
+
+                // Background hit target: click to clear selection, double-click to create node, drag to pan
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { location in
+                        guard isEditingVectors else { return }
+                        commitInlineEdit()
+                        let worldPt = LeafnoteInfiniteViewportGeometry.worldPoint(
+                            fromScreen: location,
+                            panOffset: panOffset,
+                            zoom: zoomScale
+                        )
+                        let node = addNode(
+                            shape: .rectangle,
+                            title: language.text("New Step"),
+                            at: worldPt
+                        )
+                        if let node {
+                            beginInlineEdit(for: node)
+                        }
+                    }
+                    .onTapGesture {
+                        commitInlineEdit()
+                        selectedNodeID = nil
+                        selectedConnectorID = nil
+                        connectingFromNodeID = nil
+                        stylePopoverNodeID = nil
+                        connectorPopoverID = nil
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { val in
+                                if canvasDragBaseOffset == nil {
+                                    canvasDragBaseOffset = panOffset
+                                }
+                                if let base = canvasDragBaseOffset {
+                                    panOffset = CGSize(
+                                        width: base.width + val.translation.width,
+                                        height: base.height + val.translation.height
+                                    )
+                                }
+                            }
+                            .onEnded { _ in
+                                canvasDragBaseOffset = nil
+                            }
+                    )
+
+                // PencilKit ink layer (positioned in world space)
+                if let inkImage {
+                    let topLeft = screenPoint(forWorld: .zero)
+                    Image(nsImage: inkImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale)
+                        .position(
+                            x: topLeft.x + (canvasSize.width * zoomScale) * 0.5,
+                            y: topLeft.y + (canvasSize.height * zoomScale) * 0.5
+                        )
+                        .allowsHitTesting(false)
+                }
+
+                // Vector flowchart connectors + live drag-connect preview
+                connectorCanvas
+                    .allowsHitTesting(false)
+
+                if isEditingVectors {
+                    connectorHitHandles
+                }
+
+                // Vector flowchart nodes
+                ForEach(activeNodes) { node in
+                    nodeLayer(for: node)
+                }
+
+                // Empty state guidance
+                if activeNodes.isEmpty && inkImage == nil {
+                    VStack(spacing: 8) {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(.secondary.opacity(0.7))
+                        Text(language.text("Double-click anywhere or pick a shape below to start"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text(language.text("Scroll or drag empty space to pan · ⌘+Scroll or pinch to zoom"))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .allowsHitTesting(false)
+                }
+
+                // Transparent AppKit scroll-pan & pinch/Cmd-scroll zoom capture
+                LeafnoteViewportGestureCapture(
+                    isEnabled: true,
+                    onPan: { delta in
+                        panOffset = CGSize(
+                            width: panOffset.width + delta.width,
+                            height: panOffset.height + delta.height
+                        )
+                    },
+                    onZoom: { factor, anchor in
+                        applyZoom(zoomScale * factor, around: anchor)
+                    }
+                )
+            }
+            .clipped()
+            .overlay(alignment: .bottom) {
+                if isEditingVectors {
+                    floatingCreationDock
+                        .padding(.bottom, 16)
+                }
+            }
+            .overlay(alignment: .top) {
+                if connectingFromNodeID != nil {
+                    connectingBanner
+                        .padding(.top, 10)
+                }
+            }
+            .onAppear {
+                viewportSize = geo.size
+                if !hasFramedInitialViewport && descriptor != nil {
+                    fitToContent(in: geo.size)
+                    hasFramedInitialViewport = true
+                }
+            }
+            .onChange(of: geo.size) { _, newSize in
+                let oldSize = viewportSize
+                viewportSize = newSize
+                if !hasFramedInitialViewport && descriptor != nil {
+                    fitToContent(in: newSize)
+                    hasFramedInitialViewport = true
+                } else if oldSize.width > 0 && oldSize.height > 0 {
+                    // Preserve visual center when window resizes
+                    panOffset = CGSize(
+                        width: panOffset.width + (newSize.width - oldSize.width) * 0.5,
+                        height: panOffset.height + (newSize.height - oldSize.height) * 0.5
+                    )
+                }
+            }
+        }
+    }
+
+    private func infiniteDotGrid(in size: CGSize) -> some View {
+        Canvas { context, canvasSize in
+            let worldStep: CGFloat = zoomScale < 0.45 ? 48 : 24
+            let step = max(10, worldStep * zoomScale)
+            let startX = ((panOffset.width.truncatingRemainder(dividingBy: step)) + step).truncatingRemainder(dividingBy: step)
+            let startY = ((panOffset.height.truncatingRemainder(dividingBy: step)) + step).truncatingRemainder(dividingBy: step)
+            let dotRadius: CGFloat = zoomScale < 0.5 ? 0.85 : 1.05
+            let dotColor = Color.primary.opacity(0.11)
+
+            var path = Path()
+            var x = startX
+            while x <= canvasSize.width {
+                var y = startY
+                while y <= canvasSize.height {
+                    path.addEllipse(in: CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2))
+                    y += step
+                }
+                x += step
+            }
+            context.fill(path, with: .color(dotColor))
+        }
+    }
+
+    // MARK: - Paged Canvas Body (iPad compatibility)
+
+    private var pagedCanvasBody: some View {
+        ZStack(alignment: .bottom) {
+            ScrollView([.horizontal, .vertical]) {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                        .shadow(color: .black.opacity(0.08), radius: 14, y: 4)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        )
+                        .onTapGesture {
+                            commitInlineEdit()
+                            selectedNodeID = nil
+                            selectedConnectorID = nil
+                            connectingFromNodeID = nil
+                            stylePopoverNodeID = nil
+                            connectorPopoverID = nil
+                        }
+
+                    if let inkImage {
+                        Image(nsImage: inkImage)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale)
+                            .allowsHitTesting(false)
+                    }
+
+                    connectorCanvas
+                        .allowsHitTesting(false)
+
+                    if isEditingVectors {
+                        connectorHitHandles
+                    }
+
+                    ForEach(activeNodes) { node in
+                        nodeLayer(for: node)
+                    }
+                }
+                .frame(
+                    width: canvasSize.width * zoomScale,
+                    height: canvasSize.height * zoomScale
+                )
+                .padding(36)
+            }
+            .background(Color(nsColor: .underPageBackgroundColor))
+
+            if isEditingVectors {
+                floatingCreationDock
+                    .padding(.bottom, 16)
+            }
+        }
+    }
+
+    // MARK: - Floating Creation Dock & Banners
+
+    private var connectingBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.right.circle.fill")
+                .foregroundStyle(Color.accentColor)
+            Text(language.text("Click another shape to connect"))
+                .font(.caption.weight(.medium))
+            Button(language.text("Cancel")) {
+                connectingFromNodeID = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.3), lineWidth: 0.75))
+    }
+
+    private var floatingCreationDock: some View {
+        HStack(spacing: 4) {
+            if isInfiniteCanvas {
+                dockToolButton(
+                    icon: "cursorarrow",
+                    label: language.text("Select"),
+                    selected: activeTool == .select
+                ) {
+                    activeTool = .select
+                }
+                dockToolButton(
+                    icon: "hand.raised",
+                    label: language.text("Pan"),
+                    selected: activeTool == .pan
+                ) {
+                    activeTool = .pan
+                }
+                Divider().frame(height: 18).padding(.horizontal, 3)
+            }
+
+            dockShapeButton(icon: "rectangle", label: language.text("Process Box"), shape: .rectangle, defaultTitle: language.text("Process"))
+            dockShapeButton(icon: "capsule", label: language.text("Start / End"), shape: .rounded, defaultTitle: language.text("Start"))
+            dockShapeButton(icon: "diamond", label: language.text("Decision"), shape: .diamond, defaultTitle: language.text("Decision?"))
+            dockShapeButton(icon: "oval", label: language.text("Ellipse"), shape: .ellipse, defaultTitle: language.text("Concept"))
+            dockShapeButton(icon: "textformat", label: language.text("Text Box"), shape: .text, defaultTitle: language.text("Note"))
+            dockShapeButton(icon: "note.text", label: language.text("Sticky Note"), shape: .sticky, defaultTitle: language.text("Idea"))
+
+            if activeNodes.count >= 2 {
+                Divider().frame(height: 18).padding(.horizontal, 3)
+                Button {
+                    autoArrangeFlowchart()
+                } label: {
+                    Image(systemName: "rectangle.3.group")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
+                        .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+                .help(language.text("Auto-arrange flowchart nodes into clean layers"))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    }
+
+    private func dockToolButton(
+        icon: String,
+        label: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle().fill(selected ? Color.accentColor.opacity(0.16) : Color.clear)
+                )
+                .foregroundStyle(selected ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+    }
+
+    private func dockShapeButton(
+        icon: String,
+        label: String,
+        shape: LeafspanCanvasNodeShape,
+        defaultTitle: String
+    ) -> some View {
+        Button {
+            activeTool = .select
+            commitInlineEdit()
+            if let node = addNodeAtViewportCenter(shape: shape, title: defaultTitle) {
+                beginInlineEdit(for: node)
+            }
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+                .foregroundStyle(.primary)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+    }
+
+    // MARK: - Top Bar
+
     private var topBar: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "pencil.and.scribble")
+        HStack(spacing: 10) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
                 .foregroundStyle(Color.accentColor)
             Text(url.deletingPathExtension().lastPathComponent)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
 
-            Text(modeLabel)
-                .font(.caption)
+            // Canvas mode pill (switchable when no PencilKit ink exists)
+            Menu {
+                Button {
+                    switchCanvasMode(to: .infinite)
+                } label: {
+                    Label(
+                        language.text("Infinite Canvas"),
+                        systemImage: isInfiniteCanvas ? "checkmark" : "infinity"
+                    )
+                }
+                Button {
+                    switchCanvasMode(to: .paged)
+                } label: {
+                    Label(
+                        language.text("Paged Sheet (16:9)"),
+                        systemImage: !isInfiniteCanvas ? "checkmark" : "doc"
+                    )
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(modeLabel)
+                        .font(.caption)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                }
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(language.text("Switch canvas mode"))
 
             Spacer()
 
-            if descriptor?.canvasMode != .infinite && (pageCount > 1 || isEditingVectors) {
+            if !isInfiniteCanvas && (pageCount > 1 || isEditingVectors) {
                 HStack(spacing: 4) {
                     if pageCount > 1 {
                         Button { currentPageIndex = max(0, currentPageIndex - 1) } label: {
@@ -411,15 +786,15 @@ struct LeafnoteCanvasView: View {
 
                     if isEditingVectors {
                         Menu {
-                            Button("Add Page") {
+                            Button(language.text("Add Page")) {
                                 Task { await addNewPage() }
                             }
-                            Button("Duplicate Current Page") {
+                            Button(language.text("Duplicate Current Page")) {
                                 Task { await duplicateCurrentPage() }
                             }
                             if pageCount > 1 {
                                 Divider()
-                                Button("Delete Current Page", role: .destructive) {
+                                Button(language.text("Delete Current Page"), role: .destructive) {
                                     Task { await deleteCurrentPage() }
                                 }
                             }
@@ -428,25 +803,10 @@ struct LeafnoteCanvasView: View {
                                 .font(.caption.weight(.medium))
                         }
                         .menuStyle(.borderlessButton)
-                        .help("Manage whiteboard pages")
+                        .help(language.text("Manage whiteboard pages"))
                     }
                 }
                 .buttonStyle(.borderless)
-            }
-
-            if isEditingVectors {
-                Menu {
-                    Button("Process Box") { addNode(shape: .rectangle, title: "Process") }
-                    Button("Start / End") { addNode(shape: .rounded, title: "Start") }
-                    Button("Decision") { addNode(shape: .diamond, title: "Decision?") }
-                    Button("Ellipse") { addNode(shape: .ellipse, title: "Concept") }
-                    Button("Text Box") { addNode(shape: .text, title: "Note") }
-                    Button("Sticky Note") { addNode(shape: .sticky, title: "Idea") }
-                } label: {
-                    Label("Add Shape", systemImage: "square.on.circle")
-                        .font(.caption.weight(.medium))
-                }
-                .menuStyle(.borderlessButton)
             }
 
             if isEditingVectors {
@@ -458,7 +818,7 @@ struct LeafnoteCanvasView: View {
                     }
                     .disabled(undoStack.isEmpty)
                     .keyboardShortcut("z", modifiers: .command)
-                    .help("Undo shape edit (⌘Z)")
+                    .help(language.text("Undo shape edit (⌘Z)"))
 
                     Button {
                         performRedo()
@@ -467,20 +827,9 @@ struct LeafnoteCanvasView: View {
                     }
                     .disabled(redoStack.isEmpty)
                     .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .help("Redo shape edit (⇧⌘Z)")
+                    .help(language.text("Redo shape edit (⇧⌘Z)"))
                 }
                 .buttonStyle(.borderless)
-            }
-
-            if isEditingVectors && activeNodes.count >= 2 {
-                Button {
-                    autoArrangeFlowchart()
-                } label: {
-                    Label("Arrange", systemImage: "rectangle.3.group")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.borderless)
-                .help("Auto-arrange flowchart nodes into clean layers")
             }
 
             if !activeNodes.isEmpty {
@@ -491,30 +840,30 @@ struct LeafnoteCanvasView: View {
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.borderless)
-                .help("Copy flowchart as Mermaid Markdown")
+                .help(language.text("Copy flowchart as Mermaid Markdown"))
             }
 
             Button {
                 let embed = "![[\(url.lastPathComponent)]]"
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(embed, forType: .string)
-                flashStatus("Copied ![[\(url.lastPathComponent)]]")
+                flashStatus("\(language.text("Copied")) ![[\(url.lastPathComponent)]]")
             } label: {
-                Label("Embed", systemImage: "link")
+                Label(language.text("Embed"), systemImage: "link")
                     .font(.caption.weight(.medium))
             }
             .buttonStyle(.borderless)
-            .help("Copy Markdown embed link (![[...leafnote]])")
+            .help(language.text("Copy Markdown embed link (![[...leafnote]])"))
 
             Menu {
-                Button("Export PNG…") {
+                Button(language.text("Export PNG…")) {
                     if proUnlocked {
                         Task { await exportPNG() }
                     } else {
                         onRequestPro?()
                     }
                 }
-                Button("Export PDF…") {
+                Button(language.text("Export PDF…")) {
                     if proUnlocked {
                         Task { await exportPDF() }
                     } else {
@@ -523,7 +872,7 @@ struct LeafnoteCanvasView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Label("Export", systemImage: "square.and.arrow.up")
+                    Label(language.text("Export"), systemImage: "square.and.arrow.up")
                         .font(.caption.weight(.medium))
                     if !proUnlocked {
                         LeafspanProBadge(compact: true)
@@ -531,7 +880,7 @@ struct LeafnoteCanvasView: View {
                 }
             }
             .menuStyle(.borderlessButton)
-            .help("Export whiteboard as PNG or PDF")
+            .help(language.text("Export whiteboard as PNG or PDF"))
 
             if let statusBanner {
                 Text(statusBanner)
@@ -544,27 +893,47 @@ struct LeafnoteCanvasView: View {
             }
 
             Picker("", selection: $isEditingVectors) {
-                Text("Read").tag(false)
-                Text("Edit Shapes").tag(true)
+                Text(language.text("Read")).tag(false)
+                Text(language.text("Edit")).tag(true)
             }
             .pickerStyle(.segmented)
-            .frame(width: 156)
+            .frame(width: 112)
 
             HStack(spacing: 4) {
-                Button { zoomScale = max(0.3, zoomScale - 0.15) } label: {
+                Button {
+                    stepZoom(by: -0.15)
+                } label: {
                     Image(systemName: "minus.magnifyingglass")
                 }
+                .help(language.text("Zoom Out"))
+
                 Button {
-                    zoomScale = 1.0
+                    resetZoomTo100()
                 } label: {
                     Text("\(Int(round(zoomScale * 100)))%")
                         .font(.caption.monospacedDigit())
                         .frame(width: 40)
                 }
                 .keyboardShortcut("0", modifiers: .command)
-                .help("Reset zoom to 100% (⌘0)")
-                Button { zoomScale = min(2.5, zoomScale + 0.15) } label: {
+                .help(language.text("Reset zoom to 100% (⌘0)"))
+
+                Button {
+                    stepZoom(by: 0.15)
+                } label: {
                     Image(systemName: "plus.magnifyingglass")
+                }
+                .help(language.text("Zoom In"))
+
+                if isInfiniteCanvas {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            fitToContent(in: viewportSize)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .keyboardShortcut("1", modifiers: .command)
+                    .help(language.text("Fit all shapes to canvas (⌘1)"))
                 }
             }
             .buttonStyle(.borderless)
@@ -573,14 +942,77 @@ struct LeafnoteCanvasView: View {
         .padding(.vertical, 8)
     }
 
+    // MARK: - Hidden Keyboard Shortcuts
+
+    private var keyboardShortcutBridges: some View {
+        Group {
+            Button("") {
+                guard isEditingVectors, inlineEditingNodeID == nil else { return }
+                if let nodeID = selectedNodeID {
+                    deleteNode(nodeID)
+                } else if let connID = selectedConnectorID {
+                    deleteConnector(connID)
+                    selectedConnectorID = nil
+                }
+            }
+            .keyboardShortcut(.delete, modifiers: [])
+
+            Button("") {
+                guard isEditingVectors, inlineEditingNodeID == nil,
+                      let nodeID = selectedNodeID,
+                      let node = activeNodes.first(where: { $0.id == nodeID }) else { return }
+                duplicateNode(node)
+            }
+            .keyboardShortcut("d", modifiers: .command)
+
+            Button("") {
+                guard isEditingVectors, inlineEditingNodeID == nil,
+                      let nodeID = selectedNodeID,
+                      let node = activeNodes.first(where: { $0.id == nodeID }) else { return }
+                let created = addConnectedStep(from: node)
+                if let created {
+                    beginInlineEdit(for: created)
+                }
+            }
+            .keyboardShortcut(.tab, modifiers: [])
+
+            Button("") {
+                if inlineEditingNodeID != nil {
+                    inlineEditingNodeID = nil
+                    inlineFieldFocused = false
+                } else if connectingFromNodeID != nil {
+                    connectingFromNodeID = nil
+                } else {
+                    selectedNodeID = nil
+                    selectedConnectorID = nil
+                    stylePopoverNodeID = nil
+                    connectorPopoverID = nil
+                }
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+
+            Button("") { stepZoom(by: 0.15) }
+                .keyboardShortcut("=", modifiers: .command)
+
+            Button("") { stepZoom(by: -0.15) }
+                .keyboardShortcut("-", modifiers: .command)
+        }
+        .labelsHidden()
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Connectors
+
     private var connectorCanvas: some View {
         Canvas { context, _ in
             let nodesByID = Dictionary(uniqueKeysWithValues: activeNodes.map { ($0.id, $0) })
             for conn in activeConnectors {
                 guard let from = nodesByID[conn.fromNodeID],
                       let to = nodesByID[conn.toNodeID] else { continue }
-                let c1 = nodeCenter(from)
-                let c2 = nodeCenter(to)
+                let c1 = nodeScreenCenter(from)
+                let c2 = nodeScreenCenter(to)
                 let s1 = CGSize(width: from.width * zoomScale, height: from.height * zoomScale)
                 let s2 = CGSize(width: to.width * zoomScale, height: to.height * zoomScale)
                 let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
@@ -594,14 +1026,20 @@ struct LeafnoteCanvasView: View {
                     arrowLength: max(8, 10 * zoomScale)
                 )
 
+                let isSelected = selectedConnectorID == conn.id
+                let lineWidth: CGFloat = isSelected ? 2.6 : 2.0
                 let style: StrokeStyle = conn.style == .dashed
-                    ? StrokeStyle(lineWidth: 2, lineCap: .round, dash: [7, 5])
-                    : StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-                context.stroke(Path(sketch.curve.cgPath()), with: .color(.accentColor.opacity(0.85)), style: style)
+                    ? StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [7, 5])
+                    : StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                context.stroke(
+                    Path(sketch.curve.cgPath()),
+                    with: .color(isSelected ? Color.accentColor : Color.accentColor.opacity(0.85)),
+                    style: style
+                )
                 context.stroke(
                     Path(sketch.arrowhead.cgPath()),
                     with: .color(.accentColor),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
                 )
                 if let label = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
                     let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
@@ -618,6 +1056,42 @@ struct LeafnoteCanvasView: View {
                     context.draw(resolved, at: mid, anchor: .center)
                 }
             }
+
+            // Live drag-to-connect preview arrow
+            if let sourceID = dragConnectSourceID,
+               let source = nodesByID[sourceID],
+               let dragWorld = dragConnectWorldPoint {
+                let c1 = nodeScreenCenter(source)
+                let s1 = CGSize(width: source.width * zoomScale, height: source.height * zoomScale)
+                let targetScreen: CGPoint
+                if let hoveredID = dragConnectHoveredTargetID,
+                   let targetNode = nodesByID[hoveredID] {
+                    let c2 = nodeScreenCenter(targetNode)
+                    let s2 = CGSize(width: targetNode.width * zoomScale, height: targetNode.height * zoomScale)
+                    targetScreen = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: targetNode.shape, toward: c1)
+                } else {
+                    targetScreen = screenPoint(forWorld: dragWorld)
+                }
+                let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: source.shape, toward: targetScreen)
+                let sketch = LeafspanSketchGeometry.connectorSketch(
+                    from: start,
+                    to: targetScreen,
+                    style: .curved,
+                    seed: "drag-preview",
+                    roughness: 0.6,
+                    arrowLength: max(8, 10 * zoomScale)
+                )
+                context.stroke(
+                    Path(sketch.curve.cgPath()),
+                    with: .color(Color.accentColor.opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [6, 4])
+                )
+                context.stroke(
+                    Path(sketch.arrowhead.cgPath()),
+                    with: .color(Color.accentColor),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                )
+            }
         }
     }
 
@@ -627,23 +1101,30 @@ struct LeafnoteCanvasView: View {
             ForEach(activeConnectors) { conn in
                 if let from = nodesByID[conn.fromNodeID],
                    let to = nodesByID[conn.toNodeID] {
-                    let c1 = nodeCenter(from)
-                    let c2 = nodeCenter(to)
+                    let c1 = nodeScreenCenter(from)
+                    let c2 = nodeScreenCenter(to)
                     let s1 = CGSize(width: from.width * zoomScale, height: from.height * zoomScale)
                     let s2 = CGSize(width: to.width * zoomScale, height: to.height * zoomScale)
                     let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
                     let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
                     let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                    let isSelected = selectedConnectorID == conn.id
                     Button {
-                        editingConnector = conn
+                        commitInlineEdit()
+                        selectedNodeID = nil
+                        selectedConnectorID = conn.id
+                        editingConnectorLabel = conn.label ?? ""
+                        editingConnectorStyle = conn.style
+                        editingConnectorFont = conn.effectiveFontFamily
+                        connectorPopoverID = conn.id
                     } label: {
                         Circle()
-                            .fill(Color.accentColor.opacity(0.18))
+                            .fill(isSelected ? Color.accentColor : Color.accentColor.opacity(0.18))
                             .frame(width: 18, height: 18)
                             .overlay(
                                 Image(systemName: "slider.horizontal.3")
                                     .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(Color.accentColor)
+                                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
                             )
                             .overlay(
                                 Circle()
@@ -651,47 +1132,176 @@ struct LeafnoteCanvasView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("Edit, reverse, or delete connector")
+                    .help(language.text("Edit, reverse, or delete connector"))
                     .position(x: mid.x, y: mid.y)
+                    .popover(
+                        isPresented: Binding(
+                            get: { connectorPopoverID == conn.id },
+                            set: { if !$0 && connectorPopoverID == conn.id { connectorPopoverID = nil } }
+                        ),
+                        arrowEdge: .top
+                    ) {
+                        connectorEditorPopover(for: conn)
+                    }
                 }
             }
         }
     }
 
+    private func connectorEditorPopover(for conn: LeafspanCanvasConnector) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(language.text("Edit Connector"))
+                .font(.subheadline.weight(.semibold))
+
+            TextField(language.text("Label (optional)"), text: $editingConnectorLabel)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 240)
+                .onSubmit {
+                    updateConnector(
+                        conn.id,
+                        label: editingConnectorLabel,
+                        style: editingConnectorStyle,
+                        fontFamily: editingConnectorFont
+                    )
+                    connectorPopoverID = nil
+                }
+
+            HStack(spacing: 6) {
+                Text(language.text("Style"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                ForEach(LeafspanCanvasConnectorStyle.allCases, id: \.self) { style in
+                    let selected = editingConnectorStyle == style
+                    Button {
+                        editingConnectorStyle = style
+                        updateConnector(conn.id, label: editingConnectorLabel, style: style, fontFamily: editingConnectorFont)
+                    } label: {
+                        Text(connectorStyleLabel(style))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Text(language.text("Font"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                ForEach(LeafspanCanvasFontFamily.allCases, id: \.self) { font in
+                    let selected = editingConnectorFont == font
+                    Button {
+                        editingConnectorFont = font
+                        updateConnector(conn.id, label: editingConnectorLabel, style: editingConnectorStyle, fontFamily: font)
+                    } label: {
+                        Text(fontFamilyLabel(font))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Button(language.text("Reverse")) {
+                    reverseConnector(conn.id)
+                }
+                Button(language.text("Delete"), role: .destructive) {
+                    deleteConnector(conn.id)
+                    connectorPopoverID = nil
+                    selectedConnectorID = nil
+                }
+                Spacer()
+                Button(language.text("Done")) {
+                    updateConnector(
+                        conn.id,
+                        label: editingConnectorLabel,
+                        style: editingConnectorStyle,
+                        fontFamily: editingConnectorFont
+                    )
+                    connectorPopoverID = nil
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14)
+    }
+
+    // MARK: - Nodes & Handles
+
+    private func shapeLabel(_ shape: LeafspanCanvasNodeShape) -> String {
+        switch shape {
+        case .rectangle: language.text("Process")
+        case .rounded: language.text("Start / End")
+        case .diamond: language.text("Decision")
+        case .ellipse: language.text("Ellipse")
+        case .sticky: language.text("Sticky")
+        case .text: language.text("Text")
+        }
+    }
+
+    private func connectorStyleLabel(_ style: LeafspanCanvasConnectorStyle) -> String {
+        switch style {
+        case .curved: language.text("Curved")
+        case .straight: language.text("Straight")
+        case .dashed: language.text("Dashed")
+        }
+    }
+
     private func fillStyleLabel(_ style: LeafspanCanvasFillStyle) -> String {
         switch style {
-        case .hachure: "Hachure"
-        case .crossHatch: "Cross-Hatch"
-        case .solid: "Solid"
+        case .hachure: language.text("Hachure")
+        case .crossHatch: language.text("Cross-Hatch")
+        case .solid: language.text("Solid")
         }
     }
 
     private func fontFamilyLabel(_ font: LeafspanCanvasFontFamily) -> String {
         switch font {
-        case .handwritten: "Handwritten"
-        case .sans: "Sans"
-        case .code: "Code"
+        case .handwritten: language.text("Handwritten")
+        case .sans: language.text("Sans")
+        case .code: language.text("Code")
         }
     }
 
     private func nodeLayer(for node: LeafspanCanvasNode) -> some View {
         let isSelected = selectedNodeID == node.id && isEditingVectors
         let isSource = connectingFromNodeID == node.id && isEditingVectors
-        let pos = nodeCenter(node)
+        let isDropTarget = dragConnectHoveredTargetID == node.id
+        let isInlineEditing = inlineEditingNodeID == node.id && isEditingVectors
+        let pos = nodeScreenCenter(node)
         let w = CGFloat(node.width) * zoomScale
         let h = CGFloat(node.height) * zoomScale
         let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
         let stroke = LeafspanDiagramPalette.color(fromHex: node.strokeColorHex)
-        let border: Color = isSource ? .orange : (isSelected ? .accentColor : (stroke ?? Color.primary.opacity(0.24)))
+        let border: Color = isDropTarget
+            ? .green
+            : (isSource ? .orange : (isSelected ? .accentColor : (stroke ?? Color.primary.opacity(0.24))))
         let fillStyle = node.effectiveFillStyle
         let roughness = CGFloat(node.effectiveRoughness)
 
         return ZStack {
-            let lw: CGFloat = isSelected ? 2.0 : 1.45
+            let lw: CGFloat = (isSelected || isDropTarget) ? 2.1 : 1.45
             if node.shape == .text {
                 RoundedRectangle(cornerRadius: 6 * zoomScale)
                     .fill(fill?.opacity(0.55) ?? .clear)
-                    .overlay(RoundedRectangle(cornerRadius: 6 * zoomScale).strokeBorder(isSelected ? Color.accentColor : .clear, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6 * zoomScale)
+                            .strokeBorder(
+                                isSelected ? Color.accentColor : (isDropTarget ? Color.green : .clear),
+                                style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                            )
+                    )
             } else {
                 let washFill = fill ?? (node.shape == .sticky ? Color.yellow.opacity(0.24) : (node.shape == .rounded ? Color.accentColor.opacity(0.10) : Color(nsColor: .windowBackgroundColor)))
                 Group {
@@ -724,71 +1334,177 @@ struct LeafnoteCanvasView: View {
                         style: StrokeStyle(lineWidth: max(1.0, 1.3 * zoomScale), lineCap: .round)
                     )
                 }
-                let outlineStroke = node.shape == .sticky && stroke == nil && !isSelected && !isSource ? Color.orange.opacity(0.55) : border
+                let outlineStroke = node.shape == .sticky && stroke == nil && !isSelected && !isSource && !isDropTarget
+                    ? Color.orange.opacity(0.55)
+                    : border
                 LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
                     .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
                 LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
                     .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
             }
 
-            Text(node.title)
-                .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(10, 14 * zoomScale), bold: node.shape != .text))
-                .foregroundStyle(fillStyle == .solid && fill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : Color.primary)
-                .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
-                .lineLimit(nil)
-                .minimumScaleFactor(0.72)
-                .padding(.horizontal, (node.shape == .diamond ? 22 : 12) * zoomScale)
-                .padding(.vertical, 8 * zoomScale)
+            if isInlineEditing {
+                TextField("", text: $inlineEditingText)
+                    .textFieldStyle(.plain)
+                    .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(11, 14 * zoomScale), bold: node.shape != .text))
+                    .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                    .focused($inlineFieldFocused)
+                    .onSubmit {
+                        commitInlineEdit()
+                    }
+                    .padding(.horizontal, (node.shape == .diamond ? 20 : 10) * zoomScale)
+                    .padding(.vertical, 6 * zoomScale)
+            } else {
+                Text(node.title)
+                    .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(10, 14 * zoomScale), bold: node.shape != .text))
+                    .foregroundStyle(fillStyle == .solid && fill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : Color.primary)
+                    .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                    .lineLimit(nil)
+                    .minimumScaleFactor(0.72)
+                    .padding(.horizontal, (node.shape == .diamond ? 22 : 12) * zoomScale)
+                    .padding(.vertical, 8 * zoomScale)
+            }
         }
         .frame(width: w, height: h)
+        .overlay {
+            // Quick drag-to-connect handles on all 4 edges of the selected node
+            if isSelected && !isInlineEditing {
+                ForEach(LeafnoteConnectorHandleSide.allCases, id: \.self) { side in
+                    let unit = side.unitOffset()
+                    let offsetX = unit.x * (w + 14)
+                    let offsetY = unit.y * (h + 14)
+                    Circle()
+                        .fill(Color(nsColor: .windowBackgroundColor))
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 1.8))
+                        .padding(5)
+                        .contentShape(Circle())
+                        .offset(x: offsetX, y: offsetY)
+                        .help(language.text("Drag to connect to another shape, or click to add next step"))
+                        .onTapGesture {
+                            if let created = addConnectedStep(from: node, toward: side) {
+                                beginInlineEdit(for: created)
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 4)
+                                .onChanged { val in
+                                    dragConnectSourceID = node.id
+                                    let handleScreenX = pos.x + offsetX + val.translation.width
+                                    let handleScreenY = pos.y + offsetY + val.translation.height
+                                    let worldPt = worldPoint(forScreen: CGPoint(x: handleScreenX, y: handleScreenY))
+                                    dragConnectWorldPoint = worldPt
+                                    dragConnectHoveredTargetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
+                                }
+                                .onEnded { val in
+                                    let handleScreenX = pos.x + offsetX + val.translation.width
+                                    let handleScreenY = pos.y + offsetY + val.translation.height
+                                    let worldPt = worldPoint(forScreen: CGPoint(x: handleScreenX, y: handleScreenY))
+                                    let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
+                                    dragConnectSourceID = nil
+                                    dragConnectWorldPoint = nil
+                                    dragConnectHoveredTargetID = nil
+
+                                    if let targetID {
+                                        connectNodes(from: node.id, to: targetID)
+                                        selectedNodeID = targetID
+                                    } else {
+                                        let created = addConnectedNode(from: node, at: worldPt)
+                                        if let created {
+                                            beginInlineEdit(for: created)
+                                        }
+                                    }
+                                }
+                        )
+                }
+            }
+        }
         .overlay(alignment: .top) {
-            if isSelected {
+            if isSelected && !isInlineEditing {
                 let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
                 HStack(spacing: 6) {
                     Button {
-                        editingTitle = node.title
-                        editingNode = node
+                        beginInlineEdit(for: node)
                     } label: { Image(systemName: "pencil") }
-                    .help("Edit shape")
+                    .help(language.text("Edit text (Double-click)"))
+
                     Button {
-                        addConnectedStep(from: node)
+                        stylePopoverNodeID = (stylePopoverNodeID == node.id) ? nil : node.id
+                    } label: { Image(systemName: "paintpalette") }
+                    .help(language.text("Shape & style"))
+                    .popover(
+                        isPresented: Binding(
+                            get: { stylePopoverNodeID == node.id },
+                            set: { if !$0 && stylePopoverNodeID == node.id { stylePopoverNodeID = nil } }
+                        ),
+                        arrowEdge: .top
+                    ) {
+                        nodeStylePopover(for: node)
+                    }
+
+                    Button {
+                        if let created = addConnectedStep(from: node) {
+                            beginInlineEdit(for: created)
+                        }
                     } label: { Image(systemName: "plus.circle") }
-                    .help("Add connected next step")
+                    .help(language.text("Add connected next step (Tab)"))
+
                     Button {
                         duplicateNode(node)
                     } label: { Image(systemName: "plus.square.on.square") }
-                    .help("Duplicate shape")
+                    .help(language.text("Duplicate shape (⌘D)"))
+
                     Button {
                         connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id
                     } label: { Image(systemName: "arrow.right.circle") }
-                    .help("Connect arrow to another shape")
+                    .help(language.text("Connect arrow to another shape"))
+
                     if hasAttachedArrows {
                         Button {
                             disconnectArrows(for: node.id)
                         } label: { Image(systemName: "link.badge.minus") }
-                        .help("Disconnect arrows")
+                        .help(language.text("Disconnect arrows"))
                     }
+
                     Button {
                         deleteNode(node.id)
                     } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                    .help("Delete shape")
+                    .help(language.text("Delete shape (⌫)"))
                 }
                 .buttonStyle(.borderless)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
                 .background(.ultraThinMaterial, in: Capsule())
-                .offset(y: -34)
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                .offset(y: -38)
             }
         }
         .position(x: pos.x, y: pos.y)
         .gesture(
             DragGesture(minimumDistance: 3)
                 .onChanged { val in
-                    guard isEditingVectors else { return }
+                    guard isEditingVectors, !isInlineEditing else { return }
+                    if isInfiniteCanvas && activeTool == .pan {
+                        if canvasDragBaseOffset == nil {
+                            canvasDragBaseOffset = panOffset
+                        }
+                        if let base = canvasDragBaseOffset {
+                            panOffset = CGSize(
+                                width: base.width + val.translation.width,
+                                height: base.height + val.translation.height
+                            )
+                        }
+                        return
+                    }
                     dragOffsets[node.id] = val.translation
                 }
                 .onEnded { val in
-                    guard isEditingVectors else { return }
+                    guard isEditingVectors, !isInlineEditing else { return }
+                    if isInfiniteCanvas && activeTool == .pan {
+                        canvasDragBaseOffset = nil
+                        return
+                    }
                     let finalPt = CGPoint(
                         x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
                         y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
@@ -799,22 +1515,278 @@ struct LeafnoteCanvasView: View {
         )
         .onTapGesture(count: 2) {
             guard isEditingVectors else { return }
-            editingTitle = node.title
-            editingNode = node
+            beginInlineEdit(for: node)
         }
         .onTapGesture {
             guard isEditingVectors else { return }
+            if inlineEditingNodeID != node.id {
+                commitInlineEdit()
+            }
             handleNodeTap(node.id)
         }
         .zIndex(isSelected ? 10 : 1)
     }
 
-    private func nodeCenter(_ node: LeafspanCanvasNode) -> CGPoint {
+    private func nodeStylePopover(for node: LeafspanCanvasNode) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(language.text("Shape & Style"))
+                .font(.subheadline.weight(.semibold))
+
+            HStack(spacing: 5) {
+                ForEach([LeafspanCanvasNodeShape.rectangle, .rounded, .diamond, .ellipse, .sticky, .text], id: \.self) { shape in
+                    let selected = node.shape == shape
+                    Button {
+                        updateNode(
+                            node.id,
+                            title: node.title,
+                            shape: shape,
+                            fillHex: node.fillColorHex,
+                            strokeHex: node.strokeColorHex,
+                            fillStyle: node.effectiveFillStyle,
+                            fontFamily: node.effectiveFontFamily
+                        )
+                    } label: {
+                        Text(shapeLabel(shape))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 10) {
+                ForEach(LeafspanDiagramPalette.swatches) { swatch in
+                    let selected = node.fillColorHex == swatch.fillHex
+                    Button {
+                        updateNode(
+                            node.id,
+                            title: node.title,
+                            shape: node.shape,
+                            fillHex: swatch.fillHex,
+                            strokeHex: swatch.strokeHex,
+                            fillStyle: node.effectiveFillStyle,
+                            fontFamily: node.effectiveFontFamily
+                        )
+                    } label: {
+                        Circle()
+                            .fill(swatch.previewColor)
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.2), lineWidth: selected ? 2.5 : 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(swatch.id.capitalized)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text(language.text("Fill"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                ForEach(LeafspanCanvasFillStyle.allCases, id: \.self) { style in
+                    let selected = node.effectiveFillStyle == style
+                    Button {
+                        updateNode(
+                            node.id,
+                            title: node.title,
+                            shape: node.shape,
+                            fillHex: node.fillColorHex,
+                            strokeHex: node.strokeColorHex,
+                            fillStyle: style,
+                            fontFamily: node.effectiveFontFamily
+                        )
+                    } label: {
+                        Text(fillStyleLabel(style))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text(language.text("Font"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                ForEach(LeafspanCanvasFontFamily.allCases, id: \.self) { font in
+                    let selected = node.effectiveFontFamily == font
+                    Button {
+                        updateNode(
+                            node.id,
+                            title: node.title,
+                            shape: node.shape,
+                            fillHex: node.fillColorHex,
+                            strokeHex: node.strokeColorHex,
+                            fillStyle: node.effectiveFillStyle,
+                            fontFamily: font
+                        )
+                    } label: {
+                        Text(fontFamilyLabel(font))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+    }
+
+    // MARK: - Coordinate & Viewport Helpers
+
+    private func screenPoint(forWorld world: CGPoint) -> CGPoint {
+        if isInfiniteCanvas {
+            return LeafnoteInfiniteViewportGeometry.screenPoint(
+                fromWorld: world,
+                panOffset: panOffset,
+                zoom: zoomScale
+            )
+        }
+        return CGPoint(x: world.x * zoomScale, y: world.y * zoomScale)
+    }
+
+    private func worldPoint(forScreen screen: CGPoint) -> CGPoint {
+        if isInfiniteCanvas {
+            return LeafnoteInfiniteViewportGeometry.worldPoint(
+                fromScreen: screen,
+                panOffset: panOffset,
+                zoom: zoomScale
+            )
+        }
+        return CGPoint(x: screen.x / max(0.05, zoomScale), y: screen.y / max(0.05, zoomScale))
+    }
+
+    private func nodeScreenCenter(_ node: LeafspanCanvasNode) -> CGPoint {
+        let base = screenPoint(forWorld: CGPoint(x: node.x, y: node.y))
         let offset = dragOffsets[node.id] ?? .zero
-        return CGPoint(
-            x: CGFloat(node.x) * zoomScale + offset.width,
-            y: CGFloat(node.y) * zoomScale + offset.height
+        return CGPoint(x: base.x + offset.width, y: base.y + offset.height)
+    }
+
+    private func hitTestNodeID(atWorld worldPt: CGPoint, excluding excludedID: String) -> String? {
+        for node in activeNodes.reversed() where node.id != excludedID {
+            let rect = CGRect(
+                x: node.x - node.width * 0.5 - 10,
+                y: node.y - node.height * 0.5 - 10,
+                width: node.width + 20,
+                height: node.height + 20
+            )
+            if rect.contains(worldPt) {
+                return node.id
+            }
+        }
+        return nil
+    }
+
+    private func applyZoom(_ proposed: CGFloat, around screenAnchor: CGPoint) {
+        let nextZoom = LeafnoteInfiniteViewportGeometry.clampZoom(proposed)
+        guard abs(nextZoom - zoomScale) > 0.0001 else { return }
+        if isInfiniteCanvas {
+            panOffset = LeafnoteInfiniteViewportGeometry.panOffsetPreservingAnchor(
+                panOffset,
+                from: zoomScale,
+                to: nextZoom,
+                screenAnchor: screenAnchor
+            )
+        }
+        zoomScale = nextZoom
+    }
+
+    private func stepZoom(by delta: CGFloat) {
+        let anchor = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
+        applyZoom(zoomScale + delta, around: anchor)
+    }
+
+    private func resetZoomTo100() {
+        let anchor = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
+        applyZoom(1.0, around: anchor)
+    }
+
+    private func fitToContent(in size: CGSize) {
+        let fitted = LeafnoteInfiniteViewportGeometry.fittingViewport(
+            nodes: activeNodes,
+            defaultCenter: defaultInfiniteCenter,
+            viewportSize: size
         )
+        zoomScale = fitted.zoom
+        panOffset = fitted.panOffset
+    }
+
+    // MARK: - Inline Editing
+
+    private func beginInlineEdit(for node: LeafspanCanvasNode) {
+        selectedNodeID = node.id
+        selectedConnectorID = nil
+        stylePopoverNodeID = nil
+        connectorPopoverID = nil
+        inlineEditingNodeID = node.id
+        inlineEditingText = node.title
+        DispatchQueue.main.async {
+            inlineFieldFocused = true
+        }
+    }
+
+    private func commitInlineEdit() {
+        guard let editingID = inlineEditingNodeID else { return }
+        let cleaned = inlineEditingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        inlineEditingNodeID = nil
+        inlineFieldFocused = false
+        guard !cleaned.isEmpty,
+              let node = activeNodes.first(where: { $0.id == editingID }),
+              node.title != cleaned else { return }
+        updateNode(
+            node.id,
+            title: cleaned,
+            shape: node.shape,
+            fillHex: node.fillColorHex,
+            strokeHex: node.strokeColorHex,
+            fillStyle: node.effectiveFillStyle,
+            fontFamily: node.effectiveFontFamily
+        )
+    }
+
+    // MARK: - Canvas Mode Switching
+
+    private func switchCanvasMode(to mode: LeafspanInkCanvasMode) {
+        guard var current = descriptor, current.canvasMode != mode else { return }
+        current.canvasMode = mode
+        if mode == .infinite {
+            current.paperPreset = .infinite
+            if current.pages.indices.contains(currentPageIndex) {
+                current.pages[currentPageIndex].coordinateSpace = LeafspanInkCoordinateSpace(
+                    canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: current.orientation)
+                )
+            }
+            descriptor = current
+            hasFramedInitialViewport = false
+            fitToContent(in: viewportSize)
+            hasFramedInitialViewport = true
+            flashStatus(language.text("Switched to Infinite Canvas"))
+        } else {
+            current.paperPreset = .widescreen16x9
+            current.orientation = .landscape
+            if current.pages.indices.contains(currentPageIndex) {
+                current.pages[currentPageIndex].coordinateSpace = LeafspanInkCoordinateSpace(
+                    canvasSize: LeafspanInkPaperPreset.widescreen16x9.canvasSize(orientation: .landscape)
+                )
+            }
+            descriptor = current
+            zoomScale = 0.85
+            flashStatus(language.text("Switched to Paged Sheet"))
+        }
+        persist(current)
     }
 
     private func copyAsMermaid() {
@@ -823,6 +1795,7 @@ struct LeafnoteCanvasView: View {
         let mermaid = LeafspanDiagramExporter.mermaid(nodes: nodes, connectors: activeConnectors)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(mermaid, forType: .string)
+        flashStatus(language.text("Copied Mermaid"))
     }
 
     // MARK: - Persistence & Loading
@@ -831,7 +1804,12 @@ struct LeafnoteCanvasView: View {
         loadError = nil
         saveError = nil
         selectedNodeID = nil
+        selectedConnectorID = nil
         connectingFromNodeID = nil
+        inlineEditingNodeID = nil
+        stylePopoverNodeID = nil
+        connectorPopoverID = nil
+        hasFramedInitialViewport = false
         undoStack.removeAll()
         redoStack.removeAll()
         do {
@@ -840,6 +1818,15 @@ struct LeafnoteCanvasView: View {
             let requestedIndex = resolvedTargetPageIndex(for: loaded)
             currentPageIndex = requestedIndex
             await loadInkForPage(at: requestedIndex)
+            // Default to editable mode for vector flowcharts so users can create immediately;
+            // keep Read mode only if the user explicitly switched or for ink-heavy paged sheets.
+            isEditingVectors = (loaded?.canvasMode == .infinite) || (inkImage == nil)
+            if loaded?.canvasMode == .infinite {
+                fitToContent(in: viewportSize)
+                hasFramedInitialViewport = true
+            } else {
+                zoomScale = 0.85
+            }
         } catch {
             loadError = error.localizedDescription
         }
@@ -880,42 +1867,107 @@ struct LeafnoteCanvasView: View {
         inkImage = drawing.image(from: rect, scale: 1.5)
     }
 
-    private func addNode(shape: LeafspanCanvasNodeShape, title: String) {
-        guard var current = descriptor else { return }
+    // MARK: - Diagram Mutations
+
+    @discardableResult
+    private func addNodeAtViewportCenter(shape: LeafspanCanvasNodeShape, title: String) -> LeafspanCanvasNode? {
+        let targetPoint: CGPoint
+        if isInfiniteCanvas {
+            let centerScreen = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
+            let centerWorld = worldPoint(forScreen: centerScreen)
+            let stagger = Double((activeNodes.count % 5) * 24)
+            targetPoint = CGPoint(x: centerWorld.x + stagger, y: centerWorld.y + stagger)
+        } else {
+            let count = activeNodes.count
+            targetPoint = CGPoint(
+                x: 240 + Double((count % 3) * 190),
+                y: 180 + Double((count / 3) * 110)
+            )
+        }
+        return addNode(shape: shape, title: title, at: targetPoint)
+    }
+
+    @discardableResult
+    private func addNode(
+        shape: LeafspanCanvasNodeShape,
+        title: String,
+        at worldPoint: CGPoint
+    ) -> LeafspanCanvasNode? {
+        guard var current = descriptor else { return nil }
         pushUndoSnapshot(current)
-        let count = activeNodes.count
+        let x = isInfiniteCanvas ? Double(worldPoint.x) : max(80, Double(worldPoint.x))
+        let y = isInfiniteCanvas ? Double(worldPoint.y) : max(60, Double(worldPoint.y))
         let node = LeafspanDiagramMutator.addNode(
             to: &current,
             pageID: activePageID,
             shape: shape,
             title: title,
-            x: 240 + Double((count % 3) * 190),
-            y: 180 + Double((count / 3) * 110)
+            x: x,
+            y: y
         )
         descriptor = current
         selectedNodeID = node.id
+        selectedConnectorID = nil
         persist(current)
+        return node
+    }
+
+    @discardableResult
+    private func addConnectedNode(
+        from source: LeafspanCanvasNode,
+        at worldPoint: CGPoint
+    ) -> LeafspanCanvasNode? {
+        guard var current = descriptor else { return nil }
+        pushUndoSnapshot(current)
+        let x = isInfiniteCanvas ? Double(worldPoint.x) : max(80, Double(worldPoint.x))
+        let y = isInfiniteCanvas ? Double(worldPoint.y) : max(60, Double(worldPoint.y))
+        let node = LeafspanDiagramMutator.addNode(
+            to: &current,
+            pageID: activePageID,
+            shape: .rectangle,
+            title: language.text("Next Step"),
+            x: x,
+            y: y
+        )
+        _ = LeafspanDiagramMutator.connectNodes(
+            in: &current,
+            pageID: activePageID,
+            from: source.id,
+            to: node.id,
+            style: pendingConnectorStyle
+        )
+        descriptor = current
+        selectedNodeID = node.id
+        selectedConnectorID = nil
+        persist(current)
+        return node
+    }
+
+    private func connectNodes(from srcID: String, to dstID: String) {
+        guard srcID != dstID, let original = descriptor else { return }
+        var updated = original
+        if LeafspanDiagramMutator.connectNodes(
+            in: &updated,
+            pageID: activePageID,
+            from: srcID,
+            to: dstID,
+            style: pendingConnectorStyle
+        ) != nil {
+            pushUndoSnapshot(original)
+            descriptor = updated
+            persist(updated)
+        }
     }
 
     private func handleNodeTap(_ id: String) {
+        selectedConnectorID = nil
+        connectorPopoverID = nil
         if let srcID = connectingFromNodeID, srcID != id {
-            guard let original = descriptor else { return }
-            var updated = original
-            if LeafspanDiagramMutator.connectNodes(
-                in: &updated,
-                pageID: activePageID,
-                from: srcID,
-                to: id,
-                style: pendingConnectorStyle
-            ) != nil {
-                pushUndoSnapshot(original)
-                descriptor = updated
-                persist(updated)
-            }
+            connectNodes(from: srcID, to: id)
             connectingFromNodeID = nil
             selectedNodeID = id
         } else {
-            selectedNodeID = (selectedNodeID == id) ? nil : id
+            selectedNodeID = id
             connectingFromNodeID = nil
         }
     }
@@ -924,8 +1976,13 @@ struct LeafnoteCanvasView: View {
         guard var current = descriptor,
               let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
         pushUndoSnapshot(current)
-        current.nodes[idx].x = max(60, Double(pt.x))
-        current.nodes[idx].y = max(60, Double(pt.y))
+        if isInfiniteCanvas {
+            current.nodes[idx].x = Double(pt.x)
+            current.nodes[idx].y = Double(pt.y)
+        } else {
+            current.nodes[idx].x = max(60, Double(pt.x))
+            current.nodes[idx].y = max(60, Double(pt.y))
+        }
         descriptor = current
         persist(current)
     }
@@ -961,7 +2018,7 @@ struct LeafnoteCanvasView: View {
         descriptor = current
         selectedNodeID = clone.id
         persist(current)
-        flashStatus("Duplicated shape")
+        flashStatus(language.text("Duplicated shape"))
     }
 
     private func updateConnector(
@@ -979,7 +2036,7 @@ struct LeafnoteCanvasView: View {
         current.connectors[idx].fontFamily = fontFamily
         descriptor = current
         persist(current)
-        flashStatus("Updated connector")
+        flashStatus(language.text("Updated connector"))
     }
 
     private func reverseConnector(_ id: String) {
@@ -988,7 +2045,7 @@ struct LeafnoteCanvasView: View {
         LeafspanDiagramMutator.reverseConnector(id, in: &current)
         descriptor = current
         persist(current)
-        flashStatus("Reversed connector")
+        flashStatus(language.text("Reversed connector"))
     }
 
     private func deleteConnector(_ id: String) {
@@ -997,7 +2054,7 @@ struct LeafnoteCanvasView: View {
         current.connectors.removeAll { $0.id == id }
         descriptor = current
         persist(current)
-        flashStatus("Deleted connector")
+        flashStatus(language.text("Deleted connector"))
     }
 
     @MainActor
@@ -1006,8 +2063,6 @@ struct LeafnoteCanvasView: View {
         do {
             let addedIndex = try await LeafnotePageOperations.addPage(to: &current, store: store)
             LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
-            // Apply the new page to the latest descriptor: shape edits made while the store
-            // was writing must not be rolled back by the copy taken before the await.
             var latest = descriptor ?? current
             let newIndex = LeafnotePageOperations.mergeInsertedPage(
                 current.pages[addedIndex].id,
@@ -1022,7 +2077,7 @@ struct LeafnoteCanvasView: View {
             connectingFromNodeID = nil
             saveError = nil
             await loadInkForPage(at: newIndex)
-            flashStatus("Added page \(newIndex + 1)")
+            flashStatus("\(language.text("Added page")) \(newIndex + 1)")
         } catch {
             saveError = error.localizedDescription
         }
@@ -1039,8 +2094,6 @@ struct LeafnoteCanvasView: View {
                 store: store
             ) else { return }
             LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
-            // Apply the duplicated page to the latest descriptor instead of writing back
-            // the copy taken before the await.
             var latest = descriptor ?? current
             let newIndex = LeafnotePageOperations.mergeInsertedPage(
                 current.pages[insertIndex].id,
@@ -1055,7 +2108,7 @@ struct LeafnoteCanvasView: View {
             connectingFromNodeID = nil
             saveError = nil
             await loadInkForPage(at: newIndex)
-            flashStatus("Duplicated page")
+            flashStatus(language.text("Duplicated page"))
         } catch {
             saveError = error.localizedDescription
         }
@@ -1072,8 +2125,6 @@ struct LeafnoteCanvasView: View {
                 store: store
             ) else { return }
             LeafspanWorkspaceSearchCache.shared.invalidate(path: url.standardizedFileURL.path)
-            // Remove the page from the latest descriptor instead of writing back the copy
-            // taken before the await.
             var latest = descriptor ?? current
             let nextIndex = LeafnotePageOperations.mergeDeletedPage(deletedPageID, into: &latest)
                 ?? max(0, min(deletedNextIndex, latest.pages.count - 1))
@@ -1086,7 +2137,7 @@ struct LeafnoteCanvasView: View {
             redoStack.removeAll()
             saveError = nil
             await loadInkForPage(at: nextIndex)
-            flashStatus("Deleted page")
+            flashStatus(language.text("Deleted page"))
         } catch {
             saveError = error.localizedDescription
         }
@@ -1098,16 +2149,44 @@ struct LeafnoteCanvasView: View {
         LeafspanDiagramMutator.deleteNode(id, in: &current)
         descriptor = current
         if selectedNodeID == id { selectedNodeID = nil }
+        if stylePopoverNodeID == id { stylePopoverNodeID = nil }
+        if inlineEditingNodeID == id { inlineEditingNodeID = nil }
         persist(current)
     }
 
-    private func addConnectedStep(from source: LeafspanCanvasNode) {
-        guard var current = descriptor else { return }
+    @discardableResult
+    private func addConnectedStep(
+        from source: LeafspanCanvasNode,
+        toward side: LeafnoteConnectorHandleSide? = nil
+    ) -> LeafspanCanvasNode? {
+        if let side, isInfiniteCanvas {
+            let offsetX: Double
+            let offsetY: Double
+            switch side {
+            case .right:
+                offsetX = source.width + 76
+                offsetY = 0
+            case .left:
+                offsetX = -(source.width + 76)
+                offsetY = 0
+            case .top:
+                offsetX = 0
+                offsetY = -(source.height + 68)
+            case .bottom:
+                offsetX = 0
+                offsetY = source.height + 68
+            }
+            return addConnectedNode(
+                from: source,
+                at: CGPoint(x: source.x + offsetX, y: source.y + offsetY)
+            )
+        }
+        guard var current = descriptor else { return nil }
         pushUndoSnapshot(current)
         let created = LeafspanDiagramMutator.addConnectedStep(
             from: source,
             in: &current,
-            nextTitle: "Next Step",
+            nextTitle: language.text("Next Step"),
             connectorStyle: pendingConnectorStyle,
             canvasSize: CGSize(width: canvasSize.width, height: canvasSize.height),
             isInfinite: current.canvasMode == .infinite
@@ -1115,6 +2194,7 @@ struct LeafnoteCanvasView: View {
         descriptor = current
         selectedNodeID = created.node.id
         persist(current)
+        return created.node
     }
 
     private func disconnectArrows(for nodeID: String) {
@@ -1123,7 +2203,7 @@ struct LeafnoteCanvasView: View {
         LeafspanDiagramMutator.disconnectNode(nodeID, in: &current)
         descriptor = current
         persist(current)
-        flashStatus("Disconnected arrows")
+        flashStatus(language.text("Disconnected arrows"))
     }
 
     private func pushUndoSnapshot(_ current: LeafspanInkDocumentDescriptor) {
@@ -1141,7 +2221,7 @@ struct LeafnoteCanvasView: View {
         current.connectors = previous.1
         descriptor = current
         persist(current)
-        flashStatus("Undo")
+        flashStatus(language.text("Undo"))
     }
 
     private func performRedo() {
@@ -1151,7 +2231,7 @@ struct LeafnoteCanvasView: View {
         current.connectors = next.1
         descriptor = current
         persist(current)
-        flashStatus("Redo")
+        flashStatus(language.text("Redo"))
     }
 
     private func flashStatus(_ text: String) {
@@ -1177,7 +2257,12 @@ struct LeafnoteCanvasView: View {
         pushUndoSnapshot(current)
         descriptor = draft
         persist(draft)
-        flashStatus("Arranged \(arranged) nodes")
+        if isInfiniteCanvas {
+            withAnimation(.easeOut(duration: 0.2)) {
+                fitToContent(in: viewportSize)
+            }
+        }
+        flashStatus("\(language.text("Arranged")) \(arranged) \(language.text("nodes"))")
     }
 
     private func persist(_ updated: LeafspanInkDocumentDescriptor) {
@@ -1213,7 +2298,7 @@ struct LeafnoteCanvasView: View {
             nodes: activeNodes,
             connectors: activeConnectors
         ) else {
-            flashStatus("Export failed")
+            flashStatus(language.text("Export failed"))
             return
         }
         presentSavePanel(
@@ -1234,7 +2319,7 @@ struct LeafnoteCanvasView: View {
             pageInputs.append((page, pageInk, pageNodes, pageConnectors))
         }
         guard let data = LeafnoteCanvasExporter.pdfData(pages: pageInputs) else {
-            flashStatus("Export failed")
+            flashStatus(language.text("Export failed"))
             return
         }
         presentSavePanel(
@@ -1270,7 +2355,7 @@ struct LeafnoteCanvasView: View {
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         do {
             try data.write(to: destination, options: .atomic)
-            flashStatus("Exported \(destination.lastPathComponent)")
+            flashStatus("\(language.text("Exported")) \(destination.lastPathComponent)")
         } catch {
             flashStatus(error.localizedDescription)
         }
@@ -1285,11 +2370,8 @@ enum LeafnoteCanvasExporter {
         nodes: [LeafspanCanvasNode],
         connectors: [LeafspanCanvasConnector]
     ) -> Data? {
-        let size = CGSize(
-            width: max(320, page.coordinateSpace.canvasSize.width),
-            height: max(320, page.coordinateSpace.canvasSize.height)
-        )
-        let view = exportSurface(size: size, inkImage: inkImage, nodes: nodes, connectors: connectors)
+        let bounds = exportBounds(page: page, inkImage: inkImage, nodes: nodes)
+        let view = exportSurface(bounds: bounds, inkImage: inkImage, nodes: nodes, connectors: connectors)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2.0
         guard let cgImage = renderer.cgImage else { return nil }
@@ -1303,24 +2385,16 @@ enum LeafnoteCanvasExporter {
         guard !pages.isEmpty else { return nil }
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
-        var initialBox = CGRect(
-            origin: .zero,
-            size: CGSize(
-                width: max(320, pages[0].page.coordinateSpace.canvasSize.width),
-                height: max(320, pages[0].page.coordinateSpace.canvasSize.height)
-            )
-        )
+        let firstBounds = exportBounds(page: pages[0].page, inkImage: pages[0].inkImage, nodes: pages[0].nodes)
+        var initialBox = CGRect(origin: .zero, size: firstBounds.size)
         guard let ctx = CGContext(consumer: consumer, mediaBox: &initialBox, nil) else { return nil }
 
         for entry in pages {
-            let size = CGSize(
-                width: max(320, entry.page.coordinateSpace.canvasSize.width),
-                height: max(320, entry.page.coordinateSpace.canvasSize.height)
-            )
-            var mediaBox = CGRect(origin: .zero, size: size)
+            let bounds = exportBounds(page: entry.page, inkImage: entry.inkImage, nodes: entry.nodes)
+            var mediaBox = CGRect(origin: .zero, size: bounds.size)
             let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size) as CFData
             ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-            let view = exportSurface(size: size, inkImage: entry.inkImage, nodes: entry.nodes, connectors: entry.connectors)
+            let view = exportSurface(bounds: bounds, inkImage: entry.inkImage, nodes: entry.nodes, connectors: entry.connectors)
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2.0
             renderer.render { _, draw in
@@ -1332,13 +2406,45 @@ enum LeafnoteCanvasExporter {
         return data as Data
     }
 
+    private static func exportBounds(
+        page: LeafspanInkPageDescriptor,
+        inkImage: NSImage?,
+        nodes: [LeafspanCanvasNode]
+    ) -> CGRect {
+        let pageW = max(320, page.coordinateSpace.canvasSize.width)
+        let pageH = max(320, page.coordinateSpace.canvasSize.height)
+        // For huge infinite canvases with vector nodes and no full-sheet ink, crop tightly around the diagram.
+        if pageW >= 3000, inkImage == nil, !nodes.isEmpty {
+            let padding: CGFloat = 72
+            var minX = CGFloat.greatestFiniteMagnitude
+            var maxX = -CGFloat.greatestFiniteMagnitude
+            var minY = CGFloat.greatestFiniteMagnitude
+            var maxY = -CGFloat.greatestFiniteMagnitude
+            for node in nodes {
+                minX = min(minX, CGFloat(node.x - node.width * 0.5))
+                maxX = max(maxX, CGFloat(node.x + node.width * 0.5))
+                minY = min(minY, CGFloat(node.y - node.height * 0.5))
+                maxY = max(maxY, CGFloat(node.y + node.height * 0.5))
+            }
+            return CGRect(
+                x: minX - padding,
+                y: minY - padding,
+                width: max(320, (maxX - minX) + padding * 2),
+                height: max(240, (maxY - minY) + padding * 2)
+            )
+        }
+        return CGRect(x: 0, y: 0, width: pageW, height: pageH)
+    }
+
     @ViewBuilder
     private static func exportSurface(
-        size: CGSize,
+        bounds: CGRect,
         inkImage: NSImage?,
         nodes: [LeafspanCanvasNode],
         connectors: [LeafspanCanvasConnector]
     ) -> some View {
+        let size = bounds.size
+        let origin = bounds.origin
         ZStack(alignment: .topLeading) {
             Color.white
             if let inkImage {
@@ -1353,8 +2459,8 @@ enum LeafnoteCanvasExporter {
                 for conn in connectors {
                     guard let from = nodesByID[conn.fromNodeID],
                           let to = nodesByID[conn.toNodeID] else { continue }
-                    let c1 = CGPoint(x: from.x + from.width * 0.5, y: from.y + from.height * 0.5)
-                    let c2 = CGPoint(x: to.x + to.width * 0.5, y: to.y + to.height * 0.5)
+                    let c1 = CGPoint(x: from.x - origin.x, y: from.y - origin.y)
+                    let c2 = CGPoint(x: to.x - origin.x, y: to.y - origin.y)
                     let s1 = CGSize(width: from.width, height: from.height)
                     let s2 = CGSize(width: to.width, height: to.height)
                     let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
@@ -1428,7 +2534,7 @@ enum LeafnoteCanvasExporter {
                         .padding(.vertical, 6)
                 }
                 .frame(width: node.width, height: node.height)
-                .position(x: node.x + node.width * 0.5, y: node.y + node.height * 0.5)
+                .position(x: node.x - origin.x, y: node.y - origin.y)
             }
         }
         .frame(width: size.width, height: size.height)

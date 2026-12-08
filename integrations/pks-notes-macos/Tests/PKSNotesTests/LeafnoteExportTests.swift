@@ -76,8 +76,66 @@ final class LeafnoteExportTests: XCTestCase {
 
         let rawLoaded = try await LeafspanInkPackageStore(rootURL: whiteboardURL).loadDocument()
         let loaded = try XCTUnwrap(rawLoaded)
+        XCTAssertEqual(loaded.canvasMode, .infinite)
+        XCTAssertEqual(loaded.paperPreset, .infinite)
         XCTAssertEqual(loaded.pages.count, 1)
         XCTAssertEqual(loaded.orientation, .landscape)
+    }
+
+    func testInfiniteViewportGeometryTransformZoomAndFit() {
+        let pan = CGSize(width: 120, height: -40)
+        let zoom: CGFloat = 1.5
+        let world = CGPoint(x: 400, y: 260)
+        let screen = LeafnoteInfiniteViewportGeometry.screenPoint(fromWorld: world, panOffset: pan, zoom: zoom)
+        XCTAssertEqual(screen.x, 720, accuracy: 0.001)
+        XCTAssertEqual(screen.y, 350, accuracy: 0.001)
+
+        let roundTrip = LeafnoteInfiniteViewportGeometry.worldPoint(fromScreen: screen, panOffset: pan, zoom: zoom)
+        XCTAssertEqual(roundTrip.x, world.x, accuracy: 0.001)
+        XCTAssertEqual(roundTrip.y, world.y, accuracy: 0.001)
+
+        let anchor = CGPoint(x: 500, y: 300)
+        let worldBefore = LeafnoteInfiniteViewportGeometry.worldPoint(fromScreen: anchor, panOffset: pan, zoom: zoom)
+        let nextZoom: CGFloat = 2.2
+        let nextPan = LeafnoteInfiniteViewportGeometry.panOffsetPreservingAnchor(
+            pan,
+            from: zoom,
+            to: nextZoom,
+            screenAnchor: anchor
+        )
+        let worldAfter = LeafnoteInfiniteViewportGeometry.worldPoint(fromScreen: anchor, panOffset: nextPan, zoom: nextZoom)
+        XCTAssertEqual(worldAfter.x, worldBefore.x, accuracy: 0.001)
+        XCTAssertEqual(worldAfter.y, worldBefore.y, accuracy: 0.001)
+
+        let emptyFit = LeafnoteInfiniteViewportGeometry.fittingViewport(
+            nodes: [],
+            defaultCenter: CGPoint(x: 2400, y: 1800),
+            viewportSize: CGSize(width: 1000, height: 700)
+        )
+        XCTAssertEqual(emptyFit.zoom, 1.0, accuracy: 0.001)
+        let emptyCenterOnScreen = LeafnoteInfiniteViewportGeometry.screenPoint(
+            fromWorld: CGPoint(x: 2400, y: 1800),
+            panOffset: emptyFit.panOffset,
+            zoom: emptyFit.zoom
+        )
+        XCTAssertEqual(emptyCenterOnScreen.x, 500, accuracy: 0.001)
+        XCTAssertEqual(emptyCenterOnScreen.y, 350, accuracy: 0.001)
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let n1 = LeafspanCanvasNode(id: "n1", pageID: pageID, shape: .rectangle, title: "A", x: 2000, y: 1600, width: 160, height: 60)
+        let n2 = LeafspanCanvasNode(id: "n2", pageID: pageID, shape: .diamond, title: "B", x: 2600, y: 2000, width: 160, height: 96)
+        let fit = LeafnoteInfiniteViewportGeometry.fittingViewport(
+            nodes: [n1, n2],
+            defaultCenter: CGPoint(x: 2400, y: 1800),
+            viewportSize: CGSize(width: 1000, height: 700)
+        )
+        let midScreen = LeafnoteInfiniteViewportGeometry.screenPoint(
+            fromWorld: CGPoint(x: 2300, y: 1809),
+            panOffset: fit.panOffset,
+            zoom: fit.zoom
+        )
+        XCTAssertEqual(midScreen.x, 500, accuracy: 1.0)
+        XCTAssertEqual(midScreen.y, 350, accuracy: 1.0)
     }
 
     func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
