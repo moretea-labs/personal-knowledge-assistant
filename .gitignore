@@ -7,3 +7,5 @@ xcuserdata/
 native/pks-core/target/
 .build/
 .forge/
+# Locally built PKS native addon. Keep the generated Mach-O artifact out of Git.
+/dist/native/
