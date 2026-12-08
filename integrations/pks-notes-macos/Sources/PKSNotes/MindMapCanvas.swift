@@ -458,6 +458,80 @@ enum MindMapDocumentProjectionState {
     }
 }
 
+/// A local Markdown write whose resulting node ID is known exactly (rename,
+/// emphasis/task toggle, move, inline create). Title-diff rebasing cannot tell
+/// duplicated titles apart, so the projection of exactly this source keeps the
+/// known ID instead of the heuristic result.
+struct MindMapExpectedRebase: Equatable {
+    /// The exact Markdown produced by the local edit.
+    let source: String
+    /// The ID the edit left in selection/editing state before projection.
+    let pendingNodeID: Int
+    /// The node's ID (line index) in `source`.
+    let nodeID: Int
+
+    static func resolve(
+        _ id: Int?,
+        expected: MindMapExpectedRebase?,
+        projectedSource: String,
+        projectedNodeIDs: Set<Int>,
+        fallback: Int?
+    ) -> Int? {
+        guard let id, let expected,
+              id == expected.pendingNodeID,
+              projectedSource == expected.source,
+              projectedNodeIDs.contains(expected.nodeID) else { return fallback }
+        return expected.nodeID
+    }
+}
+
+/// One queued Tab/Return create command.
+struct MindMapPendingNodeCreation: Equatable {
+    let command: MindMapKeyboard.Command
+    /// Only a command issued with nothing selected may target the root.
+    let allowsRootFallback: Bool
+}
+
+enum MindMapNodeCreationAnchor {
+    /// Interactive commands keep the root fallback when nothing is selected.
+    /// Replayed queued commands were issued against a specific node; when it
+    /// no longer resolves they are dropped instead of moving to the root.
+    static func resolve(
+        selectedID: Int?,
+        nodeIDs: Set<Int>,
+        rootID: Int?,
+        allowsRootFallback: Bool
+    ) -> Int? {
+        guard allowsRootFallback else {
+            guard let selectedID, nodeIDs.contains(selectedID) else { return nil }
+            return selectedID
+        }
+        return selectedID ?? rootID
+    }
+}
+
+enum MindMapEditingReveal {
+    /// Collapsed branches that must open so the inline editor's card exists.
+    static func collapsedIDsToExpand(
+        revealing nodeID: Int,
+        includingNode: Bool,
+        in nodes: [MindMapNode],
+        collapsed: Set<Int>
+    ) -> Set<Int> {
+        guard !collapsed.isEmpty else { return [] }
+        var result = Set<Int>()
+        if includingNode, collapsed.contains(nodeID) { result.insert(nodeID) }
+        let parents = LeafspanMindMapProjection.parentByID(in: nodes)
+        var visited = Set<Int>()
+        var current = parents[nodeID]
+        while let ancestor = current, visited.insert(ancestor).inserted {
+            if collapsed.contains(ancestor) { result.insert(ancestor) }
+            current = parents[ancestor]
+        }
+        return result
+    }
+}
+
 /// An editable Markdown-backed mind-map canvas. Markdown remains the only document authority.
 struct MindMapCanvas: View {
     @Environment(\.notesLanguage) private var language
@@ -531,7 +605,11 @@ struct MindMapCanvas: View {
     @State private var projectedRevision: UInt64?
     @State private var projectedDocumentURL: URL?
     @State private var projectionMutationPending = false
-    @State private var pendingNodeCreationCommands: [MindMapKeyboard.Command] = []
+    @State private var pendingNodeCreationCommands: [MindMapPendingNodeCreation] = []
+    @State private var expectedRebase: MindMapExpectedRebase?
+    // The node whose inline field actually held focus; a focus loss commits
+    // only that edit, never one that was started in the same update.
+    @State private var focusedTitleEditorNodeID: Int?
     @State private var shouldCommitInlineEditForPendingNodeCreation = false
     @State private var isExportingPNG = false
     @State private var exportStatusMessage: String?
@@ -582,9 +660,14 @@ struct MindMapCanvas: View {
             && projectionBelongsToSelectedDocument
     }
 
-    private func replaceSource(with updated: String) {
+    private func replaceSource(
+        with updated: String,
+        expecting expectation: MindMapExpectedRebase? = nil
+    ) {
         guard updated != source else { return }
         projectionMutationPending = true
+        // Any other write supersedes an earlier exact expectation.
+        expectedRebase = expectation
         source = updated
     }
 
@@ -778,6 +861,7 @@ struct MindMapCanvas: View {
     private static let livePanRenderMargin: CGFloat = 560
     private static let livePanRebaseThreshold: CGFloat = 420
     private static let maximumPendingNodeCreationCommands = 32
+    private static let overviewExitZoomMargin: CGFloat = 0.04
 
     private var transientPan: CGSize {
         CGSize(
@@ -900,9 +984,15 @@ struct MindMapCanvas: View {
     /// hovers around the rendering thresholds. Enter at the existing policy
     /// limits; leave only after zoom and visible-node count have both recovered.
     private func refreshOverviewRenderingPolicy() {
+        // The inline title field exists only on an interactive node card.
+        guard editingNodeID == nil else {
+            overviewRenderingActive = false
+            return
+        }
         let visibleCount = viewportVisibleNodeIDs.count
         if overviewRenderingActive {
-            let exitZoom = MindMapViewportRenderingPolicy.minimumInteractiveNodeZoom + 0.04
+            let exitZoom = MindMapViewportRenderingPolicy.minimumInteractiveNodeZoom
+                + Self.overviewExitZoomMargin
             let exitCount = MindMapViewportRenderingPolicy.maximumInteractiveNodeCount - 8
             if liveViewportZoom >= exitZoom && visibleCount <= exitCount {
                 overviewRenderingActive = false
@@ -977,7 +1067,15 @@ struct MindMapCanvas: View {
                                     dragRebaseTranslation = .zero
                                 }
                         )
-                        .onTapGesture { selectedID = nil }
+                        .onTapGesture {
+                            // Finish an inline edit before clearing the selection;
+                            // an invalid title keeps the editor and its anchor.
+                            if editingNodeID != nil {
+                                finishRename(save: true)
+                                guard editingNodeID == nil else { return }
+                            }
+                            selectedID = nil
+                        }
 
                     if !projectionReady || !projectionBelongsToSelectedDocument {
                         VStack(spacing: 10) {
@@ -1201,7 +1299,10 @@ struct MindMapCanvas: View {
             documentURL: documentURL,
             revision: revision
         )) {
+            let identityBeforeRestore = restoredPresentationIdentity
             restorePresentationIfNeeded()
+            // True when this task restored a different note's presentation.
+            let restoredIdentityForProjection = identityBeforeRestore != restoredPresentationIdentity
             let documentURL = documentURL
             let documentChanged = MindMapDocumentProjectionState.hasChanged(
                 from: projectedDocumentURL, to: documentURL
@@ -1266,8 +1367,11 @@ struct MindMapCanvas: View {
                 return newNodeIDs.contains(id) ? id : nil
             }
 
-            let restoringCollapsedSnapshot = projectedRevision == nil
-                && restoredPresentationRevision == sourceRevision
+            // A snapshot restored for a newly selected note applies as-is; it
+            // must not be rebased (and emptied) against the previous note.
+            let restoringCollapsedSnapshot = (
+                projectedRevision == nil || (documentChanged && restoredIdentityForProjection)
+            ) && restoredPresentationRevision == sourceRevision
             let rebasedCollapsed = restoringCollapsedSnapshot
                 ? collapsed
                 : MindMapDocumentProjectionState.rebasedCollapsedNodeIDs(
@@ -1276,8 +1380,19 @@ struct MindMapCanvas: View {
                     to: documentURL,
                     lineIndexMap: projection.lineIndexMap
                 )
+            // A local edit that knows its resulting node ID wins over the
+            // title diff, which drops mappings once titles are duplicated.
+            let expectation = documentChanged ? nil : expectedRebase
             let rebasedCreatedNodeID = documentChanged
-                ? nil : editingCreatedNodeID.flatMap { projection.createdNodeLineIndexMap[$0] }
+                ? nil : editingCreatedNodeID.flatMap { createdID in
+                    MindMapExpectedRebase.resolve(
+                        createdID,
+                        expected: expectation,
+                        projectedSource: input,
+                        projectedNodeIDs: newNodeIDs,
+                        fallback: projection.createdNodeLineIndexMap[createdID]
+                    )
+                }
             let isEditingCreatedNode = !documentChanged && editingCreatedNodeID != nil
             let rebasedSelectedID: Int?
             if isInitialProjection {
@@ -1288,13 +1403,21 @@ struct MindMapCanvas: View {
                     nodes: projection.nodes
                 )
             } else {
-                rebasedSelectedID = (
-                    isEditingCreatedNode && selectedID == editingCreatedNodeID
+                rebasedSelectedID = MindMapExpectedRebase.resolve(
+                    selectedID,
+                    expected: expectation,
+                    projectedSource: input,
+                    projectedNodeIDs: newNodeIDs,
+                    fallback: isEditingCreatedNode && selectedID == editingCreatedNodeID
                         ? rebasedCreatedNodeID : rebaseNodeID(selectedID)
                 )
             }
-            let rebasedEditingNodeID = documentChanged ? nil : (
-                isEditingCreatedNode && editingNodeID == editingCreatedNodeID
+            let rebasedEditingNodeID = documentChanged ? nil : MindMapExpectedRebase.resolve(
+                editingNodeID,
+                expected: expectation,
+                projectedSource: input,
+                projectedNodeIDs: newNodeIDs,
+                fallback: isEditingCreatedNode && editingNodeID == editingCreatedNodeID
                     ? rebasedCreatedNodeID : rebaseNodeID(editingNodeID)
             )
             let currentDeleteCandidate = documentChanged ? nil : branchDeleteCandidate.flatMap { candidate in
@@ -1319,6 +1442,9 @@ struct MindMapCanvas: View {
             editingNodeID = rebasedEditingNodeID
             editingCreatedNodeID = rebasedCreatedNodeID
             branchDeleteCandidate = currentDeleteCandidate
+            if documentChanged || expectedRebase?.source == input {
+                expectedRebase = nil
+            }
             if editingNodeID == nil && editingCreatedNodeID == nil {
                 renameTitle = ""
             }
@@ -1343,14 +1469,18 @@ struct MindMapCanvas: View {
                 wheelPan = .zero
                 wheelPanCommitGeneration &+= 1
                 dragSessionID = UUID()
-                suppressNextCollapsedReveal = collapsedChanged
             }
             if collapsedChanged {
+                // This task rebuilds the layout below and only then reports the
+                // projection current. Keep onChange(of: collapsed) from starting a
+                // second, unawaited rebuild (and from centring on a stale node ID).
+                suppressNextCollapsedReveal = true
                 collapsed = rebasedCollapsed
             }
-            if documentChanged || !collapsedChanged {
-                await rebuildVisibleLayout()
-            }
+            // Keyboard navigation and Delete read `visible`; never report the
+            // projection current while it still holds the previous line IDs.
+            await rebuildVisibleLayout()
+            guard !Task.isCancelled else { return }
             if documentChanged && !restoredViewport {
                 didInitializeViewport = focusOnRoot(viewport: viewportSize)
             }
@@ -1441,6 +1571,25 @@ struct MindMapCanvas: View {
                 requestCanvasFocus()
             }
         }
+        .onChange(of: editingNodeID) { _, _ in
+            // Overview rendering is suspended while an inline editor is open.
+            refreshOverviewRenderingPolicy()
+        }
+        .onChange(of: titleEditorFocused) { _, isFocused in
+            if isFocused {
+                focusedTitleEditorNodeID = editingNodeID
+            } else {
+                commitExistingRenameAfterFocusLoss()
+            }
+        }
+        .onChange(of: presentationIdentity) { oldIdentity, _ in
+            // Switching notes in place never triggers onDisappear. Save the
+            // outgoing note's viewport and collapsed branches while this state
+            // still describes it, before the projection task restores the next.
+            guard restoredPresentationIdentity == oldIdentity,
+                  let projectedRevision else { return }
+            persistPresentation(identity: oldIdentity, revision: projectedRevision)
+        }
         .onChange(of: selectedID) { _, selected in
             if selected == nil { showingNodeDetails = false }
         }
@@ -1451,8 +1600,15 @@ struct MindMapCanvas: View {
             discardPendingCreationIfUnchanged()
         }
         .onKeyPress { press in
-            guard editingNodeID == nil,
-                  let command = MindMapKeyboard.command(for: press.key, modifiers: press.modifiers)
+            if editingNodeID != nil {
+                // The inline field owns Escape while it has focus. If focus fell
+                // back to the canvas (or the field is not mounted yet), Escape
+                // must still cancel instead of leaving every shortcut disabled.
+                guard press.key == .escape else { return .ignored }
+                finishRename(save: false)
+                return .handled
+            }
+            guard let command = MindMapKeyboard.command(for: press.key, modifiers: press.modifiers)
             else { return .ignored }
             return performShortcut(command) ? .handled : .ignored
         }
@@ -1617,7 +1773,7 @@ struct MindMapCanvas: View {
                     shiftSelected(deeper: true)
                     restoreCanvasFocusAfterMenu()
                 }
-                .disabled(selectedID == nil || !canDemote)
+                .disabled(editingNodeID != nil || selectedID == nil || !canDemote)
                 Divider()
                 Button(language.text("Bold node title"), systemImage: "bold") {
                     if let selectedID { toggleTitleEmphasis(nodeID: selectedID, marker: "**") }
@@ -1824,7 +1980,7 @@ struct MindMapCanvas: View {
             Button(language.text("Rename node"), systemImage: "pencil") {
                 beginRename()
             }
-            .disabled(selectedID == nil)
+            .disabled(selectedID == nil || editingNodeID != nil)
             if onToggleNodeDetails != nil || !hidesNodeDetails {
                 Button(language.text("Node Details"), systemImage: "info.circle") {
                     if let onToggleNodeDetails {
@@ -1876,7 +2032,7 @@ struct MindMapCanvas: View {
                 shiftSelected(deeper: true)
                 restoreCanvasFocusAfterMenu()
             }
-            .disabled(selectedID == nil || !canDemote)
+            .disabled(editingNodeID != nil || selectedID == nil || !canDemote)
             Divider()
             Button(language.text("Bold node title"), systemImage: "bold") {
                 if let selectedID { toggleTitleEmphasis(nodeID: selectedID, marker: "**") }
@@ -2229,19 +2385,35 @@ struct MindMapCanvas: View {
         }
     }
 
-    private func enqueuePendingNodeCreationCommand(_ command: MindMapKeyboard.Command) -> Bool {
+    private func enqueuePendingNodeCreationCommand(
+        _ command: MindMapKeyboard.Command,
+        allowsRootFallback: Bool
+    ) -> Bool {
         guard pendingNodeCreationCommands.count < Self.maximumPendingNodeCreationCommands else {
             interchangeError = language.text(
                 "The mind map is still updating. Wait for the pending changes before adding more nodes."
             )
             return false
         }
-        pendingNodeCreationCommands.append(command)
+        pendingNodeCreationCommands.append(
+            MindMapPendingNodeCreation(command: command, allowsRootFallback: allowsRootFallback)
+        )
         return true
     }
 
+    /// Commit an open inline edit before an action retargets the selection.
+    /// Returns false while the edit is still active (invalid title or stale projection).
+    private func commitInlineEditBeforeRetargeting() -> Bool {
+        guard editingNodeID != nil else { return true }
+        finishRename(save: true)
+        return editingNodeID == nil
+    }
+
     @discardableResult
-    private func performShortcut(_ command: MindMapKeyboard.Command) -> Bool {
+    private func performShortcut(
+        _ command: MindMapKeyboard.Command,
+        allowsRootFallback: Bool = true
+    ) -> Bool {
         if editingNodeID != nil {
             switch command {
             case .addChild, .addSibling:
@@ -2259,7 +2431,11 @@ struct MindMapCanvas: View {
                     }
                     return true
                 }
-                guard enqueuePendingNodeCreationCommand(command) else { return false }
+                // The edited node is the anchor for "save and continue"; the
+                // queued command must never fall back to the root.
+                guard enqueuePendingNodeCreationCommand(command, allowsRootFallback: false) else {
+                    return false
+                }
                 // Tab/Return in the inline editor means save this node and
                 // continue with the requested child/sibling. If projection
                 // work is still pending, defer the save until it is current.
@@ -2293,7 +2469,10 @@ struct MindMapCanvas: View {
             guard projectionReady, projectionBelongsToSelectedDocument else { return false }
             switch command {
             case .addChild, .addSibling:
-                return enqueuePendingNodeCreationCommand(command)
+                return enqueuePendingNodeCreationCommand(
+                    command,
+                    allowsRootFallback: allowsRootFallback && selectedID == nil
+                )
             default:
                 return false
             }
@@ -2333,10 +2512,10 @@ struct MindMapCanvas: View {
             guard moveSelectedSibling(.down) else { return false }
         case .addChild:
             guard editingNodeID == nil, !nodes.isEmpty else { return false }
-            guard addChild() else { return false }
+            guard addChild(allowsRootFallback: allowsRootFallback) else { return false }
         case .addSibling:
             guard editingNodeID == nil, !nodes.isEmpty else { return false }
-            guard addSibling() else { return false }
+            guard addSibling(allowsRootFallback: allowsRootFallback) else { return false }
         case .boldTitle, .italicTitle:
             guard let selectedID,
                   toggleTitleEmphasis(
@@ -2347,7 +2526,12 @@ struct MindMapCanvas: View {
             guard let selectedID,
                   let updated = MindMapTaskNode.toggle(in: source, nodeID: selectedID)
             else { return false }
-            replaceSource(with: updated)
+            replaceSource(
+                with: updated,
+                expecting: MindMapExpectedRebase(
+                    source: updated, pendingNodeID: selectedID, nodeID: selectedID
+                )
+            )
         case .promote:
             guard let updated = shiftedSource(deeper: false) else { return false }
             replaceSource(with: updated)
@@ -2400,8 +2584,11 @@ struct MindMapCanvas: View {
             }
             return
         }
-        let command = pendingNodeCreationCommands.removeFirst()
-        guard performShortcut(command) else {
+        let pending = pendingNodeCreationCommands.removeFirst()
+        guard performShortcut(
+            pending.command,
+            allowsRootFallback: pending.allowsRootFallback
+        ) else {
             // A rejected command must not leave the remaining queue stranded
             // without another projection change to wake the drain task.
             pendingNodeCreationCommands.removeAll()
@@ -2614,7 +2801,12 @@ struct MindMapCanvas: View {
                 } else {
                     Button {
                         if let updated = MindMapTaskNode.toggle(in: source, nodeID: node.id) {
-                            replaceSource(with: updated)
+                            replaceSource(
+                                with: updated,
+                                expecting: MindMapExpectedRebase(
+                                    source: updated, pendingNodeID: node.id, nodeID: node.id
+                                )
+                            )
                             selectedID = node.id
                             requestCanvasFocus()
                         }
@@ -2874,7 +3066,16 @@ struct MindMapCanvas: View {
                         return false
                     }
                     if placement == .child { collapsed.remove(node.id) }
-                    replaceSource(with: outcome.source)
+                    // The writer reports the moved node's new line index; the
+                    // projection of exactly this source selects it directly.
+                    replaceSource(
+                        with: outcome.source,
+                        expecting: MindMapExpectedRebase(
+                            source: outcome.source,
+                            pendingNodeID: draggedID,
+                            nodeID: outcome.movedNodeID
+                        )
+                    )
                     // Keep the original projected ID until the revision task
                     // rebases it to the moved node's new line index.
                     selectedID = draggedID
@@ -2890,12 +3091,16 @@ struct MindMapCanvas: View {
         .contextMenu {
             let availability = MindMapOutline.actionAvailability(in: source, nodeID: node.id)
             Button(language.text("Add Child"), systemImage: "plus") {
+                // This targets the clicked node, so finish any open edit first
+                // instead of letting "save and continue" anchor on the edited node.
+                guard commitInlineEditBeforeRetargeting() else { return }
                 selectedID = node.id
                 _ = performShortcut(.addChild)
             }
             .disabled(!projectionReady || !projectionBelongsToSelectedDocument)
             .accessibilityIdentifier("pks-mind-map-context-add-child")
             Button(language.text("Add Sibling"), systemImage: "plus.square.on.square") {
+                guard commitInlineEditBeforeRetargeting() else { return }
                 selectedID = node.id
                 _ = performShortcut(.addSibling)
             }
@@ -2903,7 +3108,10 @@ struct MindMapCanvas: View {
             .accessibilityIdentifier("pks-mind-map-context-add-sibling")
             Divider()
             Button(language.text("Rename node"), systemImage: "pencil") {
-                if editingNodeID != nil { finishRename(save: true) }
+                // Same guarded flow as double-click: a failed save keeps the
+                // current editor (and any pending placeholder rollback) intact.
+                guard editingNodeID != node.id else { return }
+                guard commitInlineEditBeforeRetargeting() else { return }
                 selectedID = node.id
                 beginRename()
             }
@@ -3002,9 +3210,8 @@ struct MindMapCanvas: View {
                       MindMapOutline.deleteNodeSubtree(in: source, nodeID: node.id) == nil)
             .accessibilityIdentifier("pks-mind-map-context-delete-branch")
         }
-        .onTapGesture {
-            selectNode(node.id)
-        }
+        // The double-tap must be declared first; otherwise the single tap
+        // recognizes the first click and the rename gesture never fires.
         .onTapGesture(count: 2) {
             guard editingNodeID != node.id else { return }
             if editingNodeID != nil {
@@ -3013,6 +3220,9 @@ struct MindMapCanvas: View {
             }
             selectedID = node.id
             beginRename()
+        }
+        .onTapGesture {
+            selectNode(node.id)
         }
     }
 
@@ -3026,16 +3236,24 @@ struct MindMapCanvas: View {
                 to: MindMapTitleEmphasis.toggle(node.title, marker: marker),
                 cachedNodes: nodes, cachedLineStartOffsets: lineStartOffsets
               ) else { return false }
-        replaceSource(with: updated)
+        replaceSource(
+            with: updated,
+            expecting: MindMapExpectedRebase(source: updated, pendingNodeID: nodeID, nodeID: nodeID)
+        )
         selectedID = nodeID
         requestCanvasFocus()
         return true
     }
 
     @discardableResult
-    private func addChild() -> Bool {
+    private func addChild(allowsRootFallback: Bool = true) -> Bool {
         guard projectionIsCurrent,
-              let id = selectedID ?? nodes.first?.id else { return false }
+              let id = MindMapNodeCreationAnchor.resolve(
+                selectedID: selectedID,
+                nodeIDs: Set(nodes.map(\.id)),
+                rootID: nodes.first?.id,
+                allowsRootFallback: allowsRootFallback
+              ) else { return false }
         guard let outcome = MindMapOutline.addChildWithOutcome(
             in: source, parentID: id, cachedNodes: nodes,
             cachedLineStartOffsets: lineStartOffsets
@@ -3045,20 +3263,37 @@ struct MindMapCanvas: View {
             )
             return false
         }
-        if collapsed.remove(id) != nil {
+        // Open the parent and every collapsed ancestor so the new card (and its
+        // inline editor) exists. The projection task rebuilds the layout.
+        let expanded = MindMapEditingReveal.collapsedIDsToExpand(
+            revealing: id, includingNode: true, in: nodes, collapsed: collapsed
+        )
+        if !expanded.isEmpty {
+            collapsed.subtract(expanded)
             suppressNextCollapsedReveal = true
         }
         startEditingNode(
-            outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source
+            outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source,
+            revealing: id
         )
-        replaceSource(with: outcome.source)
+        replaceSource(
+            with: outcome.source,
+            expecting: MindMapExpectedRebase(
+                source: outcome.source, pendingNodeID: outcome.nodeID, nodeID: outcome.nodeID
+            )
+        )
         return true
     }
 
     @discardableResult
-    private func addSibling() -> Bool {
+    private func addSibling(allowsRootFallback: Bool = true) -> Bool {
         guard projectionIsCurrent,
-              let id = selectedID ?? nodes.first?.id else { return false }
+              let id = MindMapNodeCreationAnchor.resolve(
+                selectedID: selectedID,
+                nodeIDs: Set(nodes.map(\.id)),
+                rootID: nodes.first?.id,
+                allowsRootFallback: allowsRootFallback
+              ) else { return false }
         guard let outcome = MindMapOutline.addSiblingWithOutcome(
             in: source, nodeID: id, cachedNodes: nodes,
             cachedLineStartOffsets: lineStartOffsets
@@ -3068,10 +3303,24 @@ struct MindMapCanvas: View {
             )
             return false
         }
-        startEditingNode(
-            outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source
+        // A sibling is hidden when any ancestor of its anchor is collapsed.
+        let expanded = MindMapEditingReveal.collapsedIDsToExpand(
+            revealing: id, includingNode: false, in: nodes, collapsed: collapsed
         )
-        replaceSource(with: outcome.source)
+        if !expanded.isEmpty {
+            collapsed.subtract(expanded)
+            suppressNextCollapsedReveal = true
+        }
+        startEditingNode(
+            outcome.nodeID, title: "New idea", pendingCreationSource: outcome.source,
+            revealing: id
+        )
+        replaceSource(
+            with: outcome.source,
+            expecting: MindMapExpectedRebase(
+                source: outcome.source, pendingNodeID: outcome.nodeID, nodeID: outcome.nodeID
+            )
+        )
         return true
     }
 
@@ -3463,6 +3712,13 @@ struct MindMapCanvas: View {
 
     private func restorePresentationIfNeeded() {
         guard restoredPresentationIdentity != presentationIdentity else { return }
+        let previousCollapsed = collapsed
+        defer {
+            // The projection task rebuilds the layout for the restored note.
+            // Do not re-lay out (or recentre) the previous note's nodes with
+            // the next note's collapsed set from onChange(of: collapsed).
+            if collapsed != previousCollapsed { suppressNextCollapsedReveal = true }
+        }
         restoredPresentationIdentity = presentationIdentity
         restoredPresentationRevision = nil
         restoredViewport = false
@@ -3481,11 +3737,15 @@ struct MindMapCanvas: View {
     }
 
     private func persistPresentation() {
-        guard !presentationIdentity.isEmpty else { return }
+        persistPresentation(identity: presentationIdentity, revision: revision)
+    }
+
+    private func persistPresentation(identity: String, revision: UInt64) {
+        guard !identity.isEmpty else { return }
         commitLivePinch()
         commitWheelPan()
         presentationStore.save(
-            identity: presentationIdentity,
+            identity: identity,
             revision: revision,
             zoom: zoom,
             viewportOffset: viewportOffset,
@@ -3583,6 +3843,11 @@ struct MindMapCanvas: View {
             let hitRadius = max(nearest.size.width, nearest.size.height) * 0.9
             guard deltaX * deltaX + deltaY * deltaY <= hitRadius * hitRadius else { return }
         }
+        // Never move the selection away from an open inline edit.
+        if editingNodeID != nil {
+            finishRename(save: true)
+            guard editingNodeID == nil else { return }
+        }
 
         let nextZoom = min(1.25, max(0.72, liveViewportZoom * 1.8))
         commitLivePinch()
@@ -3598,23 +3863,66 @@ struct MindMapCanvas: View {
     }
 
     private func beginRename() {
-        guard projectionIsCurrent,
+        // Starting a second edit would drop the first one's placeholder rollback.
+        guard projectionIsCurrent, editingNodeID == nil,
               let node = nodes.first(where: { $0.id == selectedID }) else { return }
+        // A node selected from the Markdown editor may sit in a collapsed branch.
+        let expanded = MindMapEditingReveal.collapsedIDsToExpand(
+            revealing: node.id, includingNode: false, in: nodes, collapsed: collapsed
+        )
+        if !expanded.isEmpty {
+            collapsed.subtract(expanded)
+        }
         startEditingNode(node.id, title: MindMapTaskNode.titleForEditing(
             MindMapOutline.titleForInlineEditing(node.title)
         ))
     }
 
     private func startEditingNode(
-        _ id: Int, title: String, pendingCreationSource: String? = nil
+        _ id: Int, title: String, pendingCreationSource: String? = nil,
+        revealing anchorID: Int? = nil
     ) {
         selectedID = id
         renameTitle = title
         editingNodeID = id
         editingCreatedNodeID = pendingCreationSource == nil ? nil : id
         createdNodeDraftSnapshot = pendingCreationSource
+        focusedTitleEditorNodeID = nil
         canvasFocused = false
         titleEditorFocused = false
+        prepareInteractiveEditing(revealing: anchorID ?? id)
+        // If the field cannot mount promptly (its card may wait for the next
+        // projection/layout), keep focus on the canvas so Escape can cancel.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard editingNodeID == id, !titleEditorFocused else { return }
+            canvasFocused = true
+        }
+    }
+
+    /// Overview rendering draws no node cards, so an inline title field could
+    /// never mount there. Leave overview and, below the interactive zoom floor,
+    /// zoom in around the edit anchor (an ID in the current projection).
+    private func prepareInteractiveEditing(revealing anchorID: Int) {
+        overviewRenderingActive = false
+        guard liveViewportZoom < MindMapViewportRenderingPolicy.minimumInteractiveNodeZoom else {
+            return
+        }
+        commitLivePinch()
+        commitWheelPan()
+        let nextZoom = clampedZoom(
+            MindMapViewportRenderingPolicy.minimumInteractiveNodeZoom + Self.overviewExitZoomMargin
+        )
+        guard let placement = mapLayout.placements.first(where: { $0.id == anchorID }) else {
+            zoomAboutCenter(to: nextZoom)
+            return
+        }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            zoom = nextZoom
+            viewportOffset = MindMapViewportGeometry.centeredOffset(
+                for: placement.center, mapSize: mapLayout.size, zoom: nextZoom
+            )
+        }
     }
 
     private func syncMarkdownCaretFromMap(_ nodeID: Int) {
@@ -3638,7 +3946,8 @@ struct MindMapCanvas: View {
     }
 
     private func syncSelectedNodeFromMarkdownEditor(_ textView: NSTextView?) {
-        guard hidesNodeDetails, projectionIsCurrent,
+        // The selection is the anchor of an open inline edit; leave it alone.
+        guard editingNodeID == nil, hidesNodeDetails, projectionIsCurrent,
               let textView, textView.isEditable, !textView.isFieldEditor,
               let window = textView.window,
               window === NSApp.keyWindow,
@@ -3655,7 +3964,7 @@ struct MindMapCanvas: View {
         selectedID = nodeID
     }
 
-    private func finishRename(save: Bool) {
+    private func finishRename(save: Bool, restoresCanvasFocus: Bool = true) {
         guard let id = editingNodeID else { return }
         if save {
             guard projectionIsCurrent else { return }
@@ -3678,7 +3987,15 @@ struct MindMapCanvas: View {
                 return
             }
             interchangeError = nil
-            replaceSource(with: updated)
+            // The edited node stays the anchor for "save and continue"
+            // (Tab/Return), whatever else moved the selection meanwhile.
+            selectedID = id
+            // A rename keeps the line index; record it so a duplicated title
+            // cannot lose the selection when the projection is rebased.
+            replaceSource(
+                with: updated,
+                expecting: MindMapExpectedRebase(source: updated, pendingNodeID: id, nodeID: id)
+            )
         } else {
             // Escape cancels the active edit and any create commands queued
             // against that edit; never replay them against a fallback selection.
@@ -3694,9 +4011,28 @@ struct MindMapCanvas: View {
         canvasFocused = false
         Task { @MainActor in
             await Task.yield()
-            canvasFocused = true
+            if restoresCanvasFocus { canvasFocused = true }
             drainPendingNodeCreationCommands()
         }
+    }
+
+    /// Leaving the inline field (sidebar, Markdown editor, another control)
+    /// commits a rename of an existing node, as a standard text field does,
+    /// so an in-place document switch cannot silently drop it. A new
+    /// placeholder keeps its explicit Return/Escape flow, and focus is not
+    /// pulled back to the canvas.
+    private func commitExistingRenameAfterFocusLoss() {
+        guard let id = editingNodeID,
+              focusedTitleEditorNodeID == id,
+              editingCreatedNodeID == nil,
+              projectionIsCurrent,
+              validateSource(revision, source) else { return }
+        focusedTitleEditorNodeID = nil
+        let trimmedTitle = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty,
+              !renameTitle.contains("\n"),
+              !renameTitle.contains("\r") else { return }
+        finishRename(save: true, restoresCanvasFocus: false)
     }
 
     private func discardPendingCreationIfUnchanged() {
@@ -3725,8 +4061,16 @@ struct MindMapCanvas: View {
               let outcome = MindMapOutline.moveNodeToAdjacentSibling(
                 in: source, nodeID: selectedID, direction: direction
               ) else { return false }
-        // Keep the old projection's ID until the revision task maps it to the moved line.
-        replaceSource(with: outcome.source)
+        // Keep the old projection's ID until the revision task maps it to the
+        // moved line; the reported line index wins over the title diff.
+        replaceSource(
+            with: outcome.source,
+            expecting: MindMapExpectedRebase(
+                source: outcome.source,
+                pendingNodeID: selectedID,
+                nodeID: outcome.movedNodeID
+            )
+        )
         return true
     }
 
@@ -3736,7 +4080,8 @@ struct MindMapCanvas: View {
     }
 
     private func shiftSelected(deeper: Bool) {
-        guard projectionIsCurrent,
+        // A write during an inline create would break its exact-draft rollback.
+        guard projectionIsCurrent, editingNodeID == nil,
               let updated = shiftedSource(deeper: deeper) else { return }
         replaceSource(with: updated)
     }
