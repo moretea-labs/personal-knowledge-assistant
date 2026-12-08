@@ -101,12 +101,12 @@ struct IPadLibraryHubView: View {
     }
 
     private var listCacheKey: String {
-        let folderKey = currentFolder?.url.standardizedFileURL.path ?? ""
+        let folderKey = currentFolder?.id ?? ""
         return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(folderKey)|\(sortOrderRaw)"
     }
 
     private var navigationScopeKey: String {
-        let folderKey = currentFolder?.url.standardizedFileURL.path ?? ""
+        let folderKey = currentFolder?.id ?? ""
         return "\(selectedSection.rawValue)|\(folderKey)|\(sortOrderRaw)|\(displayModeRaw)"
     }
 
@@ -161,11 +161,11 @@ struct IPadLibraryHubView: View {
         }
     }
 
-    private func baseItemsForCurrentScope() -> [LeafspanDocument] {
-        if let folder = currentFolder {
+    private func baseItems(for section: IPadLibrarySection, folder: LeafspanDocument?) -> [LeafspanDocument] {
+        if let folder {
             return workspace.document(at: folder.url)?.children ?? folder.children
         }
-        switch selectedSection {
+        switch section {
         case .all: return workspace.documents
         case .recent: return workspace.recentDocuments
         case .favorites: return workspace.favoriteDocuments
@@ -173,6 +173,24 @@ struct IPadLibraryHubView: View {
         case .handwritten: return workspace.handwrittenDocuments
         case .pdfs: return workspace.pdfDocuments
         case .mindMaps: return workspace.mindMapDocuments
+        }
+    }
+
+    private func baseItemsForCurrentScope() -> [LeafspanDocument] {
+        baseItems(for: selectedSection, folder: currentFolder)
+    }
+
+    private func selectSection(_ section: IPadLibrarySection) {
+        if isSearchActive { workspace.updateSearch("") }
+        guard selectedSection != section || !folderStack.isEmpty else { return }
+        selectedSection = section
+        folderStack = []
+        visibleLimit = initialBatchSize
+        let base = baseItems(for: section, folder: nil)
+        if section == .recent || sortOrder == .name {
+            cachedDisplayedItems = base
+        } else if base.count <= 80 {
+            cachedDisplayedItems = Self.sortDocuments(base, by: sortOrder, modificationDates: workspace.modificationDates)
         }
     }
 
@@ -423,9 +441,7 @@ struct IPadLibraryHubView: View {
                 let isSelected = selectedSection == section && !isSearchActive
                 let count = countForSection(section)
                 Button {
-                    if isSearchActive { workspace.updateSearch("") }
-                    selectedSection = section
-                    folderStack = []
+                    selectSection(section)
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: section.symbolName)
@@ -769,8 +785,7 @@ struct IPadLibraryHubView: View {
                 ForEach(IPadLibrarySection.allCases) { section in
                     let isSelected = selectedSection == section && !isSearchActive
                     Button {
-                        selectedSection = section
-                        folderStack = []
+                        selectSection(section)
                     } label: {
                         Label(section.title, systemImage: section.symbolName)
                             .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -1266,13 +1281,14 @@ struct IPadLibraryHubView: View {
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
             Button { workspace.duplicateDocument(item) } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
             if let rootURL = workspace.root {
-                let currentParent = item.url.deletingLastPathComponent().standardizedFileURL
+                let rootPath = rootURL.standardized.path
+                let currentParentPath = (item.id as NSString).deletingLastPathComponent
                 let folders = workspace.allFolders.filter {
-                    $0.url.standardizedFileURL != currentParent
+                    $0.id != currentParentPath
                 }
-                if rootURL.standardizedFileURL != currentParent || !folders.isEmpty {
+                if rootPath != currentParentPath || !folders.isEmpty {
                     Menu {
-                        if rootURL.standardizedFileURL != currentParent {
+                        if rootPath != currentParentPath {
                             Button {
                                 workspace.moveDocument(item, toFolder: rootURL)
                             } label: {
@@ -1297,18 +1313,19 @@ struct IPadLibraryHubView: View {
         } else if item.kind == .folder {
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
             if let rootURL = workspace.root {
-                let currentParent = item.url.deletingLastPathComponent().standardizedFileURL
-                let itemPath = item.url.standardizedFileURL.path
+                let rootPath = rootURL.standardized.path
+                let currentParentPath = (item.id as NSString).deletingLastPathComponent
+                let itemPath = item.id
                 let itemPrefix = itemPath.hasSuffix("/") ? itemPath : itemPath + "/"
                 let folders = workspace.allFolders.filter {
-                    let fPath = $0.url.standardizedFileURL.path
-                    return $0.url.standardizedFileURL != currentParent
+                    let fPath = $0.id
+                    return fPath != currentParentPath
                         && fPath != itemPath
                         && !fPath.hasPrefix(itemPrefix)
                 }
-                if rootURL.standardizedFileURL != currentParent || !folders.isEmpty {
+                if rootPath != currentParentPath || !folders.isEmpty {
                     Menu {
-                        if rootURL.standardizedFileURL != currentParent {
+                        if rootPath != currentParentPath {
                             Button {
                                 workspace.moveDocument(item, toFolder: rootURL)
                             } label: {
@@ -1385,11 +1402,11 @@ private struct IPadShelfCardCover: View {
         self.badgeLabel = badgeLabel
         switch item.kind {
         case .pdf, .image, .handwritten:
-            _thumbnail = State(initialValue: IPadShelfThumbnailCache.shared.cachedImage(for: item.url))
+            _thumbnail = State(initialValue: IPadShelfThumbnailCache.shared.cachedImage(forPath: item.id))
             _excerpt = State(initialValue: nil)
         case .markdown:
             _thumbnail = State(initialValue: nil)
-            _excerpt = State(initialValue: IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url, modifiedAt: item.modifiedAt))
+            _excerpt = State(initialValue: IPadShelfThumbnailCache.shared.cachedExcerpt(forPath: item.id, modifiedAt: item.modifiedAt))
         case .mindMap, .folder, .other:
             _thumbnail = State(initialValue: nil)
             _excerpt = State(initialValue: nil)
@@ -1416,14 +1433,14 @@ private struct IPadShelfCardCover: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanThumbnailDidInvalidate)) { note in
             if let path = note.object as? String,
-               path == item.url.standardizedFileURL.path {
+               path == item.id {
                 refreshRevision &+= 1
             }
         }
-        .task(id: "\(item.url.standardizedFileURL.path)#\(refreshRevision)") {
+        .task(id: "\(item.id)#\(refreshRevision)") {
             switch item.kind {
             case .pdf, .image, .handwritten:
-                if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: item.url) {
+                if let cached = IPadShelfThumbnailCache.shared.cachedImage(forPath: item.id) {
                     if thumbnail !== cached { thumbnail = cached }
                 } else {
                     let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: item)
@@ -1432,7 +1449,7 @@ private struct IPadShelfCardCover: View {
                     }
                 }
             case .markdown:
-                if let cached = IPadShelfThumbnailCache.shared.cachedExcerpt(for: item.url, modifiedAt: item.modifiedAt) {
+                if let cached = IPadShelfThumbnailCache.shared.cachedExcerpt(forPath: item.id, modifiedAt: item.modifiedAt) {
                     if excerpt != cached { excerpt = cached }
                 } else {
                     let loaded = await IPadShelfThumbnailCache.shared.loadMarkdownExcerpt(for: item)

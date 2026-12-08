@@ -141,8 +141,16 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         imageCache.object(forKey: cacheKey(for: url))
     }
 
+    func cachedImage(forPath standardizedPath: String) -> UIImage? {
+        imageCache.object(forKey: standardizedPath as NSString)
+    }
+
     func cachedExcerpt(for url: URL, modifiedAt: Date? = nil) -> String? {
-        guard let entry = excerptCache.object(forKey: cacheKey(for: url)) else {
+        cachedExcerpt(forPath: url.standardizedFileURL.path, modifiedAt: modifiedAt)
+    }
+
+    func cachedExcerpt(forPath standardizedPath: String, modifiedAt: Date? = nil) -> String? {
+        guard let entry = excerptCache.object(forKey: standardizedPath as NSString) else {
             return nil
         }
         if let modifiedAt, entry.modifiedAt != modifiedAt {

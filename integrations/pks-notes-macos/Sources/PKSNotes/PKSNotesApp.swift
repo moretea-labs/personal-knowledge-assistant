@@ -44,7 +44,7 @@ extension FocusedValues {
 /// Mind-map history is separate from the native Markdown editor manager.
 /// Route Edit commands to the map only while its canvas owns keyboard focus.
 private struct LeafspanUndoRedoCommands: Commands {
-    @FocusedSceneValue(\.leafspanUndoManager) private var focusedUndoManager
+    @FocusedValue(\.leafspanUndoManager) private var focusedUndoManager
     let language: AppLanguage
 
     private var activeUndoManager: UndoManager? {
@@ -1097,7 +1097,7 @@ struct NotesWindow: View {
                         )
                         .help(language.text("Not saved as a file yet. Press ⌘S to save."))
                 } else if hasActiveDocumentTitle {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(toolbarDocumentFileName)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
@@ -1106,7 +1106,7 @@ struct NotesWindow: View {
                             .accessibilityLabel(toolbarDocumentFileName)
                             .accessibilityIdentifier("pks-document-title-control")
 
-                        if let path = documentPathPresentation {
+                        if !showingMindMap, let path = documentPathPresentation {
                             LeafspanHoverContainer { isPathHovered in
                                 HStack(spacing: 4) {
                                     Text(path.breadcrumb)
@@ -1155,14 +1155,11 @@ struct NotesWindow: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            // Mind Map owns its path inside the document toolbar, but
-                            // keep this row's geometry mounted so the window toolbar
-                            // title does not change height when entering/leaving Map.
-                            .opacity(showingMindMap ? 0 : 1)
-                            .allowsHitTesting(!showingMindMap)
-                            .accessibilityHidden(showingMindMap)
                         }
                     }
+                    // Keep toolbar title height invariant across Markdown and Mind Map modes
+                    // while letting the single-line Mind Map title stay vertically centered.
+                    .frame(minHeight: 34, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
 
@@ -3342,31 +3339,72 @@ struct NotesWindow: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private var sidebarCategoryFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(SidebarCategoryFilter.allCases) { category in
-                    let active = sidebarCategoryFilter == category
-                    Button {
-                        sidebarCategoryFilter = category
-                        sidebarCategoryVisibleLimit = 60
-                    } label: {
-                        Text(category.label(language))
-                            .font(.system(size: 11, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
+    private struct SidebarChipFlowLayout: Layout {
+        var horizontalSpacing: CGFloat = 4
+        var verticalSpacing: CGFloat = 5
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let maxWidth = proposal.width ?? .greatestFiniteMagnitude
+            var x: CGFloat = 0
+            var y: CGFloat = 0
+            var rowHeight: CGFloat = 0
+            for subview in subviews {
+                let size = subview.sizeThatFits(.unspecified)
+                if x > 0 && x + size.width > maxWidth {
+                    x = 0
+                    y += rowHeight + verticalSpacing
+                    rowHeight = 0
                 }
+                rowHeight = max(rowHeight, size.height)
+                x += size.width + horizontalSpacing
             }
-            .padding(.horizontal, 2)
+            return CGSize(width: proposal.width ?? x, height: y + rowHeight)
         }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            var x = bounds.minX
+            var y = bounds.minY
+            var rowHeight: CGFloat = 0
+            for subview in subviews {
+                let size = subview.sizeThatFits(.unspecified)
+                if x > bounds.minX && x + size.width > bounds.maxX {
+                    x = bounds.minX
+                    y += rowHeight + verticalSpacing
+                    rowHeight = 0
+                }
+                subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                rowHeight = max(rowHeight, size.height)
+                x += size.width + horizontalSpacing
+            }
+        }
+    }
+
+    private var sidebarCategoryFilterStrip: some View {
+        SidebarChipFlowLayout(horizontalSpacing: 4, verticalSpacing: 5) {
+            ForEach(SidebarCategoryFilter.allCases) { category in
+                let active = sidebarCategoryFilter == category
+                Button {
+                    sidebarCategoryFilter = category
+                    sidebarCategoryVisibleLimit = 60
+                } label: {
+                    Text(category.label(language))
+                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.accentColor : Color.secondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(active ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
+                        )
+                }
+                .buttonStyle(.plain)
+                .pointingHandCursor()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
     }
 
     private var filteredCategoryRows: [NoteTreePresentation.Row] {

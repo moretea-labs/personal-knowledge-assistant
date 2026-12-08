@@ -78,6 +78,30 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
                         lineJoin: .round
                     )
                 )
+                let title = placement.node.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty, height >= 11, width >= 24 {
+                    let fontSize = min(max(6.5, height * 0.56), max(7.0, 13.0 * zoom))
+                    let ink: Color = selected
+                        ? .white
+                        : (colorScheme == .dark ? Color.white.opacity(0.92) : Color.primary.opacity(0.86))
+                    let resolved = context.resolve(
+                        Text(title)
+                            .font(.system(size: fontSize, weight: placement.node.depth == 0 ? .semibold : .medium))
+                            .foregroundStyle(ink)
+                    )
+                    let hInset = min(width * 0.16, max(3.0, 7.0 * zoom))
+                    let textRect = bounds.insetBy(dx: hInset, dy: 1.0)
+                    if textRect.width > 4, textRect.height > 4 {
+                        context.drawLayer { layer in
+                            layer.clip(to: Path(textRect))
+                            layer.draw(
+                                resolved,
+                                at: CGPoint(x: textRect.minX, y: textRect.midY),
+                                anchor: .leading
+                            )
+                        }
+                    }
+                }
             }
         }
         .frame(width: size.width, height: size.height)
