@@ -239,4 +239,27 @@ final class MindMapFunctionalShortcutsTests: XCTestCase {
                        "切换任务完成状态")
     }
 
+
+    func testInlineRenameCommitPreservesCheckboxAndRejectsBlankOrMultilineTitles() throws {
+        let initial = "# Plan\n- [ ] Draft idea\n- Next\n"
+        let nodes = MindMapOutline.nodes(in: initial)
+        let taskNode = try XCTUnwrap(nodes.first(where: { $0.title.contains("Draft idea") }))
+        let replaced = try XCTUnwrap(MindMapTaskNode.replacingTitle(
+            "Shipped idea",
+            in: MindMapOutline.titleForInlineEditing(taskNode.title)
+        ))
+        let renamed = try XCTUnwrap(MindMapOutline.renameInlineTitle(
+            in: initial,
+            nodeID: taskNode.id,
+            to: replaced,
+            cachedNodes: nodes
+        ))
+        XCTAssertEqual(renamed, "# Plan\n- [ ] Shipped idea\n- Next\n")
+        XCTAssertNil(MindMapOutline.renameInlineTitle(
+            in: initial,
+            nodeID: taskNode.id,
+            to: "Line one\nLine two",
+            cachedNodes: nodes
+        ))
+    }
 }

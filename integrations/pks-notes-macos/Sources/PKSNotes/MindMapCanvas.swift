@@ -3656,8 +3656,14 @@ struct MindMapCanvas: View {
     }
 
     private func finishRename(save: Bool) {
-        guard let id = editingNodeID, !save || projectionIsCurrent else { return }
+        guard let id = editingNodeID else { return }
         if save {
+            guard projectionIsCurrent else { return }
+            let trimmedTitle = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedTitle.isEmpty, !renameTitle.contains("\n"), !renameTitle.contains("\r") else {
+                interchangeError = language.text("Enter a nonempty, single-line node title.")
+                return
+            }
             // Invalid titles stay in the inline editor instead of silently
             // committing the placeholder/original text.
             guard let node = nodes.first(where: { $0.id == id }),
@@ -3671,6 +3677,7 @@ struct MindMapCanvas: View {
                 interchangeError = language.text("Enter a nonempty, single-line node title.")
                 return
             }
+            interchangeError = nil
             replaceSource(with: updated)
         } else {
             // Escape cancels the active edit and any create commands queued
