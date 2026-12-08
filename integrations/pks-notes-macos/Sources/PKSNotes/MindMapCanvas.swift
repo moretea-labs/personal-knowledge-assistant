@@ -898,11 +898,19 @@ struct MindMapCanvas: View {
         return liveViewportZoom / max(0.0001, baseZoom)
     }
 
-    private var scaledTransientPan: CGSize {
-        CGSize(
-            width: transientPan.width * livePinchTranslationScale,
-            height: transientPan.height * livePinchTranslationScale
+    /// Convert pan deltas through the active pinch scale before committing
+    /// them to the viewport transform. Live rendering, drag rebasing, gesture
+    /// completion and wheel-pan commits must all use the same coordinate space.
+    private func scaledPanDelta(_ delta: CGSize) -> CGSize {
+        let scale = gestureBaseZoom == nil ? 1 : livePinchTranslationScale
+        return CGSize(
+            width: delta.width * scale,
+            height: delta.height * scale
         )
+    }
+
+    private var scaledTransientPan: CGSize {
+        scaledPanDelta(transientPan)
     }
 
     private var liveViewportOffset: CGSize {
@@ -1058,11 +1066,12 @@ struct MindMapCanvas: View {
                                         width: value.translation.width - dragRebaseTranslation.width,
                                         height: value.translation.height - dragRebaseTranslation.height
                                     )
-                                    viewportOffset.width += delta.width
-                                    viewportOffset.height += delta.height
+                                    let committedDelta = scaledPanDelta(delta)
+                                    viewportOffset.width += committedDelta.width
+                                    viewportOffset.height += committedDelta.height
                                     if gestureBaseZoom != nil {
-                                        gestureBaseOffset?.width += delta.width
-                                        gestureBaseOffset?.height += delta.height
+                                        gestureBaseOffset?.width += committedDelta.width
+                                        gestureBaseOffset?.height += committedDelta.height
                                     }
                                     dragRebaseTranslation = .zero
                                 }
@@ -1599,7 +1608,7 @@ struct MindMapCanvas: View {
             // but only while the original note draft is still exact.
             discardPendingCreationIfUnchanged()
         }
-        .onKeyPress { press in
+        .onKeyPress(phases: [.down, .repeat]) { press in
             if editingNodeID != nil {
                 // The inline field owns Escape while it has focus. If focus fell
                 // back to the canvas (or the field is not mounted yet), Escape
@@ -1610,8 +1619,23 @@ struct MindMapCanvas: View {
             }
             guard let command = MindMapKeyboard.command(for: press.key, modifiers: press.modifiers)
             else { return .ignored }
+
+            // Structural creation is a deliberate one-shot action. SwiftUI's
+            // default key handler also delivers OS auto-repeat; consuming but
+            // ignoring repeat phases prevents a held Tab/Return from creating
+            // several placeholder nodes while preserving repeat for navigation
+            // and zoom shortcuts.
+            if press.phase.contains(.repeat) {
+                switch command {
+                case .addChild, .addSibling:
+                    return .handled
+                default:
+                    break
+                }
+            }
             return performShortcut(command) ? .handled : .ignored
         }
+
         .onReceive(NotificationCenter.default.publisher(for: .pksMindMapBold)) { _ in
             guard editingNodeID == nil else { return }
             _ = performShortcut(.boldTitle)
@@ -2864,7 +2888,7 @@ struct MindMapCanvas: View {
                     .font(.system(size: node.depth == 0 ? 16 : 14,
                                   weight: .medium, design: mapStyle.fontDesign))
                     .focused($titleEditorFocused)
-                    .onKeyPress(.tab) {
+                    .onKeyPress(.tab, phases: .down) { _ in
                         _ = performShortcut(.addChild)
                         return .handled
                     }
@@ -3717,11 +3741,7 @@ struct MindMapCanvas: View {
             return
         }
 
-        let pinchScale = gestureBaseZoom != nil ? livePinchTranslationScale : 1
-        let scaledDelta = CGSize(
-            width: delta.width * pinchScale,
-            height: delta.height * pinchScale
-        )
+        let scaledDelta = scaledPanDelta(delta)
         viewportOffset.width += scaledDelta.width
         viewportOffset.height += scaledDelta.height
         if gestureBaseZoom != nil {
@@ -3800,11 +3820,12 @@ struct MindMapCanvas: View {
         wheelPanCommitTask?.cancel()
         wheelPanCommitTask = nil
         guard wheelPan != .zero else { return }
-        viewportOffset.width += wheelPan.width
-        viewportOffset.height += wheelPan.height
+        let committedPan = scaledPanDelta(wheelPan)
+        viewportOffset.width += committedPan.width
+        viewportOffset.height += committedPan.height
         if gestureBaseZoom != nil {
-            gestureBaseOffset?.width += wheelPan.width
-            gestureBaseOffset?.height += wheelPan.height
+            gestureBaseOffset?.width += committedPan.width
+            gestureBaseOffset?.height += committedPan.height
         }
         wheelPan = .zero
         wheelPanCommitGeneration &+= 1
