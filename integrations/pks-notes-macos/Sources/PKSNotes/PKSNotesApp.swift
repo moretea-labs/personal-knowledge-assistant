@@ -44,7 +44,7 @@ extension FocusedValues {
 /// Mind-map history is separate from the native Markdown editor manager.
 /// Route Edit commands to the map only while its canvas owns keyboard focus.
 private struct LeafspanUndoRedoCommands: Commands {
-    @FocusedValue(\.leafspanUndoManager) private var focusedUndoManager
+    @FocusedSceneValue(\.leafspanUndoManager) private var focusedUndoManager
     let language: AppLanguage
 
     private var activeUndoManager: UndoManager? {

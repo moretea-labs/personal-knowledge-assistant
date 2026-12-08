@@ -737,7 +737,10 @@ struct MindMapCanvas: View {
     }
 
     private var focusedMindMapUndoManager: UndoManager? {
-        guard editingNodeID == nil else { return nil }
+        // Scene-level commands remain routed to the map while the Edit menu is
+        // open, but only while the canvas owns keyboard focus. Inline titles and
+        // the sibling Markdown editor keep their native text undo stack.
+        guard canvasFocused, editingNodeID == nil else { return nil }
         return mindMapUndoManager
     }
 
@@ -1470,7 +1473,7 @@ struct MindMapCanvas: View {
         .focused($canvasFocused)
         // Inline node titles use the native text editor undo stack. Expose the
         // map manager only outside an active rename so Cmd+Z edits the title first.
-        .focusedValue(\.leafspanUndoManager, focusedMindMapUndoManager)
+        .focusedSceneValue(\.leafspanUndoManager, focusedMindMapUndoManager)
         .onAppear {
             configureMindMapUndoTarget()
             restorePresentationIfNeeded()
