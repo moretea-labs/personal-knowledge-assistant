@@ -172,12 +172,29 @@ public final class LeafspanProPurchases: ObservableObject {
         var verified = false
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result,
-                  transaction.productID == LeafspanProAccess.productID,
-                  transaction.productType == .nonConsumable,
-                  transaction.revocationDate == nil else { continue }
+                  Self.isActiveProTransaction(transaction) else { continue }
+            verified = true
+        }
+        if !verified,
+           let latest = await Transaction.latest(for: LeafspanProAccess.productID),
+           case .verified(let transaction) = latest,
+           Self.isActiveProTransaction(transaction) {
             verified = true
         }
         unlocked = verified
+    }
+
+    private static func isActiveProTransaction(_ transaction: StoreKit.Transaction) -> Bool {
+        guard transaction.productID == LeafspanProAccess.productID,
+              transaction.productType == .nonConsumable,
+              !transaction.isUpgraded,
+              transaction.revocationDate == nil else {
+            return false
+        }
+        if let expirationDate = transaction.expirationDate, expirationDate <= Date() {
+            return false
+        }
+        return true
     }
 
     public func purchase() async {
