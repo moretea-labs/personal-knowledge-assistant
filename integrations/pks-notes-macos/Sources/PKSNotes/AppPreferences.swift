@@ -377,6 +377,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "No attached notes or links": "暂无节点正文或链接",
         "Edit in Markdown": "在 Markdown 中编辑",
         "Zoom level": "缩放比例",
+        "The mind map is still updating. Wait for the pending changes before adding more nodes.": "思维导图仍在更新，请等待当前操作完成后再添加节点。",
+        "A pending node could not be added because the map changed. Try the operation again.": "导图状态已发生变化，无法添加待处理节点。请重试。",
         "Import/Export": "导入/导出",
         "Select previous / next node": "选择上一个 / 下一个节点",
         "Parent / child; collapse / expand": "父节点 / 子节点；折叠 / 展开",

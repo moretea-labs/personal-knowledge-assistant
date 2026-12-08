@@ -5711,9 +5711,11 @@ struct NotesWindow: View {
                 } trailing: {
                     mindMapSourcePane
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("pks-mind-map-source-workspace")
             } else {
                 mindMapPane
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("pks-mind-map-workspace")
             }
         case .pdfStudy(let url, let note, let studyMindMap):
@@ -5965,6 +5967,7 @@ struct NotesWindow: View {
     private var mindMapPane: some View {
         mindMapCanvas(embeddedInStudy: false)
             .background(theme.canvas)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-mind-map-pane")
     }
 
