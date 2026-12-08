@@ -2797,6 +2797,7 @@ struct MindMapCanvas: View {
                     Image(systemName: task.checked ? "checkmark.square.fill" : "square")
                         .foregroundStyle(task.checked ? accent : Color.secondary)
                         .font(.system(size: 14))
+                        .frame(width: 20, height: 24)
                         .accessibilityHidden(true)
                 } else {
                     Button {
@@ -2826,7 +2827,9 @@ struct MindMapCanvas: View {
             if hasChildren {
                 if exporting {
                     Image(systemName: collapsed.contains(node.id) ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
                 } else {
                     let disclosureTitle = language.text(
                         collapsed.contains(node.id) ? "Expand Branch" : "Collapse Branch"
@@ -3061,7 +3064,7 @@ struct MindMapCanvas: View {
                         placement: placement
                     ) else {
                         interchangeError = language.text(
-                            "Cannot move this branch without changing attached Markdown. Use the editor."
+                            "This move is not valid here. Choose a different destination or edit the Markdown directly."
                         )
                         return false
                     }
