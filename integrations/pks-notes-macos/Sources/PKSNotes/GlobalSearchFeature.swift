@@ -678,15 +678,6 @@ final class GlobalSearchResults: ObservableObject {
         scheduleSearch()
     }
 
-    func toggleScope() {
-        guard hasActiveWorkspace else { return }
-        if directoryScope != nil || scope == .workspace {
-            setScope(.global)
-        } else {
-            setScope(.workspace)
-        }
-    }
-
     /// Active Leafspan workspace notes and bodies are always searchable whenever
     /// a workspace is open, independent of the optional Additional Indexed Folders setting.
     static func shouldSearchActiveWorkspace(
@@ -1013,6 +1004,26 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         return modifiers.intersection(reservedModifiers).isEmpty
     }
 
+    /// True while an input method (e.g. Pinyin) has uncommitted marked text in the
+    /// panel's field editor. Palette shortcuts must not steal keys from candidate
+    /// selection, cancellation or commit in that state.
+    static func isComposingText(in window: NSWindow) -> Bool {
+        guard let textView = window.firstResponder as? NSTextView else { return false }
+        return textView.hasMarkedText()
+    }
+
+    /// ⌘1 / ⌘2 select Global / This Workspace. Uses physical key codes for the
+    /// digit row so the shortcut stays on the same keys on AZERTY layouts.
+    static func paletteScopeShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> GlobalSearchScope? {
+        let mods = modifiers.intersection([.command, .control, .option, .shift, .capsLock])
+        guard mods == .command else { return nil }
+        switch Int(keyCode) {
+        case kVK_ANSI_1: return .global
+        case kVK_ANSI_2: return .workspace
+        default: return nil
+        }
+    }
+
     static func shouldRoutePaletteKey(
         eventWindowNumber: Int,
         panelWindowNumber: Int?,
@@ -1127,6 +1138,10 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                     keyWindowNumber: NSApp.keyWindow?.windowNumber
                   ) else { return event }
 
+            // Let the input method finish composing before the palette claims
+            // ↑↓ / Esc / ⌘1 / ⌘2 / ⌘↵ / ⌘Y.
+            if Self.isComposingText(in: panel) { return event }
+
             let mods = event.modifierFlags.intersection([.command, .control, .option, .shift, .capsLock])
 
             if Self.shouldHandlePaletteKey(keyCode: event.keyCode, modifiers: event.modifierFlags) {
@@ -1138,9 +1153,12 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                 }
             }
 
-            // Tab switches between Global and This Workspace when a workspace is active.
-            if event.keyCode == 48, mods.isEmpty, self.results.hasActiveWorkspace {
-                self.results.toggleScope()
+            // ⌘1 / ⌘2 switch Global / This Workspace. Tab is left to the focus
+            // chain so Full Keyboard Access can reach scope, filter and preview controls.
+            if let scope = Self.paletteScopeShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) {
+                if scope == .global || self.results.hasActiveWorkspace {
+                    self.results.setScope(scope)
+                }
                 return nil
             }
             // ⌘↵ reveals the selected file/folder/app in Finder.
@@ -1349,6 +1367,24 @@ enum GlobalSearchHighlight {
             }
         }
         return result
+    }
+}
+
+enum GlobalSearchPreviewText {
+    /// Decodes a byte prefix read from a UTF-8 file. A fixed-size read can end in
+    /// the middle of a multi-byte character (CJK is 3 bytes), which makes strict
+    /// decoding fail; drop up to 3 trailing bytes before falling back to lenient decoding.
+    static func decodeUTF8Prefix(_ data: Data) -> String {
+        guard !data.isEmpty else { return "" }
+        let minimumEnd = max(0, data.count - 3)
+        var end = data.count
+        while end > minimumEnd {
+            if let text = String(data: data.prefix(end), encoding: .utf8) {
+                return text
+            }
+            end -= 1
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 
@@ -1873,8 +1909,8 @@ private struct GlobalSearchPalette: View {
         let head = await Task.detached(priority: .utility) { () -> String? in
             guard let handle = try? FileHandle(forReadingFrom: targetURL) else { return nil }
             defer { try? handle.close() }
-            guard let data = try? handle.read(upToCount: 1400),
-                  let text = String(data: data, encoding: .utf8) else { return nil }
+            guard let data = try? handle.read(upToCount: 1400), !data.isEmpty else { return nil }
+            let text = GlobalSearchPreviewText.decodeUTF8Prefix(data)
             let cleaned = text
                 .replacingOccurrences(of: "\r\n", with: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1900,7 +1936,7 @@ private struct GlobalSearchPalette: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 if results.hasActiveWorkspace {
-                    Text(chinese ? "按 Tab 可快速切换「全局 / 工作区」范围" : "Press Tab to toggle Global / Workspace scope")
+                    Text(chinese ? "按 ⌘1 / ⌘2 切换「全局 / 工作区」范围" : "Press ⌘1 / ⌘2 to switch Global / Workspace scope")
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 2)
@@ -1944,7 +1980,7 @@ private struct GlobalSearchPalette: View {
                 Text(AppLanguage.current.text("No matches"))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(chinese ? "尝试更短的关键词，或按 Tab 切换搜索范围" : "Try a shorter query or press Tab to switch scope")
+                Text(chinese ? "尝试更短的关键词，或按 ⌘1 / ⌘2 切换搜索范围" : "Try a shorter query or press ⌘1 / ⌘2 to switch scope")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
             }
@@ -2035,8 +2071,11 @@ private struct GlobalSearchPalette: View {
         .buttonStyle(.plain)
         .accessibilityLabel(item.title)
         .accessibilityValue(item.accessibilityDetails(chinese: chinese))
-        .accessibilityHint(chinese ? "选择此结果；按回车打开" : "Selects this result; press Return to open")
+        .accessibilityHint(chinese ? "选择此结果；使用「打开」操作或双击打开" : "Selects this result; use the Open action or double-click to open")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text(chinese ? "打开" : "Open")) {
+            GlobalSearchController.shared.open(item)
+        }
         .simultaneousGesture(
             TapGesture(count: 2).onEnded {
                 GlobalSearchController.shared.open(item)
@@ -2116,7 +2155,7 @@ private struct GlobalSearchPalette: View {
                 Text(chinese ? "↵ 打开" : "↵ Open")
                 Text(chinese ? "⌘↵ Finder" : "⌘↵ Finder")
                 if results.hasActiveWorkspace {
-                    Text(chinese ? "Tab 切换范围" : "Tab Scope")
+                    Text(chinese ? "⌘1/⌘2 范围" : "⌘1/⌘2 Scope")
                 }
                 Text("Esc")
             }
