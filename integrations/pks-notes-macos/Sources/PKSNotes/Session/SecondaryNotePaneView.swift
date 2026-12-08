@@ -14,6 +14,9 @@ struct SecondaryNotePaneView: View {
     let lineAdjustment: Double
     let widthAdjustment: Double
     let root: URL?
+    /// Opens an internal (relative/root/file) link found in this pane's note.
+    /// The note's own URL is passed so relative paths resolve from its directory.
+    var onOpenInternalLink: (URL, URL?) -> Void = { _, _ in }
     let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
     let onClose: () -> Void
@@ -217,8 +220,15 @@ struct SecondaryNotePaneView: View {
                         ))
                         .markdownImageProvider(LocalMarkdownImageProvider(note: session.fileURL, root: root))
                         .environment(\.openURL, OpenURLAction { url in
-                            ["http", "https"].contains(url.scheme?.lowercased() ?? "")
-                                ? .systemAction : .discarded
+                            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                                return .systemAction
+                            }
+                            // In-note `#heading` anchors would otherwise scroll the primary
+                            // pane; the secondary pane has no anchor scrolling yet.
+                            guard url.scheme == nil || url.isFileURL,
+                                  !url.relativeString.hasPrefix("#") else { return .discarded }
+                            onOpenInternalLink(url, session.fileURL)
+                            return .handled
                         })
                         .textSelection(.enabled)
                 } else {

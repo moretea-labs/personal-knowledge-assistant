@@ -1201,23 +1201,25 @@ struct NativePDFPreview: View {
     }
 
     private var readerToolbar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                pdfOutlineControls
-                pdfReloadControl
-                Divider().frame(height: 18)
-                pdfNavigationControls
-                pdfCaptureControls(compact: false)
-                Spacer(minLength: 12)
-                pdfSearchControls
-                Divider().frame(height: 18)
-                pdfZoomControls
+        Group {
+            if readerToolbarWidth > 0 && readerToolbarWidth < 860 {
+                compactPDFToolbar
+            } else {
+                HStack(spacing: 8) {
+                    pdfOutlineControls
+                    pdfReloadControl
+                    Divider().frame(height: 18)
+                    pdfNavigationControls
+                    pdfCaptureControls(compact: false)
+                    Spacer(minLength: 12)
+                    pdfSearchControls
+                    Divider().frame(height: 18)
+                    pdfZoomControls
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity)
+                .frame(height: NotesGeometry.secondaryToolbarHeight)
             }
-            .padding(.horizontal, 14)
-            .frame(minWidth: 860)
-            .frame(height: NotesGeometry.secondaryToolbarHeight)
-
-            compactPDFToolbar
         }
         .controlSize(.small)
         .symbolRenderingMode(.monochrome)
@@ -1514,6 +1516,7 @@ struct NativePDFPreview: View {
                 TextField(language.text("Find in PDF"), text: $searchText)
                     .focused($pdfSearchFocused)
                     .textFieldStyle(.plain)
+                    .accessibilityIdentifier("pks-pdf-search-field")
                     .frame(minWidth: 120, idealWidth: 180, maxWidth: 220)
                     .onSubmit { controller.submitSearch(searchText) }
                     .onExitCommand {
@@ -1540,7 +1543,6 @@ struct NativePDFPreview: View {
                         controller.search(trimmed)
                     }
                     .accessibilityLabel(language.text("Find in PDF"))
-                    .accessibilityIdentifier("pks-pdf-search-field")
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""

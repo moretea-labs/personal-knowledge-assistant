@@ -3809,6 +3809,7 @@ final class NotesModel: ObservableObject {
     @discardableResult
     func openKnowledgeLink(
         _ target: String,
+        relativeTo linkSource: URL? = nil,
         onUnresolved: (() -> Void)? = nil
     ) -> Bool {
         let value = target.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3825,9 +3826,14 @@ final class NotesModel: ObservableObject {
             else { message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
             return false
         }
-        let anchorSource = selected ?? previewLeafnote ?? previewPDF ?? root
+        // Links are resolved against the document that contains them. The secondary
+        // (dual-pane) note passes its own file so `Sibling.md` / `../x.md` resolve from
+        // that note's directory instead of the primary note's.
+        let primaryContext = selected ?? previewLeafnote ?? previewPDF ?? root
+        let anchorSource = linkSource.map { $0.standardizedFileURL } ?? primaryContext
 
         if value.hasPrefix("#"),
+           linkSource == nil || linkSource?.standardizedFileURL == selected?.standardizedFileURL,
            let selected,
            ["md", "markdown"].contains(selected.pathExtension.lowercased()),
            let fragment = WorkspaceFiles.knowledgeFragment(in: value) {
@@ -3880,7 +3886,7 @@ final class NotesModel: ObservableObject {
             let indexReady = await self.ensureGlobalFileIndex()
             guard !Task.isCancelled,
                   self.root == root,
-                  (self.selected ?? self.previewLeafnote ?? self.previewPDF ?? root) == sourceNote else { return }
+                  (self.selected ?? self.previewLeafnote ?? self.previewPDF ?? root) == primaryContext else { return }
             guard indexReady else {
                 if let onUnresolved { onUnresolved() }
                 else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
@@ -3940,10 +3946,11 @@ final class NotesModel: ObservableObject {
     /// index, Markdown heading navigation and PDF anchor handling.
     func openInternalLink(
         _ url: URL,
+        relativeTo linkSource: URL? = nil,
         onUnresolved: (() -> Void)? = nil
     ) -> Bool {
         guard url.scheme == nil || url.isFileURL else { return false }
-        return openKnowledgeLink(url.relativeString, onUnresolved: onUnresolved)
+        return openKnowledgeLink(url.relativeString, relativeTo: linkSource, onUnresolved: onUnresolved)
     }
 
     /// Only owned regular files and real directories inside the active vault

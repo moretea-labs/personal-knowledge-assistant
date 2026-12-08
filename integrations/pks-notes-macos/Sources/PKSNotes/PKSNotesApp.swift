@@ -5687,6 +5687,9 @@ struct NotesWindow: View {
                         lineAdjustment: lineAdjustment,
                         widthAdjustment: widthAdjustment,
                         root: model.root,
+                        onOpenInternalLink: { url, source in
+                            _ = model.openInternalLink(url, relativeTo: source)
+                        },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
                         onPromoteToPrimary: { promoteSecondaryNote() },
                         onClose: { closeSecondaryNote() }
