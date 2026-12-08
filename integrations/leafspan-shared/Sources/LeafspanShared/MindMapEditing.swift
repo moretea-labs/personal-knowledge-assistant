@@ -180,18 +180,21 @@ public enum LeafspanMindMapEditing {
         in source: String,
         title: String = "New Mind Map"
     ) -> String {
-        let map = createMap(title: title)
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return map
+            return createMap(title: title)
         }
 
-        if source.hasSuffix("\n\n") {
+        // "\r\n" is a single Character, so `hasSuffix("\n")` is false for CRLF
+        // documents; compare line breaks by scalar and keep the document's separator.
+        let separator = source.contains("\r\n") ? "\r\n" : "\n"
+        let map = "# \(title)" + separator
+        if source.hasSuffix(separator + separator) {
             return source + map
         }
-        if source.hasSuffix("\n") {
-            return source + "\n" + map
+        if endsWithLineBreak(source) {
+            return source + separator + map
         }
-        return source + "\n\n" + map
+        return source + separator + separator + map
     }
 
     public static func actionAvailability(
@@ -247,6 +250,7 @@ public enum LeafspanMindMapEditing {
 
     /// Adds a sibling using a previously validated Markdown projection when supplied.
     /// The cached nodes and offsets must have been produced from this exact source.
+    /// The edited result is parsed once to confirm the new node's parent.
     public static func addSiblingWithOutcome(
         in source: String,
         nodeID: Int,
@@ -260,26 +264,45 @@ public enum LeafspanMindMapEditing {
               let line = lineAt(nodeID, in: source, lineStartOffsets: offsets) else {
             return nil
         }
-        let insertion = subtreeEndLine(
+        let lineCount = contentLineCount(in: source, lineStartOffsets: offsets)
+        let subtreeEnd = subtreeEndLine(
             at: position,
             nodes: parsed,
-            lineCount: contentLineCount(in: source, lineStartOffsets: offsets)
+            lineCount: lineCount
         )
 
         let insertedLine: String
+        let insertion: Int
         if let marker = listMarker(in: line) {
             let indent = leadingIndentColumns(in: line)
             insertedLine = String(repeating: " ", count: indent) + marker.newItemPrefix + title
+            // Stay inside the list: a paragraph or code block that follows the item
+            // after a blank line closes the list, so a sibling written after it would
+            // attach to the section instead of the item's parent.
+            insertion = listItemBlockEnd(
+                at: position,
+                nodes: parsed,
+                lineCount: lineCount,
+                lineProvider: { lineAt($0, in: source, lineStartOffsets: offsets) }
+            ) ?? subtreeEnd
         } else {
             guard let level = headingLevel(in: line) else { return nil }
             let leading = String(line.prefix(while: \.isWhitespace))
             insertedLine = leading + String(repeating: "#", count: level) + " " + title
+            insertion = subtreeEnd
         }
         guard let updated = insertingLine(
             insertedLine,
             at: insertion,
             in: source,
             lineStartOffsets: offsets
+        ),
+        insertionPreservesHierarchy(
+            before: parsed,
+            after: updated,
+            insertedAt: insertion,
+            originalLineCount: offsets.count,
+            intendedParentID: LeafspanMindMapProjection.parentByID(in: parsed)[nodeID]
         ) else {
             return nil
         }
@@ -295,7 +318,8 @@ public enum LeafspanMindMapEditing {
     }
 
     /// Adds a child without reparsing or splitting the whole document when the
-    /// caller already owns a projection for this exact Markdown source.
+    /// caller already owns a projection for this exact Markdown source. The edited
+    /// result is parsed once to confirm that no existing node changes parent.
     public static func addChildWithOutcome(
         in source: String,
         parentID: Int,
@@ -313,16 +337,22 @@ public enum LeafspanMindMapEditing {
         let parentMarker = listMarker(in: parentLine)
         let isList = parentMarker != nil
         let indent = leadingIndentColumns(in: parentLine)
-        let endLine = subtreeEndLine(
+        let lineCount = contentLineCount(in: source, lineStartOffsets: offsets)
+        let subtreeEnd = subtreeEndLine(
             at: position,
             nodes: parsed,
-            lineCount: contentLineCount(in: source, lineStartOffsets: offsets)
+            lineCount: lineCount
         )
-        let insertion = firstDescendantLine(
-            at: position,
-            nodes: parsed,
-            fallback: endLine
-        )
+        let endLine = isList
+            ? (listItemBlockEnd(
+                at: position,
+                nodes: parsed,
+                lineCount: lineCount,
+                lineProvider: { lineAt($0, in: source, lineStartOffsets: offsets) }
+            ) ?? subtreeEnd)
+            : subtreeEnd
+        let firstChild = firstChildID(at: position, nodes: parsed)
+        let insertion = firstChild ?? endLine
 
         if isList && !hasSafelyIndentedListContent(
             in: source,
@@ -334,16 +364,35 @@ public enum LeafspanMindMapEditing {
             return nil
         }
 
-        let childIndent = isList
-            ? (listContinuationIndent(in: parentLine) ?? (indent + 2))
-            : 0
+        // Reuse the first existing list child's exact indentation (Tab or 4-space
+        // outlines included) so the new line becomes its sibling instead of adopting it.
+        let childLeading: String
+        if let firstChild,
+           let firstChildLine = lineAt(firstChild, in: source, lineStartOffsets: offsets),
+           listMarker(in: firstChildLine) != nil {
+            childLeading = String(firstChildLine.prefix(while: {
+                $0 == " " || $0 == "\t"
+            }))
+        } else {
+            let childIndent = isList
+                ? (listContinuationIndent(in: parentLine) ?? (indent + 2))
+                : 0
+            childLeading = String(repeating: " ", count: childIndent)
+        }
         let childPrefix = parentMarker?.newItemPrefix ?? "- "
-        let insertedLine = String(repeating: " ", count: childIndent) + childPrefix + title
+        let insertedLine = childLeading + childPrefix + title
         guard let updated = insertingLine(
             insertedLine,
             at: insertion,
             in: source,
             lineStartOffsets: offsets
+        ),
+        insertionPreservesHierarchy(
+            before: parsed,
+            after: updated,
+            insertedAt: insertion,
+            originalLineCount: offsets.count,
+            intendedParentID: parentID
         ) else {
             return nil
         }
@@ -408,7 +457,7 @@ public enum LeafspanMindMapEditing {
             return nil
         }
         var lines = context.lines
-        lines.remove(at: nodeID)
+        removeLines(nodeID..<(nodeID + 1), from: &lines)
         return lines.joined(separator: "\n")
     }
 
@@ -455,7 +504,7 @@ public enum LeafspanMindMapEditing {
         guard !remainingNodes.isEmpty else { return nil }
 
         var lines = context.lines
-        lines.removeSubrange(nodeID..<endLine)
+        removeLines(nodeID..<endLine, from: &lines)
         return lines.joined(separator: "\n")
     }
 
@@ -716,8 +765,21 @@ public enum LeafspanMindMapEditing {
         let nextNode = context.position + 1 < context.parsed.count
             ? context.parsed[context.position + 1].id
             : context.lines.count
+        // A paragraph that follows a list item after a blank line belongs to the
+        // enclosing section, not to the item, so it must not block the deletion.
+        let attachedEnd = isListLine(context.lines[nodeID])
+            ? min(
+                nextNode,
+                listItemBlockEnd(
+                    at: context.position,
+                    nodes: context.parsed,
+                    lineCount: context.lines.count,
+                    lineProvider: { lineAt($0, in: context.lines) }
+                ) ?? nextNode
+            )
+            : nextNode
         return !context.lines[
-            (nodeID + 1)..<nextNode
+            (nodeID + 1)..<attachedEnd
         ].contains {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -807,7 +869,7 @@ public enum LeafspanMindMapEditing {
             !($0.id >= nodeID && $0.id < endID)
         }
         guard !remainingNodes.isEmpty else { return nil }
-        lines.removeSubrange(nodeID..<endID)
+        removeLines(nodeID..<endID, from: &lines)
         return lines.joined(separator: "\n")
     }
 
@@ -838,11 +900,17 @@ public enum LeafspanMindMapEditing {
         }
 
         let count = contentLineCount(in: source, lines: lines)
-        let sourceEnd = subtreeEndLine(
+        let sourceSubtreeEnd = subtreeEndLine(
             at: sourcePosition,
             nodes: parsed,
             lineCount: count
         )
+        let sourceEnd = listItemBlockEnd(
+            at: sourcePosition,
+            nodes: parsed,
+            lineCount: count,
+            lineProvider: { lineAt($0, in: lines) }
+        ) ?? sourceSubtreeEnd
         guard !(nodeID..<sourceEnd).contains(targetID) else {
             return nil
         }
@@ -861,16 +929,21 @@ public enum LeafspanMindMapEditing {
         let targetMarker = listMarker(in: targetLine)
         let targetIsList = targetMarker != nil
         let targetIndent = leadingIndentColumns(in: targetLine)
-        let targetEnd = subtreeEndLine(
+        let targetSubtreeEnd = subtreeEndLine(
             at: targetPosition,
             nodes: parsed,
             lineCount: count
         )
-        let targetFirstChild = firstDescendantLine(
-            at: targetPosition,
-            nodes: parsed,
-            fallback: targetEnd
-        )
+        let targetEnd = targetIsList
+            ? (listItemBlockEnd(
+                at: targetPosition,
+                nodes: parsed,
+                lineCount: count,
+                lineProvider: { lineAt($0, in: lines) }
+            ) ?? targetSubtreeEnd)
+            : targetSubtreeEnd
+        let targetChildID = firstChildID(at: targetPosition, nodes: parsed)
+        let targetFirstChild = targetChildID ?? targetEnd
 
         let insertionLine: Int
         let desiredIndent: Int
@@ -885,6 +958,12 @@ public enum LeafspanMindMapEditing {
                 ) else {
                     return nil
                 }
+            }
+            if let targetChildID, isListLine(lines[targetChildID]) {
+                // Match the existing children's actual indentation so the moved
+                // branch lands beside them instead of adopting them.
+                desiredIndent = leadingIndentColumns(in: lines[targetChildID])
+            } else if targetIsList {
                 desiredIndent = listContinuationIndent(in: targetLine)
                     ?? (targetIndent + 2)
             } else {
@@ -946,8 +1025,21 @@ public enum LeafspanMindMapEditing {
             return nil
         }
         lines.insert(contentsOf: moved, at: adjustedInsertion)
+        let updated = lines.joined(separator: "\n")
+        if placement == .child {
+            guard moveResultPreservesHierarchy(
+                before: parsed,
+                after: updated,
+                lineCount: lines.count,
+                movedRange: nodeID..<sourceEnd,
+                insertedAt: adjustedInsertion,
+                targetID: targetID
+            ) else {
+                return nil
+            }
+        }
         return .init(
-            source: lines.joined(separator: "\n"),
+            source: updated,
             movedNodeID: adjustedInsertion
         )
     }
@@ -990,11 +1082,6 @@ public enum LeafspanMindMapEditing {
             nodes: parsed,
             lineCount: count
         )
-        let targetFirstChild = firstDescendantLine(
-            at: targetPosition,
-            nodes: parsed,
-            fallback: targetEnd
-        )
 
         let insertionLine: Int
         let desiredLevel: Int
@@ -1002,7 +1089,16 @@ public enum LeafspanMindMapEditing {
         case .child:
             desiredLevel = targetLevel + 1
             guard desiredLevel <= 6 else { return nil }
-            insertionLine = targetFirstChild
+            // Keep the target's own list items, body and deeper headings in its
+            // section: insert before its first heading child that is not deeper
+            // than the moved section, or at the end of the target's subtree.
+            let targetDepth = parsed[targetPosition].depth
+            insertionLine = parsed[(targetPosition + 1)...]
+                .prefix(while: { $0.depth > targetDepth })
+                .first(where: { candidate in
+                    headingLevel(in: lines[candidate.id])
+                        .map { $0 <= desiredLevel } ?? false
+                })?.id ?? targetEnd
         case .before:
             desiredLevel = targetLevel
             insertionLine = targetID
@@ -1039,8 +1135,21 @@ public enum LeafspanMindMapEditing {
             return nil
         }
         lines.insert(contentsOf: moved, at: adjustedInsertion)
+        let updated = lines.joined(separator: "\n")
+        if placement == .child {
+            guard moveResultPreservesHierarchy(
+                before: parsed,
+                after: updated,
+                lineCount: lines.count,
+                movedRange: nodeID..<sourceEnd,
+                insertedAt: adjustedInsertion,
+                targetID: targetID
+            ) else {
+                return nil
+            }
+        }
         return .init(
-            source: lines.joined(separator: "\n"),
+            source: updated,
             movedNodeID: adjustedInsertion
         )
     }
@@ -1049,7 +1158,27 @@ public enum LeafspanMindMapEditing {
         in source: String,
         lines: [String]
     ) -> Int {
-        lines.count - (source.hasSuffix("\n") ? 1 : 0)
+        lines.count - (endsWithLineBreak(source) ? 1 : 0)
+    }
+
+    /// `"\r\n"` is one grapheme, so `hasSuffix("\n")` misses CRLF line breaks.
+    private static func endsWithLineBreak(_ source: String) -> Bool {
+        source.utf16.last == 0x0A
+    }
+
+    /// Removing the final line of an unterminated document also removes the line
+    /// break before it; for CRLF that break would otherwise leave a stray "\r".
+    private static func removeLines(
+        _ range: Range<Int>,
+        from lines: inout [String]
+    ) {
+        let removesUnterminatedTail = range.upperBound == lines.count
+        lines.removeSubrange(range)
+        if removesUnterminatedTail,
+           range.lowerBound > 0,
+           lines[range.lowerBound - 1].hasSuffix("\r") {
+            lines[range.lowerBound - 1].removeLast()
+        }
     }
 
     private static func subtreeEndLine(
@@ -1063,28 +1192,281 @@ public enum LeafspanMindMapEditing {
             ?? lineCount
     }
 
-    private static func firstDescendantLine(
+    /// The node's first child is the node immediately after it, and only when it is
+    /// deeper; scanning further would cross into a later sibling's subtree.
+    private static func firstChildID(
         at position: Int,
-        nodes parsed: [LeafspanMindMapNode],
-        fallback: Int
-    ) -> Int {
-        let node = parsed[position]
-        return parsed.dropFirst(position + 1)
-            .first(where: { $0.depth > node.depth })?.id
-            ?? fallback
+        nodes parsed: [LeafspanMindMapNode]
+    ) -> Int? {
+        guard position + 1 < parsed.count,
+              parsed[position + 1].depth > parsed[position].depth else {
+            return nil
+        }
+        return parsed[position + 1].id
     }
 
     private static func shiftSubtreeEndLine(
         _ context: EditContext
     ) -> Int {
-        guard context.position + 1 < context.parsed.count
-        else { return context.lines.count }
-        for candidate in context.parsed[
-            (context.position + 1)...
-        ] where candidate.depth <= context.node.depth {
-            return candidate.id
+        var structuralEnd = context.lines.count
+        if context.position + 1 < context.parsed.count {
+            for candidate in context.parsed[
+                (context.position + 1)...
+            ] where candidate.depth <= context.node.depth {
+                structuralEnd = candidate.id
+                break
+            }
         }
-        return context.lines.count
+        guard isListLine(context.lines[context.node.id]) else {
+            return structuralEnd
+        }
+        return listItemBlockEnd(
+            at: context.position,
+            nodes: context.parsed,
+            lineCount: context.lines.count,
+            lineProvider: { lineAt($0, in: context.lines) }
+        ) ?? structuralEnd
+    }
+
+    /// Returns the exclusive end of a list item's own Markdown block when content
+    /// that does not belong to the item (a paragraph after a blank line, a fence or
+    /// heading outside its content column) appears before its next structural
+    /// boundary. Trailing blank lines stay outside so edits remain inside the list.
+    /// Returns nil when the block runs to the structural subtree end, or when the
+    /// scan disagrees with the parsed descendants; callers then keep that end.
+    /// The rules mirror `LeafspanMindMapProjection.structuralNodes`.
+    private static func listItemBlockEnd(
+        at position: Int,
+        nodes parsed: [LeafspanMindMapNode],
+        lineCount: Int,
+        lineProvider: (Int) -> String?
+    ) -> Int? {
+        let node = parsed[position]
+        guard let itemLine = lineProvider(node.id),
+              let contentIndent = listContinuationIndent(in: itemLine) else {
+            return nil
+        }
+        let subtreeEnd = subtreeEndLine(
+            at: position,
+            nodes: parsed,
+            lineCount: lineCount
+        )
+        guard subtreeEnd > node.id + 1 else { return nil }
+
+        var nestedContentIndents: [Int] = []
+        var fence: (marker: Character, length: Int)?
+        var sawBlank = false
+        var lastContentLine = node.id
+        var stopLine: Int?
+        for index in (node.id + 1)..<subtreeEnd {
+            guard let text = lineProvider(index) else { return nil }
+            if let open = fence {
+                if closesFence(text, marker: open.marker, length: open.length) {
+                    fence = nil
+                }
+                lastContentLine = index
+                continue
+            }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                sawBlank = true
+                continue
+            }
+            let indent = leadingIndentColumns(in: text)
+            let isList = isListLine(text)
+            if indent < contentIndent {
+                // Outside the content column only a lazy paragraph line continues
+                // the item; after a blank line any such line closes it.
+                if sawBlank
+                    || isList
+                    || headingLevel(in: text) != nil
+                    || openingFence(in: text) != nil {
+                    stopLine = index
+                    break
+                }
+                lastContentLine = index
+                continue
+            }
+            if sawBlank && !isList {
+                while let last = nestedContentIndents.last, indent < last {
+                    nestedContentIndents.removeLast()
+                }
+            }
+            sawBlank = false
+            let container = nestedContentIndents.last(where: { indent >= $0 })
+                ?? contentIndent
+            if indent - container <= 3, let open = openingFence(in: text) {
+                while let last = nestedContentIndents.last, indent < last {
+                    nestedContentIndents.removeLast()
+                }
+                fence = open
+                lastContentLine = index
+                continue
+            }
+            if indent >= container + 4 {
+                lastContentLine = index
+                continue
+            }
+            if headingLevel(in: text) != nil {
+                stopLine = index
+                break
+            }
+            if isList, let nestedIndent = listContinuationIndent(in: text) {
+                while let last = nestedContentIndents.last, indent < last {
+                    nestedContentIndents.removeLast()
+                }
+                nestedContentIndents.append(nestedIndent)
+            }
+            lastContentLine = index
+        }
+
+        guard let stopLine else { return nil }
+        let blockEnd = lastContentLine + 1
+        // Every parsed descendant must stay inside the block.
+        if let lastDescendant = parsed[(position + 1)...]
+            .prefix(while: { $0.depth > node.depth })
+            .last,
+           lastDescendant.id >= blockEnd {
+            return nil
+        }
+        return blockEnd <= stopLine ? blockEnd : nil
+    }
+
+    private static func openingFence(
+        in line: String
+    ) -> (marker: Character, length: Int)? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard let marker = trimmed.first,
+              marker == "\u{0060}" || marker == "~" else {
+            return nil
+        }
+        let length = trimmed.prefix(while: { $0 == marker }).count
+        guard length >= 3 else { return nil }
+        if marker == "\u{0060}", trimmed.dropFirst(length).contains(marker) {
+            return nil
+        }
+        return (marker, length)
+    }
+
+    private static func closesFence(
+        _ line: String,
+        marker: Character,
+        length: Int
+    ) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.first == marker else { return false }
+        let count = trimmed.prefix(while: { $0 == marker }).count
+        guard count >= length else { return false }
+        return trimmed.dropFirst(count).allSatisfy(\.isWhitespace)
+    }
+
+    private static func lineAt(
+        _ lineIndex: Int,
+        in lines: [String]
+    ) -> String? {
+        lines.indices.contains(lineIndex) ? lines[lineIndex] : nil
+    }
+
+    /// Verifies a single-line insertion: see `editPreservesHierarchy`.
+    private static func insertionPreservesHierarchy(
+        before oldNodes: [LeafspanMindMapNode],
+        after updatedSource: String,
+        insertedAt insertion: Int,
+        originalLineCount: Int,
+        intendedParentID: Int?
+    ) -> Bool {
+        guard insertion >= 0, insertion <= originalLineCount else { return false }
+        var lineOrigins: [Int?] = (0..<originalLineCount).map { Optional($0) }
+        lineOrigins.insert(nil, at: insertion)
+        return editPreservesHierarchy(
+            before: oldNodes,
+            after: updatedSource,
+            lineOrigins: lineOrigins,
+            subjectLine: insertion,
+            intendedParentID: intendedParentID
+        )
+    }
+
+    /// Verifies a subtree move made as a child of `targetID`: see `editPreservesHierarchy`.
+    private static func moveResultPreservesHierarchy(
+        before oldNodes: [LeafspanMindMapNode],
+        after updatedSource: String,
+        lineCount: Int,
+        movedRange: Range<Int>,
+        insertedAt insertion: Int,
+        targetID: Int
+    ) -> Bool {
+        var lineOrigins: [Int?] = (0..<lineCount).map { Optional($0) }
+        guard movedRange.lowerBound >= 0,
+              movedRange.upperBound <= lineOrigins.count else {
+            return false
+        }
+        let movedOrigins = Array(lineOrigins[movedRange])
+        lineOrigins.removeSubrange(movedRange)
+        guard insertion >= 0, insertion <= lineOrigins.count else { return false }
+        lineOrigins.insert(contentsOf: movedOrigins, at: insertion)
+        return editPreservesHierarchy(
+            before: oldNodes,
+            after: updatedSource,
+            lineOrigins: lineOrigins,
+            subjectLine: insertion,
+            intendedParentID: targetID
+        )
+    }
+
+    /// Re-parses an edited document and checks that the edit kept the outline
+    /// intact: every pre-existing node is still a node under the same parent, and
+    /// the inserted or moved node at `subjectLine` sits under `intendedParentID`
+    /// (a pre-edit node ID; nil means top level). `lineOrigins[i]` is the pre-edit
+    /// line index of updated line `i`, or nil for a newly inserted line.
+    private static func editPreservesHierarchy(
+        before oldNodes: [LeafspanMindMapNode],
+        after updatedSource: String,
+        lineOrigins: [Int?],
+        subjectLine: Int,
+        intendedParentID: Int?
+    ) -> Bool {
+        guard lineOrigins.indices.contains(subjectLine) else { return false }
+        let newNodes = LeafspanMindMapProjection.nodes(in: updatedSource)
+        let insertedCount = lineOrigins[subjectLine] == nil ? 1 : 0
+        guard newNodes.count == oldNodes.count + insertedCount else {
+            return false
+        }
+
+        var newLineByOldLine: [Int: Int] = [:]
+        newLineByOldLine.reserveCapacity(lineOrigins.count)
+        for (newLine, origin) in lineOrigins.enumerated() {
+            if let origin { newLineByOldLine[origin] = newLine }
+        }
+        let newIDs = Set(newNodes.map(\.id))
+        let oldParents = LeafspanMindMapProjection.parentByID(in: oldNodes)
+        let newParents = LeafspanMindMapProjection.parentByID(in: newNodes)
+
+        guard newIDs.contains(subjectLine) else { return false }
+        if let intendedParentID {
+            guard let mappedParent = newLineByOldLine[intendedParentID],
+                  newParents[subjectLine] == mappedParent else {
+                return false
+            }
+        } else if newParents[subjectLine] != nil {
+            return false
+        }
+
+        for node in oldNodes {
+            guard let newID = newLineByOldLine[node.id],
+                  newIDs.contains(newID) else {
+                return false
+            }
+            if newID == subjectLine { continue }
+            if let oldParentID = oldParents[node.id] {
+                guard let mappedParent = newLineByOldLine[oldParentID],
+                      newParents[newID] == mappedParent else {
+                    return false
+                }
+            } else if newParents[newID] != nil {
+                return false
+            }
+        }
+        return true
     }
 
     private static func listMarker(in line: String) -> ListMarker? {
@@ -1146,7 +1528,7 @@ public enum LeafspanMindMapEditing {
         in source: String,
         lineStartOffsets: [Int]
     ) -> Int {
-        max(0, lineStartOffsets.count - (source.hasSuffix("\n") ? 1 : 0))
+        max(0, lineStartOffsets.count - (endsWithLineBreak(source) ? 1 : 0))
     }
 
     private static func insertingLine(
@@ -1170,7 +1552,7 @@ public enum LeafspanMindMapEditing {
         let separator = source.contains("\r\n") ? "\r\n" : "\n"
         let appendingAfterUnterminatedLine = lineIndex == lineStartOffsets.count
             && !source.isEmpty
-            && !source.hasSuffix("\n")
+            && !endsWithLineBreak(source)
         let prefix = appendingAfterUnterminatedLine ? separator : ""
         let suffix = appendingAfterUnterminatedLine ? "" : separator
         return String(source[..<insertionIndex])

@@ -1319,9 +1319,40 @@ extension MindMapOutline {
             : "[[\(cleanTarget)]]"
 
         var lines = context.lines
-        let separator = lines[nodeID].hasSuffix(" ") ? "" : " "
-        lines[nodeID] += separator + markup
+        // Append before a CRLF line's trailing "\r" and before an ATX heading's
+        // optional closing hash run, so the link stays inside the node title.
+        var line = lines[nodeID]
+        let lineEnding = line.hasSuffix("\r") ? "\r" : ""
+        if !lineEnding.isEmpty { line.removeLast() }
+        if headingLevel(in: line) != nil {
+            line = strippingATXClosingSequence(from: line)
+        }
+        let separator = line.hasSuffix(" ") ? "" : " "
+        lines[nodeID] = line + separator + markup + lineEnding
         return lines.joined(separator: "\n")
+    }
+
+    /// Drop an ATX heading's optional closing hash run (`## Title ##`) so text
+    /// appended to the line remains part of the heading title.
+    private static func strippingATXClosingSequence(from line: String) -> String {
+        var body = Substring(line)
+        while let last = body.last, last == " " || last == "\t" {
+            body = body.dropLast()
+        }
+        let closingCount = body.reversed().prefix(while: { $0 == "#" }).count
+        guard closingCount > 0 else { return line }
+        var title = body.dropLast(closingCount)
+        guard let delimiter = title.last, delimiter == " " || delimiter == "\t" else {
+            return line
+        }
+        while let last = title.last, last == " " || last == "\t" {
+            title = title.dropLast()
+        }
+        // Keep the line when nothing but the opening hash run would remain.
+        let content = title.drop(while: { $0 == " " || $0 == "\t" })
+        let openingCount = content.prefix(while: { $0 == "#" }).count
+        guard content.count > openingCount else { return line }
+        return String(title)
     }
 }
 
