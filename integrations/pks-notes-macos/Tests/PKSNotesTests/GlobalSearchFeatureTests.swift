@@ -1018,3 +1018,29 @@ final class GlobalSearchPaletteInputTests: XCTestCase {
         XCTAssertNil(GlobalSearchController.paletteScopeShortcut(keyCode: UInt16(kVK_Tab), modifiers: []))
     }
 }
+
+final class GlobalSearchPaletteShortcutTests: XCTestCase {
+    func testRevealShortcutAcceptsReturnAndKeypadEnter() {
+        XCTAssertTrue(GlobalSearchController.isRevealShortcut(keyCode: UInt16(kVK_Return), modifiers: [.command]))
+        XCTAssertTrue(GlobalSearchController.isRevealShortcut(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [.command]))
+        XCTAssertFalse(GlobalSearchController.isRevealShortcut(keyCode: UInt16(kVK_Return), modifiers: []))
+        XCTAssertFalse(GlobalSearchController.isRevealShortcut(keyCode: UInt16(kVK_Return), modifiers: [.command, .shift]))
+    }
+
+    func testQuickLookShortcutFollowsKeyboardLayout() {
+        // QWERTY: Y key produces "y".
+        XCTAssertTrue(GlobalSearchController.isQuickLookShortcut(
+            characters: "y", keyCode: UInt16(kVK_ANSI_Y), modifiers: [.command]))
+        // QWERTZ: the physical QWERTY-Z key produces "y".
+        XCTAssertTrue(GlobalSearchController.isQuickLookShortcut(
+            characters: "y", keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]))
+        // QWERTZ: the physical QWERTY-Y key produces "z" and must not trigger.
+        XCTAssertFalse(GlobalSearchController.isQuickLookShortcut(
+            characters: "z", keyCode: UInt16(kVK_ANSI_Y), modifiers: [.command]))
+        // Non-Latin layout falls back to the physical Y key.
+        XCTAssertTrue(GlobalSearchController.isQuickLookShortcut(
+            characters: "н", keyCode: UInt16(kVK_ANSI_Y), modifiers: [.command]))
+        XCTAssertFalse(GlobalSearchController.isQuickLookShortcut(
+            characters: "y", keyCode: UInt16(kVK_ANSI_Y), modifiers: []))
+    }
+}

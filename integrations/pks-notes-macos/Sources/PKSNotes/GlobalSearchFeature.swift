@@ -1024,6 +1024,30 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         }
     }
 
+    /// ⌘↵ (main Return or keypad Enter) reveals the selection in Finder.
+    nonisolated static func isRevealShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let mods = modifiers.intersection([.command, .control, .option, .shift, .capsLock])
+        guard mods == .command else { return false }
+        return Int(keyCode) == kVK_Return || Int(keyCode) == kVK_ANSI_KeypadEnter
+    }
+
+    /// ⌘Y opens Quick Look. Matches the character the active layout produces
+    /// (QWERTZ puts Y where QWERTY has Z); for non-Latin layouts falls back to
+    /// the physical QWERTY Y key, like AppKit menu key equivalents.
+    nonisolated static func isQuickLookShortcut(
+        characters: String?,
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        let mods = modifiers.intersection([.command, .control, .option, .shift, .capsLock])
+        guard mods == .command else { return false }
+        if let characters = characters?.lowercased(), !characters.isEmpty,
+           characters.unicodeScalars.allSatisfy({ $0.isASCII }) {
+            return characters == "y"
+        }
+        return Int(keyCode) == kVK_ANSI_Y
+    }
+
     static func shouldRoutePaletteKey(
         eventWindowNumber: Int,
         panelWindowNumber: Int?,
@@ -1142,8 +1166,6 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
             // ↑↓ / Esc / ⌘1 / ⌘2 / ⌘↵ / ⌘Y.
             if Self.isComposingText(in: panel) { return event }
 
-            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift, .capsLock])
-
             if Self.shouldHandlePaletteKey(keyCode: event.keyCode, modifiers: event.modifierFlags) {
                 switch event.keyCode {
                 case 53: self.dismiss(); return nil
@@ -1162,12 +1184,18 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                 return nil
             }
             // ⌘↵ reveals the selected file/folder/app in Finder.
-            if event.keyCode == 36, mods == .command, let selected = self.results.selected {
+            if Self.isRevealShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags),
+               let selected = self.results.selected {
                 self.reveal(selected)
                 return nil
             }
             // ⌘Y opens Quick Look preview for the selected item when supported.
-            if event.keyCode == 16, mods == .command, let selected = self.results.selected,
+            if Self.isQuickLookShortcut(
+                characters: event.charactersIgnoringModifiers,
+                keyCode: event.keyCode,
+                modifiers: event.modifierFlags
+               ),
+               let selected = self.results.selected,
                selected.supportsQuickLook {
                 self.preview(selected)
                 return nil
@@ -1541,6 +1569,7 @@ private struct GlobalSearchPalette: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private var filterBar: some View {
@@ -1564,6 +1593,7 @@ private struct GlobalSearchPalette: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
@@ -2069,6 +2099,7 @@ private struct GlobalSearchPalette: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
         .accessibilityValue(item.accessibilityDetails(chinese: chinese))
         .accessibilityHint(chinese ? "选择此结果；使用「打开」操作或双击打开" : "Selects this result; use the Open action or double-click to open")
