@@ -435,5 +435,104 @@ final class EmbeddedPKSLibraryTests: XCTestCase {
         let removedSummary = await reconciler.reconcileSource(id: srcB.id)
         XCTAssertNil(removedSummary)
     }
+
+    func testIndexerDetectsAtomicReplacementWithSameSizeAndModificationDate() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-InodeFastPath-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let noteURL = root.appendingPathComponent("SameStamp.md")
+        let fixedDate = Date(timeIntervalSince1970: 1_760_000_000)
+        try "alpha token 1111".write(to: noteURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: noteURL.path)
+
+        let suite = "Leafspan-InodeFastPath-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+
+        let first = try await indexer.refresh(source)
+        XCTAssertEqual(first.scannedFiles, 1)
+        XCTAssertEqual(first.skippedUnchangedFiles, 0)
+
+        let replacementURL = base.appendingPathComponent("Replacement.md")
+        try "omega token 2222".write(to: replacementURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: replacementURL.path)
+        _ = try FileManager.default.replaceItemAt(noteURL, withItemAt: replacementURL)
+        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: noteURL.path)
+
+        let second = try await indexer.refresh(source)
+        XCTAssertEqual(second.scannedFiles, 1)
+        XCTAssertEqual(second.skippedUnchangedFiles, 0)
+        let hits = try await core.search("omega token 2222", source: source.id)
+        XCTAssertEqual(hits.count, 1)
+    }
+
+    func testReconcilerReusesIndexerFastPathAcrossConsecutiveReconciles() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-ReconcilerFastPath-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "# One\nPersistent stamp body".write(
+            to: root.appendingPathComponent("One.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-ReconcilerFastPath-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let reconciler = EmbeddedPKSLibraryReconciler(registry: registry, core: core, cooldown: 600)
+
+        let first = await reconciler.reconcileIfNeeded(force: true)
+        XCTAssertEqual(first?.scannedFiles, 1)
+        XCTAssertEqual(first?.skippedUnchangedFiles, 0)
+
+        let second = await reconciler.reconcileSource(id: source.id)
+        XCTAssertEqual(second?.scannedFiles, 1)
+        XCTAssertEqual(second?.skippedUnchangedFiles, 1)
+
+        await reconciler.invalidateSource(id: source.id)
+        let third = await reconciler.reconcileSource(id: source.id)
+        XCTAssertEqual(third?.scannedFiles, 1)
+        XCTAssertEqual(third?.skippedUnchangedFiles, 0)
+    }
+
+    func testIndexerFencesOutRemovedSourceBeforeWritingOrFinalizing() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-FenceRemoved-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "# Ghost\nMust never be resurrected".write(
+            to: root.appendingPathComponent("Ghost.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-FenceRemoved-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+
+        var didCancel = false
+        do {
+            _ = try await indexer.refresh(source, shouldContinue: { false })
+            XCTFail("Expected fenced refresh to cancel before indexing")
+        } catch is CancellationError {
+            didCancel = true
+        }
+        XCTAssertTrue(didCancel)
+
+        let hits = try await core.search("Must never be resurrected", source: source.id)
+        XCTAssertTrue(hits.isEmpty)
+    }
 #endif
 }

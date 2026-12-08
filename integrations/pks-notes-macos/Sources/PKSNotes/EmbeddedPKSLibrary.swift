@@ -176,7 +176,15 @@ actor EmbeddedPKSLibraryIndexer {
     private struct FileStamp: Equatable {
         let modifiedTimeInterval: TimeInterval?
         let fileSize: Int
+        let deviceID: UInt64?
+        let inode: UInt64?
         let contentAvailable: Bool
+    }
+
+    private static func fileIdentity(atPath path: String) -> (deviceID: UInt64, inode: UInt64)? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return (UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
     }
 
     static let maximumTextBytes = 8 * 1024 * 1024
@@ -198,7 +206,20 @@ actor EmbeddedPKSLibraryIndexer {
         self.isDataless = isDataless
     }
 
-    func refresh(_ source: EmbeddedPKSLibrarySource) async throws -> EmbeddedPKSLibraryIndexSummary {
+    func clearStamps(forSourceID sourceID: String) {
+        lastKnownStampsBySource.removeValue(forKey: sourceID)
+    }
+
+    func pruneStamps(keepingSourceIDs activeIDs: Set<String>) {
+        for sourceID in Array(lastKnownStampsBySource.keys) where !activeIDs.contains(sourceID) {
+            lastKnownStampsBySource.removeValue(forKey: sourceID)
+        }
+    }
+
+    func refresh(
+        _ source: EmbeddedPKSLibrarySource,
+        shouldContinue: (@Sendable () async -> Bool)? = nil
+    ) async throws -> EmbeddedPKSLibraryIndexSummary {
         try Task.checkCancellation()
         let root = try EmbeddedPKSLibrarySourceRegistry.resolve(source)
         let accessed = root.startAccessingSecurityScopedResource()
@@ -248,6 +269,9 @@ actor EmbeddedPKSLibraryIndexer {
 
         for fileURL in fileURLs {
             try Task.checkCancellation()
+            if let shouldContinue, !(await shouldContinue()) {
+                throw CancellationError()
+            }
             let ext = fileURL.pathExtension.lowercased()
             guard Self.contentExtensions.contains(ext) || Self.metadataOnlyExtensions.contains(ext)
             else { continue }
@@ -268,9 +292,12 @@ actor EmbeddedPKSLibraryIndexer {
             }
             let byteCount = values.fileSize ?? 0
             let modInterval = values.contentModificationDate?.timeIntervalSince1970
+            let identity = Self.fileIdentity(atPath: canonical.path)
             if let prev = previousStamps[canonical.path],
                prev.fileSize == byteCount,
-               prev.modifiedTimeInterval == modInterval {
+               prev.modifiedTimeInterval == modInterval,
+               prev.deviceID == identity?.deviceID,
+               prev.inode == identity?.inode {
                 nextStamps[canonical.path] = prev
                 seen.append(canonical.path)
                 scanned += 1
@@ -315,6 +342,8 @@ actor EmbeddedPKSLibraryIndexer {
             nextStamps[canonical.path] = FileStamp(
                 modifiedTimeInterval: modInterval,
                 fileSize: byteCount,
+                deviceID: identity?.deviceID,
+                inode: identity?.inode,
                 contentAvailable: contentAvailable
             )
             seen.append(canonical.path)
@@ -323,6 +352,9 @@ actor EmbeddedPKSLibraryIndexer {
         }
 
         try Task.checkCancellation()
+        if let shouldContinue, !(await shouldContinue()) {
+            throw CancellationError()
+        }
         let report = try await core.finalizeWithReport(sourceId: source.id, seenURIs: seen)
         lastKnownStampsBySource[source.id] = nextStamps
         return EmbeddedPKSLibraryIndexSummary(
@@ -418,8 +450,11 @@ actor EmbeddedPKSLibraryReconciler {
     }
 
     private static let maxWatchedSources = 8
+    private static let maxPendingSources = 64
+    private var indexer: EmbeddedPKSLibraryIndexer?
     private var isReconciling = false
     private var pendingSourceIDs: Set<String> = []
+    private var sourceEpochs: [String: UInt64] = [:]
     private var debounceTasksBySourceID: [String: Task<Void, Never>] = [:]
     private var watchersBySourceID: [String: WatchedSource] = [:]
     private(set) var lastReconciledAt: Date?
@@ -458,8 +493,9 @@ actor EmbeddedPKSLibraryReconciler {
         defer { isReconciling = false }
         await syncWatchers()
 
-        guard let core = resolveOrRecoverCore() else { return nil }
-        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+        guard let indexer = resolveIndexer() else { return nil }
+        let activeIDs = Set(sources.map(\.id))
+        await indexer.pruneStamps(keepingSourceIDs: activeIDs)
 
         var scanned = 0
         var content = 0
@@ -471,11 +507,15 @@ actor EmbeddedPKSLibraryReconciler {
 
         for source in sources {
             if Task.isCancelled { break }
-            // Re-verify registry membership before refreshing so a concurrently removed
-            // source cannot be resurrected.
-            let stillRegistered = await registry.sources().contains { $0.id == source.id }
-            guard stillRegistered else { continue }
-            if let summary = try? await indexer.refresh(source) {
+            let expectedEpoch = sourceEpochs[source.id, default: 0]
+            let sourceID = source.id
+            // Re-verify registry membership and epoch before and during refreshing
+            // so a concurrently removed source cannot be resurrected.
+            guard await isSourceValid(id: sourceID, expectedEpoch: expectedEpoch) else { continue }
+            if let summary = try? await indexer.refresh(source, shouldContinue: { [weak self] in
+                guard let self else { return false }
+                return await self.isSourceValid(id: sourceID, expectedEpoch: expectedEpoch)
+            }) {
                 scanned += summary.scannedFiles
                 content += summary.indexedContentFiles
                 metadata += summary.metadataOnlyFiles
@@ -495,6 +535,8 @@ actor EmbeddedPKSLibraryReconciler {
                 lastExpiredPurgeAt = currentTime
             }
         }
+
+        drainPendingSourceIfNeeded()
 
         return EmbeddedPKSLibraryIndexSummary(
             scannedFiles: scanned,
@@ -539,25 +581,56 @@ actor EmbeddedPKSLibraryReconciler {
         }
     }
 
+    /// Fence out any in-flight or pending background reconciliation for a source being removed.
+    func invalidateSource(id sourceID: String) async {
+        sourceEpochs[sourceID, default: 0] &+= 1
+        pendingSourceIDs.remove(sourceID)
+        debounceTasksBySourceID[sourceID]?.cancel()
+        debounceTasksBySourceID.removeValue(forKey: sourceID)
+        watchersBySourceID.removeValue(forKey: sourceID)
+        await indexer?.clearStamps(forSourceID: sourceID)
+    }
+
     @discardableResult
     func reconcileSource(id sourceID: String) async -> EmbeddedPKSLibraryIndexSummary? {
         if isReconciling {
-            pendingSourceIDs.insert(sourceID)
+            if pendingSourceIDs.count < Self.maxPendingSources {
+                pendingSourceIDs.insert(sourceID)
+            }
             return nil
         }
         guard let source = await registry.sources().first(where: { $0.id == sourceID }),
-              let core = resolveOrRecoverCore() else {
+              let indexer = resolveIndexer() else {
             return nil
         }
         isReconciling = true
         defer { isReconciling = false }
-        let indexer = EmbeddedPKSLibraryIndexer(core: core)
-        let summary = try? await indexer.refresh(source)
-        if !pendingSourceIDs.isEmpty {
-            let next = pendingSourceIDs.removeFirst()
-            scheduleDebouncedSourceReconcile(sourceID: next, delayNanoseconds: 250_000_000)
-        }
+        let expectedEpoch = sourceEpochs[sourceID, default: 0]
+        let summary = try? await indexer.refresh(source, shouldContinue: { [weak self] in
+            guard let self else { return false }
+            return await self.isSourceValid(id: sourceID, expectedEpoch: expectedEpoch)
+        })
+        drainPendingSourceIfNeeded()
         return summary
+    }
+
+    private func isSourceValid(id sourceID: String, expectedEpoch: UInt64) async -> Bool {
+        guard sourceEpochs[sourceID, default: 0] == expectedEpoch else { return false }
+        return await registry.sources().contains { $0.id == sourceID }
+    }
+
+    private func drainPendingSourceIfNeeded() {
+        guard !pendingSourceIDs.isEmpty else { return }
+        let next = pendingSourceIDs.removeFirst()
+        scheduleDebouncedSourceReconcile(sourceID: next, delayNanoseconds: 250_000_000)
+    }
+
+    private func resolveIndexer() -> EmbeddedPKSLibraryIndexer? {
+        if let indexer { return indexer }
+        guard let core = resolveOrRecoverCore() else { return nil }
+        let created = EmbeddedPKSLibraryIndexer(core: core)
+        self.indexer = created
+        return created
     }
 
     private func resolveOrRecoverCore() -> EmbeddedPKSCore? {

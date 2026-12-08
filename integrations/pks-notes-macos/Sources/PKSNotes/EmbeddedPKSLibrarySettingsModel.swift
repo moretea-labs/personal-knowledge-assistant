@@ -91,7 +91,11 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         }
         do {
             let indexer = try ensureIndexer()
-            let summary = try await indexer.refresh(source)
+            let sourceID = source.id
+            let registry = self.registry
+            let summary = try await indexer.refresh(source, shouldContinue: {
+                await registry.sources().contains { $0.id == sourceID }
+            })
             if let maintenance = summary.maintenance {
                 lastMaintenanceReport = maintenance
             }
@@ -174,6 +178,8 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         statusMessage = nil
         statusIsError = false
         do {
+            await EmbeddedPKSLibraryReconciler.shared.invalidateSource(id: source.id)
+            await indexer?.clearStamps(forSourceID: source.id)
             let core = try ensureCore()
             let purge = try await core.purgeSource(sourceId: source.id)
             if let maintenance = purge.maintenance {
