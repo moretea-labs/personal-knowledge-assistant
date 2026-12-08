@@ -991,3 +991,30 @@ extension GlobalSearchFeatureTests {
         XCTAssertTrue(GlobalSearchItem.isLeafspanWorkspaceDocument(leafnote, in: root))
     }
 }
+
+final class GlobalSearchPaletteInputTests: XCTestCase {
+    func testPreviewDecodingSurvivesTruncatedCJKCharacter() {
+        let full = Data("第一行笔记正文".utf8)
+        // Cut one byte into the last 3-byte character.
+        let truncated = full.prefix(full.count - 1)
+        XCTAssertNil(String(data: truncated, encoding: .utf8))
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(truncated), "第一行笔记正")
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(full), "第一行笔记正文")
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data()), "")
+    }
+
+    @MainActor
+    func testScopeShortcutsRequireCommandOnly() {
+        XCTAssertEqual(
+            GlobalSearchController.paletteScopeShortcut(keyCode: UInt16(kVK_ANSI_1), modifiers: [.command]),
+            .global
+        )
+        XCTAssertEqual(
+            GlobalSearchController.paletteScopeShortcut(keyCode: UInt16(kVK_ANSI_2), modifiers: [.command]),
+            .workspace
+        )
+        XCTAssertNil(GlobalSearchController.paletteScopeShortcut(keyCode: UInt16(kVK_ANSI_1), modifiers: []))
+        XCTAssertNil(GlobalSearchController.paletteScopeShortcut(keyCode: UInt16(kVK_ANSI_2), modifiers: [.command, .shift]))
+        XCTAssertNil(GlobalSearchController.paletteScopeShortcut(keyCode: UInt16(kVK_Tab), modifiers: []))
+    }
+}

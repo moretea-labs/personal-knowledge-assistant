@@ -4,8 +4,8 @@ import ImageIO
 import UniformTypeIdentifiers
 import LeafspanShared
 
-// Commands are resolved once from a focused canvas. Inline TextField editing
-// bypasses this dispatcher so native text editing retains its own shortcuts.
+// Canvas commands share one dispatcher. The inline editor forwards Tab/Return
+// to the create queue; other keystrokes retain native text-editing behavior.
 enum MindMapKeyboard {
     enum Command: Equatable {
         case previous, next, parentOrCollapse, childOrExpand
@@ -518,6 +518,7 @@ struct MindMapCanvas: View {
     @State private var livePinchScale: CGFloat = 1.0
     @State private var livePinchAnchor: UnitPoint = .center
     @State private var cachedViewportVisibleNodeIDs: Set<Int> = []
+    @State private var overviewRenderingActive = false
     @State private var nodes: [MindMapNode] = []
     @State private var lineStartOffsets: [Int] = [0]
     @State private var nodePresentations: [Int: MindMapNodePresentation] = [:]
@@ -531,6 +532,7 @@ struct MindMapCanvas: View {
     @State private var projectedDocumentURL: URL?
     @State private var projectionMutationPending = false
     @State private var pendingNodeCreationCommands: [MindMapKeyboard.Command] = []
+    @State private var shouldCommitInlineEditForPendingNodeCreation = false
     @State private var isExportingPNG = false
     @State private var exportStatusMessage: String?
     @State private var exportTask: Task<Void, Never>?
@@ -775,6 +777,7 @@ struct MindMapCanvas: View {
 
     private static let livePanRenderMargin: CGFloat = 560
     private static let livePanRebaseThreshold: CGFloat = 420
+    private static let maximumPendingNodeCreationCommands = 32
 
     private var transientPan: CGSize {
         CGSize(
@@ -783,10 +786,45 @@ struct MindMapCanvas: View {
         )
     }
 
+    /// Resolve pinch gestures into the same committed map transform used by
+    /// node hit-testing, viewport culling and connector rendering. Keeping the
+    /// transform in one coordinate space prevents nodes and edges from lagging
+    /// behind the live gesture until MagnifyGesture ends.
+    private var liveViewportZoom: CGFloat {
+        guard let baseZoom = gestureBaseZoom else { return zoom }
+        return clampedZoom(baseZoom * livePinchScale)
+    }
+
+    private var livePinchOffset: CGSize {
+        guard let baseZoom = gestureBaseZoom else { return viewportOffset }
+        return MindMapViewportGeometry.offsetPreservingAnchor(
+            gestureBaseOffset ?? viewportOffset,
+            from: max(0.0001, baseZoom),
+            to: liveViewportZoom,
+            anchor: CGPoint(
+                x: livePinchAnchor.x * viewportSize.width,
+                y: livePinchAnchor.y * viewportSize.height
+            ),
+            viewport: viewportSize
+        )
+    }
+
+    private var livePinchTranslationScale: CGFloat {
+        guard let baseZoom = gestureBaseZoom else { return 1 }
+        return liveViewportZoom / max(0.0001, baseZoom)
+    }
+
+    private var scaledTransientPan: CGSize {
+        CGSize(
+            width: transientPan.width * livePinchTranslationScale,
+            height: transientPan.height * livePinchTranslationScale
+        )
+    }
+
     private var liveViewportOffset: CGSize {
         CGSize(
-            width: viewportOffset.width + transientPan.width,
-            height: viewportOffset.height + transientPan.height
+            width: livePinchOffset.width + scaledTransientPan.width,
+            height: livePinchOffset.height + scaledTransientPan.height
         )
     }
 
@@ -798,11 +836,17 @@ struct MindMapCanvas: View {
     }
 
     private var viewportCullKey: ViewportCullKey {
-        .init(
+        let offset = livePinchOffset
+        let offsetStep: CGFloat = 24
+        let zoomStep: CGFloat = 0.02
+        return .init(
             layoutVersion: mapContentVersion,
             viewportSize: viewportSize,
-            viewportOffset: viewportOffset,
-            zoom: zoom
+            viewportOffset: CGSize(
+                width: (offset.width / offsetStep).rounded() * offsetStep,
+                height: (offset.height / offsetStep).rounded() * offsetStep
+            ),
+            zoom: (liveViewportZoom / zoomStep).rounded() * zoomStep
         )
     }
 
@@ -810,16 +854,33 @@ struct MindMapCanvas: View {
         MindMapViewportGeometry.visibleNodeIDs(
             in: mapLayout,
             viewport: viewportSize,
-            offset: viewportOffset,
-            zoom: zoom,
+            offset: livePinchOffset,
+            zoom: liveViewportZoom,
             overscan: Self.livePanRenderMargin
         )
     }
 
-    /// Anchor node culling to the committed viewport offset with a generous overscan
-    /// margin (560pt vs 420pt rebase threshold -> >=140pt offscreen buffer at all times)
-    /// and cache the resulting Set<Int> in @State so 120Hz live drag/wheel frames do
-    /// O(1) zero-allocation reads instead of rescanning the spatial grid twice per frame.
+    /// Selection should not recenter a node that is already comfortably visible.
+    /// This avoids the canvas jumping on every rename/add/layout refresh while
+    /// still bringing keyboard navigation and newly-created offscreen nodes into view.
+    private func shouldRevealNode(_ placement: MindMapPlacement) -> Bool {
+        guard let visibleRect = MindMapViewportGeometry.visibleRect(
+            mapSize: mapLayout.size,
+            viewport: viewportSize,
+            offset: liveViewportOffset,
+            zoom: liveViewportZoom,
+            overscan: 0
+        ) else { return true }
+        let screenInset = min(24, min(viewportSize.width, viewportSize.height) * 0.08)
+        let mapInset = screenInset / max(0.0001, liveViewportZoom)
+        return !visibleRect.insetBy(dx: mapInset, dy: mapInset).contains(placement.center)
+    }
+
+    /// Cache node culling by the effective pinch transform. Pan/wheel deltas stay
+    /// outside the key and move a 560pt overscanned surface (420pt rebase threshold),
+    /// keeping 120Hz pan frames O(1). Pinch keys advance in 24pt/2% steps; overscan
+    /// absorbs the in-between motion while newly exposed nodes appear before they
+    /// reach the viewport.
     private var viewportVisibleNodeIDs: Set<Int> {
         if !cachedViewportVisibleNodeIDs.isEmpty || mapLayout.placements.isEmpty {
             return cachedViewportVisibleNodeIDs
@@ -832,17 +893,33 @@ struct MindMapCanvas: View {
     }
 
     private var usesOverviewNodeRendering: Bool {
-        MindMapViewportRenderingPolicy.usesOverviewNodeRendering(
-            zoom: zoom,
-            visibleNodeCount: viewportVisibleNodeIDs.count
-        )
+        overviewRenderingActive
+    }
+
+    /// Keep the detailed-node/overview switch from oscillating when a pinch
+    /// hovers around the rendering thresholds. Enter at the existing policy
+    /// limits; leave only after zoom and visible-node count have both recovered.
+    private func refreshOverviewRenderingPolicy() {
+        let visibleCount = viewportVisibleNodeIDs.count
+        if overviewRenderingActive {
+            let exitZoom = MindMapViewportRenderingPolicy.minimumInteractiveNodeZoom + 0.04
+            let exitCount = MindMapViewportRenderingPolicy.maximumInteractiveNodeCount - 8
+            if liveViewportZoom >= exitZoom && visibleCount <= exitCount {
+                overviewRenderingActive = false
+            }
+        } else if MindMapViewportRenderingPolicy.usesOverviewNodeRendering(
+            zoom: liveViewportZoom,
+            visibleNodeCount: visibleCount
+        ) {
+            overviewRenderingActive = true
+        }
     }
 
     private var visibleNodeIDs: Set<Int> {
         MindMapViewportRenderingPolicy.interactiveNodeIDs(
             visibleNodeIDs: viewportVisibleNodeIDs,
             pinnedIDs: pinnedNodeIDs,
-            zoom: zoom
+            zoom: liveViewportZoom
         )
     }
 
@@ -887,10 +964,16 @@ struct MindMapCanvas: View {
                                     rebaseLiveDragIfNeeded(value.translation)
                                 }
                                 .onEnded { value in
-                                    viewportOffset.width += value.translation.width
-                                        - dragRebaseTranslation.width
-                                    viewportOffset.height += value.translation.height
-                                        - dragRebaseTranslation.height
+                                    let delta = CGSize(
+                                        width: value.translation.width - dragRebaseTranslation.width,
+                                        height: value.translation.height - dragRebaseTranslation.height
+                                    )
+                                    viewportOffset.width += delta.width
+                                    viewportOffset.height += delta.height
+                                    if gestureBaseZoom != nil {
+                                        gestureBaseOffset?.width += delta.width
+                                        gestureBaseOffset?.height += delta.height
+                                    }
                                     dragRebaseTranslation = .zero
                                 }
                         )
@@ -936,14 +1019,13 @@ struct MindMapCanvas: View {
                                 interactiveCanvas(mapLayout)
                                     .allowsHitTesting(projectionIsCurrent)
                                     .accessibilityHidden(!projectionIsCurrent)
-                                    .scaleEffect(zoom)
+                                    .scaleEffect(liveViewportZoom)
                                     .position(
                                         x: viewport.size.width / 2 + liveViewportOffset.width,
                                         y: viewport.size.height / 2 + liveViewportOffset.height
                                     )
                             }
                         }
-                        .scaleEffect(livePinchScale, anchor: livePinchAnchor)
                         .frame(width: viewport.size.width, height: viewport.size.height)
                     }
                 }
@@ -972,22 +1054,9 @@ struct MindMapCanvas: View {
                         }
                         .onEnded { value in
                             let baseZoom = max(0.0001, gestureBaseZoom ?? zoom)
-                            let baseOffset = gestureBaseOffset ?? viewportOffset
-                            let finalZoom = clampedZoom(baseZoom * value.magnification)
-                            viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
-                                baseOffset,
-                                from: baseZoom,
-                                to: finalZoom,
-                                anchor: CGPoint(
-                                    x: value.startAnchor.x * viewport.size.width,
-                                    y: value.startAnchor.y * viewport.size.height
-                                ),
-                                viewport: viewport.size
-                            )
-                            zoom = finalZoom
-                            livePinchScale = 1.0
-                            gestureBaseZoom = nil
-                            gestureBaseOffset = nil
+                            livePinchAnchor = value.startAnchor
+                            livePinchScale = clampedZoom(baseZoom * value.magnification) / baseZoom
+                            commitLivePinch()
                         }
                 )
                 .onAppear {
@@ -996,11 +1065,14 @@ struct MindMapCanvas: View {
                         didInitializeViewport = focusOnRoot(viewport: viewport.size)
                     }
                     cachedViewportVisibleNodeIDs = computeViewportVisibleNodeIDs()
+                    refreshOverviewRenderingPolicy()
                 }
                 .onChange(of: viewportCullKey) { _, _ in
                     cachedViewportVisibleNodeIDs = computeViewportVisibleNodeIDs()
+                    refreshOverviewRenderingPolicy()
                 }
                 .onChange(of: viewport.size) { oldSize, size in
+                    commitLivePinch()
                     // Refit only while the map is still at its untouched opening overview.
                     // A manual pan, zoom or selection keeps its current content position.
                     let shouldRefocus: Bool
@@ -1035,6 +1107,8 @@ struct MindMapCanvas: View {
                     guard let selected,
                           let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
                     syncMarkdownCaretFromMap(selected)
+                    guard shouldRevealNode(position) else { return }
+                    commitLivePinch()
                     commitWheelPan()
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         viewportOffset = MindMapViewportGeometry.centeredOffset(
@@ -1042,14 +1116,17 @@ struct MindMapCanvas: View {
                         )
                     }
                 }
-                .onChange(of: visible) { _, rows in
+                .onChange(of: mapContentVersion) { _, _ in
                     guard let selected = editingNodeID ?? selectedID,
-                          rows.contains(where: { $0.id == selected }),
-                          let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
+                          let position = mapLayout.placements.first(where: { $0.id == selected }),
+                          shouldRevealNode(position) else { return }
+                    commitLivePinch()
                     commitWheelPan()
-                    viewportOffset = MindMapViewportGeometry.centeredOffset(
-                        for: position.center, mapSize: mapLayout.size, zoom: zoom
-                    )
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        viewportOffset = MindMapViewportGeometry.centeredOffset(
+                            for: position.center, mapSize: mapLayout.size, zoom: zoom
+                        )
+                    }
                 }
             }
         }
@@ -1108,6 +1185,11 @@ struct MindMapCanvas: View {
             isExportingPNG = false
             exportStatusMessage = nil
             pendingNodeCreationCommands.removeAll()
+            shouldCommitInlineEditForPendingNodeCreation = false
+            gestureBaseZoom = nil
+            gestureBaseOffset = nil
+            livePinchScale = 1.0
+            livePinchAnchor = .center
             persistPresentation()
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -1124,7 +1206,10 @@ struct MindMapCanvas: View {
             let documentChanged = MindMapDocumentProjectionState.hasChanged(
                 from: projectedDocumentURL, to: documentURL
             )
-            if documentChanged { pendingNodeCreationCommands.removeAll() }
+            if documentChanged {
+                pendingNodeCreationCommands.removeAll()
+                shouldCommitInlineEditForPendingNodeCreation = false
+            }
             let input = source
             let sourceRevision = revision
             let previousNodes = documentChanged ? [] : nodes
@@ -1302,6 +1387,7 @@ struct MindMapCanvas: View {
                 guard let focusNodeID,
                       let position = mapLayout.placements.first(where: { $0.id == focusNodeID })
                 else { return }
+                commitLivePinch()
                 commitWheelPan()
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                     viewportOffset = MindMapViewportGeometry.centeredOffset(
@@ -1434,7 +1520,7 @@ struct MindMapCanvas: View {
                 Image(systemName: "plus")
                 .frame(width: 30, height: 30)
             }
-            .disabled(nodes.isEmpty || editingNodeID != nil)
+            .disabled(nodes.isEmpty || !projectionReady || !projectionBelongsToSelectedDocument)
             .help("\(language.text("Add Child")) · Tab")
             .accessibilityLabel(language.text("Add Child"))
             .accessibilityIdentifier("pks-mind-map-add-child")
@@ -1445,7 +1531,7 @@ struct MindMapCanvas: View {
                 Image(systemName: "plus.square.on.square")
                 .frame(width: 30, height: 30)
             }
-            .disabled(nodes.isEmpty || editingNodeID != nil)
+            .disabled(nodes.isEmpty || !projectionReady || !projectionBelongsToSelectedDocument)
             .help("\(language.text("Add Sibling")) · Return")
             .accessibilityLabel(language.text("Add Sibling"))
             .accessibilityIdentifier("pks-mind-map-add-sibling")
@@ -1565,6 +1651,8 @@ struct MindMapCanvas: View {
             .accessibilityIdentifier("pks-mind-map-node-actions")
 
             Divider().frame(height: 18)
+            zoomControls
+            Divider().frame(height: 18)
             viewportMenu(accessibilityIdentifier: "pks-mind-map-zoom-level")
 
             exportMenu
@@ -1585,6 +1673,7 @@ struct MindMapCanvas: View {
             }
             Spacer(minLength: 0)
             compactNodeActionsMenu
+            zoomControls
             viewportMenu(accessibilityIdentifier: "pks-mind-map-compact-zoom-level")
             if allowsSourcePaneToggle {
                 sourcePaneToggleButton
@@ -1609,12 +1698,43 @@ struct MindMapCanvas: View {
         .accessibilityIdentifier("pks-mind-map-split-toggle")
     }
 
-    private func viewportMenu(accessibilityIdentifier: String) -> some View {
-        Menu {
-            Button(language.text("Zoom out"), systemImage: "minus.magnifyingglass") {
+    private var zoomControls: some View {
+        HStack(spacing: 2) {
+            Button {
                 _ = performShortcut(.zoomOut)
                 restoreCanvasFocusAfterMenu()
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .frame(width: 26, height: 28)
             }
+            .help("\(language.text("Zoom out")) · ⌘-")
+            .accessibilityLabel(language.text("Zoom out"))
+            .accessibilityIdentifier("pks-mind-map-zoom-out")
+
+            Text("\(Int((liveViewportZoom * 100).rounded()))%")
+                .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 38)
+                .accessibilityLabel(language.text("Zoom level"))
+                .accessibilityValue("\(Int((liveViewportZoom * 100).rounded()))%")
+                .accessibilityIdentifier("pks-mind-map-zoom-value")
+
+            Button {
+                _ = performShortcut(.zoomIn)
+                restoreCanvasFocusAfterMenu()
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .frame(width: 26, height: 28)
+            }
+            .help("\(language.text("Zoom in")) · ⌘+")
+            .accessibilityLabel(language.text("Zoom in"))
+            .accessibilityIdentifier("pks-mind-map-zoom-in")
+        }
+        .disabled(!projectionIsCurrent)
+    }
+
+    private func viewportMenu(accessibilityIdentifier: String) -> some View {
+        Menu {
             Menu(language.text("Zoom level")) {
                 ForEach([25, 50, 75, 100, 125, 150, 200], id: \.self) { percent in
                     Button("\(percent)%") {
@@ -1622,10 +1742,6 @@ struct MindMapCanvas: View {
                         restoreCanvasFocusAfterMenu()
                     }
                 }
-            }
-            Button(language.text("Zoom in"), systemImage: "plus.magnifyingglass") {
-                _ = performShortcut(.zoomIn)
-                restoreCanvasFocusAfterMenu()
             }
             Divider()
             Button(language.text("Center Selected Node"), systemImage: "scope") {
@@ -1683,9 +1799,9 @@ struct MindMapCanvas: View {
                 .frame(width: 30, height: 30)
         }
         .menuIndicator(.hidden)
-        .help("\(language.text("View Options")) · \(Int((zoom * 100).rounded()))%")
+        .help("\(language.text("View Options")) · \(Int((liveViewportZoom * 100).rounded()))%")
         .accessibilityLabel(language.text("View Options"))
-        .accessibilityValue("\(Int((zoom * 100).rounded()))%")
+        .accessibilityValue("\(Int((liveViewportZoom * 100).rounded()))%")
         .disabled(!projectionIsCurrent)
         .accessibilityIdentifier(accessibilityIdentifier)
         .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
@@ -1696,15 +1812,15 @@ struct MindMapCanvas: View {
     private var compactNodeActionsMenu: some View {
         Menu {
             Button(language.text("Add Child"), systemImage: "plus") {
-                addChild()
+                _ = performShortcut(.addChild)
                 restoreCanvasFocusAfterMenu()
             }
-            .disabled(nodes.isEmpty)
+            .disabled(nodes.isEmpty || !projectionReady || !projectionBelongsToSelectedDocument)
             Button(language.text("Add Sibling"), systemImage: "plus.square.on.square") {
-                addSibling()
+                _ = performShortcut(.addSibling)
                 restoreCanvasFocusAfterMenu()
             }
-            .disabled(nodes.isEmpty)
+            .disabled(nodes.isEmpty || !projectionReady || !projectionBelongsToSelectedDocument)
             Button(language.text("Rename node"), systemImage: "pencil") {
                 beginRename()
             }
@@ -2113,15 +2229,66 @@ struct MindMapCanvas: View {
         }
     }
 
+    private func enqueuePendingNodeCreationCommand(_ command: MindMapKeyboard.Command) -> Bool {
+        guard pendingNodeCreationCommands.count < Self.maximumPendingNodeCreationCommands else {
+            interchangeError = language.text(
+                "The mind map is still updating. Wait for the pending changes before adding more nodes."
+            )
+            return false
+        }
+        pendingNodeCreationCommands.append(command)
+        return true
+    }
+
     @discardableResult
     private func performShortcut(_ command: MindMapKeyboard.Command) -> Bool {
+        if editingNodeID != nil {
+            switch command {
+            case .addChild, .addSibling:
+                guard projectionReady, projectionBelongsToSelectedDocument else { return false }
+                // If a previous Tab/Return is already waiting for the current
+                // title to become valid, another keypress retries that save
+                // instead of duplicating the queued create command.
+                if shouldCommitInlineEditForPendingNodeCreation {
+                    guard projectionIsCurrent else { return true }
+                    finishRename(save: true)
+                    return editingNodeID == nil
+                }
+                guard enqueuePendingNodeCreationCommand(command) else { return false }
+                // Tab/Return in the inline editor means save this node and
+                // continue with the requested child/sibling. If projection
+                // work is still pending, defer the save until it is current.
+                shouldCommitInlineEditForPendingNodeCreation = true
+                if projectionIsCurrent {
+                    finishRename(save: true)
+                    guard editingNodeID == nil else {
+                        pendingNodeCreationCommands.removeLast()
+                        shouldCommitInlineEditForPendingNodeCreation = !pendingNodeCreationCommands.isEmpty
+                        return false
+                    }
+                }
+                return true
+            case .zoomIn:
+                zoomAboutCenter(to: clampedZoom(liveViewportZoom * 1.15))
+                requestCanvasFocus()
+                return true
+            case .zoomOut:
+                zoomAboutCenter(to: clampedZoom(liveViewportZoom / 1.15))
+                requestCanvasFocus()
+                return true
+            case .fit:
+                NotificationCenter.default.post(name: .pksMindMapFit, object: nil)
+                return true
+            default:
+                return false
+            }
+        }
+
         guard projectionIsCurrent else {
             guard projectionReady, projectionBelongsToSelectedDocument else { return false }
             switch command {
             case .addChild, .addSibling:
-                guard pendingNodeCreationCommands.count < 8 else { return false }
-                pendingNodeCreationCommands.append(command)
-                return true
+                return enqueuePendingNodeCreationCommand(command)
             default:
                 return false
             }
@@ -2160,10 +2327,10 @@ struct MindMapCanvas: View {
         case .moveDown:
             guard moveSelectedSibling(.down) else { return false }
         case .addChild:
-            guard !nodes.isEmpty else { return false }
+            guard editingNodeID == nil, !nodes.isEmpty else { return false }
             guard addChild() else { return false }
         case .addSibling:
-            guard !nodes.isEmpty else { return false }
+            guard editingNodeID == nil, !nodes.isEmpty else { return false }
             guard addSibling() else { return false }
         case .boldTitle, .italicTitle:
             guard let selectedID,
@@ -2204,8 +2371,8 @@ struct MindMapCanvas: View {
             )
         case .fit:
             NotificationCenter.default.post(name: .pksMindMapFit, object: nil)
-        case .zoomIn: zoomAboutCenter(to: clampedZoom(zoom * 1.15))
-        case .zoomOut: zoomAboutCenter(to: clampedZoom(zoom / 1.15))
+        case .zoomIn: zoomAboutCenter(to: clampedZoom(liveViewportZoom * 1.15))
+        case .zoomOut: zoomAboutCenter(to: clampedZoom(liveViewportZoom / 1.15))
         case .clearSelection: selectedID = nil
         }
         if editingNodeID == nil, command != .deleteBranch { requestCanvasFocus() }
@@ -2214,10 +2381,41 @@ struct MindMapCanvas: View {
 
     private func drainPendingNodeCreationCommands() {
         guard projectionIsCurrent,
-              editingNodeID == nil,
               !pendingNodeCreationCommands.isEmpty else { return }
+        if editingNodeID != nil {
+            guard shouldCommitInlineEditForPendingNodeCreation else { return }
+            let previousRenameTitle = renameTitle
+            finishRename(save: true)
+            if editingNodeID != nil, renameTitle == previousRenameTitle, !pendingNodeCreationCommands.isEmpty {
+                // Save failed (e.g. blank or multi-line title). Clear the queue so
+                // stale pending creation commands do not fire later once the user
+                // edits or cancels the inline title.
+                pendingNodeCreationCommands.removeAll()
+                shouldCommitInlineEditForPendingNodeCreation = false
+            }
+            return
+        }
         let command = pendingNodeCreationCommands.removeFirst()
-        _ = performShortcut(command)
+        guard performShortcut(command) else {
+            // A rejected command must not leave the remaining queue stranded
+            // without another projection change to wake the drain task.
+            pendingNodeCreationCommands.removeAll()
+            shouldCommitInlineEditForPendingNodeCreation = false
+            if interchangeError == nil {
+                interchangeError = language.text(
+                    "A pending node could not be added because the map changed. Try the operation again."
+                )
+            }
+            return
+        }
+        // When a queued command immediately created a new node synchronously
+        // while projectionIsCurrent is still true, let the first command open
+        // inline editing instead of draining a second create command on top of
+        // the newly created node before the user names it.
+        if editingNodeID != nil, !pendingNodeCreationCommands.isEmpty {
+            pendingNodeCreationCommands.removeAll()
+            shouldCommitInlineEditForPendingNodeCreation = false
+        }
     }
 
     /// Node cards retain their map-sized coordinate space and native hit testing.
@@ -2233,9 +2431,9 @@ struct MindMapCanvas: View {
         .allowsHitTesting(!isLayoutRebuilding)
     }
 
-    /// Draw a bounded overscanned connector surface from the committed
-    /// viewport. Live pan deltas translate this cached surface; only a committed
-    /// offset/zoom/layout change rebuilds connector paths.
+    /// Draw a bounded overscanned connector surface. Pan deltas translate cached
+    /// paths; the live pinch transform updates viewport bounds and paths so newly
+    /// exposed connectors remain visible throughout zoom-out.
     private func connectorViewportCanvas(
         _ layout: MindMapLayoutSnapshot,
         viewport: CGSize
@@ -2250,22 +2448,22 @@ struct MindMapCanvas: View {
                 layout: layout,
                 size: renderSize,
                 style: mapStyle,
-                viewportOffset: viewportOffset,
-                zoom: zoom,
+                viewportOffset: livePinchOffset,
+                zoom: liveViewportZoom,
                 layoutVersion: mapContentVersion
             )
             .equatable()
             .offset(
-                x: transientPan.width - margin,
-                y: transientPan.height - margin
+                x: scaledTransientPan.width - margin,
+                y: scaledTransientPan.height - margin
             )
         }
         .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
     }
 
-    /// Large-map overview glyphs use the same overscanned live-pan surface as
-    /// connectors, so a pan moves one cached Canvas instead of redrawing every
-    /// visible glyph for every input delta.
+    /// Large-map overview glyphs share the bounded connector viewport transform.
+    /// Pan deltas move the cached Canvas; pinch updates redraw only the visible
+    /// glyphs so newly exposed branches appear during the gesture.
     private func overviewNodeViewportCanvas(
         _ layout: MindMapLayoutSnapshot,
         viewport: CGSize
@@ -2282,8 +2480,8 @@ struct MindMapCanvas: View {
                 pinnedNodeIDs: pinnedNodeIDs,
                 style: mapStyle,
                 colorScheme: colorScheme,
-                viewportOffset: viewportOffset,
-                zoom: zoom,
+                viewportOffset: livePinchOffset,
+                zoom: liveViewportZoom,
                 selectedID: selectedID,
                 accessibilityLabel: language.text("Mind Map overview"),
                 accessibilityValue: "\(layout.placements.count) \(language.text("nodes"))",
@@ -2300,8 +2498,8 @@ struct MindMapCanvas: View {
             )
             .equatable()
             .offset(
-                x: transientPan.width - margin,
-                y: transientPan.height - margin
+                x: scaledTransientPan.width - margin,
+                y: scaledTransientPan.height - margin
             )
         }
         .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
@@ -2333,7 +2531,7 @@ struct MindMapCanvas: View {
                 mapSize: layout.size,
                 viewport: viewportSize,
                 offset: liveViewportOffset,
-                zoom: zoom,
+                zoom: liveViewportZoom,
                 overscan: Self.livePanRenderMargin
             )
             : nil
@@ -2466,7 +2664,11 @@ struct MindMapCanvas: View {
                     .font(.system(size: node.depth == 0 ? 16 : 14,
                                   weight: .medium, design: mapStyle.fontDesign))
                     .focused($titleEditorFocused)
-                    .onSubmit { finishRename(save: true) }
+                    .onKeyPress(.tab) {
+                        _ = performShortcut(.addChild)
+                        return .handled
+                    }
+                    .onSubmit { _ = performShortcut(.addSibling) }
                     .onExitCommand { finishRename(save: false) }
                     .onKeyPress(.escape) {
                         finishRename(save: false)
@@ -2619,10 +2821,13 @@ struct MindMapCanvas: View {
         ))
         .modifier(
             MindMapNodeDropTargetModifier(
-                exporting: exporting,
+                exporting: exporting || editingNodeID != nil || !projectionIsCurrent,
                 accent: accent,
                 cornerRadius: cardRadius,
                 onNodeDrop: { items, location in
+                    // A node move is a Markdown write: never let it race an
+                    // inline title edit or a stale projection.
+                    guard projectionIsCurrent, editingNodeID == nil else { return false }
                     // Only the committed drop performs Markdown work. Merely
                     // crossing candidate nodes updates local presentation state.
                     let ids = Set(nodes.map(\.id))
@@ -2681,15 +2886,15 @@ struct MindMapCanvas: View {
             let availability = MindMapOutline.actionAvailability(in: source, nodeID: node.id)
             Button(language.text("Add Child"), systemImage: "plus") {
                 selectedID = node.id
-                _ = addChild()
+                _ = performShortcut(.addChild)
             }
-            .disabled(editingNodeID != nil)
+            .disabled(!projectionReady || !projectionBelongsToSelectedDocument)
             .accessibilityIdentifier("pks-mind-map-context-add-child")
             Button(language.text("Add Sibling"), systemImage: "plus.square.on.square") {
                 selectedID = node.id
-                _ = addSibling()
+                _ = performShortcut(.addSibling)
             }
-            .disabled(editingNodeID != nil)
+            .disabled(!projectionReady || !projectionBelongsToSelectedDocument)
             .accessibilityIdentifier("pks-mind-map-context-add-sibling")
             Divider()
             Button(language.text("Rename node"), systemImage: "pencil") {
@@ -3106,21 +3311,58 @@ struct MindMapCanvas: View {
         min(2.50, max(0.0001, value))
     }
 
-    private func zoomAboutCenter(to nextZoom: CGFloat) {
-        commitWheelPan()
-        viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
-            viewportOffset,
-            from: zoom,
-            to: nextZoom,
-            anchor: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
+    /// Commit the live pinch transform and any pan delta accumulated during
+    /// that gesture exactly once. Rebasing the active drag prevents its later
+    /// onEnded callback from applying the same movement a second time.
+    private func commitLivePinch() {
+        guard let baseZoom = gestureBaseZoom else { return }
+        let finalZoom = liveViewportZoom
+        let finalOffset = MindMapViewportGeometry.offsetPreservingAnchor(
+            gestureBaseOffset ?? viewportOffset,
+            from: max(0.0001, baseZoom),
+            to: finalZoom,
+            anchor: CGPoint(
+                x: livePinchAnchor.x * viewportSize.width,
+                y: livePinchAnchor.y * viewportSize.height
+            ),
             viewport: viewportSize
         )
-        zoom = nextZoom
+        let pan = scaledTransientPan
+        viewportOffset = CGSize(
+            width: finalOffset.width + pan.width,
+            height: finalOffset.height + pan.height
+        )
+        zoom = finalZoom
+        dragRebaseTranslation = canvasDrag
+        wheelPanCommitTask?.cancel()
+        wheelPanCommitTask = nil
+        wheelPan = .zero
+        wheelPanCommitGeneration &+= 1
+        gestureBaseZoom = nil
+        gestureBaseOffset = nil
+        livePinchScale = 1.0
+        livePinchAnchor = .center
+    }
+
+    private func zoomAboutCenter(to nextZoom: CGFloat) {
+        commitLivePinch()
+        commitWheelPan()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            viewportOffset = MindMapViewportGeometry.offsetPreservingAnchor(
+                viewportOffset,
+                from: zoom,
+                to: nextZoom,
+                anchor: CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2),
+                viewport: viewportSize
+            )
+            zoom = nextZoom
+        }
     }
 
     private func centerSelectedNode() {
         guard let selectedID,
               let position = mapLayout.placements.first(where: { $0.id == selectedID }) else { return }
+        commitLivePinch()
         commitWheelPan()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             viewportOffset = MindMapViewportGeometry.centeredOffset(
@@ -3180,6 +3422,10 @@ struct MindMapCanvas: View {
 
         viewportOffset.width += delta.width
         viewportOffset.height += delta.height
+        if gestureBaseZoom != nil {
+            gestureBaseOffset?.width += delta.width
+            gestureBaseOffset?.height += delta.height
+        }
         dragRebaseTranslation = translation
     }
 
@@ -3226,6 +3472,7 @@ struct MindMapCanvas: View {
 
     private func persistPresentation() {
         guard !presentationIdentity.isEmpty else { return }
+        commitLivePinch()
         commitWheelPan()
         presentationStore.save(
             identity: presentationIdentity,
@@ -3242,6 +3489,10 @@ struct MindMapCanvas: View {
         guard wheelPan != .zero else { return }
         viewportOffset.width += wheelPan.width
         viewportOffset.height += wheelPan.height
+        if gestureBaseZoom != nil {
+            gestureBaseOffset?.width += wheelPan.width
+            gestureBaseOffset?.height += wheelPan.height
+        }
         wheelPan = .zero
         wheelPanCommitGeneration &+= 1
     }
@@ -3251,6 +3502,7 @@ struct MindMapCanvas: View {
     private func focusOnRoot(viewport: CGSize) -> Bool {
         guard let visibleRoot = mapLayout.placements.first(where: { $0.parentID == nil }),
               viewport.width > 0, viewport.height > 0 else { return false }
+        commitLivePinch()
         commitWheelPan()
         // Prefer a root + first-level overview when it remains readable. A
         // very wide first level (for example, dozens of branches) would force
@@ -3279,6 +3531,7 @@ struct MindMapCanvas: View {
     }
 
     private func fitToContent(viewport: CGSize) -> Bool {
+        commitLivePinch()
         commitWheelPan()
         guard let fitted = MindMapViewportGeometry.fittingViewport(
             placements: mapLayout.placements,
@@ -3302,7 +3555,7 @@ struct MindMapCanvas: View {
             mapSize: layout.size,
             viewport: viewport,
             offset: offset,
-            zoom: zoom
+            zoom: liveViewportZoom
         ) else { return }
 
         let nearest = layout.placements.min { lhs, rhs in
@@ -3321,7 +3574,8 @@ struct MindMapCanvas: View {
             guard deltaX * deltaX + deltaY * deltaY <= hitRadius * hitRadius else { return }
         }
 
-        let nextZoom = min(1.25, max(0.72, zoom * 1.8))
+        let nextZoom = min(1.25, max(0.72, liveViewportZoom * 1.8))
+        commitLivePinch()
         commitWheelPan()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             selectedID = nearest.id
@@ -3409,11 +3663,16 @@ struct MindMapCanvas: View {
             }
             replaceSource(with: updated)
         } else {
+            // Escape cancels the active edit and any create commands queued
+            // against that edit; never replay them against a fallback selection.
+            pendingNodeCreationCommands.removeAll()
+            shouldCommitInlineEditForPendingNodeCreation = false
             discardPendingCreationIfUnchanged()
         }
         editingNodeID = nil
         editingCreatedNodeID = nil
         createdNodeDraftSnapshot = nil
+        shouldCommitInlineEditForPendingNodeCreation = false
         titleEditorFocused = false
         canvasFocused = false
         Task { @MainActor in
@@ -3429,8 +3688,17 @@ struct MindMapCanvas: View {
               let restored = MindMapPendingCreation.rollback(
                 in: source, expected: snapshot, nodeID: id
               ) else { return }
+        let parentFallbackID = LeafspanMindMapProjection.parentByID(in: nodes)[id]
         replaceSource(with: restored)
-        selectedID = nodes.first?.id
+        if let parentFallbackID, nodes.contains(where: { $0.id == parentFallbackID }) {
+            selectedID = parentFallbackID
+        } else if let currentSelectedID = selectedID,
+                  currentSelectedID != id,
+                  nodes.contains(where: { $0.id == currentSelectedID }) {
+            selectedID = currentSelectedID
+        } else {
+            selectedID = nodes.first?.id
+        }
         editingCreatedNodeID = nil
         createdNodeDraftSnapshot = nil
     }
