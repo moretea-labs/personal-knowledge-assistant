@@ -831,6 +831,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Choose a file in this pane to view its outline and links.": "请先在此栏选择文件，以查看大纲与关联链接。",
         "No outline for this file type.": "该文件类型暂无大纲。",
         "Active pane": "当前激活栏",
+        "Switch Active Pane": "切换激活栏",
         "Click to focus this pane": "点击切换到此栏",
         "Open with Current File Side by Side": "与当前文件并排打开",
         "Quick Look": "快速查看",
