@@ -205,6 +205,28 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(huge.height, 420)
     }
 
+    func testFigmaWhiteboardShortcutResolverMappings() {
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "v", keyCode: 9, modifiers: []), .selectTool(.select))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "h", keyCode: 4, modifiers: []), .selectTool(.pan))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "a", keyCode: 0, modifiers: []), .selectTool(.connect))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "l", keyCode: 37, modifiers: []), .selectTool(.connect))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "r", keyCode: 15, modifiers: []), .addShape(.rectangle))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "d", keyCode: 2, modifiers: []), .addShape(.diamond))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "o", keyCode: 31, modifiers: []), .addShape(.rounded))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "t", keyCode: 17, modifiers: []), .addShape(.text))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "s", keyCode: 1, modifiers: []), .addShape(.sticky))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "0", keyCode: 29, modifiers: [.shift]), .zoomReset100)
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "1", keyCode: 18, modifiers: [.shift]), .zoomToFit)
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "2", keyCode: 19, modifiers: [.shift]), .zoomToSelection)
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "+", keyCode: 24, modifiers: []), .zoomIn)
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "-", keyCode: 27, modifiers: []), .zoomOut)
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: nil, keyCode: 124, modifiers: []), .nudge(dx: 4, dy: 0))
+        XCTAssertEqual(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: nil, keyCode: 126, modifiers: [.shift]), .nudge(dx: 0, dy: -16))
+        // Command-modified keys must not hijack system shortcuts like Cmd+A / Cmd+S / Cmd+R
+        XCTAssertNil(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "a", keyCode: 0, modifiers: [.command]))
+        XCTAssertNil(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "s", keyCode: 1, modifiers: [.command]))
+    }
+
     func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
         let pkgURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafnotePageOps-\(UUID().uuidString).leafnote", isDirectory: true)

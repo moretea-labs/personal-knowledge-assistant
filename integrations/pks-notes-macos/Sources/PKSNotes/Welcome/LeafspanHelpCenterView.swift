@@ -335,11 +335,14 @@ struct LeafspanHelpCenterView: View {
                 title: isChinese ? "无限画布流程图" : "Flowchart Whiteboard",
                 icon: "square.on.circle",
                 items: [
-                    ShortcutEntry(title: isChinese ? "空白处快速新建节点" : "Quick Create Node", keys: isChinese ? "双击画布" : "Double-Click", detail: nil),
-                    ShortcutEntry(title: isChinese ? "原位编辑节点文字" : "Inline Edit Text", keys: isChinese ? "双击节点" : "Double-Click Node", detail: nil),
+                    ShortcutEntry(title: isChinese ? "选择 / 抓手 / 连线工具" : "Select / Hand / Arrow Tool", keys: "V / H / A", detail: isChinese ? "按住空格键临时切换抓手拖动画布；鼠标中键亦可直接平移" : "Hold Spacebar for temporary Hand pan; middle-mouse drag also pans"),
+                    ShortcutEntry(title: isChinese ? "快速创建图形" : "Quick Add Shapes", keys: "R / D / O / T / S", detail: isChinese ? "流程框 / 判断 / 开始结束 / 文本 / 便签；亦可从底栏直接拖到指定位置" : "Process / Decision / Start / Text / Sticky, or drag from dock onto canvas"),
+                    ShortcutEntry(title: isChinese ? "空白处建节点 / 原位编辑" : "Create / Inline Edit", keys: isChinese ? "双击画布 / 双击节点" : "Double-Click", detail: nil),
+                    ShortcutEntry(title: isChinese ? "拖拽复制节点" : "Option-Drag Duplicate", keys: isChinese ? "⌥ + 拖拽节点" : "⌥ + Drag Node", detail: nil),
+                    ShortcutEntry(title: isChinese ? "方向键微调位置" : "Nudge Selected Node", keys: "↑ ↓ ← → / ⇧+方向", detail: isChinese ? "4pt 精细移动，按住 Shift 为 16pt" : "4pt nudge, 16pt with Shift"),
                     ShortcutEntry(title: isChinese ? "新增相连下一步" : "Add Connected Step", keys: "Tab", detail: isChinese ? "或拖拽节点四向锚点直接连线" : "Or drag any of the 4 edge handles"),
                     ShortcutEntry(title: isChinese ? "复制 / 删除图形" : "Duplicate / Delete", keys: "⌘D / ⌫", detail: nil),
-                    ShortcutEntry(title: isChinese ? "重置 100% / 适配全图" : "Reset 100% / Fit All", keys: "⌘0 / ⌘1", detail: nil),
+                    ShortcutEntry(title: isChinese ? "重置 100% / 适配全图 / 聚焦选中" : "100% / Fit All / Zoom Selection", keys: "⇧0 / ⇧1 / ⇧2", detail: isChinese ? "同时支持 ⌘0 / ⌘1 / + / -" : "Also supports ⌘0 / ⌘1 / + / -"),
                     ShortcutEntry(title: isChinese ? "撤销 / 重做" : "Undo / Redo", keys: "⌘Z / ⇧⌘Z", detail: nil),
                 ]
             ),

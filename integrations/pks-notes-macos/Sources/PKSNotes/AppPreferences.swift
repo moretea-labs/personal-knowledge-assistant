@@ -818,6 +818,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "View All Shortcuts & Guide…": "查看全部快捷键与使用指南…",
         "Click or drag onto canvas": "点击或直接拖到画布任意位置",
         "Drag to resize shape": "拖拽调整图形大小",
+        "Connect Arrow": "连线箭头",
     ]
 }
 
