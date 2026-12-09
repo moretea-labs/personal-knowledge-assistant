@@ -33,14 +33,15 @@ struct LeafspanDocumentDetail: View {
                         workspaceRoot: workspaceRoot,
                         initialPage: initialPDFPage,
                         onPageChange: onPDFPageChange,
-                        onStudyModeChange: onStudyModeChange
+                        onStudyModeChange: onStudyModeChange,
+                        isActive: isActive
                     )
                 case .image:
-                    LocalImagePreview(url: document.url)
+                    LocalImagePreview(url: document.url, isActive: isActive)
                 case .mindMap:
                     ExternalMindMapImportView(url: document.url)
                 case .handwritten:
-                    IPadHandwrittenNoteView(url: document.url)
+                    IPadHandwrittenNoteView(url: document.url, isActive: isActive)
                 case .folder, .other:
                     ContentUnavailableView(
                         String(localized: "Select a Document"),
@@ -203,7 +204,8 @@ private struct MarkdownFilePreview: View {
                         set: { document.updateDraft($0) }
                     ),
                     selectionRequest: $mindMapSelectionRequest,
-                    onCommit: commitMindMapTransaction
+                    onCommit: commitMindMapTransaction,
+                    isActive: isActive
                 )
             } else if mode == .split {
                 IPadCompanionHost(
@@ -1227,6 +1229,7 @@ private struct ExternalMindMapImportView: View {
 
 private struct LocalImagePreview: View {
     let url: URL
+    var isActive: Bool = true
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var loadedImage: UIImage?
@@ -1419,7 +1422,7 @@ private struct LocalImagePreview: View {
                                         .padding(.vertical, 7)
                                     }
                                     .buttonStyle(.plain)
-                                    .keyboardShortcut("0", modifiers: .command)
+                                    .conditionalKeyboardShortcut(isActive, "0", modifiers: .command)
                                 }
 
                                 Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
@@ -1552,7 +1555,7 @@ private struct LocalImagePreview: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
-                .keyboardShortcut("z", modifiers: .command)
+                .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
                 .accessibilityLabel(String(localized: "Undo"))
 
                 Button {
@@ -1952,6 +1955,7 @@ private struct PDFFilePreview: View {
     var initialPage: Int? = nil
     var onPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
+    var isActive: Bool = true
 
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
@@ -2034,6 +2038,10 @@ private struct PDFFilePreview: View {
         return (color, .highlight)
     }
 
+    private var isPDFPaneActive: Bool {
+        isActive && (!showsStudyNote || studyPane == .primary)
+    }
+
     var body: some View {
         Group {
             if showsStudyNote, let studyNoteURL {
@@ -2045,14 +2053,21 @@ private struct PDFFilePreview: View {
                     pdfSurface
                 } companion: {
                     if studyNoteURL.pathExtension.lowercased() == "leafnote" {
-                        IPadHandwrittenNoteView(url: studyNoteURL)
-                            .id(studyNoteURL)
+                        IPadHandwrittenNoteView(
+                            url: studyNoteURL,
+                            isActive: isActive && studyPane == .companion
+                        )
+                        .id(studyNoteURL)
                     } else {
                         MarkdownFilePreview(
                             url: studyNoteURL,
                             presentation: .studyNote,
                             insertionRequest: $pendingPageReference,
-                            onOpenLink: openStudyNoteLink
+                            onOpenLink: openStudyNoteLink,
+                            isActive: isActive && studyPane == .companion,
+                            onActivate: {
+                                studyPane = .companion
+                            }
                         )
                         .id(studyNoteURL)
                     }
@@ -2345,7 +2360,7 @@ private struct PDFFilePreview: View {
                                 .frame(width: 38, height: 38)
                         }
                         .buttonStyle(.plain)
-                        .keyboardShortcut("f", modifiers: .command)
+                        .conditionalKeyboardShortcut(isPDFPaneActive, "f", modifiers: .command)
                         .accessibilityLabel(String(localized: "Search PDF"))
                         .accessibilityIdentifier("leafspan.pdf.search")
                         .popover(isPresented: $showsPDFSearch) {
@@ -3293,7 +3308,7 @@ private struct PDFFilePreview: View {
             }
             .buttonStyle(.plain)
             .disabled(pdfUndoStack.isEmpty)
-            .keyboardShortcut("z", modifiers: .command)
+            .conditionalKeyboardShortcut(isPDFPaneActive, "z", modifiers: .command)
             .accessibilityLabel(String(localized: "Undo"))
 
             Button {
@@ -3306,7 +3321,7 @@ private struct PDFFilePreview: View {
             }
             .buttonStyle(.plain)
             .disabled(pdfRedoStack.isEmpty)
-            .keyboardShortcut("z", modifiers: [.command, .shift])
+            .conditionalKeyboardShortcut(isPDFPaneActive, "z", modifiers: [.command, .shift])
             .accessibilityLabel(String(localized: "Redo"))
 
             Button {
@@ -4319,6 +4334,7 @@ private struct IPadMindMapPreview: View {
     @Binding var markdown: String
     @Binding var selectionRequest: Int?
     let onCommit: (LeafspanMindMapEditTransaction) -> Void
+    var isActive: Bool = true
 
     @Environment(\.undoManager) private var undoManager
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -4617,7 +4633,7 @@ private struct IPadMindMapPreview: View {
                                 .buttonStyle(.plain)
                                 .disabled(undoManager?.canUndo != true)
                                 .foregroundStyle(undoManager?.canUndo == true ? appearance.theme.ink : appearance.theme.mutedInk)
-                                .keyboardShortcut("z", modifiers: .command)
+                                .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
                                 .accessibilityLabel(String(localized: "Undo"))
 
                                 Button {
@@ -4632,7 +4648,7 @@ private struct IPadMindMapPreview: View {
                                 .buttonStyle(.plain)
                                 .disabled(undoManager?.canRedo != true)
                                 .foregroundStyle(undoManager?.canRedo == true ? appearance.theme.ink : appearance.theme.mutedInk)
-                                .keyboardShortcut("z", modifiers: [.command, .shift])
+                                .conditionalKeyboardShortcut(isActive, "z", modifiers: [.command, .shift])
                                 .accessibilityLabel(String(localized: "Redo"))
                             }
 
@@ -5380,6 +5396,19 @@ private extension View {
     func colorInvert(if condition: Bool) -> some View {
         if condition {
             self.colorInvert()
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func conditionalKeyboardShortcut(
+        _ enabled: Bool,
+        _ key: KeyEquivalent,
+        modifiers: EventModifiers = .command
+    ) -> some View {
+        if enabled {
+            self.keyboardShortcut(key, modifiers: modifiers)
         } else {
             self
         }

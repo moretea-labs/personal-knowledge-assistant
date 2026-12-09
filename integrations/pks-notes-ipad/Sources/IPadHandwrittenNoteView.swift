@@ -33,6 +33,7 @@ private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
 
 struct IPadHandwrittenNoteView: View {
     let url: URL
+    var isActive: Bool = true
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var purchases: LeafspanProPurchases
@@ -864,7 +865,7 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
-                .keyboardShortcut("z", modifiers: .command)
+                .modifier(HandwrittenConditionalShortcut(enabled: isActive, key: "z", modifiers: .command))
                 .accessibilityIdentifier("leafspan.handwritten.undo")
 
                 Button {
@@ -877,7 +878,7 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .modifier(HandwrittenConditionalShortcut(enabled: isActive, key: "z", modifiers: [.command, .shift]))
                 .accessibilityIdentifier("leafspan.handwritten.redo")
 
                 dividerBar
@@ -2966,6 +2967,21 @@ private struct IPadHandwrittenPaperLayer: View {
                     context.stroke(grid, with: .color(patternColor.opacity(0.75)), lineWidth: 0.6)
                 }
             }
+        }
+    }
+}
+
+private struct HandwrittenConditionalShortcut: ViewModifier {
+    let enabled: Bool
+    let key: KeyEquivalent
+    let modifiers: EventModifiers
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.keyboardShortcut(key, modifiers: modifiers)
+        } else {
+            content
         }
     }
 }

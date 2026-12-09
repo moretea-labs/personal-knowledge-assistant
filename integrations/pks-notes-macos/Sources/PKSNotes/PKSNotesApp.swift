@@ -453,6 +453,7 @@ struct NotesWindow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var mode: ReadingMode = .read
     @State private var workbenchState = DualPaneWorkbenchState()
     @State private var secondaryPane: SecondaryPaneContent?
@@ -720,43 +721,55 @@ struct NotesWindow: View {
             closeSecondaryNote()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.commandPalette)) { _ in
+            guard controlActiveState == .key else { return }
             showingCommandPalette = true
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.quickOpen)) { _ in
+            guard controlActiveState == .key else { return }
             openQuickPicker()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newNote)) { _ in
+            guard controlActiveState == .key else { return }
             beginNewNote()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newFolder)) { _ in
+            guard controlActiveState == .key else { return }
             beginNewFolderInPreferredLocation()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newMindMap)) { _ in
+            guard controlActiveState == .key else { return }
             beginNewMindMap()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newWhiteboard)) { _ in
+            guard controlActiveState == .key else { return }
             beginNewWhiteboard()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.showHelpCenter)) { _ in
+            guard controlActiveState == .key else { return }
             showingHelpCenter = true
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.createStarterGuide)) { _ in
+            guard controlActiveState == .key else { return }
             createStarterGuideInWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importXMind)) { _ in
+            guard controlActiveState == .key else { return }
             importXMindIntoWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importMindNode)) { _ in
+            guard controlActiveState == .key else { return }
             importMindNodeIntoWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importOPML)) { _ in
+            guard controlActiveState == .key else { return }
             importOPMLIntoWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.openWorkspace)) { _ in
+            guard controlActiveState == .key else { return }
             model.chooseWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.renameNote)) { _ in
-            guard model.externalBody == nil else { return }
+            guard controlActiveState == .key, model.externalBody == nil else { return }
             if model.isAnonymousDraft {
                 beginDocumentTitleEditing()
             } else if let selected = model.selected {
@@ -764,22 +777,39 @@ struct NotesWindow: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.copyFileName)) { _ in
+            guard controlActiveState == .key else { return }
             copyCurrentFileName()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.copyAbsolutePath)) { _ in
+            guard controlActiveState == .key else { return }
             copyCurrentAbsolutePath()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.revealCurrentFile)) { notification in
+            guard controlActiveState == .key else { return }
             revealCurrentFile(notification.object as? URL)
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.findCurrentFile)) { _ in
+            guard controlActiveState == .key else { return }
             findInCurrentFile()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.search)) { _ in
+            guard controlActiveState == .key else { return }
             focusKnowledgeSearch()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.toggleEdit)) { _ in
-            if showingMindMap {
+            guard controlActiveState == .key else { return }
+            if secondaryPane != nil && activePane == .secondary, let session = secondarySession {
+                if session.readingMode == .edit {
+                    Task { @MainActor in
+                        if session.isDirty {
+                            guard case .saved = await DocumentSessionPersistence.flush(session) else { return }
+                        }
+                        session.readingMode = .read
+                    }
+                } else {
+                    session.readingMode = .edit
+                }
+            } else if showingMindMap {
                 setMindMapVisible(false)
                 setReadingMode(.edit)
             } else {
@@ -787,15 +817,19 @@ struct NotesWindow: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.toggleMindMap)) { _ in
+            guard controlActiveState == .key else { return }
             mindMapToggleBinding.wrappedValue.toggle()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.paste)) { _ in
+            guard controlActiveState == .key else { return }
             handlePaste()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.insertPDFCitationAtCursor)) { _ in
+            guard controlActiveState == .key else { return }
             insertPDFCitationAtCursor()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.saveDocument)) { _ in
+            guard controlActiveState == .key else { return }
             Task { @MainActor in
                 if secondaryPane != nil && activePane == .secondary, let session = secondarySession {
                     _ = await DocumentSessionPersistence.flush(session)
@@ -805,7 +839,7 @@ struct NotesWindow: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.switchActivePane)) { _ in
-            guard secondaryPane != nil else { return }
+            guard controlActiveState == .key, secondaryPane != nil else { return }
             activePane = (activePane == .primary) ? .secondary : .primary
         }
         .onChange(of: activePane) { _, _ in
