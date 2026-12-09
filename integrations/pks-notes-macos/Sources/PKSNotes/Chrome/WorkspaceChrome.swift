@@ -157,6 +157,8 @@ enum NotesMenuEvent {
     static let insertPDFCitationAtCursor = Notification.Name("PKSNotesInsertPDFCitationAtCursor")
     static let showHelpCenter = Notification.Name("PKSNotesMenuShowHelpCenter")
     static let createStarterGuide = Notification.Name("PKSNotesMenuCreateStarterGuide")
+    static let saveDocument = Notification.Name("PKSNotesMenuSaveDocument")
+    static let switchActivePane = Notification.Name("PKSNotesMenuSwitchActivePane")
 }
 
 enum SidebarTab: String, CaseIterable {

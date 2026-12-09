@@ -621,6 +621,14 @@ final class PDFReaderController: ObservableObject {
         syncSelectionStatus()
     }
 
+    func showFindPanel() {
+        guard let pdfView else { return }
+        pdfView.window?.makeFirstResponder(pdfView)
+        let action = NSMenuItem()
+        action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+        NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: pdfView, from: action)
+    }
+
     /// Dynamically overlay user highlights and note-cited region underlines on PDFKit
     /// pages without modifying the underlying PDF file on disk.
     func syncOverlayAnnotations(
@@ -1069,6 +1077,7 @@ struct NativePDFPreview: View {
     var showingAnnotations: Bool = false
     var onToggleAnnotations: (() -> Void)? = nil
     let onReload: () -> Void
+    var isActive: Bool = true
     @AppStorage("leafspan.pdfDarkFilter") private var pdfDarkFilterEnabled = false
 
     @State private var pageText = "1"
@@ -1181,6 +1190,7 @@ struct NativePDFPreview: View {
             pageText = String(controller.currentPageIndex + 1)
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.findCurrentFile)) { _ in
+            guard isActive, MarkdownNativeCommand.activeTextView() == nil else { return }
             if readerToolbarWidth < 860 {
                 showingCompactSearch = true
             }

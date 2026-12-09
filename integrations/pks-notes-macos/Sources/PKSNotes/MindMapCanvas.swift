@@ -1847,15 +1847,15 @@ struct MindMapCanvas: View {
         }
 
         .onReceive(NotificationCenter.default.publisher(for: .pksMindMapBold)) { _ in
-            guard editingNodeID == nil else { return }
+            guard editingNodeID == nil, canvasFocused, isDocumentCurrent() else { return }
             _ = performShortcut(.boldTitle)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pksMindMapItalic)) { _ in
-            guard editingNodeID == nil else { return }
+            guard editingNodeID == nil, canvasFocused, isDocumentCurrent() else { return }
             _ = performShortcut(.italicTitle)
         }
         .onReceive(NotificationCenter.default.publisher(for: .pksMindMapToggleTask)) { _ in
-            guard editingNodeID == nil else { return }
+            guard editingNodeID == nil, canvasFocused, isDocumentCurrent() else { return }
             _ = performShortcut(.toggleTask)
         }
         .onChange(of: showingShortcuts) { _, visible in

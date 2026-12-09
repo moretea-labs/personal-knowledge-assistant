@@ -59,7 +59,9 @@ struct IPadDocumentHost: View {
                         onPDFPageChange: { page in
                             foundation.updateSession(document: document) { $0.viewport.page = page }
                         },
-                        onStudyModeChange: onStudyModeChange
+                        onStudyModeChange: onStudyModeChange,
+                        isActive: foundation.interaction.focusedPane == .primary,
+                        onActivate: { foundation.focusPane(.primary) }
                     )
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded {
@@ -75,7 +77,9 @@ struct IPadDocumentHost: View {
                         onPDFPageChange: { page in
                             foundation.updateSession(document: companionDocument) { $0.viewport.page = page }
                         },
-                        onStudyModeChange: nil
+                        onStudyModeChange: nil,
+                        isActive: foundation.interaction.focusedPane == .companion,
+                        onActivate: { foundation.focusPane(.companion) }
                     )
                     .id(companionDocument.id)
                     .contentShape(Rectangle())
@@ -110,6 +114,19 @@ struct IPadDocumentHost: View {
         }
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: activeCompanionPane) { _, pane in
+            let target: LeafspanWorkspaceFocusedPane = pane == .companion ? .companion : .primary
+            if foundation.interaction.companionDocumentID != nil,
+               foundation.interaction.focusedPane != target {
+                foundation.focusPane(target)
+            }
+        }
+        .onChange(of: foundation.interaction.focusedPane) { _, pane in
+            let target: IPadCompanionPane = pane == .companion ? .companion : .primary
+            if activeCompanionPane != target {
+                activeCompanionPane = target
+            }
+        }
 
         .sheet(isPresented: $isChoosingCompanion) {
             IPadCompanionDocumentPicker(
@@ -194,7 +211,7 @@ struct IPadDocumentHost: View {
                                 .font(.subheadline.weight(.medium))
                         }
                     }
-                    .keyboardShortcut("[", modifiers: .command)
+                    .keyboardShortcut("[", modifiers: [.command, .shift])
                     .accessibilityIdentifier("leafspan.host.backToLibrary")
                 }
 

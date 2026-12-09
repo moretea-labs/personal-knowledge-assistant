@@ -207,13 +207,20 @@ struct PKSNotesApp: App {
                 }
             }
             CommandGroup(replacing: .saveItem) {
-                Button(language.text(model.isAnonymousDraft ? "Save As…" : "Save Markdown")) {
-                    Task { @MainActor in
-                        _ = await model.saveAsync()
-                    }
+                Button(
+                    (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                        ? language.text("Save Markdown")
+                        : language.text(model.isAnonymousDraft ? "Save As…" : "Save Markdown")
+                ) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.saveDocument, object: nil)
                 }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(!model.hasActiveMarkdownDocument || model.externalBody != nil)
+                .disabled(
+                    !(
+                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                        || (model.hasActiveMarkdownDocument && model.externalBody == nil)
+                    )
+                )
             }
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
@@ -284,10 +291,13 @@ struct PKSNotesApp: App {
                     Button(language.text("Insert Table")) { MarkdownNativeCommand.perform("table") }
                 }
                 .disabled(
-                    !model.hasActiveMarkdownDocument
-                        || model.externalBody != nil
-                        || model.previewImage != nil
-                        || model.isTransientExternalDocument
+                    !(
+                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                        || (model.hasActiveMarkdownDocument
+                            && model.externalBody == nil
+                            && model.previewImage == nil
+                            && !model.isTransientExternalDocument)
+                    )
                 )
             }
             CommandMenu("Leafspan") {
@@ -356,16 +366,25 @@ struct PKSNotesApp: App {
                         || model.isTransientExternalDocument
                 )
                 Divider()
+                Button(language.text("Switch Active Pane")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.switchActivePane, object: nil)
+                }
+                .keyboardShortcut(.tab, modifiers: [.command, .option])
+                .disabled(!model.hasSecondaryPane)
+                Divider()
                 Button(language.text("Find in Current File")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.findCurrentFile, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(
-                    !(model.previewPDF != nil
-                      || model.transientExternalURL?.pathExtension.lowercased() == "pdf"
-                      || (model.hasActiveMarkdownDocument
-                          && model.externalBody == nil
-                          && !model.isTransientExternalDocument))
+                    !(
+                        (model.activePaneIsSecondary && (model.secondaryPaneHasMarkdown || model.secondaryPaneHasPDF))
+                        || model.previewPDF != nil
+                        || model.transientExternalURL?.pathExtension.lowercased() == "pdf"
+                        || (model.hasActiveMarkdownDocument
+                            && model.externalBody == nil
+                            && !model.isTransientExternalDocument)
+                    )
                 )
                 Button(language.text("Search Workspace")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.search, object: nil)
@@ -443,6 +462,7 @@ struct NotesWindow: View {
     @State private var secondaryOutlineHeadings: [MarkdownOutlineHeading] = []
     @State private var secondaryOutgoingLinkPresentations: [RelationshipLinkPresentation] = []
     @State private var secondaryJumpRequest: SecondaryNoteJumpRequest? = nil
+    @State private var secondaryFindRequestSequence: UInt64 = 0
     @StateObject private var secondaryPDFReaderController = PDFReaderController()
     @State private var multiSelectedSidebarURLs: [URL] = []
     @State private var isPrimaryDropTargeted = false
@@ -775,6 +795,47 @@ struct NotesWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.insertPDFCitationAtCursor)) { _ in
             insertPDFCitationAtCursor()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.saveDocument)) { _ in
+            Task { @MainActor in
+                if secondaryPane != nil && activePane == .secondary, let session = secondarySession {
+                    _ = await DocumentSessionPersistence.flush(session)
+                } else if model.hasActiveMarkdownDocument && model.externalBody == nil {
+                    _ = await model.saveAsync()
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.switchActivePane)) { _ in
+            guard secondaryPane != nil else { return }
+            activePane = (activePane == .primary) ? .secondary : .primary
+        }
+        .onChange(of: activePane) { _, _ in
+            syncDualPaneCommandState()
+        }
+        .onChange(of: secondaryPane?.fileURL?.standardizedFileURL.path) { _, _ in
+            syncDualPaneCommandState()
+        }
+        .onChange(of: secondaryPane == nil) { _, _ in
+            syncDualPaneCommandState()
+        }
+        .onAppear {
+            syncDualPaneCommandState()
+        }
+    }
+
+    private func syncDualPaneCommandState() {
+        let hasSecondary = secondaryPane != nil
+        let isSecondary = hasSecondary && activePane == .secondary
+        let secMarkdown = secondaryPane?.markdownSession != nil
+        let secPDF: Bool
+        if case .pdf = secondaryPane {
+            secPDF = true
+        } else {
+            secPDF = false
+        }
+        if model.hasSecondaryPane != hasSecondary { model.hasSecondaryPane = hasSecondary }
+        if model.activePaneIsSecondary != isSecondary { model.activePaneIsSecondary = isSecondary }
+        if model.secondaryPaneHasMarkdown != secMarkdown { model.secondaryPaneHasMarkdown = secMarkdown }
+        if model.secondaryPaneHasPDF != secPDF { model.secondaryPaneHasPDF = secPDF }
     }
 
     private var workspaceDerivedContent: some View {
@@ -1673,8 +1734,21 @@ struct NotesWindow: View {
     }
 
     private func findInCurrentFile() {
-        // PDF owns its own native PDFKit match navigator and handles this event.
-        if activePDFFileURL != nil { return }
+        if secondaryPane != nil && activePane == .secondary {
+            if secondarySession != nil {
+                secondaryFindRequestSequence &+= 1
+            } else if case .pdf = secondaryPane {
+                secondaryPDFReaderController.showFindPanel()
+            }
+            return
+        }
+        // PDF owns its own native PDFKit match navigator unless the user's
+        // cursor is actively inside the paired Study Note Markdown editor.
+        let editingStudyNote = model.previewPDF != nil
+            && model.selected != nil
+            && !showingMindMap
+            && MarkdownNativeCommand.activeTextView() != nil
+        if activePDFFileURL != nil && !editingStudyNote { return }
         guard !model.isTransientExternalDocument,
               model.hasActiveMarkdownDocument,
               model.externalBody == nil else { return }
@@ -5023,7 +5097,7 @@ struct NotesWindow: View {
                         .keyboardShortcut("\\", modifiers: .command)
 
                         Button("") {
-                            guard secondarySession != nil else { return }
+                            guard let secondaryPane, !secondaryPane.isEmptyPicker else { return }
                             Task { await swapPrimaryAndSecondaryNote() }
                         }
                         .keyboardShortcut("\\", modifiers: [.command, .option])
@@ -6613,6 +6687,7 @@ struct NotesWindow: View {
                 url: url,
                 targetPage: model.previewLeafnotePage,
                 navigationSequence: model.previewLeafnoteNavigationSequence,
+                isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
                 onRequestPro: { showingProUpsell = true }
             )
@@ -6725,6 +6800,7 @@ struct NotesWindow: View {
                         isActive: activePane == .secondary,
                         pdfReaderController: secondaryPDFReaderController,
                         jumpRequest: secondaryJumpRequest,
+                        findRequestSequence: secondaryFindRequestSequence,
                         theme: theme,
                         fontAdjustment: fontAdjustment,
                         lineAdjustment: lineAdjustment,
@@ -6738,7 +6814,7 @@ struct NotesWindow: View {
                         onActivate: { activePane = .secondary },
                         onSelectFile: { url in openSecondaryFile(url) },
                         onOpenInternalLink: { url, source in
-                            _ = model.openInternalLink(url, relativeTo: source)
+                            openSecondaryInternalLink(url, relativeTo: source)
                         },
                         onSwitchFile: { openQuickPickerForSecondaryPane() },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
@@ -6934,6 +7010,7 @@ struct NotesWindow: View {
                 url: leafnote,
                 targetPage: model.previewLeafnotePage,
                 navigationSequence: model.previewLeafnoteNavigationSequence,
+                isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
                 onRequestPro: { showingProUpsell = true }
             )
@@ -6948,7 +7025,34 @@ struct NotesWindow: View {
         }
     }
 
-    private func openSecondaryFile(_ url: URL) {
+    private func openSecondaryInternalLink(_ url: URL, relativeTo source: URL?) {
+        let raw = url.relativeString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.hasPrefix("#"),
+           let session = secondarySession,
+           let fragment = WorkspaceFiles.knowledgeFragment(in: raw),
+           let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
+            activePane = .secondary
+            secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+            model.message = nil
+            return
+        }
+
+        let openInPrimary = NSEvent.modifierFlags.contains(.option)
+        _ = model.openInternalLink(url, relativeTo: source, openResolved: { resolved, fragment in
+            let std = resolved.standardizedFileURL
+            if openInPrimary {
+                openURLInPane(std, pane: .primary)
+                model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
+            } else if currentPrimaryURL?.standardizedFileURL == std {
+                activePane = .primary
+                model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
+            } else {
+                openSecondaryFile(std, fragment: fragment)
+            }
+        })
+    }
+
+    private func openSecondaryFile(_ url: URL, fragment: String? = nil) {
         let targetURL = url.standardizedFileURL
         if let primary = currentPrimaryURL,
            primary.standardizedFileURL == targetURL {
@@ -6956,7 +7060,7 @@ struct NotesWindow: View {
         }
         let ext = targetURL.pathExtension.lowercased()
         if ["md", "markdown", "txt"].contains(ext) {
-            openSecondaryNote(targetURL)
+            openSecondaryNote(targetURL, fragment: fragment)
             return
         }
         let existingSession = secondarySession
@@ -6993,7 +7097,7 @@ struct NotesWindow: View {
         }
     }
 
-    private func openSecondaryNote(_ url: URL) {
+    private func openSecondaryNote(_ url: URL, fragment: String? = nil) {
         guard ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()) else { return }
         let targetURL = url.standardizedFileURL
         if let primary = currentPrimaryURL,
@@ -7040,6 +7144,10 @@ struct NotesWindow: View {
                 }
                 workbenchState.openSecondary(.markdown(session.id))
                 syncSplitScrollEnabled()
+                if let fragment,
+                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: content) {
+                    secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+                }
             case .failure(let error):
                 model.message = "\(language.text("Could not open note")): \(error.localizedDescription)"
             }
@@ -7331,7 +7439,8 @@ struct NotesWindow: View {
                     }
                 }
             },
-            onReload: { model.reloadPreviewPDF() }
+            onReload: { model.reloadPreviewPDF() },
+            isActive: secondaryPane == nil || activePane == .primary
         )
         .id(model.previewPDFReloadSequence)
     }
@@ -7387,12 +7496,13 @@ struct NotesWindow: View {
     }
 
     @MainActor
-    private func exportCurrentPDFAnnotationsToNote() {
+    private func exportCurrentPDFAnnotationsToNote(for targetPDF: URL? = nil) {
         guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else {
             showingProUpsell = true
             return
         }
-        guard let pdf = model.previewPDF, let root = model.root else { return }
+        guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF,
+              let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
         let markdown = pdfAnnotationStore.exportMarkdown(for: pdf, in: root, chinese: isChinese)
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -7409,13 +7519,18 @@ struct NotesWindow: View {
         do {
             try markdown.write(to: candidate, atomically: true, encoding: .utf8)
             model.refresh()
-            model.openStudyNote(candidate)
-            showingMindMap = false
-            compactStudyShowsStudyPane = true
-            setReadingMode(.read, identity: candidate.path)
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 150_000_000)
-                syncPDFOverlays()
+            if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
+                model.openStudyNote(candidate)
+                showingMindMap = false
+                compactStudyShowsStudyPane = true
+                setReadingMode(.read, identity: candidate.path)
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    syncPDFOverlays()
+                }
+            } else {
+                activePane = .primary
+                model.openFile(candidate)
             }
         } catch {
             return

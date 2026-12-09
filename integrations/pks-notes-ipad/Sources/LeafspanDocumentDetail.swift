@@ -12,6 +12,8 @@ struct LeafspanDocumentDetail: View {
     var initialPDFPage: Int? = nil
     var onPDFPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
+    var isActive: Bool = true
+    var onActivate: (() -> Void)? = nil
 
     var body: some View {
         Group {
@@ -21,7 +23,9 @@ struct LeafspanDocumentDetail: View {
                     MarkdownFilePreview(
                         url: document.url,
                         initialPresentationMode: initialPresentationMode,
-                        onPresentationModeChange: onPresentationModeChange
+                        onPresentationModeChange: onPresentationModeChange,
+                        isActive: isActive,
+                        onActivate: onActivate
                     )
                 case .pdf:
                     PDFFilePreview(
@@ -156,6 +160,8 @@ private struct MarkdownFilePreview: View {
     var onOpenLink: ((URL) -> Bool)? = nil
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var isActive: Bool = true
+    var onActivate: (() -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
@@ -401,7 +407,7 @@ private struct MarkdownFilePreview: View {
         }
         .focusedSceneValue(
             \.leafspanDocumentCommands,
-            documentCommandActions
+            isActive ? documentCommandActions : nil
         )
         .onDisappear {
             autosaveTask?.cancel()
@@ -930,6 +936,7 @@ private struct MarkdownFilePreview: View {
 
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
+        onActivate?()
         expandedRichBlock = nil
         mode = newMode
         onPresentationModeChange?(newMode.sharedMode)

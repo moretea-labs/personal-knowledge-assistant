@@ -78,6 +78,10 @@ final class NotesModel: ObservableObject {
     @Published private(set) var matchJumpSequence = 0
     @Published private(set) var matchedQuery = ""
     @Published private(set) var markdownAnchorRequest: MarkdownAnchorRequest?
+    @Published var activePaneIsSecondary: Bool = false
+    @Published var secondaryPaneHasMarkdown: Bool = false
+    @Published var secondaryPaneHasPDF: Bool = false
+    @Published var hasSecondaryPane: Bool = false
     let documentContentState = WorkspaceDocumentContentState()
     let searchState = WorkspaceSearchPresentationState()
     var query: String {
@@ -3772,7 +3776,7 @@ final class NotesModel: ObservableObject {
         requestMarkdownAnchor("", note: selected, sectionID: sectionID)
     }
 
-    private func requestMarkdownAnchorIfNavigationStarted(_ fragment: String?, note: URL) {
+    func requestMarkdownAnchorIfNavigationStarted(_ fragment: String?, note: URL) {
         guard let fragment else { return }
         let target = note.standardizedFileURL
         guard selected?.standardizedFileURL == target
@@ -3877,7 +3881,8 @@ final class NotesModel: ObservableObject {
     func openKnowledgeLink(
         _ target: String,
         relativeTo linkSource: URL? = nil,
-        onUnresolved: (() -> Void)? = nil
+        onUnresolved: (() -> Void)? = nil,
+        openResolved: ((_ resolved: URL, _ fragment: String?) -> Void)? = nil
     ) -> Bool {
         let value = target.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return false }
@@ -3929,14 +3934,14 @@ final class NotesModel: ObservableObject {
         if let linkURL = directURL,
            let direct = WorkspaceFiles.resolve(linkURL, from: anchorSource, in: root),
            FileManager.default.fileExists(atPath: direct.path) {
-            openResolvedKnowledgeLink(value, resolved: direct)
+            openResolvedKnowledgeLink(value, resolved: direct, openResolved: openResolved)
             return true
         }
 
         if globalFileIndexReady,
            let fileIndex = globalFileIndexSnapshot,
            let resolved = fileIndex.resolve(value, from: anchorSource) {
-            openResolvedKnowledgeLink(value, resolved: resolved)
+            openResolvedKnowledgeLink(value, resolved: resolved, openResolved: openResolved)
             return true
         }
 
@@ -3968,7 +3973,7 @@ final class NotesModel: ObservableObject {
             }
 
             self.message = nil
-            self.openResolvedKnowledgeLink(value, resolved: resolved)
+            self.openResolvedKnowledgeLink(value, resolved: resolved, openResolved: openResolved)
         }
         return true
     }
@@ -3994,7 +3999,17 @@ final class NotesModel: ObservableObject {
         return nil
     }
 
-    private func openResolvedKnowledgeLink(_ value: String, resolved: URL) {
+    private func openResolvedKnowledgeLink(
+        _ value: String,
+        resolved: URL,
+        openResolved: ((_ resolved: URL, _ fragment: String?) -> Void)? = nil
+    ) {
+        if let openResolved {
+            let ext = resolved.pathExtension.lowercased()
+            let fragment = ext == "pdf" ? nil : WorkspaceFiles.knowledgeFragment(in: value)
+            openResolved(resolved, fragment)
+            return
+        }
         let linkURL = URL(string: value)
         let ext = resolved.pathExtension.lowercased()
         let isPDF = ext == "pdf"
@@ -4014,10 +4029,16 @@ final class NotesModel: ObservableObject {
     func openInternalLink(
         _ url: URL,
         relativeTo linkSource: URL? = nil,
-        onUnresolved: (() -> Void)? = nil
+        onUnresolved: (() -> Void)? = nil,
+        openResolved: ((_ resolved: URL, _ fragment: String?) -> Void)? = nil
     ) -> Bool {
         guard url.scheme == nil || url.isFileURL else { return false }
-        return openKnowledgeLink(url.relativeString, relativeTo: linkSource, onUnresolved: onUnresolved)
+        return openKnowledgeLink(
+            url.relativeString,
+            relativeTo: linkSource,
+            onUnresolved: onUnresolved,
+            openResolved: openResolved
+        )
     }
 
     /// Only owned regular files and real directories inside the active vault

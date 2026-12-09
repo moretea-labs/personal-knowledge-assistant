@@ -528,6 +528,7 @@ struct LeafnoteCanvasView: View {
     let url: URL
     var targetPage: Int? = nil
     var navigationSequence: UInt64 = 0
+    var isActive: Bool = true
     var proUnlocked: Bool = true
     var onRequestPro: (() -> Void)? = nil
 
@@ -710,7 +711,9 @@ struct LeafnoteCanvasView: View {
             }
         }
         .background {
-            keyboardShortcutBridges
+            if isActive {
+                keyboardShortcutBridges
+            }
         }
         .task(id: url) {
             await loadPackage()
@@ -920,7 +923,7 @@ struct LeafnoteCanvasView: View {
                 // Transparent AppKit scroll-pan, pinch/Cmd-scroll zoom, hold-Space pan & Figma shortcuts
                 LeafnoteViewportGestureCapture(
                     isEnabled: true,
-                    isShortcutsEnabled: inlineEditingNodeID == nil && connectorPopoverID == nil && stylePopoverNodeID == nil,
+                    isShortcutsEnabled: isActive && inlineEditingNodeID == nil && connectorPopoverID == nil && stylePopoverNodeID == nil,
                     onPan: { delta in
                         panOffset = CGSize(
                             width: panOffset.width + delta.width,
@@ -1666,7 +1669,7 @@ struct LeafnoteCanvasView: View {
                     .buttonStyle(.plain)
                     .disabled(undoStack.isEmpty)
                     .opacity(LeafspanSemanticTokens.enabledOpacity(!undoStack.isEmpty))
-                    .keyboardShortcut("z", modifiers: .command)
+                    .modifier(LeafnoteConditionalShortcut(enabled: isActive, key: "z", modifiers: .command))
                     .help(language.text("Undo shape edit (⌘Z)"))
 
                     Button {
@@ -1679,7 +1682,7 @@ struct LeafnoteCanvasView: View {
                     .buttonStyle(.plain)
                     .disabled(redoStack.isEmpty)
                     .opacity(LeafspanSemanticTokens.enabledOpacity(!redoStack.isEmpty))
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .modifier(LeafnoteConditionalShortcut(enabled: isActive, key: "z", modifiers: [.command, .shift]))
                     .help(language.text("Redo shape edit (⇧⌘Z)"))
                 }
             }
@@ -1813,7 +1816,7 @@ struct LeafnoteCanvasView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut("0", modifiers: .command)
+                .modifier(LeafnoteConditionalShortcut(enabled: isActive, key: "0", modifiers: .command))
                 .help(language.text("Reset zoom to 100% (⌘0)"))
 
                 Button {
@@ -1837,7 +1840,7 @@ struct LeafnoteCanvasView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut("1", modifiers: .command)
+                    .modifier(LeafnoteConditionalShortcut(enabled: isActive, key: "1", modifiers: .command))
                     .help(language.text("Fit all shapes to canvas (⌘1)"))
                 }
             }
@@ -1868,42 +1871,51 @@ struct LeafnoteCanvasView: View {
 
     private var keyboardShortcutBridges: some View {
         Group {
-            Button("") {
-                guard isEditingVectors, inlineEditingNodeID == nil else { return }
-                if selectedNodeIDs.count > 1 {
-                    deleteSelectedNodes()
-                } else if let nodeID = selectedNodeID {
-                    deleteNode(nodeID)
-                } else if let connID = selectedConnectorID {
-                    deleteConnector(connID)
-                    selectedConnectorID = nil
+            if inlineEditingNodeID == nil && connectorPopoverID == nil && stylePopoverNodeID == nil {
+                Button("") {
+                    guard isActive, isEditingVectors, inlineEditingNodeID == nil else { return }
+                    if selectedNodeIDs.count > 1 {
+                        deleteSelectedNodes()
+                    } else if let nodeID = selectedNodeID {
+                        deleteNode(nodeID)
+                    } else if let connID = selectedConnectorID {
+                        deleteConnector(connID)
+                        selectedConnectorID = nil
+                    }
                 }
+                .keyboardShortcut(.delete, modifiers: [])
+
+                Button("") {
+                    guard isActive, isEditingVectors, inlineEditingNodeID == nil else { return }
+                    if selectedNodeIDs.count > 1 {
+                        duplicateSelectedNodes()
+                    } else if let nodeID = selectedNodeID,
+                              let node = activeNodes.first(where: { $0.id == nodeID }) {
+                        duplicateNode(node)
+                    }
+                }
+                .keyboardShortcut("d", modifiers: .command)
+
+                Button("") {
+                    guard isActive, isEditingVectors, inlineEditingNodeID == nil,
+                          let nodeID = selectedNodeID,
+                          let node = activeNodes.first(where: { $0.id == nodeID }) else { return }
+                    let created = addConnectedStep(from: node)
+                    if let created {
+                        beginInlineEdit(for: created)
+                    }
+                }
+                .keyboardShortcut(.tab, modifiers: [])
+
+                Button("") { stepZoom(by: 0.15) }
+                    .keyboardShortcut("=", modifiers: .command)
+
+                Button("") { stepZoom(by: -0.15) }
+                    .keyboardShortcut("-", modifiers: .command)
             }
-            .keyboardShortcut(.delete, modifiers: [])
 
             Button("") {
-                guard isEditingVectors, inlineEditingNodeID == nil else { return }
-                if selectedNodeIDs.count > 1 {
-                    duplicateSelectedNodes()
-                } else if let nodeID = selectedNodeID,
-                          let node = activeNodes.first(where: { $0.id == nodeID }) {
-                    duplicateNode(node)
-                }
-            }
-            .keyboardShortcut("d", modifiers: .command)
-
-            Button("") {
-                guard isEditingVectors, inlineEditingNodeID == nil,
-                      let nodeID = selectedNodeID,
-                      let node = activeNodes.first(where: { $0.id == nodeID }) else { return }
-                let created = addConnectedStep(from: node)
-                if let created {
-                    beginInlineEdit(for: created)
-                }
-            }
-            .keyboardShortcut(.tab, modifiers: [])
-
-            Button("") {
+                guard isActive else { return }
                 if inlineEditingNodeID != nil {
                     inlineEditingNodeID = nil
                     inlineFieldFocused = false
@@ -1922,12 +1934,6 @@ struct LeafnoteCanvasView: View {
                 }
             }
             .keyboardShortcut(.escape, modifiers: [])
-
-            Button("") { stepZoom(by: 0.15) }
-                .keyboardShortcut("=", modifiers: .command)
-
-            Button("") { stepZoom(by: -0.15) }
-                .keyboardShortcut("-", modifiers: .command)
         }
         .labelsHidden()
         .opacity(0)
@@ -4193,5 +4199,19 @@ enum LeafnotePageOperations {
         guard let index = latest.pages.firstIndex(where: { $0.id == pageID }) else { return nil }
         _ = LeafspanDiagramMutator.deletePage(at: index, in: &latest)
         return max(0, min(index, latest.pages.count - 1))
+    }
+}
+
+private struct LeafnoteConditionalShortcut: ViewModifier {
+    let enabled: Bool
+    let key: KeyEquivalent
+    let modifiers: EventModifiers
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.keyboardShortcut(key, modifiers: modifiers)
+        } else {
+            content
+        }
     }
 }

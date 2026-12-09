@@ -61,11 +61,21 @@ enum SecondaryPaneContent {
     }
 }
 
+private final class FocusAwareSecondaryPDFView: PDFView {
+    var onActivate: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onActivate?()
+        super.mouseDown(with: event)
+    }
+}
+
 /// Lightweight, self-contained PDFKit viewer for the secondary split pane so
 /// users can view PDF + PDF, PDF + Whiteboard, or PDF + Image independently.
 struct StandaloneSecondaryPDFView: NSViewRepresentable {
     let url: URL
     var controller: PDFReaderController? = nil
+    var onActivate: (() -> Void)? = nil
 
     final class Coordinator {
         var loadedURL: URL?
@@ -77,7 +87,8 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
+        let view = FocusAwareSecondaryPDFView()
+        view.onActivate = onActivate
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
@@ -88,6 +99,9 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: PDFView, context: Context) {
+        if let focusAware = nsView as? FocusAwareSecondaryPDFView {
+            focusAware.onActivate = onActivate
+        }
         context.coordinator.controller = controller
         loadIfNeeded(into: nsView, coordinator: context.coordinator)
     }
@@ -133,6 +147,7 @@ struct SecondaryWorkspacePaneView: View {
     let isActive: Bool
     var pdfReaderController: PDFReaderController? = nil
     var jumpRequest: SecondaryNoteJumpRequest? = nil
+    var findRequestSequence: UInt64 = 0
     let theme: NotesTheme
     let fontAdjustment: Double
     let lineAdjustment: Double
@@ -163,6 +178,8 @@ struct SecondaryWorkspacePaneView: View {
                     isActive: isActive,
                     showsScrollOutlineRail: isActive || isPaneHovered,
                     jumpRequest: jumpRequest,
+                    findRequestSequence: findRequestSequence,
+                    onActivate: onActivate,
                     theme: theme,
                     fontAdjustment: fontAdjustment,
                     lineAdjustment: lineAdjustment,
@@ -279,14 +296,19 @@ struct SecondaryWorkspacePaneView: View {
         case .emptyPicker:
             emptyPickerView
         case .pdf(let url):
-            StandaloneSecondaryPDFView(url: url, controller: pdfReaderController)
-                .id(url.standardizedFileURL)
+            StandaloneSecondaryPDFView(
+                url: url,
+                controller: pdfReaderController,
+                onActivate: onActivate
+            )
+            .id(url.standardizedFileURL)
         case .image(let url):
             ImageReaderView(url: url, language: language)
                 .id(url.standardizedFileURL)
         case .leafnote(let url):
             LeafnoteCanvasView(
                 url: url,
+                isActive: isActive,
                 proUnlocked: proUnlocked,
                 onRequestPro: onRequestPro
             )

@@ -31,6 +31,8 @@ struct SecondaryNotePaneView: View {
     var isActive: Bool = false
     var showsScrollOutlineRail: Bool = true
     var jumpRequest: SecondaryNoteJumpRequest? = nil
+    var findRequestSequence: UInt64 = 0
+    var onActivate: (() -> Void)? = nil
     let theme: NotesTheme
     let fontAdjustment: Double
     let lineAdjustment: Double
@@ -58,8 +60,10 @@ struct SecondaryNotePaneView: View {
     @State private var outlineHeadings: [MarkdownOutlineHeading] = []
     @State private var headingTitles: [Int: String] = [:]
     @State private var lastHandledJumpID: UUID?
+    @State private var lastHandledFindSequence: UInt64 = 0
     @StateObject private var headingLocationStore = MarkdownHeadingLocationStore()
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
+    @StateObject private var editorFocusObserver = SecondaryEditorFocusObserver()
 
     private var scrollHeadings: [MarkdownOutlineHeading] {
         MarkdownOutline.scrollHeadings(from: outlineHeadings)
@@ -106,6 +110,7 @@ struct SecondaryNotePaneView: View {
             }
         }
         .onDisappear {
+            editorFocusObserver.detach()
             editorPositionTracker.detach()
             let pendingSave = saveTask
             saveTask = nil
@@ -174,6 +179,7 @@ struct SecondaryNotePaneView: View {
                     cornerRadius: LeafspanRawTokens.Radius.smallControl,
                     symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
                 ) {
+                    onActivate?()
                     if session.readingMode == .edit {
                         runAfterSaveFlush {
                             session.readingMode = .read
@@ -267,6 +273,9 @@ struct SecondaryNotePaneView: View {
                         let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
                         editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
                         editorPositionTracker.attach(to: textView, identity: identity)
+                        editorFocusObserver.attach(to: textView) {
+                            onActivate?()
+                        }
                     }
                     .frame(width: 0, height: 0)
                 }
@@ -289,10 +298,32 @@ struct SecondaryNotePaneView: View {
                 .onChange(of: jumpRequest?.id) { _, _ in
                     applyPendingEditorJump()
                 }
+                .onChange(of: findRequestSequence) { _, _ in
+                    applyPendingFindRequest()
+                }
                 .onAppear {
                     applyPendingEditorJump()
+                    applyPendingFindRequest()
                 }
                 .accessibilityIdentifier("pks-secondary-note-editor")
+        }
+    }
+
+    private func applyPendingFindRequest() {
+        guard findRequestSequence != 0, findRequestSequence != lastHandledFindSequence else { return }
+        lastHandledFindSequence = findRequestSequence
+        if session.readingMode == .read {
+            session.readingMode = .edit
+        }
+        Task { @MainActor in
+            await Task.yield()
+            if let textView = editorFocusObserver.textView {
+                textView.usesFindBar = true
+                textView.window?.makeFirstResponder(textView)
+                let action = NSMenuItem()
+                action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+                textView.performFindPanelAction(action)
+            }
         }
     }
 
@@ -563,4 +594,33 @@ struct SecondaryNotePaneView: View {
         }
     }
 
+}
+
+@MainActor
+private final class SecondaryEditorFocusObserver: ObservableObject {
+    weak var textView: NSTextView?
+    private var observer: NSObjectProtocol?
+
+    func attach(to textView: NSTextView, onBeginEditing: @escaping () -> Void) {
+        if self.textView === textView && observer != nil { return }
+        detach()
+        self.textView = textView
+        observer = NotificationCenter.default.addObserver(
+            forName: NSText.didBeginEditingNotification,
+            object: textView,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                onBeginEditing()
+            }
+        }
+    }
+
+    func detach() {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
+        }
+        textView = nil
+    }
 }
