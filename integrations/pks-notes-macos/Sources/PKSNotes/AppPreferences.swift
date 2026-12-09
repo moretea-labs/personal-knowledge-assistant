@@ -819,6 +819,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Click or drag onto canvas": "点击或直接拖到画布任意位置",
         "Drag to resize shape": "拖拽调整图形大小",
         "Connect Arrow": "连线箭头",
+        "Arrow Mode: drag or click two shapes to connect · Esc to exit": "连线模式：拖拽或依次点击两个节点连线 · 按 Esc 退出",
+        "selected": "个已选",
+        "Duplicate": "复制",
+        "Clear": "取消选择",
+        "Move & Pan": "自由移动（拖节点/拖空白）",
+        "Box Select": "框选多选",
     ]
 }
 

@@ -143,6 +143,28 @@ enum LeafnoteSnapGuideEngine {
             height: max(44, min(420, proposed.height))
         )
     }
+
+    /// Returns IDs of all nodes whose bounding box intersects `worldRect` (used by V-tool marquee select).
+    static func nodeIDsIntersecting(
+        worldRect: CGRect,
+        in nodes: [LeafspanCanvasNode]
+    ) -> Set<String> {
+        let normalized = worldRect.standardized
+        guard normalized.width > 1 || normalized.height > 1 else { return [] }
+        var result: Set<String> = []
+        for node in nodes {
+            let nodeRect = CGRect(
+                x: node.x - node.width * 0.5,
+                y: node.y - node.height * 0.5,
+                width: node.width,
+                height: node.height
+            )
+            if nodeRect.intersects(normalized) {
+                result.insert(node.id)
+            }
+        }
+        return result
+    }
 }
 
 /// Pure viewport math for the macOS infinite flowchart canvas.
@@ -468,12 +490,18 @@ struct LeafnoteCanvasView: View {
     @State private var hasFramedInitialViewport = false
 
     @State private var isEditingVectors = true
-    @State private var activeTool: LeafnoteCanvasTool = .select
+    /// Default to `.pan` (H — Freehand mode): drag any node to move it, drag empty space to pan canvas.
+    /// Switch to `.select` (V) for marquee multi-select on empty space, `.connect` (A) for batch arrows,
+    /// or hold Spacebar anytime to force canvas panning even over dense nodes.
+    @State private var activeTool: LeafnoteCanvasTool = .pan
     @State private var isSpacePanning = false
     @State private var isOptionDuplicateDrag = false
     @State private var activeThemePreset: LeafspanDiagramThemePreset = .sketch
     @State private var showingMoreShapesPopover = false
     @State private var selectedNodeID: String?
+    @State private var selectedNodeIDs: Set<String> = []
+    @State private var marqueeStartScreen: CGPoint?
+    @State private var marqueeCurrentScreen: CGPoint?
     @State private var selectedConnectorID: String?
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
@@ -485,6 +513,7 @@ struct LeafnoteCanvasView: View {
 
     @State private var dragOffsets: [String: CGSize] = [:]
     @State private var resizePreviewSizes: [String: CGSize] = [:]
+    @GestureState private var isNodeDragGestureActive = false
     @State private var draggingNodeID: String?
     @State private var hoveredNodeID: String?
     @State private var lastTappedNodeID: String?
@@ -650,6 +679,16 @@ struct LeafnoteCanvasView: View {
                 clearDockDragState()
             }
         }
+        .onChange(of: isNodeDragGestureActive) { _, active in
+            if !active && (draggingNodeID != nil || !dragOffsets.isEmpty) {
+                draggingNodeID = nil
+                isOptionDuplicateDrag = false
+                dragOffsets.removeAll()
+                activeSnapGuideX = nil
+                activeSnapGuideY = nil
+                restoreToolCursor()
+            }
+        }
     }
 
     // MARK: - Infinite Canvas Body
@@ -687,14 +726,39 @@ struct LeafnoteCanvasView: View {
                         commitInlineEdit()
                         showingMoreShapesPopover = false
                         selectedNodeID = nil
+                        selectedNodeIDs.removeAll()
                         selectedConnectorID = nil
                         connectingFromNodeID = nil
                         stylePopoverNodeID = nil
                         connectorPopoverID = nil
                     }
                     .gesture(
-                        DragGesture(minimumDistance: 2)
+                        DragGesture(minimumDistance: 2, coordinateSpace: .named("leafnote-canvas"))
                             .onChanged { val in
+                                // In V (Select/Marquee) mode (unless Space is held), dragging empty space draws a multi-select box!
+                                if effectiveTool == .select && isEditingVectors {
+                                    if marqueeStartScreen == nil {
+                                        commitInlineEdit()
+                                        showingMoreShapesPopover = false
+                                        marqueeStartScreen = val.startLocation
+                                    }
+                                    marqueeCurrentScreen = val.location
+                                    if let start = marqueeStartScreen {
+                                        let wStart = worldPoint(forScreen: start)
+                                        let wEnd = worldPoint(forScreen: val.location)
+                                        let worldRect = CGRect(
+                                            x: min(wStart.x, wEnd.x),
+                                            y: min(wStart.y, wEnd.y),
+                                            width: abs(wEnd.x - wStart.x),
+                                            height: abs(wEnd.y - wStart.y)
+                                        )
+                                        let hits = LeafnoteSnapGuideEngine.nodeIDsIntersecting(worldRect: worldRect, in: activeNodes)
+                                        selectedNodeIDs = hits
+                                        selectedNodeID = hits.count == 1 ? hits.first : nil
+                                    }
+                                    return
+                                }
+                                // In H (default Freehand), Connect, or Hold-Space mode: dragging empty space pans the canvas
                                 if canvasDragBaseOffset == nil {
                                     canvasDragBaseOffset = panOffset
                                     NSCursor.closedHand.set()
@@ -707,12 +771,13 @@ struct LeafnoteCanvasView: View {
                                 }
                             }
                             .onEnded { _ in
-                                canvasDragBaseOffset = nil
-                                if effectiveTool == .pan {
-                                    NSCursor.openHand.set()
-                                } else {
-                                    NSCursor.arrow.set()
+                                if marqueeStartScreen != nil {
+                                    marqueeStartScreen = nil
+                                    marqueeCurrentScreen = nil
+                                    return
                                 }
+                                canvasDragBaseOffset = nil
+                                restoreToolCursor()
                             }
                     )
 
@@ -754,6 +819,26 @@ struct LeafnoteCanvasView: View {
                 if let dragShape = dockDragShape, let dragScreen = dockDragScreenPoint {
                     dockDragGhostPreview(shape: dragShape, title: dockDragTitle, atScreen: dragScreen)
                         .allowsHitTesting(false)
+                }
+
+                // Live marquee selection rectangle when dragging empty space in V (Select/Marquee) mode
+                if let mStart = marqueeStartScreen, let mCurr = marqueeCurrentScreen {
+                    let rect = CGRect(
+                        x: min(mStart.x, mCurr.x),
+                        y: min(mStart.y, mCurr.y),
+                        width: abs(mCurr.x - mStart.x),
+                        height: abs(mCurr.y - mStart.y)
+                    )
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.10))
+                        .overlay(
+                            Rectangle()
+                                .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1)
+                        )
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                        .allowsHitTesting(false)
+                        .zIndex(45)
                 }
 
                 // Empty state guidance
@@ -821,8 +906,11 @@ struct LeafnoteCanvasView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if connectingFromNodeID != nil {
+                if connectingFromNodeID != nil || activeTool == .connect {
                     connectingBanner
+                        .padding(.top, 10)
+                } else if selectedNodeIDs.count > 1 {
+                    multiSelectBanner
                         .padding(.top, 10)
                 }
             }
@@ -1040,12 +1128,17 @@ struct LeafnoteCanvasView: View {
 
     private var connectingBanner: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.right.circle.fill")
+            Image(systemName: "arrow.up.right.circle.fill")
                 .foregroundStyle(Color.accentColor)
-            Text(language.text("Click another shape to connect"))
-                .font(.caption.weight(.medium))
-            Button(language.text("Cancel")) {
+            Text(
+                connectingFromNodeID != nil
+                    ? language.text("Click another shape to connect")
+                    : language.text("Arrow Mode: drag or click two shapes to connect · Esc to exit")
+            )
+            .font(.caption.weight(.medium))
+            Button(language.text("Done")) {
                 connectingFromNodeID = nil
+                selectTool(.pan)
             }
             .buttonStyle(.borderless)
             .font(.caption.weight(.semibold))
@@ -1056,22 +1149,55 @@ struct LeafnoteCanvasView: View {
         .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.3), lineWidth: 0.75))
     }
 
+    private var multiSelectBanner: some View {
+        HStack(spacing: 10) {
+            Text("\(selectedNodeIDs.count) \(language.text("selected"))")
+                .font(.caption.weight(.semibold))
+            Button {
+                duplicateSelectedNodes()
+            } label: {
+                Label(language.text("Duplicate"), systemImage: "plus.square.on.square")
+                    .font(.caption)
+            }
+            .buttonStyle(.borderless)
+            Button(role: .destructive) {
+                deleteSelectedNodes()
+            } label: {
+                Label(language.text("Delete"), systemImage: "trash")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            .buttonStyle(.borderless)
+            Button(language.text("Clear")) {
+                selectedNodeIDs.removeAll()
+                selectedNodeID = nil
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.75))
+    }
+
     private var floatingCreationDock: some View {
         HStack(spacing: 4) {
             if isInfiniteCanvas {
                 dockToolButton(
-                    icon: "cursorarrow",
-                    label: "\(language.text("Select")) (V)",
-                    selected: effectiveTool == .select
-                ) {
-                    selectTool(.select)
-                }
-                dockToolButton(
                     icon: "hand.raised",
-                    label: "\(language.text("Pan")) (H / Space)",
+                    label: "\(language.text("Move & Pan")) (H)",
                     selected: effectiveTool == .pan
                 ) {
                     selectTool(.pan)
+                }
+                dockToolButton(
+                    icon: "cursorarrow",
+                    label: "\(language.text("Box Select")) (V)",
+                    selected: effectiveTool == .select
+                ) {
+                    selectTool(.select)
                 }
                 dockToolButton(
                     icon: "arrow.up.right",
@@ -1172,7 +1298,7 @@ struct LeafnoteCanvasView: View {
                 let dist = hypot(val.translation.width, val.translation.height)
                 guard dist >= 6, isInfiniteCanvas else { return }
                 if dockDragShape == nil {
-                    activeTool = .select
+                    activeTool = .pan
                     commitInlineEdit()
                     dockDragShape = shape
                     dockDragTitle = defaultTitle
@@ -1193,7 +1319,7 @@ struct LeafnoteCanvasView: View {
                     showingMoreShapesPopover = false
                 }
 
-                activeTool = .select
+                activeTool = .pan
                 commitInlineEdit()
                 if wasDragging && isInfiniteCanvas {
                     // Drop directly at the exact cursor/snapped world coordinate; keep selected & immediately draggable.
@@ -1656,7 +1782,9 @@ struct LeafnoteCanvasView: View {
         Group {
             Button("") {
                 guard isEditingVectors, inlineEditingNodeID == nil else { return }
-                if let nodeID = selectedNodeID {
+                if selectedNodeIDs.count > 1 {
+                    deleteSelectedNodes()
+                } else if let nodeID = selectedNodeID {
                     deleteNode(nodeID)
                 } else if let connID = selectedConnectorID {
                     deleteConnector(connID)
@@ -1666,10 +1794,13 @@ struct LeafnoteCanvasView: View {
             .keyboardShortcut(.delete, modifiers: [])
 
             Button("") {
-                guard isEditingVectors, inlineEditingNodeID == nil,
-                      let nodeID = selectedNodeID,
-                      let node = activeNodes.first(where: { $0.id == nodeID }) else { return }
-                duplicateNode(node)
+                guard isEditingVectors, inlineEditingNodeID == nil else { return }
+                if selectedNodeIDs.count > 1 {
+                    duplicateSelectedNodes()
+                } else if let nodeID = selectedNodeID,
+                          let node = activeNodes.first(where: { $0.id == nodeID }) {
+                    duplicateNode(node)
+                }
             }
             .keyboardShortcut("d", modifiers: .command)
 
@@ -1690,10 +1821,12 @@ struct LeafnoteCanvasView: View {
                     inlineFieldFocused = false
                 } else if connectingFromNodeID != nil {
                     connectingFromNodeID = nil
-                } else if activeTool != .select {
-                    selectTool(.select)
+                    if activeTool == .connect { selectTool(.pan) }
+                } else if activeTool != .pan {
+                    selectTool(.pan)
                 } else {
                     selectedNodeID = nil
+                    selectedNodeIDs.removeAll()
                     selectedConnectorID = nil
                     stylePopoverNodeID = nil
                     connectorPopoverID = nil
@@ -2000,9 +2133,11 @@ struct LeafnoteCanvasView: View {
     }
 
     private func nodeLayer(for node: LeafspanCanvasNode) -> some View {
-        let isSelected = selectedNodeID == node.id && isEditingVectors
+        let isInMultiSelection = selectedNodeIDs.contains(node.id)
+        let isSelected = (selectedNodeID == node.id || isInMultiSelection) && isEditingVectors
+        let isSingleSelected = selectedNodeID == node.id && selectedNodeIDs.count <= 1 && isEditingVectors
         let isHovered = hoveredNodeID == node.id && isEditingVectors
-        let isDragging = draggingNodeID == node.id
+        let isDragging = draggingNodeID == node.id || (draggingNodeID != nil && dragOffsets[node.id] != nil)
         let isSource = connectingFromNodeID == node.id && isEditingVectors
         let isDropTarget = dragConnectHoveredTargetID == node.id
         let isInlineEditing = inlineEditingNodeID == node.id && isEditingVectors
@@ -2180,6 +2315,7 @@ struct LeafnoteCanvasView: View {
                     .minimumScaleFactor(0.72)
                     .padding(.horizontal, (node.shape == .diamond ? 22 : 12) * zoomScale)
                     .padding(.vertical, 8 * zoomScale)
+                    .allowsHitTesting(false)
             }
         }
         .frame(width: w, height: h)
@@ -2193,7 +2329,7 @@ struct LeafnoteCanvasView: View {
             if hovering {
                 hoveredNodeID = node.id
                 if isEditingVectors && !isInlineEditing && draggingNodeID == nil {
-                    if effectiveTool == .pan {
+                    if isSpacePanning {
                         NSCursor.openHand.set()
                     } else if effectiveTool == .connect {
                         NSCursor.crosshair.set()
@@ -2205,24 +2341,21 @@ struct LeafnoteCanvasView: View {
                 if hoveredNodeID == node.id {
                     hoveredNodeID = nil
                     if draggingNodeID == nil {
-                        if effectiveTool == .pan {
-                            NSCursor.openHand.set()
-                        } else if effectiveTool == .connect {
-                            NSCursor.crosshair.set()
-                        } else {
-                            NSCursor.arrow.set()
-                        }
+                        restoreToolCursor()
                     }
                 }
             }
         }
         .gesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
+                .updating($isNodeDragGestureActive) { _, state, _ in
+                    state = true
+                }
                 .onChanged { val in
                     guard isEditingVectors, !isInlineEditing else { return }
                     let dist = hypot(val.translation.width, val.translation.height)
-                    // Hand/Pan tool or Hold-Space panning works seamlessly even when starting over a node
-                    if isInfiniteCanvas && effectiveTool == .pan {
+                    // Only Hold-Space forces canvas pan over nodes; H (Move & Pan) and V (Box Select) BOTH drag nodes!
+                    if isInfiniteCanvas && isSpacePanning {
                         guard dist >= 2 else { return }
                         if canvasDragBaseOffset == nil {
                             canvasDragBaseOffset = panOffset
@@ -2249,7 +2382,10 @@ struct LeafnoteCanvasView: View {
                     if draggingNodeID != node.id {
                         draggingNodeID = node.id
                         isOptionDuplicateDrag = NSEvent.modifierFlags.contains(.option)
-                        selectedNodeID = node.id
+                        if !selectedNodeIDs.contains(node.id) {
+                            selectedNodeIDs = [node.id]
+                            selectedNodeID = node.id
+                        }
                         selectedConnectorID = nil
                         connectingFromNodeID = nil
                         stylePopoverNodeID = nil
@@ -2257,25 +2393,38 @@ struct LeafnoteCanvasView: View {
                         showingMoreShapesPopover = false
                         NSCursor.closedHand.set()
                     }
-                    let proposedWorld = CGPoint(
-                        x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
-                        y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
-                    )
-                    let snap = LeafnoteSnapGuideEngine.snap(
-                        point: proposedWorld,
-                        excluding: isOptionDuplicateDrag ? nil : node.id,
-                        against: activeNodes
-                    )
-                    activeSnapGuideX = snap.verticalGuideX
-                    activeSnapGuideY = snap.horizontalGuideY
-                    dragOffsets[node.id] = CGSize(
-                        width: (snap.snappedWorldPoint.x - CGFloat(node.x)) * zoomScale,
-                        height: (snap.snappedWorldPoint.y - CGFloat(node.y)) * zoomScale
-                    )
+
+                    let groupIDs: Set<String> = (!isOptionDuplicateDrag && selectedNodeIDs.count > 1 && selectedNodeIDs.contains(node.id))
+                        ? selectedNodeIDs
+                        : [node.id]
+
+                    if groupIDs.count > 1 {
+                        activeSnapGuideX = nil
+                        activeSnapGuideY = nil
+                        for id in groupIDs {
+                            dragOffsets[id] = val.translation
+                        }
+                    } else {
+                        let proposedWorld = CGPoint(
+                            x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
+                            y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
+                        )
+                        let snap = LeafnoteSnapGuideEngine.snap(
+                            point: proposedWorld,
+                            excluding: isOptionDuplicateDrag ? nil : node.id,
+                            against: activeNodes
+                        )
+                        activeSnapGuideX = snap.verticalGuideX
+                        activeSnapGuideY = snap.horizontalGuideY
+                        dragOffsets[node.id] = CGSize(
+                            width: (snap.snappedWorldPoint.x - CGFloat(node.x)) * zoomScale,
+                            height: (snap.snappedWorldPoint.y - CGFloat(node.y)) * zoomScale
+                        )
+                    }
                 }
                 .onEnded { val in
                     guard isEditingVectors, !isInlineEditing else { return }
-                    if isInfiniteCanvas && effectiveTool == .pan {
+                    if isInfiniteCanvas && isSpacePanning {
                         canvasDragBaseOffset = nil
                         NSCursor.openHand.set()
                         return
@@ -2291,6 +2440,7 @@ struct LeafnoteCanvasView: View {
                             if let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id) {
                                 connectNodes(from: node.id, to: targetID)
                                 selectedNodeID = targetID
+                                selectedNodeIDs = [targetID]
                             } else {
                                 _ = addConnectedNode(from: node, at: worldPt)
                             }
@@ -2300,9 +2450,11 @@ struct LeafnoteCanvasView: View {
                                 connectNodes(from: src, to: node.id)
                                 connectingFromNodeID = nil
                                 selectedNodeID = node.id
+                                selectedNodeIDs = [node.id]
                             } else {
                                 connectingFromNodeID = node.id
                                 selectedNodeID = node.id
+                                selectedNodeIDs = [node.id]
                             }
                         }
                         return
@@ -2310,34 +2462,42 @@ struct LeafnoteCanvasView: View {
                     let wasDragging = (draggingNodeID == node.id)
                     let wasOptionDuplicate = isOptionDuplicateDrag
                     let dist = hypot(val.translation.width, val.translation.height)
+                    let groupIDs: Set<String> = (!wasOptionDuplicate && selectedNodeIDs.count > 1 && selectedNodeIDs.contains(node.id))
+                        ? selectedNodeIDs
+                        : [node.id]
                     draggingNodeID = nil
                     isOptionDuplicateDrag = false
                     activeSnapGuideX = nil
                     activeSnapGuideY = nil
+                    dragOffsets.removeAll()
                     if hoveredNodeID == node.id {
                         NSCursor.openHand.set()
                     } else {
-                        NSCursor.arrow.set()
+                        restoreToolCursor()
                     }
 
                     if wasDragging || dist >= 3 {
-                        let proposedWorld = CGPoint(
-                            x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
-                            y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
-                        )
-                        let snap = LeafnoteSnapGuideEngine.snap(
-                            point: proposedWorld,
-                            excluding: wasOptionDuplicate ? nil : node.id,
-                            against: activeNodes
-                        )
-                        dragOffsets[node.id] = nil
-                        if wasOptionDuplicate {
-                            duplicateNode(node, at: snap.snappedWorldPoint)
+                        if groupIDs.count > 1 {
+                            let dx = Double(val.translation.width / max(0.25, zoomScale))
+                            let dy = Double(val.translation.height / max(0.25, zoomScale))
+                            moveNodes(groupIDs, dx: dx, dy: dy)
                         } else {
-                            moveNode(node.id, to: snap.snappedWorldPoint)
+                            let proposedWorld = CGPoint(
+                                x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
+                                y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
+                            )
+                            let snap = LeafnoteSnapGuideEngine.snap(
+                                point: proposedWorld,
+                                excluding: wasOptionDuplicate ? nil : node.id,
+                                against: activeNodes
+                            )
+                            if wasOptionDuplicate {
+                                duplicateNode(node, at: snap.snappedWorldPoint)
+                            } else {
+                                moveNode(node.id, to: snap.snappedWorldPoint)
+                            }
                         }
                     } else {
-                        dragOffsets[node.id] = nil
                         let now = Date()
                         if lastTappedNodeID == node.id,
                            now.timeIntervalSince(lastTapTimestamp) < 0.35,
@@ -2357,7 +2517,7 @@ struct LeafnoteCanvasView: View {
         )
         .overlay {
             // Quick drag-to-connect handles on all 4 edges + bottom-right resize handle
-            if isSelected && !isInlineEditing && !isDragging {
+            if isSingleSelected && !isInlineEditing && !isDragging {
                 ForEach(LeafnoteConnectorHandleSide.allCases, id: \.self) { side in
                     let unit = side.unitOffset()
                     let offsetX = unit.x * (w + 16)
@@ -2438,7 +2598,7 @@ struct LeafnoteCanvasView: View {
             }
         }
         .overlay(alignment: .top) {
-            if isSelected && !isInlineEditing && !isDragging {
+            if isSingleSelected && !isInlineEditing && !isDragging {
                 let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
                 HStack(spacing: 6) {
                     Button {
@@ -2720,6 +2880,21 @@ struct LeafnoteCanvasView: View {
         }
     }
 
+    private func restoreToolCursor() {
+        if isSpacePanning {
+            NSCursor.openHand.set()
+            return
+        }
+        switch activeTool {
+        case .select:
+            NSCursor.arrow.set()
+        case .pan:
+            NSCursor.arrow.set()
+        case .connect:
+            NSCursor.crosshair.set()
+        }
+    }
+
     private func selectTool(_ tool: LeafnoteCanvasTool) {
         activeTool = tool
         if tool != .connect {
@@ -2727,14 +2902,7 @@ struct LeafnoteCanvasView: View {
         } else if let selectedNodeID {
             connectingFromNodeID = selectedNodeID
         }
-        switch tool {
-        case .select:
-            NSCursor.arrow.set()
-        case .pan:
-            NSCursor.openHand.set()
-        case .connect:
-            NSCursor.crosshair.set()
-        }
+        restoreToolCursor()
     }
 
     private func defaultTitle(for shape: LeafspanCanvasNodeShape) -> String {
@@ -2761,7 +2929,7 @@ struct LeafnoteCanvasView: View {
             return true
         case .addShape(let shape):
             guard isEditingVectors else { return false }
-            selectTool(.select)
+            selectTool(.pan)
             _ = addNodeAtViewportCenter(shape: shape, title: defaultTitle(for: shape))
             return true
         case .zoomIn:
@@ -2784,10 +2952,57 @@ struct LeafnoteCanvasView: View {
             zoomToSelection()
             return true
         case .nudge(let dx, let dy):
-            guard isEditingVectors, let selectedID = selectedNodeID else { return false }
+            guard isEditingVectors else { return false }
+            if selectedNodeIDs.count > 1 {
+                moveNodes(selectedNodeIDs, dx: dx, dy: dy)
+                return true
+            }
+            guard let selectedID = selectedNodeID else { return false }
             nudgeNode(selectedID, dx: dx, dy: dy)
             return true
         }
+    }
+
+    private func moveNodes(_ ids: Set<String>, dx: Double, dy: Double) {
+        guard !ids.isEmpty, var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        for idx in current.nodes.indices where ids.contains(current.nodes[idx].id) {
+            let nx = current.nodes[idx].x + dx
+            let ny = current.nodes[idx].y + dy
+            current.nodes[idx].x = isInfiniteCanvas ? nx : max(60, nx)
+            current.nodes[idx].y = isInfiniteCanvas ? ny : max(60, ny)
+        }
+        descriptor = current
+        persist(current)
+    }
+
+    private func duplicateSelectedNodes() {
+        guard !selectedNodeIDs.isEmpty, var current = descriptor else { return }
+        let sources = current.nodes.filter { selectedNodeIDs.contains($0.id) }
+        guard !sources.isEmpty else { return }
+        pushUndoSnapshot(current)
+        var newIDs: Set<String> = []
+        for source in sources {
+            let clone = LeafspanDiagramMutator.duplicateNode(source, in: &current)
+            newIDs.insert(clone.id)
+        }
+        descriptor = current
+        selectedNodeIDs = newIDs
+        selectedNodeID = newIDs.count == 1 ? newIDs.first : nil
+        persist(current)
+        flashStatus(language.text("Duplicated shape"))
+    }
+
+    private func deleteSelectedNodes() {
+        guard !selectedNodeIDs.isEmpty, var current = descriptor else { return }
+        pushUndoSnapshot(current)
+        for id in selectedNodeIDs {
+            LeafspanDiagramMutator.deleteNode(id, in: &current)
+        }
+        descriptor = current
+        selectedNodeID = nil
+        selectedNodeIDs.removeAll()
+        persist(current)
     }
 
     private func nudgeNode(_ id: String, dx: Double, dy: Double) {
@@ -3081,8 +3296,19 @@ struct LeafnoteCanvasView: View {
             connectNodes(from: srcID, to: id)
             connectingFromNodeID = nil
             selectedNodeID = id
+            selectedNodeIDs = [id]
+        } else if NSEvent.modifierFlags.contains(.shift) {
+            if selectedNodeIDs.contains(id) {
+                selectedNodeIDs.remove(id)
+                selectedNodeID = selectedNodeIDs.count == 1 ? selectedNodeIDs.first : nil
+            } else {
+                selectedNodeIDs.insert(id)
+                selectedNodeID = selectedNodeIDs.count == 1 ? id : nil
+            }
+            connectingFromNodeID = nil
         } else {
             selectedNodeID = id
+            selectedNodeIDs = [id]
             connectingFromNodeID = nil
         }
     }

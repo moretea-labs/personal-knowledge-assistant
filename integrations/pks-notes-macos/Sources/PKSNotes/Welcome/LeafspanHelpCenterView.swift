@@ -335,7 +335,7 @@ struct LeafspanHelpCenterView: View {
                 title: isChinese ? "无限画布流程图" : "Flowchart Whiteboard",
                 icon: "square.on.circle",
                 items: [
-                    ShortcutEntry(title: isChinese ? "选择 / 抓手 / 连线工具" : "Select / Hand / Arrow Tool", keys: "V / H / A", detail: isChinese ? "按住空格键临时切换抓手拖动画布；鼠标中键亦可直接平移" : "Hold Spacebar for temporary Hand pan; middle-mouse drag also pans"),
+                    ShortcutEntry(title: isChinese ? "自由移动 / 框选多选 / 连线工具" : "Move & Pan / Box Select / Arrow", keys: "H / V / A", detail: isChinese ? "H 默认：拖节点移动、拖空白移画布；V 拖空白框选多选；按住空格随时强制平移画布" : "H (default): drag node to move, empty space to pan; V: marquee multi-select; Hold Space: force pan"),
                     ShortcutEntry(title: isChinese ? "快速创建图形" : "Quick Add Shapes", keys: "R / D / O / T / S", detail: isChinese ? "流程框 / 判断 / 开始结束 / 文本 / 便签；亦可从底栏直接拖到指定位置" : "Process / Decision / Start / Text / Sticky, or drag from dock onto canvas"),
                     ShortcutEntry(title: isChinese ? "空白处建节点 / 原位编辑" : "Create / Inline Edit", keys: isChinese ? "双击画布 / 双击节点" : "Double-Click", detail: nil),
                     ShortcutEntry(title: isChinese ? "拖拽复制节点" : "Option-Drag Duplicate", keys: isChinese ? "⌥ + 拖拽节点" : "⌥ + Drag Node", detail: nil),

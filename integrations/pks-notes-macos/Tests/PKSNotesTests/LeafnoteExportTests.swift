@@ -225,6 +225,16 @@ final class LeafnoteExportTests: XCTestCase {
         // Command-modified keys must not hijack system shortcuts like Cmd+A / Cmd+S / Cmd+R
         XCTAssertNil(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "a", keyCode: 0, modifiers: [.command]))
         XCTAssertNil(LeafnoteCanvasShortcutResolver.resolve(charactersIgnoringModifiers: "s", keyCode: 1, modifiers: [.command]))
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let n1 = LeafspanCanvasNode(id: "n1", pageID: pageID, shape: .rectangle, title: "A", x: 100, y: 100, width: 120, height: 60)
+        let n2 = LeafspanCanvasNode(id: "n2", pageID: pageID, shape: .database, title: "DB", x: 260, y: 120, width: 140, height: 80)
+        let n3 = LeafspanCanvasNode(id: "n3", pageID: pageID, shape: .diamond, title: "Far", x: 900, y: 900, width: 150, height: 90)
+        let hits = LeafnoteSnapGuideEngine.nodeIDsIntersecting(
+            worldRect: CGRect(x: 50, y: 50, width: 250, height: 150),
+            in: [n1, n2, n3]
+        )
+        XCTAssertEqual(hits, ["n1", "n2"])
     }
 
     func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
