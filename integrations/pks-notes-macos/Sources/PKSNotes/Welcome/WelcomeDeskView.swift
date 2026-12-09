@@ -10,6 +10,8 @@ struct WelcomeDeskView: View {
     let onNewNote: () -> Void
     let onNewMindMap: () -> Void
     let onQuickOpen: () -> Void
+    var onCreateStarterGuide: (() -> Void)? = nil
+    var onOpenHelp: (() -> Void)? = nil
     let onOpenFile: (URL) -> Void
     let onOpenDraft: (UUID) -> Void
 
@@ -124,6 +126,28 @@ struct WelcomeDeskView: View {
                         hoveredAction = hovering ? "quick-open" : (hoveredAction == "quick-open" ? nil : hoveredAction)
                     }
                     .pointingHandCursor()
+
+                    if let onCreateStarterGuide {
+                        Button(action: onCreateStarterGuide) {
+                            Label(language.text("Create Starter Guide"), systemImage: "sparkles")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(
+                                    Color.primary.opacity(
+                                        hoveredAction == "starter-guide"
+                                            ? (colorScheme == .dark ? 0.11 : 0.07)
+                                            : (colorScheme == .dark ? 0.06 : 0.038)
+                                    ),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            hoveredAction = hovering ? "starter-guide" : (hoveredAction == "starter-guide" ? nil : hoveredAction)
+                        }
+                        .pointingHandCursor()
+                    }
                 }
                 .foregroundStyle(.primary)
                 .padding(.bottom, 28)
@@ -278,7 +302,18 @@ struct WelcomeDeskView: View {
                         .foregroundStyle(.secondary)
                     shortcutHintRow(language.text("New Note"), keys: "⌘N")
                     shortcutHintRow(language.text("Quick Open…"), keys: "⌘P")
-                    shortcutHintRow(language.text("Search"), keys: "⌘⇧F")
+                    shortcutHintRow(language.text("Split View"), keys: "⌘\\")
+                    shortcutHintRow(language.text("Help & Shortcuts"), keys: "⌘/")
+                    if let onOpenHelp {
+                        Button(action: onOpenHelp) {
+                            Label(language.text("View All Shortcuts & Guide…"), systemImage: "questionmark.circle")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 4)
+                        .pointingHandCursor()
+                    }
                 }
             }
         }

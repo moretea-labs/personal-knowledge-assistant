@@ -812,6 +812,10 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Choose Note to Open Beside…": "选择笔记并排打开…",
         "Split View": "分栏视图",
         "Switch split pane note": "切换分栏笔记",
+        "Help & Shortcuts": "帮助与快捷键",
+        "Create Starter Guide": "创建上手示例",
+        "Feature Guide": "功能速览",
+        "View All Shortcuts & Guide…": "查看全部快捷键与使用指南…",
     ]
 }
 

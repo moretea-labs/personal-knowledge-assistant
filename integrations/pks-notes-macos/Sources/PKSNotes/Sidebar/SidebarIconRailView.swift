@@ -11,9 +11,11 @@ struct SidebarIconRailView: View {
     @Binding var selectedTab: SidebarTab
     let onSelectTab: (SidebarTab) -> Void
     let onQuickOpen: () -> Void
+    let onOpenHelp: () -> Void
 
     @State private var hoveredTab: SidebarTab?
     @State private var hoveringQuickOpen = false
+    @State private var hoveringHelp = false
     @State private var hoveringSettings = false
 
     var body: some View {
@@ -24,8 +26,8 @@ struct SidebarIconRailView: View {
                 railButton(.favorites, symbol: "star", title: language.text("Favorites"))
             }
             .padding(.horizontal, 5)
-            // Align the first navigation control with the adjacent 48pt title row.
-            .padding(.top, 8)
+            // Align the first 34pt navigation control with the adjacent 38pt header row (midline 19pt).
+            .padding(.top, 2)
             .padding(.bottom, 7)
 
             Spacer(minLength: 12)
@@ -38,6 +40,15 @@ struct SidebarIconRailView: View {
                 .help(language.text("Quick Open a file in the current workspace") + " (⌘P)")
                 .accessibilityLabel(language.text("Quick Open a file in the current workspace"))
                 .accessibilityIdentifier("pks-sidebar-quick-open")
+
+                Button(action: onOpenHelp) {
+                    railIcon("questionmark.circle", hovered: hoveringHelp, inGlassPill: true)
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringHelp = $0 }
+                .help(language.text("Help & Shortcuts") + " (⌘/)")
+                .accessibilityLabel(language.text("Help & Shortcuts"))
+                .accessibilityIdentifier("pks-sidebar-help")
 
                 SettingsLink {
                     railIcon("gearshape", hovered: hoveringSettings, inGlassPill: true)

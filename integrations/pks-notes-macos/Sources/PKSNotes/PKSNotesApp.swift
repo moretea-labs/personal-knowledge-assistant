@@ -196,6 +196,16 @@ struct PKSNotesApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
+            CommandGroup(replacing: .help) {
+                Button(language.text("Help & Shortcuts")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.showHelpCenter, object: nil)
+                }
+                .keyboardShortcut("/", modifiers: .command)
+                Divider()
+                Button(language.text("Create Starter Guide")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.createStarterGuide, object: nil)
+                }
+            }
             CommandGroup(replacing: .saveItem) {
                 Button(language.text(model.isAnonymousDraft ? "Save As…" : "Save Markdown")) {
                     Task { @MainActor in
@@ -454,6 +464,7 @@ struct NotesWindow: View {
     @State private var showingQuickOpen = false
     @State private var quickOpenOpensInSecondaryPane = false
     @State private var showingCommandPalette = false
+    @State private var showingHelpCenter = false
     @State private var showingBacklinks = false
     @State private var showingOutline = false
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
@@ -674,6 +685,12 @@ struct NotesWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.newWhiteboard)) { _ in
             beginNewWhiteboard()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.showHelpCenter)) { _ in
+            showingHelpCenter = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.createStarterGuide)) { _ in
+            createStarterGuideInWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.importXMind)) { _ in
             importXMindIntoWorkspace()
@@ -2372,6 +2389,30 @@ struct NotesWindow: View {
         }
         if model.root != nil {
             openQuickPickerForSecondaryPane()
+        }
+    }
+
+    private func createStarterGuideInWorkspace() {
+        guard let root = model.root else {
+            model.chooseWorkspace()
+            return
+        }
+        let currentLanguage = language
+        Task { @MainActor in
+            do {
+                let result = try await LeafspanOnboardingKit.createStarterGuide(
+                    in: root,
+                    language: currentLanguage
+                )
+                model.refresh()
+                expandedFolderPaths.insert(result.folderURL.standardizedFileURL.path)
+                sidebarTab = .notes
+                showingMindMap = false
+                setReadingMode(.read)
+                model.openFile(result.welcomeNoteURL)
+            } catch {
+                model.message = error.localizedDescription
+            }
         }
     }
 
@@ -4698,6 +4739,13 @@ struct NotesWindow: View {
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false)
                 }
+                .sheet(isPresented: $showingHelpCenter) {
+                    LeafspanHelpCenterView(
+                        hasWorkspace: model.root != nil,
+                        onCreateStarterGuide: { createStarterGuideInWorkspace() }
+                    )
+                    .environment(\.notesLanguage, language)
+                }
                 .sheet(isPresented: Binding(
                     get: {
                         model.externalBody == nil
@@ -4734,7 +4782,8 @@ struct NotesWindow: View {
                         }
                     }
                 },
-                onQuickOpen: openQuickPicker
+                onQuickOpen: openQuickPicker,
+                onOpenHelp: { showingHelpCenter = true }
             )
 
             Rectangle()
@@ -5828,6 +5877,8 @@ struct NotesWindow: View {
                     onNewNote: { beginNewNote() },
                     onNewMindMap: { beginNewMindMap() },
                     onQuickOpen: { openQuickPicker() },
+                    onCreateStarterGuide: { createStarterGuideInWorkspace() },
+                    onOpenHelp: { showingHelpCenter = true },
                     onOpenFile: { note in
                         searchFieldFocused = false
                         model.openFile(note)
