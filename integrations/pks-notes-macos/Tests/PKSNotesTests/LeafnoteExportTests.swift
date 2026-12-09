@@ -174,6 +174,37 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertTrue(mermaid.contains("[/\"Input\"/]"))
     }
 
+    func testSnapGuideEngineSnapsWithinThresholdAndClampsResize() {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let anchor = LeafspanCanvasNode(id: "a", pageID: pageID, shape: .rectangle, title: "A", x: 500, y: 300, width: 164, height: 60)
+        let other = LeafspanCanvasNode(id: "b", pageID: pageID, shape: .rectangle, title: "B", x: 800, y: 600, width: 164, height: 60)
+
+        let snapped = LeafnoteSnapGuideEngine.snap(
+            point: CGPoint(x: 504, y: 596),
+            excluding: nil,
+            against: [anchor, other]
+        )
+        XCTAssertEqual(snapped.snappedWorldPoint.x, 500, accuracy: 0.001)
+        XCTAssertEqual(snapped.snappedWorldPoint.y, 600, accuracy: 0.001)
+        XCTAssertEqual(snapped.verticalGuideX, 500)
+        XCTAssertEqual(snapped.horizontalGuideY, 600)
+
+        let selfExcluded = LeafnoteSnapGuideEngine.snap(
+            point: CGPoint(x: 504, y: 303),
+            excluding: "a",
+            against: [anchor, other]
+        )
+        XCTAssertNil(selfExcluded.verticalGuideX)
+        XCTAssertNil(selfExcluded.horizontalGuideY)
+
+        let tiny = LeafnoteSnapGuideEngine.clampedNodeSize(CGSize(width: 20, height: 10))
+        XCTAssertEqual(tiny.width, 96)
+        XCTAssertEqual(tiny.height, 44)
+        let huge = LeafnoteSnapGuideEngine.clampedNodeSize(CGSize(width: 2000, height: 1000))
+        XCTAssertEqual(huge.width, 640)
+        XCTAssertEqual(huge.height, 420)
+    }
+
     func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
         let pkgURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafnotePageOps-\(UUID().uuidString).leafnote", isDirectory: true)

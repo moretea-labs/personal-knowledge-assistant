@@ -25,6 +25,61 @@ enum LeafnoteConnectorHandleSide: CaseIterable {
     }
 }
 
+/// Smart alignment snapping for moving existing nodes or dropping new shapes from the dock.
+struct LeafnoteSnapGuideResult: Equatable {
+    let snappedWorldPoint: CGPoint
+    let verticalGuideX: CGFloat?
+    let horizontalGuideY: CGFloat?
+}
+
+enum LeafnoteSnapGuideEngine {
+    static let defaultThreshold: CGFloat = 7.0
+
+    static func snap(
+        point: CGPoint,
+        excluding excludedID: String?,
+        against nodes: [LeafspanCanvasNode],
+        threshold: CGFloat = defaultThreshold
+    ) -> LeafnoteSnapGuideResult {
+        var bestX = point.x
+        var bestY = point.y
+        var bestDX = threshold + 0.001
+        var bestDY = threshold + 0.001
+        var guideX: CGFloat?
+        var guideY: CGFloat?
+
+        for node in nodes where node.id != excludedID {
+            let nx = CGFloat(node.x)
+            let ny = CGFloat(node.y)
+            let dx = abs(point.x - nx)
+            if dx <= threshold && dx < bestDX {
+                bestDX = dx
+                bestX = nx
+                guideX = nx
+            }
+            let dy = abs(point.y - ny)
+            if dy <= threshold && dy < bestDY {
+                bestDY = dy
+                bestY = ny
+                guideY = ny
+            }
+        }
+
+        return LeafnoteSnapGuideResult(
+            snappedWorldPoint: CGPoint(x: bestX, y: bestY),
+            verticalGuideX: guideX,
+            horizontalGuideY: guideY
+        )
+    }
+
+    static func clampedNodeSize(_ proposed: CGSize) -> CGSize {
+        CGSize(
+            width: max(96, min(640, proposed.width)),
+            height: max(44, min(420, proposed.height))
+        )
+    }
+}
+
 /// Pure viewport math for the macOS infinite flowchart canvas.
 enum LeafnoteInfiniteViewportGeometry {
     static let minZoom: CGFloat = 0.25
@@ -245,6 +300,20 @@ struct LeafnoteCanvasView: View {
     @State private var dragConnectHoveredTargetID: String?
 
     @State private var dragOffsets: [String: CGSize] = [:]
+    @State private var resizePreviewSizes: [String: CGSize] = [:]
+    @State private var draggingNodeID: String?
+    @State private var hoveredNodeID: String?
+    @State private var lastTappedNodeID: String?
+    @State private var lastTapTimestamp: Date = .distantPast
+    @State private var activeSnapGuideX: CGFloat?
+    @State private var activeSnapGuideY: CGFloat?
+
+    /// Drag-to-place from bottom creation dock / shape tray directly onto canvas.
+    @State private var dockDragShape: LeafspanCanvasNodeShape?
+    @State private var dockDragTitle: String = ""
+    @State private var dockDragScreenPoint: CGPoint?
+    @State private var dockDragSnappedWorldPoint: CGPoint?
+
     @State private var inlineEditingNodeID: String?
     @State private var inlineEditingText = ""
     @FocusState private var inlineFieldFocused: Bool
@@ -422,6 +491,7 @@ struct LeafnoteCanvasView: View {
                     }
                     .onTapGesture {
                         commitInlineEdit()
+                        showingMoreShapesPopover = false
                         selectedNodeID = nil
                         selectedConnectorID = nil
                         connectingFromNodeID = nil
@@ -465,6 +535,12 @@ struct LeafnoteCanvasView: View {
                 connectorCanvas
                     .allowsHitTesting(false)
 
+                // Smart X/Y alignment snap guides when dragging or placing nodes
+                if activeSnapGuideX != nil || activeSnapGuideY != nil {
+                    snapGuidesCanvas
+                        .allowsHitTesting(false)
+                }
+
                 if isEditingVectors {
                     connectorHitHandles
                 }
@@ -472,6 +548,12 @@ struct LeafnoteCanvasView: View {
                 // Vector flowchart nodes
                 ForEach(activeNodes) { node in
                     nodeLayer(for: node)
+                }
+
+                // Live ghost preview when dragging a shape directly from the dock onto the canvas
+                if let dragShape = dockDragShape, let dragScreen = dockDragScreenPoint {
+                    dockDragGhostPreview(shape: dragShape, title: dockDragTitle, atScreen: dragScreen)
+                        .allowsHitTesting(false)
                 }
 
                 // Empty state guidance
@@ -510,8 +592,14 @@ struct LeafnoteCanvasView: View {
             .clipped()
             .overlay(alignment: .bottom) {
                 if isEditingVectors {
-                    floatingCreationDock
-                        .padding(.bottom, 16)
+                    VStack(spacing: 8) {
+                        if showingMoreShapesPopover && dockDragShape == nil {
+                            moreShapesTray
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                        floatingCreationDock
+                    }
+                    .padding(.bottom, 16)
                 }
             }
             .overlay(alignment: .top) {
@@ -520,6 +608,7 @@ struct LeafnoteCanvasView: View {
                         .padding(.top, 10)
                 }
             }
+            .coordinateSpace(name: "leafnote-canvas")
             .onAppear {
                 viewportSize = geo.size
                 if !hasFramedInitialViewport && descriptor != nil {
@@ -601,6 +690,11 @@ struct LeafnoteCanvasView: View {
                     connectorCanvas
                         .allowsHitTesting(false)
 
+                    if activeSnapGuideX != nil || activeSnapGuideY != nil {
+                        snapGuidesCanvas
+                            .allowsHitTesting(false)
+                    }
+
                     if isEditingVectors {
                         connectorHitHandles
                     }
@@ -613,15 +707,113 @@ struct LeafnoteCanvasView: View {
                     width: canvasSize.width * zoomScale,
                     height: canvasSize.height * zoomScale
                 )
+                .coordinateSpace(name: "leafnote-canvas")
                 .padding(36)
             }
             .background(pagedSurroundColor)
 
             if isEditingVectors {
-                floatingCreationDock
-                    .padding(.bottom, 16)
+                VStack(spacing: 8) {
+                    if showingMoreShapesPopover && dockDragShape == nil {
+                        moreShapesTray
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                    floatingCreationDock
+                }
+                .padding(.bottom, 16)
             }
         }
+    }
+
+    private var snapGuidesCanvas: some View {
+        Canvas { context, size in
+            let guideStyle = StrokeStyle(lineWidth: 1, dash: [4, 4])
+            if let wx = activeSnapGuideX {
+                let sx = screenPoint(forWorld: CGPoint(x: wx, y: 0)).x
+                var path = Path()
+                path.move(to: CGPoint(x: sx, y: 0))
+                path.addLine(to: CGPoint(x: sx, y: size.height))
+                context.stroke(path, with: .color(Color.accentColor.opacity(0.6)), style: guideStyle)
+            }
+            if let wy = activeSnapGuideY {
+                let sy = screenPoint(forWorld: CGPoint(x: 0, y: wy)).y
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: sy))
+                path.addLine(to: CGPoint(x: size.width, y: sy))
+                context.stroke(path, with: .color(Color.accentColor.opacity(0.6)), style: guideStyle)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dockDragGhostPreview(
+        shape: LeafspanCanvasNodeShape,
+        title: String,
+        atScreen screenPt: CGPoint
+    ) -> some View {
+        let dims = LeafspanDiagramMutator.defaultDimensions(for: shape)
+        let w = CGFloat(dims.width) * zoomScale
+        let h = CGFloat(dims.height) * zoomScale
+        let presetStyle = LeafspanDiagramMutator.style(for: activeThemePreset, shape: shape)
+        let fill = LeafspanDiagramPalette.color(fromHex: presetStyle.fillHex) ?? Color.accentColor.opacity(0.14)
+        let stroke = LeafspanDiagramPalette.color(fromHex: presetStyle.strokeHex) ?? Color.accentColor
+        let drawCenter: CGPoint = {
+            if let snappedWorld = dockDragSnappedWorldPoint {
+                return screenPoint(forWorld: snappedWorld)
+            }
+            return screenPt
+        }()
+
+        ZStack {
+            switch shape {
+            case .rectangle, .sticky, .subprocess:
+                RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
+                    .fill(fill.opacity(0.65))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
+                            .strokeBorder(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3]))
+                    )
+            case .rounded:
+                Capsule()
+                    .fill(fill.opacity(0.65))
+                    .overlay(Capsule().strokeBorder(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .ellipse:
+                Ellipse()
+                    .fill(fill.opacity(0.65))
+                    .overlay(Ellipse().strokeBorder(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .diamond:
+                LeafspanDiamondShape()
+                    .fill(fill.opacity(0.65))
+                    .overlay(LeafspanDiamondShape().stroke(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .parallelogram:
+                LeafspanParallelogramShape()
+                    .fill(fill.opacity(0.65))
+                    .overlay(LeafspanParallelogramShape().stroke(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .hexagon:
+                LeafspanHexagonShape()
+                    .fill(fill.opacity(0.65))
+                    .overlay(LeafspanHexagonShape().stroke(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .database:
+                LeafspanDatabaseShape()
+                    .fill(fill.opacity(0.65))
+                    .overlay(LeafspanDatabaseShape().stroke(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .document:
+                LeafspanDocumentShape()
+                    .fill(fill.opacity(0.65))
+                    .overlay(LeafspanDocumentShape().stroke(stroke, style: StrokeStyle(lineWidth: 1.8, dash: [5, 3])))
+            case .text:
+                RoundedRectangle(cornerRadius: 6 * zoomScale)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
+            }
+            Text(title)
+                .font(LeafspanSketchFont.swiftUIFont(for: presetStyle.fontFamily, size: max(10, 13 * zoomScale), bold: shape != .text))
+                .foregroundStyle(Color.primary.opacity(0.8))
+                .lineLimit(1)
+        }
+        .frame(width: w, height: h)
+        .shadow(color: Color.accentColor.opacity(0.18), radius: 10, y: 4)
+        .position(x: drawCenter.x, y: drawCenter.y)
+        .zIndex(50)
     }
 
     // MARK: - Floating Creation Dock & Banners
@@ -671,10 +863,12 @@ struct LeafnoteCanvasView: View {
             dockShapeButton(icon: "note.text", label: language.text("Sticky Note"), shape: .sticky, defaultTitle: language.text("Idea"))
 
             Button {
-                showingMoreShapesPopover.toggle()
+                withAnimation(.easeOut(duration: 0.14)) {
+                    showingMoreShapesPopover.toggle()
+                }
             } label: {
                 Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: 12.5, weight: .regular))
                     .frame(width: 28, height: 28)
                     .background(
                         Circle().fill(showingMoreShapesPopover ? Color.accentColor.opacity(0.16) : Color.clear)
@@ -683,9 +877,6 @@ struct LeafnoteCanvasView: View {
             }
             .buttonStyle(.plain)
             .help(language.text("More shapes"))
-            .popover(isPresented: $showingMoreShapesPopover, arrowEdge: .top) {
-                moreShapesPopover
-            }
 
             if activeNodes.count >= 2 {
                 Divider().frame(height: 18).padding(.horizontal, 3)
@@ -730,46 +921,94 @@ struct LeafnoteCanvasView: View {
         .help(label)
     }
 
+    private func dockShapeDragGesture(
+        shape: LeafspanCanvasNodeShape,
+        defaultTitle: String,
+        closeTrayOnDrop: Bool = false
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
+            .onChanged { val in
+                let dist = hypot(val.translation.width, val.translation.height)
+                guard dist >= 6, isInfiniteCanvas else { return }
+                if dockDragShape == nil {
+                    activeTool = .select
+                    commitInlineEdit()
+                    dockDragShape = shape
+                    dockDragTitle = defaultTitle
+                }
+                dockDragScreenPoint = val.location
+                let rawWorld = worldPoint(forScreen: val.location)
+                let snap = LeafnoteSnapGuideEngine.snap(point: rawWorld, excluding: nil, against: activeNodes)
+                dockDragSnappedWorldPoint = snap.snappedWorldPoint
+                activeSnapGuideX = snap.verticalGuideX
+                activeSnapGuideY = snap.horizontalGuideY
+            }
+            .onEnded { val in
+                let dist = hypot(val.translation.width, val.translation.height)
+                let wasDragging = dockDragShape != nil
+                let dropWorld = dockDragSnappedWorldPoint ?? worldPoint(forScreen: val.location)
+                dockDragShape = nil
+                dockDragScreenPoint = nil
+                dockDragSnappedWorldPoint = nil
+                activeSnapGuideX = nil
+                activeSnapGuideY = nil
+                if closeTrayOnDrop {
+                    showingMoreShapesPopover = false
+                }
+
+                activeTool = .select
+                commitInlineEdit()
+                if wasDragging && isInfiniteCanvas {
+                    // Drop directly at the exact cursor/snapped world coordinate; keep selected & immediately draggable.
+                    if val.location.y < viewportSize.height - 56 {
+                        _ = addNode(shape: shape, title: defaultTitle, at: dropWorld)
+                    }
+                } else if dist < 6 {
+                    // Single click on dock icon places at viewport center without locking dragging.
+                    _ = addNodeAtViewportCenter(shape: shape, title: defaultTitle)
+                }
+            }
+    }
+
     private func dockShapeButton(
         icon: String,
         label: String,
         shape: LeafspanCanvasNodeShape,
         defaultTitle: String
     ) -> some View {
-        Button {
-            activeTool = .select
-            commitInlineEdit()
-            if let node = addNodeAtViewportCenter(shape: shape, title: defaultTitle) {
-                beginInlineEdit(for: node)
-            }
-        } label: {
+        LeafspanHoverContainer { hovered in
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(
+                    size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(for: icon, base: 13),
+                    weight: .regular
+                ))
                 .frame(width: 28, height: 28)
+                .background(
+                    Circle().fill(hovered ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07) : Color.clear)
+                )
                 .foregroundStyle(.primary)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .help(label)
+        .gesture(dockShapeDragGesture(shape: shape, defaultTitle: defaultTitle))
+        .help("\(label) · \(language.text("Click or drag onto canvas"))")
     }
 
     private func dockTextGlyphButton(label: String, defaultTitle: String) -> some View {
-        Button {
-            activeTool = .select
-            commitInlineEdit()
-            if let node = addNodeAtViewportCenter(shape: .text, title: defaultTitle) {
-                beginInlineEdit(for: node)
-            }
-        } label: {
+        LeafspanHoverContainer { hovered in
             Text("T")
                 .font(.system(size: 13.5, weight: .semibold, design: .serif))
                 .frame(width: 28, height: 28)
+                .background(
+                    Circle().fill(hovered ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07) : Color.clear)
+                )
                 .foregroundStyle(.primary)
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .help(label)
+        .gesture(dockShapeDragGesture(shape: .text, defaultTitle: defaultTitle))
+        .help("\(label) · \(language.text("Click or drag onto canvas"))")
     }
 
-    private var moreShapesPopover: some View {
+    private var moreShapesTray: some View {
         let items: [(LeafspanCanvasNodeShape, String, String, String)] = [
             (.rectangle, "rectangle", language.text("Process Box"), language.text("Process")),
             (.rounded, "capsule", language.text("Start / End"), language.text("Start")),
@@ -783,29 +1022,28 @@ struct LeafnoteCanvasView: View {
             (.sticky, "note.text", language.text("Sticky Note"), language.text("Idea")),
             (.text, "character.textbox", language.text("Text Box"), language.text("Note")),
         ]
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(language.text("Flowchart Shapes"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(language.text("Flowchart Shapes"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(language.text("Click or drag onto canvas"))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
 
-            LazyVGrid(columns: [GridItem(.fixed(86)), GridItem(.fixed(86)), GridItem(.fixed(86))], spacing: 6) {
+            LazyVGrid(columns: [GridItem(.fixed(88)), GridItem(.fixed(88)), GridItem(.fixed(88)), GridItem(.fixed(88))], spacing: 6) {
                 ForEach(items, id: \.0) { item in
-                    Button {
-                        showingMoreShapesPopover = false
-                        activeTool = .select
-                        commitInlineEdit()
-                        if let node = addNodeAtViewportCenter(shape: item.0, title: item.3) {
-                            beginInlineEdit(for: node)
-                        }
-                    } label: {
+                    LeafspanHoverContainer { hovered in
                         VStack(spacing: 5) {
                             if item.0 == .text {
                                 Text("T")
-                                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                                    .font(.system(size: 14.5, weight: .semibold, design: .serif))
                                     .frame(height: 18)
                             } else {
                                 Image(systemName: item.1)
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.system(size: 13.5, weight: .regular))
                                     .frame(height: 18)
                             }
                             Text(item.2)
@@ -817,14 +1055,22 @@ struct LeafnoteCanvasView: View {
                         .padding(.horizontal, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04))
+                                .fill(Color.primary.opacity(hovered ? (colorScheme == .dark ? 0.14 : 0.08) : (colorScheme == .dark ? 0.06 : 0.035)))
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .gesture(dockShapeDragGesture(shape: item.0, defaultTitle: item.3, closeTrayOnDrop: true))
                 }
             }
         }
         .padding(12)
+        .frame(width: 392)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
     }
 
     private func themePresetLabel(_ preset: LeafspanDiagramThemePreset) -> String {
@@ -1238,8 +1484,10 @@ struct LeafnoteCanvasView: View {
                       let to = nodesByID[conn.toNodeID] else { continue }
                 let c1 = nodeScreenCenter(from)
                 let c2 = nodeScreenCenter(to)
-                let s1 = CGSize(width: from.width * zoomScale, height: from.height * zoomScale)
-                let s2 = CGSize(width: to.width * zoomScale, height: to.height * zoomScale)
+                let size1 = nodeEffectiveSize(from)
+                let size2 = nodeEffectiveSize(to)
+                let s1 = CGSize(width: size1.width * zoomScale, height: size1.height * zoomScale)
+                let s2 = CGSize(width: size2.width * zoomScale, height: size2.height * zoomScale)
                 let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
                 let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
                 let sketch = LeafspanSketchGeometry.connectorSketch(
@@ -1504,19 +1752,29 @@ struct LeafnoteCanvasView: View {
         }
     }
 
+    private func nodeEffectiveSize(_ node: LeafspanCanvasNode) -> CGSize {
+        if let preview = resizePreviewSizes[node.id] {
+            return preview
+        }
+        return CGSize(width: node.width, height: node.height)
+    }
+
     private func nodeLayer(for node: LeafspanCanvasNode) -> some View {
         let isSelected = selectedNodeID == node.id && isEditingVectors
+        let isHovered = hoveredNodeID == node.id && isEditingVectors
+        let isDragging = draggingNodeID == node.id
         let isSource = connectingFromNodeID == node.id && isEditingVectors
         let isDropTarget = dragConnectHoveredTargetID == node.id
         let isInlineEditing = inlineEditingNodeID == node.id && isEditingVectors
         let pos = nodeScreenCenter(node)
-        let w = CGFloat(node.width) * zoomScale
-        let h = CGFloat(node.height) * zoomScale
+        let logicalSize = nodeEffectiveSize(node)
+        let w = logicalSize.width * zoomScale
+        let h = logicalSize.height * zoomScale
         let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
         let stroke = LeafspanDiagramPalette.color(fromHex: node.strokeColorHex)
         let border: Color = isDropTarget
             ? .green
-            : (isSource ? .orange : (isSelected ? .accentColor : (stroke ?? Color.primary.opacity(0.24))))
+            : (isSource ? .orange : (isSelected ? .accentColor : (isHovered ? Color.accentColor.opacity(0.65) : (stroke ?? Color.primary.opacity(0.24)))))
         let fillStyle = node.effectiveFillStyle
         let roughness = CGFloat(node.effectiveRoughness)
 
@@ -1656,61 +1914,204 @@ struct LeafnoteCanvasView: View {
             }
         }
         .frame(width: w, height: h)
+        .contentShape(Rectangle())
+        .shadow(
+            color: isDragging ? Color.black.opacity(0.16) : (isHovered ? Color.black.opacity(0.06) : .clear),
+            radius: isDragging ? 12 : 4,
+            y: isDragging ? 5 : 2
+        )
+        .onHover { hovering in
+            if hovering {
+                hoveredNodeID = node.id
+                if isEditingVectors && !isInlineEditing && activeTool != .pan && draggingNodeID == nil {
+                    NSCursor.openHand.set()
+                }
+            } else {
+                if hoveredNodeID == node.id {
+                    hoveredNodeID = nil
+                    if draggingNodeID == nil {
+                        NSCursor.arrow.set()
+                    }
+                }
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
+                .onChanged { val in
+                    guard isEditingVectors, !isInlineEditing else { return }
+                    let dist = hypot(val.translation.width, val.translation.height)
+                    if isInfiniteCanvas && activeTool == .pan {
+                        guard dist >= 2 else { return }
+                        if canvasDragBaseOffset == nil {
+                            canvasDragBaseOffset = panOffset
+                        }
+                        if let base = canvasDragBaseOffset {
+                            panOffset = CGSize(
+                                width: base.width + val.translation.width,
+                                height: base.height + val.translation.height
+                            )
+                        }
+                        return
+                    }
+                    guard dist >= 3 else { return }
+                    if draggingNodeID != node.id {
+                        draggingNodeID = node.id
+                        selectedNodeID = node.id
+                        selectedConnectorID = nil
+                        connectingFromNodeID = nil
+                        stylePopoverNodeID = nil
+                        connectorPopoverID = nil
+                        showingMoreShapesPopover = false
+                        NSCursor.closedHand.set()
+                    }
+                    let proposedWorld = CGPoint(
+                        x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
+                        y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
+                    )
+                    let snap = LeafnoteSnapGuideEngine.snap(
+                        point: proposedWorld,
+                        excluding: node.id,
+                        against: activeNodes
+                    )
+                    activeSnapGuideX = snap.verticalGuideX
+                    activeSnapGuideY = snap.horizontalGuideY
+                    dragOffsets[node.id] = CGSize(
+                        width: (snap.snappedWorldPoint.x - CGFloat(node.x)) * zoomScale,
+                        height: (snap.snappedWorldPoint.y - CGFloat(node.y)) * zoomScale
+                    )
+                }
+                .onEnded { val in
+                    guard isEditingVectors, !isInlineEditing else { return }
+                    if isInfiniteCanvas && activeTool == .pan {
+                        canvasDragBaseOffset = nil
+                        return
+                    }
+                    let wasDragging = (draggingNodeID == node.id)
+                    let dist = hypot(val.translation.width, val.translation.height)
+                    draggingNodeID = nil
+                    activeSnapGuideX = nil
+                    activeSnapGuideY = nil
+                    if hoveredNodeID == node.id {
+                        NSCursor.openHand.set()
+                    } else {
+                        NSCursor.arrow.set()
+                    }
+
+                    if wasDragging || dist >= 3 {
+                        let proposedWorld = CGPoint(
+                            x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
+                            y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
+                        )
+                        let snap = LeafnoteSnapGuideEngine.snap(
+                            point: proposedWorld,
+                            excluding: node.id,
+                            against: activeNodes
+                        )
+                        dragOffsets[node.id] = nil
+                        moveNode(node.id, to: snap.snappedWorldPoint)
+                    } else {
+                        dragOffsets[node.id] = nil
+                        let now = Date()
+                        if lastTappedNodeID == node.id,
+                           now.timeIntervalSince(lastTapTimestamp) < 0.35,
+                           connectingFromNodeID == nil {
+                            lastTappedNodeID = nil
+                            beginInlineEdit(for: node)
+                        } else {
+                            lastTappedNodeID = node.id
+                            lastTapTimestamp = now
+                            if inlineEditingNodeID != node.id {
+                                commitInlineEdit()
+                            }
+                            handleNodeTap(node.id)
+                        }
+                    }
+                }
+        )
         .overlay {
-            // Quick drag-to-connect handles on all 4 edges of the selected node
-            if isSelected && !isInlineEditing {
+            // Quick drag-to-connect handles on all 4 edges + bottom-right resize handle
+            if isSelected && !isInlineEditing && !isDragging {
                 ForEach(LeafnoteConnectorHandleSide.allCases, id: \.self) { side in
                     let unit = side.unitOffset()
-                    let offsetX = unit.x * (w + 14)
-                    let offsetY = unit.y * (h + 14)
+                    let offsetX = unit.x * (w + 16)
+                    let offsetY = unit.y * (h + 16)
                     Circle()
                         .fill(Color(nsColor: .windowBackgroundColor))
                         .frame(width: 9, height: 9)
                         .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 1.8))
-                        .padding(5)
+                        .padding(6)
                         .contentShape(Circle())
                         .offset(x: offsetX, y: offsetY)
                         .help(language.text("Drag to connect to another shape, or click to add next step"))
-                        .onTapGesture {
-                            if let created = addConnectedStep(from: node, toward: side) {
-                                beginInlineEdit(for: created)
-                            }
-                        }
-                        .gesture(
-                            DragGesture(minimumDistance: 4)
+                        .highPriorityGesture(
+                            DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
                                 .onChanged { val in
+                                    let dist = hypot(val.translation.width, val.translation.height)
+                                    guard dist >= 5 else { return }
                                     dragConnectSourceID = node.id
-                                    let handleScreenX = pos.x + offsetX + val.translation.width
-                                    let handleScreenY = pos.y + offsetY + val.translation.height
-                                    let worldPt = worldPoint(forScreen: CGPoint(x: handleScreenX, y: handleScreenY))
+                                    let worldPt = worldPoint(forScreen: val.location)
                                     dragConnectWorldPoint = worldPt
                                     dragConnectHoveredTargetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
                                 }
                                 .onEnded { val in
-                                    let handleScreenX = pos.x + offsetX + val.translation.width
-                                    let handleScreenY = pos.y + offsetY + val.translation.height
-                                    let worldPt = worldPoint(forScreen: CGPoint(x: handleScreenX, y: handleScreenY))
-                                    let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
+                                    let dist = hypot(val.translation.width, val.translation.height)
+                                    let wasConnecting = dragConnectSourceID == node.id
                                     dragConnectSourceID = nil
                                     dragConnectWorldPoint = nil
                                     dragConnectHoveredTargetID = nil
 
+                                    if !wasConnecting && dist < 5 {
+                                        _ = addConnectedStep(from: node, toward: side)
+                                        return
+                                    }
+
+                                    let worldPt = worldPoint(forScreen: val.location)
+                                    let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
                                     if let targetID {
                                         connectNodes(from: node.id, to: targetID)
                                         selectedNodeID = targetID
                                     } else {
-                                        let created = addConnectedNode(from: node, at: worldPt)
-                                        if let created {
-                                            beginInlineEdit(for: created)
-                                        }
+                                        _ = addConnectedNode(from: node, at: worldPt)
                                     }
                                 }
                         )
                 }
+
+                // Bottom-right resize handle
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .frame(width: 9, height: 9)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 1.6)
+                    )
+                    .padding(6)
+                    .contentShape(Rectangle())
+                    .offset(x: w * 0.5, y: h * 0.5)
+                    .help(language.text("Drag to resize shape"))
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("leafnote-canvas"))
+                            .onChanged { val in
+                                let proposed = CGSize(
+                                    width: CGFloat(node.width) + val.translation.width / max(0.25, zoomScale),
+                                    height: CGFloat(node.height) + val.translation.height / max(0.25, zoomScale)
+                                )
+                                resizePreviewSizes[node.id] = LeafnoteSnapGuideEngine.clampedNodeSize(proposed)
+                            }
+                            .onEnded { val in
+                                let proposed = CGSize(
+                                    width: CGFloat(node.width) + val.translation.width / max(0.25, zoomScale),
+                                    height: CGFloat(node.height) + val.translation.height / max(0.25, zoomScale)
+                                )
+                                let finalSize = LeafnoteSnapGuideEngine.clampedNodeSize(proposed)
+                                resizePreviewSizes[node.id] = nil
+                                resizeNode(node.id, to: finalSize)
+                            }
+                    )
             }
         }
         .overlay(alignment: .top) {
-            if isSelected && !isInlineEditing {
+            if isSelected && !isInlineEditing && !isDragging {
                 let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
                 HStack(spacing: 6) {
                     Button {
@@ -1733,9 +2134,7 @@ struct LeafnoteCanvasView: View {
                     }
 
                     Button {
-                        if let created = addConnectedStep(from: node) {
-                            beginInlineEdit(for: created)
-                        }
+                        _ = addConnectedStep(from: node)
                     } label: { Image(systemName: "plus.circle") }
                     .help(language.text("Add connected next step (Tab)"))
 
@@ -1771,50 +2170,7 @@ struct LeafnoteCanvasView: View {
             }
         }
         .position(x: pos.x, y: pos.y)
-        .gesture(
-            DragGesture(minimumDistance: 3)
-                .onChanged { val in
-                    guard isEditingVectors, !isInlineEditing else { return }
-                    if isInfiniteCanvas && activeTool == .pan {
-                        if canvasDragBaseOffset == nil {
-                            canvasDragBaseOffset = panOffset
-                        }
-                        if let base = canvasDragBaseOffset {
-                            panOffset = CGSize(
-                                width: base.width + val.translation.width,
-                                height: base.height + val.translation.height
-                            )
-                        }
-                        return
-                    }
-                    dragOffsets[node.id] = val.translation
-                }
-                .onEnded { val in
-                    guard isEditingVectors, !isInlineEditing else { return }
-                    if isInfiniteCanvas && activeTool == .pan {
-                        canvasDragBaseOffset = nil
-                        return
-                    }
-                    let finalPt = CGPoint(
-                        x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
-                        y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
-                    )
-                    dragOffsets[node.id] = nil
-                    moveNode(node.id, to: finalPt)
-                }
-        )
-        .onTapGesture(count: 2) {
-            guard isEditingVectors else { return }
-            beginInlineEdit(for: node)
-        }
-        .onTapGesture {
-            guard isEditingVectors else { return }
-            if inlineEditingNodeID != node.id {
-                commitInlineEdit()
-            }
-            handleNodeTap(node.id)
-        }
-        .zIndex(isSelected ? 10 : 1)
+        .zIndex(isDragging ? 30 : (isSelected ? 10 : 1))
     }
 
     private func nodeStylePopover(for node: LeafspanCanvasNode) -> some View {
@@ -2308,6 +2664,19 @@ struct LeafnoteCanvasView: View {
             current.nodes[idx].x = max(60, Double(pt.x))
             current.nodes[idx].y = max(60, Double(pt.y))
         }
+        descriptor = current
+        persist(current)
+    }
+
+    private func resizeNode(_ id: String, to size: CGSize) {
+        guard var current = descriptor,
+              let idx = current.nodes.firstIndex(where: { $0.id == id }) else { return }
+        let clamped = LeafnoteSnapGuideEngine.clampedNodeSize(size)
+        guard abs(current.nodes[idx].width - Double(clamped.width)) > 1
+                || abs(current.nodes[idx].height - Double(clamped.height)) > 1 else { return }
+        pushUndoSnapshot(current)
+        current.nodes[idx].width = Double(clamped.width)
+        current.nodes[idx].height = Double(clamped.height)
         descriptor = current
         persist(current)
     }
