@@ -78,7 +78,7 @@ public enum LeafspanDiagramLayoutEngine {
             let ny = dy / halfH
             let denom = sqrt(nx * nx + ny * ny)
             t = denom > 0.0001 ? (1.0 / denom) : 1.0
-        case .rectangle, .rounded, .sticky, .text:
+        case .rectangle, .rounded, .sticky, .text, .parallelogram, .database, .document, .subprocess, .hexagon:
             let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
             let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
             t = min(tx, ty)
@@ -219,7 +219,15 @@ public enum LeafspanDiagramExporter {
                 decl = "    \(mID){\"\(escaped)\"}"
             case .ellipse:
                 decl = "    \(mID)((\"\(escaped)\"))"
-            case .rectangle, .sticky, .text:
+            case .parallelogram:
+                decl = "    \(mID)[/\"\(escaped)\"/]"
+            case .database:
+                decl = "    \(mID)[(\"\(escaped)\")]"
+            case .subprocess:
+                decl = "    \(mID)[[\"\(escaped)\"]]"
+            case .hexagon:
+                decl = "    \(mID){{\"\(escaped)\"}}"
+            case .rectangle, .sticky, .text, .document:
                 decl = "    \(mID)[\"\(escaped)\"]"
             }
             lines.append(decl)
@@ -244,9 +252,134 @@ public enum LeafspanDiagramExporter {
 public enum LeafspanDiagramMutator {
     public static func defaultDimensions(for shape: LeafspanCanvasNodeShape) -> (width: Double, height: Double) {
         switch shape {
-        case .diamond: return (150, 96)
-        case .sticky: return (164, 110)
+        case .diamond: return (156, 96)
+        case .sticky: return (168, 112)
+        case .database: return (156, 82)
+        case .document: return (168, 72)
+        case .parallelogram, .hexagon, .subprocess: return (176, 62)
         default: return (164, 60)
+        }
+    }
+
+    public struct NodePresetStyle: Sendable {
+        public let fillHex: String?
+        public let strokeHex: String?
+        public let fillStyle: LeafspanCanvasFillStyle
+        public let fontFamily: LeafspanCanvasFontFamily
+        public let roughness: Double
+        public let connectorStyle: LeafspanCanvasConnectorStyle
+    }
+
+    /// Resolves canonical node & connector styling for a whole-diagram theme preset.
+    public static func style(
+        for preset: LeafspanDiagramThemePreset,
+        shape: LeafspanCanvasNodeShape
+    ) -> NodePresetStyle {
+        switch preset {
+        case .sketch:
+            let fillHex: String? = switch shape {
+            case .sticky: "#FEF08A"
+            case .rounded: "#DBEAFE"
+            case .diamond: "#FEF3C7"
+            case .database: "#E0E7FF"
+            case .text: nil
+            default: "#F1F5F9"
+            }
+            let strokeHex: String? = switch shape {
+            case .sticky: "#D97706"
+            case .rounded: "#2563EB"
+            case .diamond: "#B45309"
+            case .database: "#4F46E5"
+            default: "#334155"
+            }
+            return NodePresetStyle(
+                fillHex: fillHex,
+                strokeHex: strokeHex,
+                fillStyle: (shape == .sticky || shape == .text) ? .solid : .hachure,
+                fontFamily: .handwritten,
+                roughness: 1.0,
+                connectorStyle: .curved
+            )
+        case .modern:
+            let fillHex: String? = switch shape {
+            case .sticky: "#FEF9C3"
+            case .rounded: "#EFF6FF"
+            case .text: nil
+            default: "#FFFFFF"
+            }
+            let strokeHex: String? = switch shape {
+            case .sticky: "#EAB308"
+            case .rounded: "#3B82F6"
+            default: "#CBD5E1"
+            }
+            return NodePresetStyle(
+                fillHex: fillHex,
+                strokeHex: strokeHex,
+                fillStyle: .solid,
+                fontFamily: .sans,
+                roughness: 0.0,
+                connectorStyle: .straight
+            )
+        case .blueprint:
+            let fillHex: String? = switch shape {
+            case .sticky: "#FEF3C7"
+            case .rounded, .database: "#DBEAFE"
+            case .diamond, .hexagon: "#E0F2FE"
+            case .text: nil
+            default: "#F0F9FF"
+            }
+            let strokeHex: String? = switch shape {
+            case .sticky: "#D97706"
+            default: "#0284C7"
+            }
+            return NodePresetStyle(
+                fillHex: fillHex,
+                strokeHex: strokeHex,
+                fillStyle: .solid,
+                fontFamily: .code,
+                roughness: 0.0,
+                connectorStyle: .straight
+            )
+        case .colorful:
+            let (fillHex, strokeHex): (String?, String?) = switch shape {
+            case .rounded: ("#CCFBF1", "#0D9488")
+            case .rectangle, .subprocess: ("#DBEAFE", "#2563EB")
+            case .diamond, .hexagon: ("#FEF3C7", "#D97706")
+            case .database: ("#EDE9FE", "#7C3AED")
+            case .parallelogram, .document: ("#FCE7F3", "#DB2777")
+            case .ellipse: ("#DCFCE7", "#16A34A")
+            case .sticky: ("#FEF08A", "#CA8A04")
+            case .text: (nil, nil)
+            }
+            return NodePresetStyle(
+                fillHex: fillHex,
+                strokeHex: strokeHex,
+                fillStyle: .solid,
+                fontFamily: .sans,
+                roughness: 0.35,
+                connectorStyle: .curved
+            )
+        }
+    }
+
+    /// Applies one whole-diagram visual theme preset to every node and connector on `pageID`.
+    public static func applyThemePreset(
+        _ preset: LeafspanDiagramThemePreset,
+        to descriptor: inout LeafspanInkDocumentDescriptor,
+        pageID: LeafspanInkPageID
+    ) {
+        let baseStyle = style(for: preset, shape: .rectangle)
+        for idx in descriptor.nodes.indices where descriptor.nodes[idx].pageID == pageID {
+            let s = style(for: preset, shape: descriptor.nodes[idx].shape)
+            descriptor.nodes[idx].fillColorHex = s.fillHex
+            descriptor.nodes[idx].strokeColorHex = s.strokeHex
+            descriptor.nodes[idx].fillStyle = s.fillStyle
+            descriptor.nodes[idx].fontFamily = s.fontFamily
+            descriptor.nodes[idx].roughness = s.roughness
+        }
+        for idx in descriptor.connectors.indices where descriptor.connectors[idx].pageID == pageID {
+            descriptor.connectors[idx].style = baseStyle.connectorStyle
+            descriptor.connectors[idx].fontFamily = baseStyle.fontFamily
         }
     }
 

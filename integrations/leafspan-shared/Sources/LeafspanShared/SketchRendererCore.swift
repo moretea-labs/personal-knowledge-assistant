@@ -214,6 +214,84 @@ public struct LeafspanDiamondShape: Shape {
     }
 }
 
+public struct LeafspanParallelogramShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let slant = min(22, rect.width * 0.16)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + slant, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - slant, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+public struct LeafspanHexagonShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let notch = min(20, rect.width * 0.15)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + notch, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - notch, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.maxX - notch, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + notch, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+public struct LeafspanDatabaseShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let ry = min(11, rect.height * 0.16)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + ry))
+        path.addCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY + ry),
+            control1: CGPoint(x: rect.minX, y: rect.minY - ry * 0.35),
+            control2: CGPoint(x: rect.maxX, y: rect.minY - ry * 0.35)
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - ry))
+        path.addCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - ry),
+            control1: CGPoint(x: rect.maxX, y: rect.maxY + ry * 0.35),
+            control2: CGPoint(x: rect.minX, y: rect.maxY + ry * 0.35)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+public struct LeafspanDocumentShape: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let wave = min(10, rect.height * 0.16)
+        let r = min(8, rect.width * 0.08)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r), control: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - wave))
+        path.addCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - wave * 0.4),
+            control1: CGPoint(x: rect.minX + rect.width * 0.65, y: rect.maxY - wave * 2.1),
+            control2: CGPoint(x: rect.minX + rect.width * 0.35, y: rect.maxY + wave * 0.9)
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + r, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 // MARK: - Cross-Platform CoreGraphics Diagram Renderer (PNG/PDF Export + Thumbnails)
 
 public enum LeafspanSketchCGContextRenderer {
@@ -427,6 +505,29 @@ public enum LeafspanSketchCGContextRenderer {
         case .text:
             return CGPath(roundedRect: rect, cornerWidth: 5, cornerHeight: 5, transform: nil)
         case .sticky:
+            let cr = min(max(4, 10 * scale), min(rect.width, rect.height) / 2)
+            return CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
+        case .parallelogram:
+            let slant = min(22 * scale, rect.width * 0.16)
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: rect.minX + slant, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - slant, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            p.closeSubpath()
+            return p
+        case .hexagon:
+            let notch = min(20 * scale, rect.width * 0.15)
+            let p = CGMutablePath()
+            p.move(to: CGPoint(x: rect.minX + notch, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - notch, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            p.addLine(to: CGPoint(x: rect.maxX - notch, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX + notch, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+            p.closeSubpath()
+            return p
+        case .database, .document, .subprocess:
             let cr = min(max(4, 10 * scale), min(rect.width, rect.height) / 2)
             return CGPath(roundedRect: rect, cornerWidth: cr, cornerHeight: cr, transform: nil)
         }

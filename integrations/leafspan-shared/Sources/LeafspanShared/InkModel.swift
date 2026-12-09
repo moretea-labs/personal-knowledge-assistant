@@ -218,8 +218,21 @@ public enum LeafspanCanvasNodeShape: String, Codable, CaseIterable, Hashable, Se
     case rounded
     case diamond
     case ellipse
+    case parallelogram
+    case database
+    case document
+    case subprocess
+    case hexagon
     case text
     case sticky
+}
+
+/// Whole-diagram visual style presets applied across all nodes and connectors.
+public enum LeafspanDiagramThemePreset: String, Codable, CaseIterable, Hashable, Sendable {
+    case sketch
+    case modern
+    case blueprint
+    case colorful
 }
 
 public enum LeafspanCanvasConnectorStyle: String, Codable, CaseIterable, Hashable, Sendable {
@@ -260,7 +273,7 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         switch shape {
         case .sticky, .text:
             return .solid
-        case .rectangle, .rounded, .diamond, .ellipse:
+        case .rectangle, .rounded, .diamond, .ellipse, .parallelogram, .database, .document, .subprocess, .hexagon:
             return .hachure
         }
     }

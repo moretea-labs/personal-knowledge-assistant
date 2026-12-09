@@ -4580,7 +4580,7 @@ struct NotesWindow: View {
                 }
                 .padding(.leading, 14)
                 .padding(.trailing, 10)
-                .frame(height: 48)
+                .frame(height: NotesGeometry.secondaryToolbarHeight)
                 .sheet(isPresented: $showingVaultManager) {
                     VaultManagerView(
                         vaults: model.registeredVaults,

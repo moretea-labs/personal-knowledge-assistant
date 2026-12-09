@@ -128,6 +128,38 @@ public enum LeafspanSketchGeometry {
                 sketchSmoothEllipsePass(in: rect, maxOffset: maxOffset * 1.05, passIndex: 0, rng: &rng),
                 sketchSmoothEllipsePass(in: rect, maxOffset: maxOffset * 0.8, passIndex: 1, rng: &rng),
             ]
+        case .parallelogram:
+            let slant = min(22, rect.width * 0.16)
+            let corners = [
+                CGPoint(x: rect.minX + slant, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY),
+                CGPoint(x: rect.maxX - slant, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.maxY),
+            ]
+            return [
+                sketchPolygonPass(corners, maxOffset: maxOffset, bowing: 1.0 * r, overshoot: 1.2 * r, passIndex: 0, rng: &rng),
+                sketchPolygonPass(corners, maxOffset: maxOffset * 0.72, bowing: 0.75 * r, overshoot: 0.9 * r, passIndex: 1, rng: &rng),
+            ]
+        case .hexagon:
+            let notch = min(20, rect.width * 0.15)
+            let corners = [
+                CGPoint(x: rect.minX + notch, y: rect.minY),
+                CGPoint(x: rect.maxX - notch, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.midY),
+                CGPoint(x: rect.maxX - notch, y: rect.maxY),
+                CGPoint(x: rect.minX + notch, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.midY),
+            ]
+            return [
+                sketchPolygonPass(corners, maxOffset: maxOffset, bowing: 0.95 * r, overshoot: 1.0 * r, passIndex: 0, rng: &rng),
+                sketchPolygonPass(corners, maxOffset: maxOffset * 0.7, bowing: 0.7 * r, overshoot: 0.8 * r, passIndex: 1, rng: &rng),
+            ]
+        case .database, .document, .subprocess:
+            let corner = min(10, min(rect.width, rect.height) * 0.22)
+            return [
+                sketchRoundedRectPass(rect: rect, cornerRadius: corner, maxOffset: maxOffset, bowing: 0.9 * r, passIndex: 0, rng: &rng),
+                sketchRoundedRectPass(rect: rect, cornerRadius: corner, maxOffset: maxOffset * 0.72, bowing: 0.65 * r, passIndex: 1, rng: &rng),
+            ]
         }
     }
 
@@ -364,6 +396,41 @@ public enum LeafspanSketchGeometry {
             return [
                 sketchEllipse(in: rect, amplitude: amp * 1.15, rng: &rng),
                 sketchEllipse(in: rect, amplitude: amp * 0.85, rng: &rng),
+            ]
+        case .parallelogram:
+            let slant = min(22, rect.width * 0.16)
+            let corners = [
+                CGPoint(x: rect.minX + slant, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY),
+                CGPoint(x: rect.maxX - slant, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.maxY),
+            ]
+            let base = subdividePolygon(corners, stepsPerEdge: 5)
+            return [
+                wobblePolyline(base, closed: true, amplitude: amp, rng: &rng),
+                wobblePolyline(base, closed: true, amplitude: amp * 0.7, rng: &rng),
+            ]
+        case .hexagon:
+            let notch = min(20, rect.width * 0.15)
+            let corners = [
+                CGPoint(x: rect.minX + notch, y: rect.minY),
+                CGPoint(x: rect.maxX - notch, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.midY),
+                CGPoint(x: rect.maxX - notch, y: rect.maxY),
+                CGPoint(x: rect.minX + notch, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.midY),
+            ]
+            let base = subdividePolygon(corners, stepsPerEdge: 4)
+            return [
+                wobblePolyline(base, closed: true, amplitude: amp, rng: &rng),
+                wobblePolyline(base, closed: true, amplitude: amp * 0.7, rng: &rng),
+            ]
+        case .database, .document, .subprocess:
+            let corner = min(10, min(rect.width, rect.height) * 0.22)
+            let base = roundedRectPerimeter(rect: rect, cornerRadius: corner)
+            return [
+                wobblePolyline(base, closed: true, amplitude: amp, rng: &rng),
+                wobblePolyline(base, closed: true, amplitude: amp * 0.7, rng: &rng),
             ]
         }
     }
@@ -633,6 +700,26 @@ public enum LeafspanSketchGeometry {
             polygon = roundedRectPerimeter(rect: rect, cornerRadius: r)
         case .ellipse:
             polygon = nil
+        case .parallelogram:
+            let slant = min(22, rect.width * 0.16)
+            polygon = [
+                CGPoint(x: rect.minX + slant, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY),
+                CGPoint(x: rect.maxX - slant, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.maxY),
+            ]
+        case .hexagon:
+            let notch = min(20, rect.width * 0.15)
+            polygon = [
+                CGPoint(x: rect.minX + notch, y: rect.minY),
+                CGPoint(x: rect.maxX - notch, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.midY),
+                CGPoint(x: rect.maxX - notch, y: rect.maxY),
+                CGPoint(x: rect.minX + notch, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.midY),
+            ]
+        case .database, .document, .subprocess:
+            polygon = corners
         }
 
         let extent = hypot(rect.width, rect.height)

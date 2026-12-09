@@ -42,6 +42,20 @@ enum LeafspanRawTokens {
         static let disabled: Double = 0.36
         static let secondarySymbol: Double = 0.72
     }
+
+    /// System-wide horizontal visual alignment contract shared across the sidebar
+    /// header, secondary document/whiteboard/PDF toolbars, and inspector headers.
+    enum HorizontalRhythm {
+        static let headerBandHeight: CGFloat = 38
+        static let controlHeight: CGFloat = 26
+        static let iconSize: CGFloat = 12
+        static let labelSize: CGFloat = 12
+        static let chevronSize: CGFloat = 8.5
+        static let itemSpacing: CGFloat = 4
+        static let groupSpacing: CGFloat = 8
+        static let horizontalInset: CGFloat = 12
+        static let dividerHeight: CGFloat = 14
+    }
 }
 
 /// Semantic interaction values.
@@ -109,5 +123,78 @@ struct LeafspanChromeIconLabel: ViewModifier {
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .contentShape(Rectangle())
+    }
+}
+
+/// Canonical 38pt secondary toolbar bar with unified surface and 0.5pt bottom hairline.
+/// Ensures horizontal optical alignment across sidebar header, document/whiteboard/PDF
+/// toolbars, and right-hand inspector headers.
+struct LeafspanSecondaryToolbarBar<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: LeafspanRawTokens.HorizontalRhythm.groupSpacing) {
+                content()
+            }
+            .padding(.horizontal, LeafspanRawTokens.HorizontalRhythm.horizontalInset)
+            .frame(height: LeafspanRawTokens.HorizontalRhythm.headerBandHeight)
+            .frame(maxWidth: .infinity)
+            .background(NotesGeometry.secondaryToolbarSurface(for: colorScheme))
+
+            Rectangle()
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                .frame(height: 0.5)
+        }
+    }
+}
+
+/// Canonical 0.5pt × 14pt vertical separator between semantic toolbar groups.
+struct LeafspanToolbarGroupDivider: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Rectangle()
+            .fill(NotesGeometry.chromeHairline(for: colorScheme))
+            .frame(width: 0.5, height: LeafspanRawTokens.HorizontalRhythm.dividerHeight)
+    }
+}
+
+/// Canonical 26pt-tall optical pill for secondary toolbar buttons and menus.
+struct LeafspanToolbarPillLabel: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String?
+    let systemImage: String?
+    var showsChevron: Bool = false
+    var active: Bool = false
+    var hovered: Bool = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 5) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.iconSize, weight: .medium))
+            }
+            if let title {
+                Text(title)
+                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.labelSize, weight: .medium))
+                    .lineLimit(1)
+            }
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.chevronSize, weight: .semibold))
+                    .opacity(0.65)
+            }
+        }
+        .foregroundStyle(LeafspanSemanticTokens.controlForeground(active: active, hovered: hovered))
+        .padding(.horizontal, title == nil ? 6 : 8)
+        .frame(height: LeafspanRawTokens.HorizontalRhythm.controlHeight)
+        .background(
+            LeafspanSemanticTokens.controlFill(active: active, hovered: hovered, for: colorScheme),
+            in: RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.smallControl, style: .continuous)
+        )
+        .contentShape(Rectangle())
     }
 }

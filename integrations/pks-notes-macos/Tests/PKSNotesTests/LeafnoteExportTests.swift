@@ -138,6 +138,42 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(midScreen.y, 350, accuracy: 1.0)
     }
 
+    func testWholeDiagramThemePresetAndExtendedFlowchartShapes() {
+        XCTAssertEqual(LeafspanCanvasNodeShape.allCases.count, 11)
+        XCTAssertEqual(LeafspanRawTokens.HorizontalRhythm.headerBandHeight, NotesGeometry.secondaryToolbarHeight)
+        XCTAssertEqual(LeafspanRawTokens.HorizontalRhythm.headerBandHeight, NotesGeometry.auxiliaryPanelHeaderHeight)
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        var descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape))
+                )
+            ],
+            layers: []
+        )
+        let n1 = LeafspanDiagramMutator.addNode(to: &descriptor, pageID: pageID, shape: .database, title: "DB", x: 100, y: 100)
+        let n2 = LeafspanDiagramMutator.addNode(to: &descriptor, pageID: pageID, shape: .parallelogram, title: "Input", x: 300, y: 100)
+        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: n1.id, to: n2.id, style: .curved)
+
+        LeafspanDiagramMutator.applyThemePreset(.modern, to: &descriptor, pageID: pageID)
+        XCTAssertTrue(descriptor.nodes.allSatisfy { $0.fillStyle == .solid && $0.fontFamily == .sans && $0.roughness == 0.0 })
+        XCTAssertTrue(descriptor.connectors.allSatisfy { $0.style == .straight && $0.fontFamily == .sans })
+
+        LeafspanDiagramMutator.applyThemePreset(.colorful, to: &descriptor, pageID: pageID)
+        XCTAssertEqual(descriptor.nodes.first(where: { $0.shape == .database })?.fillColorHex, "#EDE9FE")
+        XCTAssertEqual(descriptor.nodes.first(where: { $0.shape == .parallelogram })?.fillColorHex, "#FCE7F3")
+        XCTAssertTrue(descriptor.connectors.allSatisfy { $0.style == .curved })
+
+        let mermaid = LeafspanDiagramExporter.mermaid(nodes: descriptor.nodes, connectors: descriptor.connectors)
+        XCTAssertTrue(mermaid.contains("[(\"DB\")]"))
+        XCTAssertTrue(mermaid.contains("[/\"Input\"/]"))
+    }
+
     func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
         let pkgURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafnotePageOps-\(UUID().uuidString).leafnote", isDirectory: true)

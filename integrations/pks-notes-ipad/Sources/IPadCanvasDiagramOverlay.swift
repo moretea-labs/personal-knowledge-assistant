@@ -489,6 +489,8 @@ struct IPadCanvasDiagramOverlay: View {
             LeafspanDiamondShape().fill(color)
         case .sticky:
             RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous).fill(color)
+        case .parallelogram, .hexagon, .database, .document, .subprocess:
+            RoundedRectangle(cornerRadius: 8 * zoomScale, style: .continuous).fill(color)
         case .text:
             Color.clear
         }

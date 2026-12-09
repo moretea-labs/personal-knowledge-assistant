@@ -791,6 +791,20 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Arranged": "已排布",
         "Export failed": "导出失败",
         "Exported": "已导出",
+        "More shapes": "更多形状",
+        "Input / Output": "输入 / 输出",
+        "Data": "数据",
+        "Database": "数据库",
+        "Document": "文档",
+        "Subprocess": "子流程",
+        "Preparation": "准备",
+        "Prepare": "准备",
+        "Flowchart Shapes": "流程图形状",
+        "Sketch": "手绘草图",
+        "Modern": "极简现代",
+        "Blueprint": "商务蓝图",
+        "Switch whole diagram style": "整体切换流程图风格",
+        "Applied style": "已切换风格",
     ]
 }
 

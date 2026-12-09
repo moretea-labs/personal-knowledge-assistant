@@ -213,6 +213,7 @@ private struct LeafnoteViewportGestureCapture: NSViewRepresentable {
 /// Apple Pencil sketches and Excalidraw-style vector diagrams stay 100% synced across devices.
 struct LeafnoteCanvasView: View {
     @Environment(\.notesLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
 
     let url: URL
     var targetPage: Int? = nil
@@ -231,6 +232,8 @@ struct LeafnoteCanvasView: View {
 
     @State private var isEditingVectors = true
     @State private var activeTool: LeafnoteCanvasTool = .select
+    @State private var activeThemePreset: LeafspanDiagramThemePreset = .sketch
+    @State private var showingMoreShapesPopover = false
     @State private var selectedNodeID: String?
     @State private var selectedConnectorID: String?
     @State private var connectingFromNodeID: String?
@@ -318,10 +321,21 @@ struct LeafnoteCanvasView: View {
         return "\(preset) · \(orientation)"
     }
 
+    private var canvasBackdropColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.118, green: 0.122, blue: 0.132)
+            : Color(red: 0.980, green: 0.984, blue: 0.988)
+    }
+
+    private var pagedSurroundColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.105, green: 0.109, blue: 0.118)
+            : Color(red: 0.945, green: 0.949, blue: 0.956)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            Divider()
 
             if let saveError {
                 HStack(spacing: 8) {
@@ -380,7 +394,7 @@ struct LeafnoteCanvasView: View {
     private var infiniteCanvasBody: some View {
         GeometryReader { geo in
             ZStack {
-                Color(nsColor: .underPageBackgroundColor)
+                canvasBackdropColor
 
                 // Crisp dot grid synced to pan & zoom
                 infiniteDotGrid(in: geo.size)
@@ -537,7 +551,7 @@ struct LeafnoteCanvasView: View {
             let startX = ((panOffset.width.truncatingRemainder(dividingBy: step)) + step).truncatingRemainder(dividingBy: step)
             let startY = ((panOffset.height.truncatingRemainder(dividingBy: step)) + step).truncatingRemainder(dividingBy: step)
             let dotRadius: CGFloat = zoomScale < 0.5 ? 0.85 : 1.05
-            let dotColor = Color.primary.opacity(0.11)
+            let dotColor = Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.085)
 
             var path = Path()
             var x = startX
@@ -601,7 +615,7 @@ struct LeafnoteCanvasView: View {
                 )
                 .padding(36)
             }
-            .background(Color(nsColor: .underPageBackgroundColor))
+            .background(pagedSurroundColor)
 
             if isEditingVectors {
                 floatingCreationDock
@@ -653,9 +667,25 @@ struct LeafnoteCanvasView: View {
             dockShapeButton(icon: "rectangle", label: language.text("Process Box"), shape: .rectangle, defaultTitle: language.text("Process"))
             dockShapeButton(icon: "capsule", label: language.text("Start / End"), shape: .rounded, defaultTitle: language.text("Start"))
             dockShapeButton(icon: "diamond", label: language.text("Decision"), shape: .diamond, defaultTitle: language.text("Decision?"))
-            dockShapeButton(icon: "oval", label: language.text("Ellipse"), shape: .ellipse, defaultTitle: language.text("Concept"))
-            dockShapeButton(icon: "textformat", label: language.text("Text Box"), shape: .text, defaultTitle: language.text("Note"))
+            dockTextGlyphButton(label: language.text("Text Box"), defaultTitle: language.text("Note"))
             dockShapeButton(icon: "note.text", label: language.text("Sticky Note"), shape: .sticky, defaultTitle: language.text("Idea"))
+
+            Button {
+                showingMoreShapesPopover.toggle()
+            } label: {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Circle().fill(showingMoreShapesPopover ? Color.accentColor.opacity(0.16) : Color.clear)
+                    )
+                    .foregroundStyle(showingMoreShapesPopover ? Color.accentColor : Color.primary)
+            }
+            .buttonStyle(.plain)
+            .help(language.text("More shapes"))
+            .popover(isPresented: $showingMoreShapesPopover, arrowEdge: .top) {
+                moreShapesPopover
+            }
 
             if activeNodes.count >= 2 {
                 Divider().frame(height: 18).padding(.horizontal, 3)
@@ -722,66 +752,181 @@ struct LeafnoteCanvasView: View {
         .help(label)
     }
 
-    // MARK: - Top Bar
+    private func dockTextGlyphButton(label: String, defaultTitle: String) -> some View {
+        Button {
+            activeTool = .select
+            commitInlineEdit()
+            if let node = addNodeAtViewportCenter(shape: .text, title: defaultTitle) {
+                beginInlineEdit(for: node)
+            }
+        } label: {
+            Text("T")
+                .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                .frame(width: 28, height: 28)
+                .foregroundStyle(.primary)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+    }
+
+    private var moreShapesPopover: some View {
+        let items: [(LeafspanCanvasNodeShape, String, String, String)] = [
+            (.rectangle, "rectangle", language.text("Process Box"), language.text("Process")),
+            (.rounded, "capsule", language.text("Start / End"), language.text("Start")),
+            (.diamond, "diamond", language.text("Decision"), language.text("Decision?")),
+            (.parallelogram, "trapezoid.and.line.horizontal", language.text("Input / Output"), language.text("Data")),
+            (.database, "cylinder", language.text("Database"), language.text("Database")),
+            (.document, "doc.text", language.text("Document"), language.text("Document")),
+            (.subprocess, "rectangle.split.3x1", language.text("Subprocess"), language.text("Subprocess")),
+            (.hexagon, "hexagon", language.text("Preparation"), language.text("Prepare")),
+            (.ellipse, "oval", language.text("Ellipse"), language.text("Concept")),
+            (.sticky, "note.text", language.text("Sticky Note"), language.text("Idea")),
+            (.text, "character.textbox", language.text("Text Box"), language.text("Note")),
+        ]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(language.text("Flowchart Shapes"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            LazyVGrid(columns: [GridItem(.fixed(86)), GridItem(.fixed(86)), GridItem(.fixed(86))], spacing: 6) {
+                ForEach(items, id: \.0) { item in
+                    Button {
+                        showingMoreShapesPopover = false
+                        activeTool = .select
+                        commitInlineEdit()
+                        if let node = addNodeAtViewportCenter(shape: item.0, title: item.3) {
+                            beginInlineEdit(for: node)
+                        }
+                    } label: {
+                        VStack(spacing: 5) {
+                            if item.0 == .text {
+                                Text("T")
+                                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                                    .frame(height: 18)
+                            } else {
+                                Image(systemName: item.1)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .frame(height: 18)
+                            }
+                            Text(item.2)
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(12)
+    }
+
+    private func themePresetLabel(_ preset: LeafspanDiagramThemePreset) -> String {
+        switch preset {
+        case .sketch: language.text("Sketch")
+        case .modern: language.text("Modern")
+        case .blueprint: language.text("Blueprint")
+        case .colorful: language.text("Colorful")
+        }
+    }
+
+    // MARK: - Top Bar (Canonical 38pt Horizontal Alignment System)
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .foregroundStyle(Color.accentColor)
-            Text(url.deletingPathExtension().lastPathComponent)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+        LeafspanSecondaryToolbarBar {
+            // Group 1: Canvas mode & Whole-diagram style preset
+            HStack(alignment: .center, spacing: LeafspanRawTokens.HorizontalRhythm.itemSpacing) {
+                Menu {
+                    Button {
+                        switchCanvasMode(to: .infinite)
+                    } label: {
+                        Label(
+                            language.text("Infinite Canvas"),
+                            systemImage: isInfiniteCanvas ? "checkmark" : "infinity"
+                        )
+                    }
+                    Button {
+                        switchCanvasMode(to: .paged)
+                    } label: {
+                        Label(
+                            language.text("Paged Sheet (16:9)"),
+                            systemImage: !isInfiniteCanvas ? "checkmark" : "doc"
+                        )
+                    }
+                } label: {
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(
+                            title: modeLabel,
+                            systemImage: isInfiniteCanvas ? "infinity" : "doc",
+                            showsChevron: true,
+                            hovered: hovered
+                        )
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(language.text("Switch canvas mode"))
 
-            // Canvas mode pill (switchable when no PencilKit ink exists)
-            Menu {
-                Button {
-                    switchCanvasMode(to: .infinite)
+                Menu {
+                    ForEach(LeafspanDiagramThemePreset.allCases, id: \.self) { preset in
+                        Button {
+                            applyWholeDiagramThemePreset(preset)
+                        } label: {
+                            Label(
+                                themePresetLabel(preset),
+                                systemImage: activeThemePreset == preset ? "checkmark" : "paintpalette"
+                            )
+                        }
+                    }
                 } label: {
-                    Label(
-                        language.text("Infinite Canvas"),
-                        systemImage: isInfiniteCanvas ? "checkmark" : "infinity"
-                    )
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(
+                            title: themePresetLabel(activeThemePreset),
+                            systemImage: "paintpalette",
+                            showsChevron: true,
+                            hovered: hovered
+                        )
+                    }
                 }
-                Button {
-                    switchCanvasMode(to: .paged)
-                } label: {
-                    Label(
-                        language.text("Paged Sheet (16:9)"),
-                        systemImage: !isInfiniteCanvas ? "checkmark" : "doc"
-                    )
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(modeLabel)
-                        .font(.caption)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(language.text("Switch whole diagram style"))
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(language.text("Switch canvas mode"))
-
-            Spacer()
 
             if !isInfiniteCanvas && (pageCount > 1 || isEditingVectors) {
-                HStack(spacing: 4) {
+                LeafspanToolbarGroupDivider()
+                HStack(alignment: .center, spacing: 2) {
                     if pageCount > 1 {
                         Button { currentPageIndex = max(0, currentPageIndex - 1) } label: {
-                            Image(systemName: "chevron.left")
+                            LeafspanHoverContainer { hovered in
+                                LeafspanToolbarPillLabel(title: nil, systemImage: "chevron.left", hovered: hovered)
+                            }
                         }
+                        .buttonStyle(.plain)
                         .disabled(currentPageIndex <= 0)
+                        .opacity(LeafspanSemanticTokens.enabledOpacity(currentPageIndex > 0))
+
                         Text("\(currentPageIndex + 1) / \(pageCount)")
-                            .font(.caption.monospacedDigit())
-                            .frame(minWidth: 42)
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 38)
+
                         Button { currentPageIndex = min(pageCount - 1, currentPageIndex + 1) } label: {
-                            Image(systemName: "chevron.right")
+                            LeafspanHoverContainer { hovered in
+                                LeafspanToolbarPillLabel(title: nil, systemImage: "chevron.right", hovered: hovered)
+                            }
                         }
+                        .buttonStyle(.plain)
                         .disabled(currentPageIndex + 1 >= pageCount)
+                        .opacity(LeafspanSemanticTokens.enabledOpacity(currentPageIndex + 1 < pageCount))
                     }
 
                     if isEditingVectors {
@@ -799,129 +944,189 @@ struct LeafnoteCanvasView: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "doc.badge.plus")
-                                .font(.caption.weight(.medium))
+                            LeafspanHoverContainer { hovered in
+                                LeafspanToolbarPillLabel(title: nil, systemImage: "doc.badge.plus", showsChevron: true, hovered: hovered)
+                            }
                         }
                         .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                         .help(language.text("Manage whiteboard pages"))
                     }
                 }
-                .buttonStyle(.borderless)
             }
 
             if isEditingVectors {
-                HStack(spacing: 2) {
+                LeafspanToolbarGroupDivider()
+                HStack(alignment: .center, spacing: 2) {
                     Button {
                         performUndo()
                     } label: {
-                        Image(systemName: "arrow.uturn.backward")
+                        LeafspanHoverContainer { hovered in
+                            LeafspanToolbarPillLabel(title: nil, systemImage: "arrow.uturn.backward", hovered: hovered)
+                        }
                     }
+                    .buttonStyle(.plain)
                     .disabled(undoStack.isEmpty)
+                    .opacity(LeafspanSemanticTokens.enabledOpacity(!undoStack.isEmpty))
                     .keyboardShortcut("z", modifiers: .command)
                     .help(language.text("Undo shape edit (⌘Z)"))
 
                     Button {
                         performRedo()
                     } label: {
-                        Image(systemName: "arrow.uturn.forward")
+                        LeafspanHoverContainer { hovered in
+                            LeafspanToolbarPillLabel(title: nil, systemImage: "arrow.uturn.forward", hovered: hovered)
+                        }
                     }
+                    .buttonStyle(.plain)
                     .disabled(redoStack.isEmpty)
+                    .opacity(LeafspanSemanticTokens.enabledOpacity(!redoStack.isEmpty))
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .help(language.text("Redo shape edit (⇧⌘Z)"))
                 }
-                .buttonStyle(.borderless)
             }
 
-            if !activeNodes.isEmpty {
+            LeafspanToolbarGroupDivider()
+
+            // Group 2: Share / Embed / Export
+            HStack(alignment: .center, spacing: LeafspanRawTokens.HorizontalRhythm.itemSpacing) {
+                if !activeNodes.isEmpty {
+                    Button {
+                        copyAsMermaid()
+                    } label: {
+                        LeafspanHoverContainer { hovered in
+                            LeafspanToolbarPillLabel(
+                                title: "Mermaid",
+                                systemImage: "chevron.left.forwardslash.chevron.right",
+                                hovered: hovered
+                            )
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(language.text("Copy flowchart as Mermaid Markdown"))
+                }
+
                 Button {
-                    copyAsMermaid()
+                    let embed = "![[\(url.lastPathComponent)]]"
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(embed, forType: .string)
+                    flashStatus("\(language.text("Copied")) ![[\(url.lastPathComponent)]]")
                 } label: {
-                    Label("Mermaid", systemImage: "chevron.left.forwardslash.chevron.right")
-                        .font(.caption.weight(.medium))
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(
+                            title: language.text("Embed"),
+                            systemImage: "link",
+                            hovered: hovered
+                        )
+                    }
                 }
-                .buttonStyle(.borderless)
-                .help(language.text("Copy flowchart as Mermaid Markdown"))
+                .buttonStyle(.plain)
+                .help(language.text("Copy Markdown embed link (![[...leafnote]])"))
+
+                Menu {
+                    Button(language.text("Export PNG…")) {
+                        if proUnlocked {
+                            Task { await exportPNG() }
+                        } else {
+                            onRequestPro?()
+                        }
+                    }
+                    Button(language.text("Export PDF…")) {
+                        if proUnlocked {
+                            Task { await exportPDF() }
+                        } else {
+                            onRequestPro?()
+                        }
+                    }
+                } label: {
+                    LeafspanHoverContainer { hovered in
+                        HStack(spacing: 4) {
+                            LeafspanToolbarPillLabel(
+                                title: language.text("Export"),
+                                systemImage: "square.and.arrow.up",
+                                showsChevron: true,
+                                hovered: hovered
+                            )
+                            if !proUnlocked {
+                                LeafspanProBadge(compact: true)
+                            }
+                        }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(language.text("Export whiteboard as PNG or PDF"))
             }
 
-            Button {
-                let embed = "![[\(url.lastPathComponent)]]"
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(embed, forType: .string)
-                flashStatus("\(language.text("Copied")) ![[\(url.lastPathComponent)]]")
-            } label: {
-                Label(language.text("Embed"), systemImage: "link")
-                    .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.borderless)
-            .help(language.text("Copy Markdown embed link (![[...leafnote]])"))
-
-            Menu {
-                Button(language.text("Export PNG…")) {
-                    if proUnlocked {
-                        Task { await exportPNG() }
-                    } else {
-                        onRequestPro?()
-                    }
-                }
-                Button(language.text("Export PDF…")) {
-                    if proUnlocked {
-                        Task { await exportPDF() }
-                    } else {
-                        onRequestPro?()
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Label(language.text("Export"), systemImage: "square.and.arrow.up")
-                        .font(.caption.weight(.medium))
-                    if !proUnlocked {
-                        LeafspanProBadge(compact: true)
-                    }
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .help(language.text("Export whiteboard as PNG or PDF"))
+            Spacer(minLength: 8)
 
             if let statusBanner {
                 Text(statusBanner)
-                    .font(.caption2.weight(.medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.accentColor)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .frame(height: 22)
                     .background(Capsule().fill(Color.accentColor.opacity(0.12)))
                     .transition(.opacity)
             }
 
-            Picker("", selection: $isEditingVectors) {
-                Text(language.text("Read")).tag(false)
-                Text(language.text("Edit")).tag(true)
+            // Group 3: Read / Edit mode toggle + Zoom controls (all locked to 26pt height)
+            HStack(alignment: .center, spacing: 2) {
+                modeToggleSegment(title: language.text("Read"), active: !isEditingVectors) {
+                    isEditingVectors = false
+                }
+                modeToggleSegment(title: language.text("Edit"), active: isEditingVectors) {
+                    isEditingVectors = true
+                }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 112)
+            .padding(2)
+            .frame(height: LeafspanRawTokens.HorizontalRhythm.controlHeight)
+            .background(
+                RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.compactControl, style: .continuous)
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+            )
 
-            HStack(spacing: 4) {
+            LeafspanToolbarGroupDivider()
+
+            HStack(alignment: .center, spacing: 2) {
                 Button {
                     stepZoom(by: -0.15)
                 } label: {
-                    Image(systemName: "minus.magnifyingglass")
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(title: nil, systemImage: "minus.magnifyingglass", hovered: hovered)
+                    }
                 }
+                .buttonStyle(.plain)
                 .help(language.text("Zoom Out"))
 
                 Button {
                     resetZoomTo100()
                 } label: {
-                    Text("\(Int(round(zoomScale * 100)))%")
-                        .font(.caption.monospacedDigit())
-                        .frame(width: 40)
+                    LeafspanHoverContainer { hovered in
+                        Text("\(Int(round(zoomScale * 100)))%")
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(hovered ? .primary : .secondary)
+                            .frame(width: 42, height: LeafspanRawTokens.HorizontalRhythm.controlHeight)
+                            .background(
+                                LeafspanSemanticTokens.controlFill(active: false, hovered: hovered, for: colorScheme),
+                                in: RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.smallControl, style: .continuous)
+                            )
+                    }
                 }
+                .buttonStyle(.plain)
                 .keyboardShortcut("0", modifiers: .command)
                 .help(language.text("Reset zoom to 100% (⌘0)"))
 
                 Button {
                     stepZoom(by: 0.15)
                 } label: {
-                    Image(systemName: "plus.magnifyingglass")
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(title: nil, systemImage: "plus.magnifyingglass", hovered: hovered)
+                    }
                 }
+                .buttonStyle(.plain)
                 .help(language.text("Zoom In"))
 
                 if isInfiniteCanvas {
@@ -930,16 +1135,36 @@ struct LeafnoteCanvasView: View {
                             fitToContent(in: viewportSize)
                         }
                     } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        LeafspanHoverContainer { hovered in
+                            LeafspanToolbarPillLabel(title: nil, systemImage: "arrow.up.left.and.arrow.down.right", hovered: hovered)
+                        }
                     }
+                    .buttonStyle(.plain)
                     .keyboardShortcut("1", modifiers: .command)
                     .help(language.text("Fit all shapes to canvas (⌘1)"))
                 }
             }
-            .buttonStyle(.borderless)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+    }
+
+    private func modeToggleSegment(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? .primary : .secondary)
+                .padding(.horizontal, 9)
+                .frame(height: LeafspanRawTokens.HorizontalRhythm.controlHeight - 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(active ? LeafspanSemanticTokens.modeSelectionFill(for: colorScheme) : .clear)
+                )
+                .shadow(
+                    color: active ? LeafspanSemanticTokens.modeSelectionShadow(for: colorScheme) : .clear,
+                    radius: 1.5,
+                    y: 0.5
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Hidden Keyboard Shortcuts
@@ -1245,6 +1470,11 @@ struct LeafnoteCanvasView: View {
         case .rounded: language.text("Start / End")
         case .diamond: language.text("Decision")
         case .ellipse: language.text("Ellipse")
+        case .parallelogram: language.text("Input / Output")
+        case .database: language.text("Database")
+        case .document: language.text("Document")
+        case .subprocess: language.text("Subprocess")
+        case .hexagon: language.text("Preparation")
         case .sticky: language.text("Sticky")
         case .text: language.text("Text")
         }
@@ -1306,7 +1536,7 @@ struct LeafnoteCanvasView: View {
                 let washFill = fill ?? (node.shape == .sticky ? Color.yellow.opacity(0.24) : (node.shape == .rounded ? Color.accentColor.opacity(0.10) : Color(nsColor: .windowBackgroundColor)))
                 Group {
                     switch node.shape {
-                    case .rectangle, .sticky:
+                    case .rectangle, .sticky, .subprocess:
                         RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
                             .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
                     case .rounded:
@@ -1317,6 +1547,18 @@ struct LeafnoteCanvasView: View {
                             .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
                     case .diamond:
                         LeafspanDiamondShape()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .parallelogram:
+                        LeafspanParallelogramShape()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .hexagon:
+                        LeafspanHexagonShape()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .database:
+                        LeafspanDatabaseShape()
+                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                    case .document:
+                        LeafspanDocumentShape()
                             .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
                     case .text:
                         Color.clear
@@ -1337,10 +1579,58 @@ struct LeafnoteCanvasView: View {
                 let outlineStroke = node.shape == .sticky && stroke == nil && !isSelected && !isSource && !isDropTarget
                     ? Color.orange.opacity(0.55)
                     : border
-                LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
-                    .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
-                LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
-                    .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
+                if node.shape == .database {
+                    LeafspanDatabaseShape()
+                        .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                    // Cylinder top rim curve
+                    Path { p in
+                        let ry = min(11, h * 0.16)
+                        p.move(to: CGPoint(x: 0, y: ry))
+                        p.addCurve(
+                            to: CGPoint(x: w, y: ry),
+                            control1: CGPoint(x: 0, y: ry * 2.15),
+                            control2: CGPoint(x: w, y: ry * 2.15)
+                        )
+                    }
+                    .stroke(outlineStroke.opacity(0.75), style: StrokeStyle(lineWidth: max(1.0, lw * 0.85)))
+                } else if node.shape == .document {
+                    LeafspanDocumentShape()
+                        .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                } else if roughness <= 0.05 {
+                    Group {
+                        switch node.shape {
+                        case .rectangle, .sticky, .subprocess:
+                            RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
+                                .stroke(outlineStroke, lineWidth: lw)
+                        case .rounded:
+                            Capsule().stroke(outlineStroke, lineWidth: lw)
+                        case .ellipse:
+                            Ellipse().stroke(outlineStroke, lineWidth: lw)
+                        case .diamond:
+                            LeafspanDiamondShape().stroke(outlineStroke, lineWidth: lw)
+                        case .parallelogram:
+                            LeafspanParallelogramShape().stroke(outlineStroke, lineWidth: lw)
+                        case .hexagon:
+                            LeafspanHexagonShape().stroke(outlineStroke, lineWidth: lw)
+                        default:
+                            EmptyView()
+                        }
+                    }
+                } else {
+                    LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
+                        .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+                    LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
+                        .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
+                }
+                if node.shape == .subprocess {
+                    HStack {
+                        Rectangle().fill(outlineStroke.opacity(0.75)).frame(width: max(1.1, lw * 0.8))
+                        Spacer()
+                        Rectangle().fill(outlineStroke.opacity(0.75)).frame(width: max(1.1, lw * 0.8))
+                    }
+                    .padding(.horizontal, max(10, 12 * zoomScale))
+                    .padding(.vertical, 1)
+                }
             }
 
             if isInlineEditing {
@@ -1532,8 +1822,8 @@ struct LeafnoteCanvasView: View {
             Text(language.text("Shape & Style"))
                 .font(.subheadline.weight(.semibold))
 
-            HStack(spacing: 5) {
-                ForEach([LeafspanCanvasNodeShape.rectangle, .rounded, .diamond, .ellipse, .sticky, .text], id: \.self) { shape in
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 5)], alignment: .leading, spacing: 5) {
+                ForEach(LeafspanCanvasNodeShape.allCases, id: \.self) { shape in
                     let selected = node.shape == shape
                     Button {
                         updateNode(
@@ -1548,7 +1838,9 @@ struct LeafnoteCanvasView: View {
                     } label: {
                         Text(shapeLabel(shape))
                             .font(.caption.weight(selected ? .semibold : .regular))
-                            .padding(.horizontal, 8)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 4)
                             .background(Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05)))
                             .foregroundStyle(selected ? Color.accentColor : Color.primary)
@@ -1556,6 +1848,7 @@ struct LeafnoteCanvasView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .frame(width: 260)
 
             HStack(spacing: 10) {
                 ForEach(LeafspanDiagramPalette.swatches) { swatch in
@@ -1757,7 +2050,21 @@ struct LeafnoteCanvasView: View {
         )
     }
 
-    // MARK: - Canvas Mode Switching
+    // MARK: - Canvas Mode & Whole-Diagram Style Switching
+
+    private func applyWholeDiagramThemePreset(_ preset: LeafspanDiagramThemePreset) {
+        activeThemePreset = preset
+        let presetStyle = LeafspanDiagramMutator.style(for: preset, shape: .rectangle)
+        pendingConnectorStyle = presetStyle.connectorStyle
+        guard var current = descriptor else { return }
+        if !activeNodes.isEmpty || !activeConnectors.isEmpty {
+            pushUndoSnapshot(current)
+            LeafspanDiagramMutator.applyThemePreset(preset, to: &current, pageID: activePageID)
+            descriptor = current
+            persist(current)
+        }
+        flashStatus("\(language.text("Applied style")): \(themePresetLabel(preset))")
+    }
 
     private func switchCanvasMode(to mode: LeafspanInkCanvasMode) {
         guard var current = descriptor, current.canvasMode != mode else { return }
@@ -1905,11 +2212,20 @@ struct LeafnoteCanvasView: View {
             x: x,
             y: y
         )
+        let style = LeafspanDiagramMutator.style(for: activeThemePreset, shape: shape)
+        if let idx = current.nodes.firstIndex(where: { $0.id == node.id }) {
+            current.nodes[idx].fillColorHex = style.fillHex
+            current.nodes[idx].strokeColorHex = style.strokeHex
+            current.nodes[idx].fillStyle = style.fillStyle
+            current.nodes[idx].fontFamily = style.fontFamily
+            current.nodes[idx].roughness = style.roughness
+        }
+        let styledNode = current.nodes.first(where: { $0.id == node.id }) ?? node
         descriptor = current
-        selectedNodeID = node.id
+        selectedNodeID = styledNode.id
         selectedConnectorID = nil
         persist(current)
-        return node
+        return styledNode
     }
 
     @discardableResult
@@ -1929,6 +2245,14 @@ struct LeafnoteCanvasView: View {
             x: x,
             y: y
         )
+        let style = LeafspanDiagramMutator.style(for: activeThemePreset, shape: .rectangle)
+        if let idx = current.nodes.firstIndex(where: { $0.id == node.id }) {
+            current.nodes[idx].fillColorHex = style.fillHex
+            current.nodes[idx].strokeColorHex = style.strokeHex
+            current.nodes[idx].fillStyle = style.fillStyle
+            current.nodes[idx].fontFamily = style.fontFamily
+            current.nodes[idx].roughness = style.roughness
+        }
         _ = LeafspanDiagramMutator.connectNodes(
             in: &current,
             pageID: activePageID,
@@ -1936,11 +2260,12 @@ struct LeafnoteCanvasView: View {
             to: node.id,
             style: pendingConnectorStyle
         )
+        let styledNode = current.nodes.first(where: { $0.id == node.id }) ?? node
         descriptor = current
-        selectedNodeID = node.id
+        selectedNodeID = styledNode.id
         selectedConnectorID = nil
         persist(current)
-        return node
+        return styledNode
     }
 
     private func connectNodes(from srcID: String, to dstID: String) {
@@ -2493,7 +2818,7 @@ enum LeafnoteCanvasExporter {
                     if node.shape != .text {
                         Group {
                             switch node.shape {
-                            case .rectangle, .sticky:
+                            case .rectangle, .sticky, .subprocess:
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
                             case .rounded:
@@ -2504,6 +2829,18 @@ enum LeafnoteCanvasExporter {
                                     .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
                             case .diamond:
                                 LeafspanDiamondShape()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .parallelogram:
+                                LeafspanParallelogramShape()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .hexagon:
+                                LeafspanHexagonShape()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .database:
+                                LeafspanDatabaseShape()
+                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
+                            case .document:
+                                LeafspanDocumentShape()
                                     .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
                             case .text:
                                 Color.clear
