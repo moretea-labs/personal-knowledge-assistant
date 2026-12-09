@@ -2340,6 +2340,9 @@ struct NotesWindow: View {
         if let pdf = model.previewPDF {
             return pdf.lastPathComponent
         }
+        if let selected = model.selected, ["md", "markdown"].contains(selected.pathExtension.lowercased()) {
+            return selected.deletingPathExtension().lastPathComponent
+        }
         return model.title
     }
 
@@ -3659,7 +3662,9 @@ struct NotesWindow: View {
                         let isPrimaryOpen = currentPrimaryURL?.standardizedFileURL == stdURL
                         let isSecondaryOpen = secondaryPane?.fileURL?.standardizedFileURL == stdURL
                         let isMultiSelected = multiSelectedSidebarURLs.contains(where: { $0.standardizedFileURL == stdURL })
-                        let isSelected = isPrimaryOpen || isSecondaryOpen || isMultiSelected
+                        let isPrimaryActive = isPrimaryOpen && (secondaryPane == nil || activePane == .primary)
+                        let isSecondaryActive = isSecondaryOpen && activePane == .secondary
+                        let isSelected = isPrimaryActive || isSecondaryActive || isMultiSelected
                         return LeafspanHoverContainer { isHovered in
                             Group {
                                 if !row.item.isFolder {
@@ -3860,6 +3865,25 @@ struct NotesWindow: View {
                         .accessibilityIdentifier(row.item.isFolder ? "pks-folder-\(row.item.name)" : row.item.id)
     }
 
+    @ViewBuilder
+    private func paneBadge(label: String, isActive: Bool) -> some View {
+        Text(label)
+            .font(.system(size: 10, weight: isActive ? .semibold : .medium))
+            .foregroundStyle(isActive ? Color.white : Color.secondary)
+            .frame(minWidth: 18, minHeight: 16)
+            .padding(.horizontal, 3)
+            .background {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isActive ? theme.brandAccent : Color.clear)
+            }
+            .overlay {
+                if !isActive {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
+                }
+            }
+    }
+
     private func fileTreeDocumentRow(
         _ row: NoteTreePresentation.Row,
         isSelected: Bool,
@@ -3919,32 +3943,10 @@ struct NotesWindow: View {
 
             if secondaryPane != nil {
                 if isPrimaryOpen {
-                    Text(isChinese ? "左" : "L")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(activePane == .primary ? Color.white : Color.secondary)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(
-                                activePane == .primary
-                                    ? Color.accentColor
-                                    : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                            )
-                        )
+                    paneBadge(label: isChinese ? "左" : "L", isActive: activePane == .primary)
                 }
                 if isSecondaryOpen {
-                    Text(isChinese ? "右" : "R")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(activePane == .secondary ? Color.white : Color.secondary)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(
-                            Capsule().fill(
-                                activePane == .secondary
-                                    ? Color.accentColor
-                                    : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                            )
-                        )
+                    paneBadge(label: isChinese ? "右" : "R", isActive: activePane == .secondary)
                 }
             }
 
@@ -6256,10 +6258,11 @@ struct NotesWindow: View {
                     ratio: $dualMarkdownSplitRatio
                 ) {
                     VStack(spacing: 0) {
-                        Rectangle()
-                            .fill(activePane == .primary ? theme.brandAccent : Color.clear)
-                            .frame(height: 2)
                         LeafspanSecondaryToolbarBar {
+                            Circle()
+                                .fill(activePane == .primary ? theme.brandAccent : Color.secondary.opacity(0.28))
+                                .frame(width: 6, height: 6)
+                                .help(language.text(activePane == .primary ? "Active pane" : "Click to focus this pane"))
                             Button {
                                 openQuickPickerForPane(.primary)
                             } label: {
@@ -6299,16 +6302,6 @@ struct NotesWindow: View {
 
                                 if !trailingContent.isEmptyPicker {
                                     LeafspanHoverIconButton(
-                                        symbol: "arrow.left.arrow.right",
-                                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
-                                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
-                                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
-                                    ) {
-                                        Task { await swapPrimaryAndSecondaryNote() }
-                                    }
-                                    .help(language.text("Swap panes"))
-
-                                    LeafspanHoverIconButton(
                                         symbol: "xmark",
                                         size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
                                         cornerRadius: LeafspanRawTokens.Radius.smallControl,
@@ -6320,6 +6313,7 @@ struct NotesWindow: View {
                                 }
                             }
                         }
+                        .opacity(activePane == .primary ? 1.0 : 0.72)
 
                         dualPrimaryBody
                     }

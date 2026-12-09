@@ -32,13 +32,11 @@ struct SecondaryNotePaneView: View {
     @State private var saveError: String?
     @State private var isFlushingSave = false
     @State private var parsedContent: MarkdownContent?
+    @State private var parsedSessionID: UUID?
     @State private var parsedRevision: UInt64?
 
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle()
-                .fill(isActive ? theme.brandAccent : Color.clear)
-                .frame(height: 2)
             headerBar
             if let saveError {
                 HStack(spacing: 6) {
@@ -77,6 +75,10 @@ struct SecondaryNotePaneView: View {
 
     private var headerBar: some View {
         LeafspanSecondaryToolbarBar {
+            Circle()
+                .fill(isActive ? theme.brandAccent : Color.secondary.opacity(0.28))
+                .frame(width: 6, height: 6)
+                .help(language.text(isActive ? "Active pane" : "Click to focus this pane"))
             if let onSwitchNote {
                 Button(action: onSwitchNote) {
                     LeafspanHoverContainer { hovered in
@@ -179,6 +181,7 @@ struct SecondaryNotePaneView: View {
                 .accessibilityIdentifier("pks-secondary-note-close")
             }
         }
+        .opacity(isActive ? 1.0 : 0.72)
     }
 
     private var editorContent: some View {
@@ -190,7 +193,7 @@ struct SecondaryNotePaneView: View {
             }
         )
         return GeometryReader { geometry in
-            let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : 24
+            let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : NotesGeometry.documentInset
             let contentWidth = NotesGeometry.adaptiveDocumentWidth(
                 viewportWidth: geometry.size.width,
                 preferredWidth: theme.typography.pageWidth + widthAdjustment,
@@ -208,7 +211,7 @@ struct SecondaryNotePaneView: View {
                 .frame(maxWidth: contentWidth)
                 .padding(.leading, horizontalInset)
                 .padding(.trailing, max(horizontalInset, 28))
-                .padding(.vertical, 20)
+                .padding(.vertical, NotesGeometry.documentInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.canvas)
                 .background {
@@ -224,7 +227,7 @@ struct SecondaryNotePaneView: View {
 
     private var previewContent: some View {
         GeometryReader { geometry in
-            let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : 24
+            let horizontalInset: CGFloat = geometry.size.width < 560 ? 20 : NotesGeometry.documentInset
             let contentWidth = NotesGeometry.adaptiveDocumentWidth(
                 viewportWidth: geometry.size.width,
                 preferredWidth: theme.typography.pageWidth + widthAdjustment,
@@ -239,7 +242,7 @@ struct SecondaryNotePaneView: View {
                             for: theme,
                             fontAdjustment: fontAdjustment,
                             lineAdjustment: lineAdjustment,
-                            centerDocumentTitle: false,
+                            centerDocumentTitle: true,
                             headingSectionID: nil,
                             trackedHeadingLevels: []
                         ))
@@ -269,7 +272,7 @@ struct SecondaryNotePaneView: View {
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.leading, horizontalInset)
                 .padding(.trailing, max(horizontalInset, 28))
-                .padding(.vertical, 20)
+                .padding(.vertical, NotesGeometry.documentInset)
                 .background {
                     EnclosingScrollViewProbe { scrollView in
                         LeafspanScrollChrome.apply(to: scrollView)
@@ -287,16 +290,18 @@ struct SecondaryNotePaneView: View {
                 .allowsHitTesting(false)
         }
         .task(id: PreviewParseKey(sessionID: session.id, revision: session.revision)) {
-            if parsedContent != nil && parsedRevision == session.revision {
+            if parsedContent != nil && parsedSessionID == session.id && parsedRevision == session.revision {
                 return
             }
             let raw = session.draft
+            let sid = session.id
             let rev = session.revision
             let parsed = await Task.detached(priority: .userInitiated) {
                 MarkdownContent(MindMapOutline.previewMarkdown(in: raw))
             }.value
             guard !Task.isCancelled else { return }
             parsedContent = parsed
+            parsedSessionID = sid
             parsedRevision = rev
         }
         .accessibilityIdentifier("pks-secondary-note-preview")

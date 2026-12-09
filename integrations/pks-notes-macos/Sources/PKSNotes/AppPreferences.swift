@@ -822,6 +822,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Open in Split Pane": "在分栏中打开",
         "Open file only": "仅保留此文件",
         "Close left pane": "关闭左栏",
+        "Active pane": "当前激活栏",
+        "Click to focus this pane": "点击切换到此栏",
         "Open Selected 2 Files Side by Side": "并排打开所选 2 个文件",
         "Open Side by Side": "并排打开",
         "Open a File in Right Pane": "在右栏打开文件",

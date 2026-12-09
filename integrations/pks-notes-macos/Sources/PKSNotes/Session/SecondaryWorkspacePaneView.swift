@@ -142,11 +142,9 @@ struct SecondaryWorkspacePaneView: View {
                     onPromoteToPrimary: onPromoteToPrimary,
                     onClose: onClose
                 )
+                .id(session.id)
             } else {
                 VStack(spacing: 0) {
-                    Rectangle()
-                        .fill(isActive ? theme.brandAccent : Color.clear)
-                        .frame(height: 2)
                     nonMarkdownHeaderBar
                     nonMarkdownBody
                 }
@@ -181,6 +179,10 @@ struct SecondaryWorkspacePaneView: View {
 
     private var nonMarkdownHeaderBar: some View {
         LeafspanSecondaryToolbarBar {
+            Circle()
+                .fill(isActive ? theme.brandAccent : Color.secondary.opacity(0.28))
+                .frame(width: 6, height: 6)
+                .help(language.text(isActive ? "Active pane" : "Click to focus this pane"))
             Button(action: onSwitchFile) {
                 LeafspanHoverContainer { hovered in
                     LeafspanToolbarPillLabel(
@@ -233,6 +235,7 @@ struct SecondaryWorkspacePaneView: View {
                 .accessibilityLabel(language.text("Close split pane"))
             }
         }
+        .opacity(isActive ? 1.0 : 0.72)
     }
 
     @ViewBuilder
