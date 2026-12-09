@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LeafspanIPadRootView: View {
+    var initialDocumentURL: URL? = nil
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
@@ -168,8 +169,39 @@ struct LeafspanIPadRootView: View {
                 foundation.bindWorkspace(root: root, documents: newDocs)
             }
         }
+        .onAppear {
+            if let initialDocumentURL {
+                workspace.selectDocument(at: initialDocumentURL)
+            }
+        }
         .onChange(of: workspace.selectedDocument?.id) { _, _ in
             foundation.activatePrimary(workspace.selectedDocument)
+        }
+        .onChange(of: platform.isAppearanceRequested) { _, requested in
+            guard requested else { return }
+            platform.isAppearanceRequested = false
+            showsAppearancePopover = true
+        }
+        .onChange(of: platform.shareCurrentDocumentTrigger) { _, _ in
+            if let url = workspace.selectedDocument?.url {
+                platform.share(url: url)
+            }
+        }
+        .userActivity("com.greyson.leafspan.viewDocument", element: workspace.selectedDocument?.url) { url, activity in
+            activity.title = url.deletingPathExtension().lastPathComponent
+            activity.isEligibleForHandoff = true
+            activity.userInfo = [
+                "fileName": url.lastPathComponent,
+                "path": url.standardizedFileURL.path
+            ]
+        }
+        .onContinueUserActivity("com.greyson.leafspan.viewDocument") { activity in
+            guard let fileName = activity.userInfo?["fileName"] as? String else { return }
+            if let match = workspace.flattenedOpenableDocuments.first(where: {
+                $0.url.lastPathComponent.caseInsensitiveCompare(fileName) == .orderedSame
+            }) {
+                workspace.selectDocument(at: match.url)
+            }
         }
         .onChange(of: platform.isNewNoteRequested) { _, requested in
             guard requested else { return }

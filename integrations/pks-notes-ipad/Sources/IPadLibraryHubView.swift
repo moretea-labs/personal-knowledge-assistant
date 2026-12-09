@@ -51,6 +51,7 @@ enum IPadLibrarySortOrder: String, CaseIterable, Identifiable {
 }
 
 struct IPadLibraryHubView: View {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -849,6 +850,7 @@ struct IPadLibraryHubView: View {
         .buttonStyle(IPadShelfCardButtonStyle())
         .hoverEffect(.lift)
         .accessibilityIdentifier("leafspan.library.card.\(item.url.lastPathComponent)")
+        .draggable(item.url)
         .contextMenu { documentContextMenu(for: item) }
     }
 
@@ -947,6 +949,7 @@ struct IPadLibraryHubView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : appearance.theme.surface.opacity(0.65)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isSelected ? appearance.theme.accent.opacity(0.55) : appearance.theme.hairline.opacity(0.6), lineWidth: isSelected ? 1.2 : 0.5))
         .hoverEffect(.highlight)
+        .draggable(item.url)
         .contextMenu { documentContextMenu(for: item) }
     }
 
@@ -1273,6 +1276,11 @@ struct IPadLibraryHubView: View {
             Divider()
         }
         if item.kind.opensInsideLeafspan {
+            Button {
+                openWindow(id: "document-window", value: item.url)
+            } label: {
+                Label(String(localized: "Open in New Window"), systemImage: "rectangle.badge.plus")
+            }
             Button { workspace.toggleFavorite(item) } label: {
                 Label(workspace.isFavorite(item) ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"),
                       systemImage: workspace.isFavorite(item) ? "star.slash" : "star")

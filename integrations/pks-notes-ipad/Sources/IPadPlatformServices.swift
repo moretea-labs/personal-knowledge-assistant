@@ -10,6 +10,8 @@ final class IPadPlatformServices: ObservableObject {
     @Published var closeActiveTabTrigger = 0
     @Published var switchTabRequest: IPadTabSwitchRequest?
     @Published var isDocumentImporterPresented = false
+    @Published var isAppearanceRequested = false
+    @Published var shareCurrentDocumentTrigger = 0
     @Published var shareRequest: IPadShareRequest?
 
     func requestWorkspacePicker() {
@@ -46,6 +48,14 @@ final class IPadPlatformServices: ObservableObject {
 
     func copyImage(_ image: UIImage) {
         UIPasteboard.general.image = image
+    }
+
+    func requestAppearance() {
+        isAppearanceRequested = true
+    }
+
+    func requestShareCurrentDocument() {
+        shareCurrentDocumentTrigger &+= 1
     }
 
     func share(url: URL) {
@@ -102,6 +112,8 @@ extension FocusedValues {
 
 struct LeafspanIPadCommands: Commands {
     @ObservedObject var platform: IPadPlatformServices
+    @ObservedObject var appearance: IPadAppearanceStore
+    @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.leafspanDocumentCommands)
     private var documentCommands
 
@@ -111,6 +123,11 @@ struct LeafspanIPadCommands: Commands {
                 platform.requestNewNote()
             }
             .keyboardShortcut("n", modifiers: .command)
+
+            Button(String(localized: "New Window")) {
+                openWindow(id: "workspace")
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
 
             Button(String(localized: "New Handwritten")) {
                 platform.requestNewHandwritten()
@@ -134,6 +151,18 @@ struct LeafspanIPadCommands: Commands {
             }
             .keyboardShortcut("s", modifiers: .command)
             .disabled(documentCommands?.canSave != true)
+
+            Button(String(localized: "Share…")) {
+                platform.requestShareCurrentDocument()
+            }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+        }
+
+        CommandGroup(replacing: .appSettings) {
+            Button(String(localized: "Appearance…")) {
+                platform.requestAppearance()
+            }
+            .keyboardShortcut(",", modifiers: .command)
         }
 
         CommandMenu(String(localized: "Document")) {
@@ -157,6 +186,23 @@ struct LeafspanIPadCommands: Commands {
 
             Divider()
 
+            Button(String(localized: "Zoom In")) {
+                stepReadingScale(by: 1)
+            }
+            .keyboardShortcut("=", modifiers: .command)
+
+            Button(String(localized: "Zoom Out")) {
+                stepReadingScale(by: -1)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+
+            Button(String(localized: "Actual Size")) {
+                appearance.readingScale = .comfortable
+            }
+            .keyboardShortcut("0", modifiers: .command)
+
+            Divider()
+
             Button(String(localized: "Previous Tab")) {
                 platform.requestSwitchTab(delta: -1)
             }
@@ -172,5 +218,12 @@ struct LeafspanIPadCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: .command)
         }
+    }
+
+    private func stepReadingScale(by delta: Int) {
+        let all = IPadReadingScale.allCases
+        guard let currentIndex = all.firstIndex(of: appearance.readingScale) else { return }
+        let nextIndex = max(0, min(all.count - 1, currentIndex + delta))
+        appearance.readingScale = all[nextIndex]
     }
 }

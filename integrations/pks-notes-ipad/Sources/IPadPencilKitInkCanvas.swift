@@ -88,6 +88,8 @@ final class IPadInkHostState: ObservableObject {
         refreshUndoAvailability()
     }
 
+    @Published var pencilSqueezePaletteTrigger = 0
+
     func handlePencilDoubleTap() {
         switch UIPencilInteraction.preferredTapAction {
         case .ignore:
@@ -101,6 +103,27 @@ final class IPadInkHostState: ObservableObject {
                 previousNonEraserTool = tool
                 tool = LeafspanInkToolState(kind: .eraser, color: tool.color, width: tool.width)
             }
+        }
+    }
+
+    @available(iOS 17.5, *)
+    func handlePencilSqueeze() {
+        switch UIPencilInteraction.preferredSqueezeAction {
+        case .ignore:
+            return
+        case .switchPrevious:
+            tool = previousTool
+        case .switchEraser:
+            if tool.kind == .eraser {
+                tool = previousNonEraserTool
+            } else {
+                previousNonEraserTool = tool
+                tool = LeafspanInkToolState(kind: .eraser, color: tool.color, width: tool.width)
+            }
+        case .showColorPalette, .showContextualPalette:
+            pencilSqueezePaletteTrigger &+= 1
+        default:
+            pencilSqueezePaletteTrigger &+= 1
         }
     }
 
@@ -346,6 +369,15 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
 
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
             host.handlePencilDoubleTap()
+        }
+
+        @available(iOS 17.5, *)
+        func pencilInteraction(
+            _ interaction: UIPencilInteraction,
+            didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze
+        ) {
+            guard squeeze.phase == .ended else { return }
+            host.handlePencilSqueeze()
         }
 
         func normalizedPoint(

@@ -12,7 +12,7 @@ struct LeafspanIPadApp: App {
     )
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "workspace") {
             LeafspanIPadRootView()
                 .environmentObject(workspace)
                 .environmentObject(platform)
@@ -25,7 +25,17 @@ struct LeafspanIPadApp: App {
                 }
         }
         .commands {
-            LeafspanIPadCommands(platform: platform)
+            LeafspanIPadCommands(platform: platform, appearance: appearance)
+        }
+
+        WindowGroup(id: "document-window", for: URL.self) { $documentURL in
+            LeafspanIPadRootView(initialDocumentURL: documentURL)
+                .environmentObject(workspace)
+                .environmentObject(platform)
+                .environmentObject(foundation)
+                .environmentObject(appearance)
+                .environmentObject(purchases)
+                .tint(appearance.theme.accent)
         }
     }
 }
