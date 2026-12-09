@@ -636,8 +636,27 @@ struct NotesWindow: View {
             WorkspaceChromeBackground(theme: theme).ignoresSafeArea()
         }
         .background(WindowCloseGuard(
-            model: model, chromeColor: NSColor(theme.chromeToolbarSurface(for: colorScheme))
+            model: model,
+            chromeColor: NSColor(theme.chromeToolbarSurface(for: colorScheme)),
+            representedURL: activeDocumentFileURL,
+            isDocumentEdited: model.isDirty,
+            onSwipeBack: {
+                guard !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
+                model.navigateBack()
+            },
+            onSwipeForward: {
+                guard !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
+                model.navigateForward()
+            }
         ).frame(width: 0, height: 0))
+        .userActivity("com.greyson.leafspan.viewDocument", element: activeDocumentFileURL) { url, activity in
+            activity.title = url.deletingPathExtension().lastPathComponent
+            activity.isEligibleForHandoff = true
+            activity.userInfo = [
+                "fileName": url.lastPathComponent,
+                "path": url.standardizedFileURL.path
+            ]
+        }
         .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
         .toolbarBackground(theme.chromeToolbarSurface(for: colorScheme), for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
@@ -1082,6 +1101,21 @@ struct NotesWindow: View {
         .frame(width: 18, height: 18)
     }
 
+    private func titlebarAncestorFolders(for fileURL: URL) -> [URL] {
+        var folders: [URL] = []
+        var cursor = fileURL.standardizedFileURL.deletingLastPathComponent()
+        let rootPath = model.root?.standardizedFileURL.path
+        for _ in 0..<6 {
+            guard cursor.path != "/" && !cursor.path.isEmpty else { break }
+            folders.append(cursor)
+            if let rootPath, cursor.path == rootPath { break }
+            let parent = cursor.deletingLastPathComponent()
+            if parent.path == cursor.path { break }
+            cursor = parent
+        }
+        return folders
+    }
+
     private var documentTitleToolbar: some View {
         LeafspanHoverContainer { isTitleHovered in
             HStack(spacing: 6) {
@@ -1186,6 +1220,33 @@ struct NotesWindow: View {
                     .frame(minHeight: 34, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(activeDocumentFileURL?.standardizedFileURL.path ?? toolbarDocumentFileName)
+                    .contextMenu {
+                        if let fileURL = activeDocumentFileURL {
+                            let ancestors = titlebarAncestorFolders(for: fileURL)
+                            if !ancestors.isEmpty {
+                                Section {
+                                    ForEach(ancestors, id: \.path) { folder in
+                                        Button(folder.lastPathComponent, systemImage: "folder") {
+                                            model.revealInFinder(folder)
+                                        }
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button(language.text("Show in Finder"), systemImage: "folder") {
+                                model.revealInFinder(fileURL)
+                            }
+                            Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
+                                copyCurrentAbsolutePath()
+                            }
+                            ShareLink(item: fileURL) {
+                                Label(language.text("Share…"), systemImage: "square.and.arrow.up")
+                            }
+                        }
+                    }
+                    .draggable(activeDocumentFileURL ?? URL(fileURLWithPath: "/")) {
+                        Label(toolbarDocumentFileName, systemImage: currentPrimaryIconName)
+                    }
 
                     if model.isTransientExternalDocument {
                         Text(language.text("Temporary"))
@@ -2430,6 +2491,13 @@ struct NotesWindow: View {
     private func toggleSidebarMultiSelect(_ url: URL) {
         guard WorkspaceFiles.opensInsideLeafspan(url) else { return }
         let std = url.standardizedFileURL
+        if multiSelectedSidebarURLs.isEmpty,
+           let primary = currentPrimaryURL?.standardizedFileURL,
+           primary != std,
+           WorkspaceFiles.opensInsideLeafspan(primary) {
+            multiSelectedSidebarURLs = [primary, std]
+            return
+        }
         if let idx = multiSelectedSidebarURLs.firstIndex(where: { $0.standardizedFileURL == std }) {
             multiSelectedSidebarURLs.remove(at: idx)
         } else {
@@ -3865,25 +3933,6 @@ struct NotesWindow: View {
                         .accessibilityIdentifier(row.item.isFolder ? "pks-folder-\(row.item.name)" : row.item.id)
     }
 
-    @ViewBuilder
-    private func paneBadge(label: String, isActive: Bool) -> some View {
-        Text(label)
-            .font(.system(size: 10, weight: isActive ? .semibold : .medium))
-            .foregroundStyle(isActive ? Color.white : Color.secondary)
-            .frame(minWidth: 18, minHeight: 16)
-            .padding(.horizontal, 3)
-            .background {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(isActive ? theme.brandAccent : Color.clear)
-            }
-            .overlay {
-                if !isActive {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1)
-                }
-            }
-    }
-
     private func fileTreeDocumentRow(
         _ row: NoteTreePresentation.Row,
         isSelected: Bool,
@@ -3892,7 +3941,6 @@ struct NotesWindow: View {
         isMultiSelected: Bool,
         isHovered: Bool
     ) -> some View {
-        let isChinese = language.resolved == .simplifiedChinese
         let canSplitOpen = WorkspaceFiles.opensInsideLeafspan(row.item.url)
         return HStack(spacing: 4) {
             Button {
@@ -3941,14 +3989,7 @@ struct NotesWindow: View {
             }
             .buttonStyle(.plain)
 
-            if secondaryPane != nil {
-                if isPrimaryOpen {
-                    paneBadge(label: isChinese ? "左" : "L", isActive: activePane == .primary)
-                }
-                if isSecondaryOpen {
-                    paneBadge(label: isChinese ? "右" : "R", isActive: activePane == .secondary)
-                }
-            }
+
 
             if isHovered && canSplitOpen && !isSecondaryOpen {
                 Button {
@@ -5369,6 +5410,13 @@ struct NotesWindow: View {
                     else { model.openFile(item.url) }
                     return .handled
                 }
+                .onKeyPress(.space) {
+                    guard sidebarTab == .notes, treeFocused,
+                          let item = visibleTreeRows.first(where: { $0.id == treeCursorPath })?.item,
+                          !item.isFolder else { return .ignored }
+                    SidebarQuickLookPresenter.shared.toggle(url: item.url)
+                    return .handled
+                }
             }
             .frame(maxHeight: .infinity)
             .layoutPriority(1)
@@ -5404,6 +5452,20 @@ struct NotesWindow: View {
                     openTwoFilesSideBySide(multiSelectedSidebarURLs[0], multiSelectedSidebarURLs[1])
                 } label: {
                     Label(language.text("Open Side by Side"), systemImage: "rectangle.split.2x1")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else if let primary = currentPrimaryURL?.standardizedFileURL,
+                      let single = multiSelectedSidebarURLs.first?.standardizedFileURL,
+                      primary != single,
+                      WorkspaceFiles.opensInsideLeafspan(primary) {
+                Button {
+                    openTwoFilesSideBySide(primary, single)
+                } label: {
+                    Label(language.text("Open with Current File Side by Side"), systemImage: "rectangle.split.2x1")
                         .font(.system(size: 11.5, weight: .medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5)
@@ -5535,11 +5597,17 @@ struct NotesWindow: View {
                     model.openInDefaultApp(url)
                 }
             }
+            Button(language.text("Quick Look"), systemImage: "eye") {
+                SidebarQuickLookPresenter.shared.preview(url: url)
+            }
             Button(language.text("Show in Finder"), systemImage: "folder") {
                 model.revealInFinder(url)
             }
             Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
                 model.copySource(WorkspacePathPresentation.canonicalAbsolutePath(for: url))
+            }
+            ShareLink(item: url) {
+                Label(language.text("Share…"), systemImage: "square.and.arrow.up")
             }
             if model.selected == url, model.isDirty {
                 Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {

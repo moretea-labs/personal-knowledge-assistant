@@ -558,4 +558,11 @@ final class WorkspaceChromeTests: XCTestCase {
         )
         XCTAssertEqual(bottomTarget ?? -1, 0, accuracy: 0.01)
     }
+
+    func testWindowTitlebarDoubleClickActionRespectsSystemDefaults() {
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: nil), .zoom)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Maximize"), .zoom)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Minimize"), .minimize)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "None"), .none)
+    }
 }

@@ -1,15 +1,102 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
-/// Installs a close-decision hook without replacing SwiftUI's existing window delegate behavior.
+enum WindowTitlebarDoubleClickAction: Equatable {
+    case zoom
+    case minimize
+    case none
+
+    static func resolve(defaultsValue: String?) -> Self {
+        switch defaultsValue?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "Minimize":
+            return .minimize
+        case "None":
+            return .none
+        default:
+            return .zoom
+        }
+    }
+}
+
+/// Lightweight floating Quick Look panel for sidebar Spacebar preview.
+@MainActor
+final class SidebarQuickLookPresenter: NSObject, NSWindowDelegate {
+    static let shared = SidebarQuickLookPresenter()
+
+    private var panel: NSPanel?
+    private var previewView: QLPreviewView?
+    private var currentURL: URL?
+
+    func toggle(url: URL) {
+        let std = url.standardizedFileURL
+        if let panel, panel.isVisible, currentURL == std {
+            panel.orderOut(nil)
+            currentURL = nil
+            return
+        }
+        preview(url: std)
+    }
+
+    func preview(url: URL) {
+        let std = url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: std.path) else { return }
+        currentURL = std
+        if let panel, let previewView {
+            previewView.previewItem = std as NSURL
+            panel.title = std.lastPathComponent
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let frame = NSRect(x: 0, y: 0, width: 760, height: 560)
+        guard let qlView = QLPreviewView(frame: frame, style: .normal) else { return }
+        qlView.shouldCloseWithWindow = false
+        qlView.autoresizingMask = [.width, .height]
+        qlView.previewItem = std as NSURL
+
+        let newPanel = NSPanel(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        newPanel.title = std.lastPathComponent
+        newPanel.isFloatingPanel = true
+        newPanel.isReleasedWhenClosed = false
+        newPanel.delegate = self
+        newPanel.contentView = qlView
+        newPanel.center()
+        self.previewView = qlView
+        self.panel = newPanel
+        newPanel.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        currentURL = nil
+    }
+}
+
+/// Installs native macOS window behaviors (close guard, representedURL/isDocumentEdited,
+/// blank titlebar/toolbar double-click zoom/minimize, and two-finger swipe navigation)
+/// without replacing SwiftUI's existing window delegate behavior.
 struct WindowCloseGuard: NSViewRepresentable {
-    // Keep a live class reference for windowShouldClose without subscribing this
-    // NSViewRepresentable to every NotesModel.objectWillChange publication.
     let model: NotesModel
     let chromeColor: NSColor
+    var representedURL: URL? = nil
+    var isDocumentEdited: Bool = false
+    var onSwipeBack: (() -> Void)? = nil
+    var onSwipeForward: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(model: model, chromeColor: chromeColor)
+        Coordinator(
+            model: model,
+            chromeColor: chromeColor,
+            representedURL: representedURL,
+            isDocumentEdited: isDocumentEdited,
+            onSwipeBack: onSwipeBack,
+            onSwipeForward: onSwipeForward
+        )
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -23,6 +110,10 @@ struct WindowCloseGuard: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.model = model
         context.coordinator.chromeColor = chromeColor
+        context.coordinator.representedURL = representedURL
+        context.coordinator.isDocumentEdited = isDocumentEdited
+        context.coordinator.onSwipeBack = onSwipeBack
+        context.coordinator.onSwipeForward = onSwipeForward
         context.coordinator.attach(to: view.window)
     }
 
@@ -35,21 +126,44 @@ struct WindowCloseGuard: NSViewRepresentable {
         weak var model: NotesModel?
         weak var window: NSWindow?
         var chromeColor: NSColor
+        var representedURL: URL?
+        var isDocumentEdited: Bool
+        var onSwipeBack: (() -> Void)?
+        var onSwipeForward: (() -> Void)?
         private var downstreamDelegate: NSWindowDelegate?
+        private var mouseUpMonitor: Any?
+        private var swipeMonitor: Any?
 
-        init(model: NotesModel, chromeColor: NSColor) {
+        init(
+            model: NotesModel,
+            chromeColor: NSColor,
+            representedURL: URL?,
+            isDocumentEdited: Bool,
+            onSwipeBack: (() -> Void)?,
+            onSwipeForward: (() -> Void)?
+        ) {
             self.model = model
             self.chromeColor = chromeColor
+            self.representedURL = representedURL
+            self.isDocumentEdited = isDocumentEdited
+            self.onSwipeBack = onSwipeBack
+            self.onSwipeForward = onSwipeForward
         }
 
         func attach(to window: NSWindow?) {
             guard let window else { return }
-            // The document name is rendered once in the custom navigation toolbar.
-            // Hide the native title/proxy so it cannot duplicate or drift from it.
             window.backgroundColor = chromeColor
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
+            if window.representedURL != representedURL {
+                window.representedURL = representedURL
+            }
+            if window.isDocumentEdited != isDocumentEdited {
+                window.isDocumentEdited = isDocumentEdited
+            }
+            installMonitorsIfNeeded()
+
             if self.window === window, window.delegate === self { return }
 
             if let previousWindow = self.window, previousWindow.delegate === self {
@@ -64,11 +178,84 @@ struct WindowCloseGuard: NSViewRepresentable {
         }
 
         func detach() {
+            if let mouseUpMonitor {
+                NSEvent.removeMonitor(mouseUpMonitor)
+                self.mouseUpMonitor = nil
+            }
+            if let swipeMonitor {
+                NSEvent.removeMonitor(swipeMonitor)
+                self.swipeMonitor = nil
+            }
             if let window, window.delegate === self {
                 window.delegate = downstreamDelegate
             }
             window = nil
             downstreamDelegate = nil
+        }
+
+        private func installMonitorsIfNeeded() {
+            if mouseUpMonitor == nil {
+                mouseUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+                    self?.handleTitlebarDoubleClick(event)
+                    return event
+                }
+            }
+            if swipeMonitor == nil {
+                swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .swipe) { [weak self] event in
+                    self?.handleSwipe(event)
+                    return event
+                }
+            }
+        }
+
+        private func handleTitlebarDoubleClick(_ event: NSEvent) {
+            guard event.clickCount == 2,
+                  let window,
+                  event.window === window,
+                  !window.styleMask.contains(.fullScreen) else { return }
+
+            // Check if click is inside the titlebar/toolbar chrome band.
+            let point = event.locationInWindow
+            let inTitlebarBand = point.y >= window.contentLayoutRect.maxY - 2
+            guard inTitlebarBand else { return }
+
+            // Ignore double-clicks on interactive controls (buttons, text fields, segmented controls, popups).
+            if let themeFrame = window.contentView?.superview,
+               let hitView = themeFrame.hitTest(themeFrame.convert(point, from: nil)) {
+                var cursor: NSView? = hitView
+                while let view = cursor {
+                    if view is NSControl || view is NSText {
+                        return
+                    }
+                    let className = NSStringFromClass(type(of: view))
+                    if className.contains("TitlebarAccessory") == false &&
+                        (className.contains("Button") || className.contains("TextField") || className.contains("PopUp") || className.contains("Menu")) {
+                        return
+                    }
+                    cursor = view.superview
+                }
+            }
+
+            let action = WindowTitlebarDoubleClickAction.resolve(
+                defaultsValue: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+            )
+            switch action {
+            case .zoom:
+                window.performZoom(nil)
+            case .minimize:
+                window.miniaturize(nil)
+            case .none:
+                break
+            }
+        }
+
+        private func handleSwipe(_ event: NSEvent) {
+            guard let window, event.window === window else { return }
+            if event.deltaX > 0 {
+                onSwipeBack?()
+            } else if event.deltaX < 0 {
+                onSwipeForward?()
+            }
         }
 
         func window(
@@ -78,8 +265,6 @@ struct WindowCloseGuard: NSViewRepresentable {
             let options = downstreamDelegate?.window?(
                 window, willUseFullScreenPresentationOptions: proposedOptions
             ) ?? proposedOptions
-            // Keep document actions available while the shared chrome extends
-            // behind the transparent titlebar, including on macOS 14.
             return options.subtracting(.autoHideToolbar)
         }
 
