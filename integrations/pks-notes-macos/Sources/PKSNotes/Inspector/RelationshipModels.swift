@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Foundation
 
 struct OutlineWarmupKey: Hashable {
@@ -90,45 +91,73 @@ struct RelationshipRowButton: View {
     let symbol: String
     let hoverActionTitle: String?
     let interactionHint: String?
+    var secondaryActionSymbol: String? = nil
+    var secondaryActionHelp: String? = nil
+    var onSecondaryAction: (() -> Void)? = nil
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isHovered ? .primary : .secondary)
-                    .frame(width: 16)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 4) {
+            Button {
+                if let onSecondaryAction,
+                   NSEvent.modifierFlags.contains(.option) {
+                    onSecondaryAction()
+                } else {
+                    action()
                 }
-                Spacer(minLength: 8)
-                if isHovered, let hoverActionTitle {
-                    Text(hoverActionTitle)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .transition(.opacity)
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isHovered ? .primary : .secondary)
+                        .frame(width: 16)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    if isHovered, let hoverActionTitle {
+                        Text(hoverActionTitle)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .transition(.opacity)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                isHovered
-                    ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                    : .clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if isHovered, let secondaryActionSymbol, let onSecondaryAction {
+                Button(action: onSecondaryAction) {
+                    Image(systemName: secondaryActionSymbol)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(secondaryActionHelp ?? "")
+                .transition(.opacity)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            isHovered
+                ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                : .clear,
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
         .padding(.horizontal, 6)
         .onHover { isHovered = $0 }
         .pointingHandCursor()

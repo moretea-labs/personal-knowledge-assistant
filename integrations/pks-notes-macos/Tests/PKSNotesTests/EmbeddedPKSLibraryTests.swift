@@ -534,5 +534,86 @@ final class EmbeddedPKSLibraryTests: XCTestCase {
         let hits = try await core.search("Must never be resurrected", source: source.id)
         XCTAssertTrue(hits.isEmpty)
     }
+
+    func testPendingPurgePersistsAcrossRegistryAndDrainsDuringReconcile() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-PendingPurge-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "# Orphan\nPersisted removal intent token".write(
+            to: root.appendingPathComponent("Orphan.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-PendingPurge-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let reconciler = EmbeddedPKSLibraryReconciler(registry: registry, core: core, cooldown: 600)
+
+        let indexed = await reconciler.reconcileIfNeeded(force: true)
+        XCTAssertEqual(indexed?.scannedFiles, 1)
+        let beforeHits = try await core.search("Persisted removal intent token", source: source.id)
+        XCTAssertEqual(beforeHits.count, 1)
+
+        await registry.markPendingPurge(id: source.id)
+        let pendingBefore = await registry.pendingPurgeSourceIDs()
+        XCTAssertEqual(pendingBefore, [source.id])
+
+        let drainedSummary = await reconciler.reconcileIfNeeded()
+        XCTAssertNotNil(drainedSummary)
+        let pendingAfter = await registry.pendingPurgeSourceIDs()
+        XCTAssertTrue(pendingAfter.isEmpty)
+        let remainingSources = await registry.sources()
+        XCTAssertTrue(remainingSources.isEmpty)
+        let afterHits = try await core.search("Persisted removal intent token", source: source.id)
+        XCTAssertTrue(afterHits.isEmpty)
+    }
+
+    func testPendingPurgeFencesOutSingleSourceReconcile() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-PendingFence-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "# Pending\nShould not reconcile while marked".write(
+            to: root.appendingPathComponent("Pending.md"), atomically: true, encoding: .utf8
+        )
+
+        let suite = "Leafspan-PendingFence-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let reconciler = EmbeddedPKSLibraryReconciler(registry: registry, core: core, cooldown: 600)
+
+        await registry.markPendingPurge(id: source.id)
+        let skipped = await reconciler.reconcileSource(id: source.id)
+        XCTAssertNil(skipped)
+        let hits = try await core.search("Should not reconcile while marked", source: source.id)
+        XCTAssertTrue(hits.isEmpty)
+    }
+
+    func testReaddingFolderWithPendingPurgeAllocatesFreshSourceID() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-ReaddPending-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let suite = "Leafspan-ReaddPending-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let original = try await registry.add(folder: root, excludingWorkspace: nil)
+        await registry.markPendingPurge(id: original.id)
+
+        let readded = try await registry.add(folder: root, excludingWorkspace: nil)
+        XCTAssertNotEqual(readded.id, original.id)
+        let pending = await registry.pendingPurgeSourceIDs()
+        XCTAssertEqual(pending, [original.id])
+    }
 #endif
 }

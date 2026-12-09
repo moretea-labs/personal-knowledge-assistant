@@ -219,6 +219,7 @@ final class NotesModel: ObservableObject {
     private var filePrefetchPath: String?
     private var securityScopedFolder: URL?
     private var backlinkTask: Task<Void, Never>?
+    private var relationshipTargetURL: URL?
     private var backlinkParseCache = WorkspaceBacklinkParseCache()
     private var cloudBacklinkCursor = 0
     private var relatedTask: Task<Void, Never>?
@@ -2630,28 +2631,53 @@ final class NotesModel: ObservableObject {
     }
 
     func loadRelationships() {
-        if let previewPDF {
-            refreshBacklinks(for: previewPDF)
-        } else if let selected {
-            refreshBacklinks(for: selected)
-            loadRelatedNotes(for: selected)
+        let primaryTarget = previewPDF ?? selected ?? previewLeafnote ?? previewImage
+        loadRelationships(for: primaryTarget, draftText: previewPDF == nil && selected != nil ? draft : nil)
+    }
+
+    func loadRelationships(for targetURL: URL?, draftText: String? = nil) {
+        guard let target = targetURL?.standardizedFileURL else {
+            relationshipTargetURL = nil
+            backlinkTask?.cancel()
+            relatedTask?.cancel()
+            backlinks = []
+            backlinkSkippedCloudFiles = 0
+            loadingBacklinks = false
+            relatedHits = []
+            relatedError = nil
+            loadingRelated = false
+            return
+        }
+        relationshipTargetURL = target
+        refreshBacklinks(for: target)
+        let isMarkdown = ["md", "markdown"].contains(target.pathExtension.lowercased())
+        if isMarkdown {
+            let sourceText = draftText ?? (target == selected?.standardizedFileURL ? draft : "")
+            loadRelatedNotes(for: target, draftText: sourceText)
+        } else {
+            relatedTask?.cancel()
+            relatedHits = []
+            relatedError = nil
+            loadingRelated = false
         }
     }
 
     func loadBacklinks() {
-        guard let target = previewPDF ?? selected else { return }
+        guard let target = (previewPDF ?? selected ?? previewLeafnote ?? previewImage)?.standardizedFileURL else { return }
+        relationshipTargetURL = target
         refreshBacklinks(for: target)
     }
 
-    private func loadRelatedNotes(for note: URL) {
+    private func loadRelatedNotes(for note: URL, draftText: String) {
+        let standardized = note.standardizedFileURL
         relatedTask?.cancel()
         relatedHits = []
         relatedError = nil
         loadingRelated = true
         // Filename-only similarity creates noisy matches. Use the current note's
         // canonical editor text as retrieval evidence; do not create an index.
-        let title = note.deletingPathExtension().lastPathComponent
-        let queryText = String((title + " " + String(draft.prefix(420))).prefix(500))
+        let title = standardized.deletingPathExtension().lastPathComponent
+        let queryText = String((title + " " + String(draftText.prefix(420))).prefix(500))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !queryText.isEmpty else {
             loadingRelated = false
@@ -2665,19 +2691,19 @@ final class NotesModel: ObservableObject {
                     queryText,
                     mode: "related",
                     limit: 8,
-                    excludeURI: note.standardizedFileURL.path
+                    excludeURI: standardized.path
                 )
-                guard !Task.isCancelled, self.selected == note else { return }
+                guard !Task.isCancelled, self.relationshipTargetURL == standardized else { return }
 
                 var seen: Set<String> = []
                 self.relatedHits = results.filter { hit in
-                    if hit.localFileURL?.standardizedFileURL == note.standardizedFileURL { return false }
+                    if hit.localFileURL?.standardizedFileURL == standardized { return false }
                     return seen.insert(hit.documentId).inserted
                 }
                 self.loadingRelated = false
             } catch is CancellationError {
             } catch {
-                guard !Task.isCancelled, self.selected == note else { return }
+                guard !Task.isCancelled, self.relationshipTargetURL == standardized else { return }
                 self.relatedHits = []
                 self.relatedError = "Related search unavailable."
                 self.loadingRelated = false
@@ -2687,9 +2713,10 @@ final class NotesModel: ObservableObject {
 
     /// Cloud-only backlinks remain excluded by default: opt in to a bounded
     /// download batch instead of silently hydrating an entire large vault.
-    func loadMoreCloudBacklinks() {
+    func loadMoreCloudBacklinks(for explicitTarget: URL? = nil) {
         guard !loadingBacklinks, backlinkSkippedCloudFiles > 0,
-              let target = previewPDF ?? selected else { return }
+              let target = (explicitTarget ?? relationshipTargetURL ?? previewPDF ?? selected)?.standardizedFileURL else { return }
+        relationshipTargetURL = target
         refreshBacklinks(for: target, hydrateCloudLimit: 6)
     }
 
@@ -2762,7 +2789,9 @@ final class NotesModel: ObservableObject {
                 scanTask.cancel()
             }
             guard !Task.isCancelled,
-                  (self.selected == note || self.previewPDF == note),
+                  (self.relationshipTargetURL == note.standardizedFileURL
+                   || self.selected?.standardizedFileURL == note.standardizedFileURL
+                   || self.previewPDF?.standardizedFileURL == note.standardizedFileURL),
                   self.root == root else { return }
             self.cloudBacklinkCursor = nextCursor
             self.backlinks = scan.backlinks
@@ -3807,6 +3836,44 @@ final class NotesModel: ObservableObject {
     }
 
     @discardableResult
+    func resolveLocalKnowledgeLinkURL(
+        _ target: String,
+        relativeTo linkSource: URL? = nil
+    ) -> URL? {
+        let value = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !value.hasPrefix("#"), let root else { return nil }
+        if let external = URL(string: value),
+           ["http", "https"].contains(external.scheme?.lowercased() ?? "") {
+            return nil
+        }
+        let primaryContext = selected ?? previewLeafnote ?? previewPDF ?? root
+        let anchorSource = linkSource.map { $0.standardizedFileURL } ?? primaryContext
+        let directURL: URL? = URL(string: value) ?? {
+            let parts = value.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let rawPath = parts.first,
+                  let encodedPath = String(rawPath).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                return nil
+            }
+            if parts.count == 2 {
+                let encodedFrag = String(parts[1]).addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
+                    ?? String(parts[1])
+                return URL(string: "\(encodedPath)#\(encodedFrag)")
+            }
+            return URL(string: encodedPath)
+        }()
+        if let linkURL = directURL,
+           let direct = WorkspaceFiles.resolve(linkURL, from: anchorSource, in: root),
+           FileManager.default.fileExists(atPath: direct.path) {
+            return direct.standardizedFileURL
+        }
+        if globalFileIndexReady,
+           let fileIndex = globalFileIndexSnapshot,
+           let resolved = fileIndex.resolve(value, from: anchorSource) {
+            return resolved.standardizedFileURL
+        }
+        return nil
+    }
+
     func openKnowledgeLink(
         _ target: String,
         relativeTo linkSource: URL? = nil,

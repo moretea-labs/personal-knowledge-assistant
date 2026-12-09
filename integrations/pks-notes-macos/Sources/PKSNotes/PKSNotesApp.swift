@@ -438,6 +438,12 @@ struct NotesWindow: View {
     @State private var workbenchState = DualPaneWorkbenchState()
     @State private var secondaryPane: SecondaryPaneContent?
     @State private var activePane: WorkbenchSlot = .primary
+    @State private var isPrimaryPaneHovered = false
+    @State private var inspectorPinnedPane: WorkbenchSlot? = nil
+    @State private var secondaryOutlineHeadings: [MarkdownOutlineHeading] = []
+    @State private var secondaryOutgoingLinkPresentations: [RelationshipLinkPresentation] = []
+    @State private var secondaryJumpRequest: SecondaryNoteJumpRequest? = nil
+    @StateObject private var secondaryPDFReaderController = PDFReaderController()
     @State private var multiSelectedSidebarURLs: [URL] = []
     @State private var isPrimaryDropTargeted = false
 
@@ -4858,6 +4864,76 @@ struct NotesWindow: View {
                   model.selected?.path == identity, model.draftRevision == revision else { return }
             if outgoingLinkPresentations != presentations { outgoingLinkPresentations = presentations }
         }
+        .task(id: OutlineWarmupKey(
+            identity: secondarySession?.fileURL?.path ?? "",
+            revision: secondarySession?.revision ?? 0,
+            enabled: secondarySession != nil
+        )) {
+            guard let session = secondarySession else {
+                if !secondaryOutlineHeadings.isEmpty { secondaryOutlineHeadings = [] }
+                return
+            }
+            let raw = session.draft
+            let revision = session.revision
+            let sessionID = session.id
+            let headings = await Task.detached(priority: .utility) {
+                MarkdownOutline.headings(in: raw)
+            }.value
+            guard !Task.isCancelled,
+                  secondarySession?.id == sessionID,
+                  secondarySession?.revision == revision else { return }
+            if secondaryOutlineHeadings != headings {
+                secondaryOutlineHeadings = headings
+            }
+        }
+        .task(id: RelationshipWarmupKey(
+            identity: showingBacklinks ? (secondarySession?.fileURL?.path ?? "") : "",
+            revision: showingBacklinks ? (secondarySession?.revision ?? 0) : 0,
+            indexRevision: showingBacklinks ? model.globalFileIndexRevision : 0,
+            enabled: showingBacklinks && secondarySession != nil
+        )) {
+            guard showingBacklinks,
+                  let session = secondarySession,
+                  let sourceNote = session.fileURL else {
+                if !secondaryOutgoingLinkPresentations.isEmpty { secondaryOutgoingLinkPresentations = [] }
+                return
+            }
+            let raw = session.draft
+            let revision = session.revision
+            let sessionID = session.id
+            let links = await Task.detached(priority: .utility) {
+                MindMapOutline.knowledgeLinks(in: raw)
+            }.value
+            guard !Task.isCancelled,
+                  showingBacklinks,
+                  secondarySession?.id == sessionID,
+                  secondarySession?.revision == revision else { return }
+            guard let presentations = await model.relationshipLinkPresentations(
+                for: links,
+                from: sourceNote
+            ) else { return }
+            guard !Task.isCancelled,
+                  showingBacklinks,
+                  secondarySession?.id == sessionID,
+                  secondarySession?.revision == revision else { return }
+            if secondaryOutgoingLinkPresentations != presentations {
+                secondaryOutgoingLinkPresentations = presentations
+            }
+        }
+        .task(id: "\(showingBacklinks)|\(effectiveInspectedPane)|\(inspectedDocumentURL?.standardizedFileURL.path ?? "")") {
+            guard showingBacklinks else { return }
+            refreshInspectedRelationships()
+        }
+        .onChange(of: effectiveInspectedPane) { _, _ in
+            if showingPDFAnnotations && inspectedPDFURL == nil {
+                showingPDFAnnotations = false
+                if hasPrimaryInspectorContent {
+                    showingOutline = true
+                } else {
+                    showingBacklinks = true
+                }
+            }
+        }
         .onChange(of: model.documentContentState.isDirty) { wasDirty, isDirty in
             guard wasDirty, !isDirty else { return }
             refreshPDFBacklinksIfSaved()
@@ -6095,7 +6171,78 @@ struct NotesWindow: View {
         }
     }
 
+    private var effectiveInspectedPane: WorkbenchSlot {
+        guard secondaryPane != nil else { return .primary }
+        return inspectorPinnedPane ?? activePane
+    }
+
+    private var inspectedIsSecondary: Bool {
+        secondaryPane != nil && effectiveInspectedPane == .secondary
+    }
+
+    private var inspectedPDFURL: URL? {
+        if inspectedIsSecondary {
+            if case .pdf(let url) = secondaryPane { return url }
+            return nil
+        }
+        return model.previewPDF
+    }
+
+    private var inspectedIsMarkdown: Bool {
+        if inspectedIsSecondary {
+            return secondaryPane?.markdownSession != nil
+        }
+        return model.selected != nil
+            && model.previewPDF == nil
+            && model.previewImage == nil
+            && model.previewLeafnote == nil
+            && model.externalBody == nil
+    }
+
+    private var inspectedIsEmptyPicker: Bool {
+        inspectedIsSecondary && (secondaryPane?.isEmptyPicker ?? false)
+    }
+
+    private var inspectedDocumentURL: URL? {
+        if inspectedIsSecondary {
+            return secondaryPane?.fileURL
+        }
+        return currentPrimaryURL
+    }
+
+    private var inspectedDocumentTitle: String {
+        if inspectedIsSecondary {
+            return secondaryPane?.displayTitle(language: language) ?? ""
+        }
+        return model.title
+    }
+
+    private var inspectedDocumentIcon: String {
+        if inspectedIsSecondary {
+            return secondaryPane?.iconName ?? "doc.text"
+        }
+        if model.previewPDF != nil { return "doc.richtext" }
+        if model.previewImage != nil { return "photo" }
+        if model.previewLeafnote != nil { return "pencil.and.scribble" }
+        return "doc.text"
+    }
+
+    private var primaryShowsScrollOutlineRail: Bool {
+        secondaryPane == nil || activePane == .primary || isPrimaryPaneHovered
+    }
+
     private var hasPrimaryInspectorContent: Bool {
+        if inspectedIsSecondary {
+            guard let secondaryPane else { return false }
+            switch secondaryPane {
+            case .markdown:
+                return !secondaryOutlineHeadings.isEmpty
+            case .pdf:
+                return !secondaryPDFReaderController.outline.isEmpty
+            case .image, .leafnote, .emptyPicker:
+                return false
+            }
+        }
         if showingMindMap {
             return mindMapSelectionLine != nil || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -6103,6 +6250,125 @@ struct NotesWindow: View {
             return !pdfReaderController.outline.isEmpty
         }
         return !outlineHeadings.isEmpty
+    }
+
+    private func refreshInspectedRelationships() {
+        let draftText: String? = inspectedIsSecondary
+            ? secondarySession?.draft
+            : (model.previewPDF == nil ? model.draft : nil)
+        model.loadRelationships(for: inspectedDocumentURL, draftText: draftText)
+    }
+
+    private func jumpToInspectedOutlineHeading(_ heading: MarkdownOutlineHeading) {
+        if inspectedIsSecondary {
+            secondaryJumpRequest = SecondaryNoteJumpRequest(heading: heading)
+        } else {
+            jumpToOutlineHeading(heading)
+        }
+    }
+
+    private func openURLInPane(_ url: URL, pane: WorkbenchSlot, lineIndex: Int? = nil) {
+        let std = url.standardizedFileURL
+        // If already open in the opposite pane, focus it instead of duplicating.
+        if pane == .secondary && currentPrimaryURL?.standardizedFileURL == std {
+            activePane = .primary
+            if let lineIndex { revealMarkdownLineIndex(lineIndex) }
+            return
+        }
+        if pane == .primary && secondaryPane?.fileURL?.standardizedFileURL == std {
+            activePane = .secondary
+            if let lineIndex { secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex) }
+            return
+        }
+
+        if pane == .secondary {
+            openSecondaryFile(std)
+            activePane = .secondary
+            if let lineIndex {
+                secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex)
+            }
+        } else {
+            activePane = .primary
+            if model.previewPDF != nil {
+                model.openStudyNote(std)
+            } else {
+                model.openFile(std)
+            }
+            if let lineIndex, model.selected?.standardizedFileURL == std, !model.loadingNote {
+                revealMarkdownLineIndex(lineIndex)
+            }
+        }
+    }
+
+    private func openInspectedOutgoingLink(_ presentation: RelationshipLinkPresentation, inOppositePane: Bool) {
+        let link = presentation.link
+        if presentation.kind == .unavailable {
+            if !inspectedIsSecondary {
+                onBeginLinkRepairProxy(link.target)
+            }
+            return
+        }
+        if link.target.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#") {
+            if inspectedIsSecondary,
+               let session = secondarySession,
+               let fragment = WorkspaceFiles.knowledgeFragment(in: link.target),
+               let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
+                secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+                return
+            }
+        }
+        let targetPane: WorkbenchSlot = inOppositePane
+            ? (effectiveInspectedPane == .primary ? .secondary : .primary)
+            : effectiveInspectedPane
+
+        if let resolved = model.resolveLocalKnowledgeLinkURL(link.target, relativeTo: inspectedDocumentURL) {
+            if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
+            openURLInPane(resolved, pane: targetPane)
+            return
+        }
+
+        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
+        _ = model.openKnowledgeLink(
+            link.target,
+            relativeTo: inspectedDocumentURL,
+            onUnresolved: inspectedIsSecondary ? nil : { beginLinkRepair(link.target) }
+        )
+    }
+
+    private func onBeginLinkRepairProxy(_ target: String) {
+        beginLinkRepair(target)
+    }
+
+    private func openInspectedBacklinkLocation(
+        _ backlink: NoteBacklink,
+        location: NoteBacklinkLocation,
+        inOppositePane: Bool
+    ) {
+        let source = backlink.source.standardizedFileURL
+        let targetPane: WorkbenchSlot = inOppositePane
+            ? (effectiveInspectedPane == .primary ? .secondary : .primary)
+            : effectiveInspectedPane
+
+        if targetPane == .primary && !(secondaryPane?.fileURL?.standardizedFileURL == source) {
+            openBacklinkLocation(backlink, location: location)
+            activePane = .primary
+            return
+        }
+        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
+        openURLInPane(source, pane: targetPane, lineIndex: location.lineIndex)
+    }
+
+    private func openInspectedRelatedHit(_ hit: SearchHit, inOppositePane: Bool) {
+        if let localURL = hit.localFileURL {
+            let targetPane: WorkbenchSlot = inOppositePane
+                ? (effectiveInspectedPane == .primary ? .secondary : .primary)
+                : effectiveInspectedPane
+            if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
+            openURLInPane(localURL, pane: targetPane)
+            return
+        }
+        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
+        model.openResult(hit)
     }
 
     private var currentSurface: WorkspaceSurface {
@@ -6127,14 +6393,15 @@ struct NotesWindow: View {
     }
 
     private var auxiliaryListPanel: some View {
-        InspectorPanelView(
+        let activePDFController = inspectedIsSecondary ? secondaryPDFReaderController : pdfReaderController
+        return InspectorPanelView(
             relationshipState: model.relationshipState,
             theme: theme,
-            pdfReaderController: pdfReaderController,
+            pdfReaderController: activePDFController,
             pdfAnnotationStore: pdfAnnotationStore,
-            outlineHeadings: outlineHeadings,
-            outgoingLinkPresentations: outgoingLinkPresentations,
-            showingMindMap: showingMindMap,
+            outlineHeadings: inspectedIsSecondary ? secondaryOutlineHeadings : outlineHeadings,
+            outgoingLinkPresentations: inspectedIsSecondary ? secondaryOutgoingLinkPresentations : outgoingLinkPresentations,
+            showingMindMap: showingMindMap && !inspectedIsSecondary,
             mindMapSelectionLine: mindMapSelectionLine,
             hasPrimaryInspectorContent: hasPrimaryInspectorContent,
             auxiliaryListPresentation: auxiliaryListPresentation,
@@ -6142,16 +6409,55 @@ struct NotesWindow: View {
             showingBacklinks: $showingBacklinks,
             showingPDFAnnotations: $showingPDFAnnotations,
             showingProUpsell: $showingProUpsell,
-            onJumpToOutlineHeading: { jumpToOutlineHeading($0) },
+            onJumpToOutlineHeading: { jumpToInspectedOutlineHeading($0) },
             onBeginLinkRepair: { beginLinkRepair($0) },
             onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1) },
             onBeginMindMapLink: { beginMindMapLink(nodeID: $0, section: $1) },
             onRevealMarkdownLine: { revealMarkdownLine($0) },
             onJumpToPDFAnnotation: { annotation in
-                pdfReaderController.jumpToAnnotation(annotation)
+                activePDFController.jumpToAnnotation(annotation)
             },
             onExportPDFAnnotations: {
                 exportCurrentPDFAnnotationsToNote()
+            },
+            inspectedDocumentTitle: inspectedDocumentTitle,
+            inspectedDocumentIcon: inspectedDocumentIcon,
+            inspectedPDFURL: inspectedPDFURL,
+            inspectedIsMarkdown: inspectedIsMarkdown,
+            inspectedIsEmptyPicker: inspectedIsEmptyPicker,
+            isDualPane: secondaryPane != nil,
+            inspectedPane: effectiveInspectedPane,
+            isInspectorLocked: inspectorPinnedPane != nil,
+            primaryPaneTitle: model.title,
+            secondaryPaneTitle: secondaryPane?.displayTitle(language: language) ?? "",
+            onSelectInspectedPane: { slot in
+                if inspectorPinnedPane != nil {
+                    inspectorPinnedPane = slot
+                } else if activePane != slot {
+                    inspectorPinnedPane = slot
+                }
+            },
+            onToggleInspectorLock: {
+                if inspectorPinnedPane != nil {
+                    inspectorPinnedPane = nil
+                } else {
+                    inspectorPinnedPane = effectiveInspectedPane
+                }
+            },
+            onOpenOutgoingLink: { presentation, inOppositePane in
+                openInspectedOutgoingLink(presentation, inOppositePane: inOppositePane)
+            },
+            onOpenBacklinkLocationInPane: { backlink, location, inOppositePane in
+                openInspectedBacklinkLocation(backlink, location: location, inOppositePane: inOppositePane)
+            },
+            onOpenRelatedHit: { hit, inOppositePane in
+                openInspectedRelatedHit(hit, inOppositePane: inOppositePane)
+            },
+            onRefreshRelationships: {
+                refreshInspectedRelationships()
+            },
+            onLoadMoreCloudBacklinks: {
+                model.loadMoreCloudBacklinks(for: inspectedDocumentURL)
             }
         )
     }
@@ -6386,6 +6692,9 @@ struct NotesWindow: View {
                         dualPrimaryBody
                     }
                     .background(theme.canvas)
+                    .onHover { hovering in
+                        isPrimaryPaneHovered = hovering
+                    }
                     .simultaneousGesture(
                         TapGesture().onEnded {
                             activePane = .primary
@@ -6414,6 +6723,8 @@ struct NotesWindow: View {
                     SecondaryWorkspacePaneView(
                         content: trailingContent,
                         isActive: activePane == .secondary,
+                        pdfReaderController: secondaryPDFReaderController,
+                        jumpRequest: secondaryJumpRequest,
                         theme: theme,
                         fontAdjustment: fontAdjustment,
                         lineAdjustment: lineAdjustment,
@@ -6738,6 +7049,11 @@ struct NotesWindow: View {
     private func closeSecondaryNote() {
         secondaryPane = nil
         activePane = .primary
+        inspectorPinnedPane = nil
+        isPrimaryPaneHovered = false
+        secondaryOutlineHeadings = []
+        secondaryOutgoingLinkPresentations = []
+        secondaryJumpRequest = nil
         workbenchState.closeSecondary()
         syncSplitScrollEnabled()
     }
@@ -7457,7 +7773,7 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-markdown-editor")
                     .overlay(alignment: .trailing) {
                         // Split has one rail, on its preview side.
-                        if mode == .edit, !model.loadingNote {
+                        if mode == .edit, !model.loadingNote, primaryShowsScrollOutlineRail {
                             let headings = MarkdownOutline.scrollHeadings(from: outlineHeadings)
                             if !headings.isEmpty {
                                 MarkdownEditorScrollOutline(
@@ -7854,6 +8170,7 @@ struct NotesWindow: View {
                                 syncSplitScrollEnabled()
                                 splitScrollSynchronizer.attachPreview(scrollView)
                             },
+                            showsScrollOutlineRail: primaryShowsScrollOutlineRail,
                             cache: $previewCache)
             // A different note must never briefly display another file's parsed document.
             .id(model.documentIdentity)

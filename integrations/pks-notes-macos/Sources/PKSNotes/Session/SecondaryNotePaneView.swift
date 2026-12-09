@@ -1,15 +1,36 @@
 import SwiftUI
 import MarkdownUI
 
+struct SecondaryNoteJumpRequest: Equatable {
+    let id: UUID
+    let heading: MarkdownOutlineHeading?
+    let lineIndex: Int?
+
+    init(heading: MarkdownOutlineHeading) {
+        self.id = UUID()
+        self.heading = heading
+        self.lineIndex = nil
+    }
+
+    init(lineIndex: Int) {
+        self.id = UUID()
+        self.heading = nil
+        self.lineIndex = lineIndex
+    }
+}
+
 /// Independent secondary Markdown pane for Note A + Note B dual-pane对照写作.
 /// Driven directly by an @Observable DocumentSession so edits never re-evaluate
 /// the primary document pane or the root window chrome.
 struct SecondaryNotePaneView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let session: DocumentSession
     var isActive: Bool = false
+    var showsScrollOutlineRail: Bool = true
+    var jumpRequest: SecondaryNoteJumpRequest? = nil
     let theme: NotesTheme
     let fontAdjustment: Double
     let lineAdjustment: Double
@@ -34,6 +55,15 @@ struct SecondaryNotePaneView: View {
     @State private var parsedContent: MarkdownContent?
     @State private var parsedSessionID: UUID?
     @State private var parsedRevision: UInt64?
+    @State private var outlineHeadings: [MarkdownOutlineHeading] = []
+    @State private var headingTitles: [Int: String] = [:]
+    @State private var lastHandledJumpID: UUID?
+    @StateObject private var headingLocationStore = MarkdownHeadingLocationStore()
+    @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
+
+    private var scrollHeadings: [MarkdownOutlineHeading] {
+        MarkdownOutline.scrollHeadings(from: outlineHeadings)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,7 +90,23 @@ struct SecondaryNotePaneView: View {
             }
         }
         .background(theme.canvas)
+        .task(id: PreviewParseKey(sessionID: session.id, revision: session.revision)) {
+            let raw = session.draft
+            let headings = await Task.detached(priority: .utility) {
+                MarkdownOutline.headings(in: raw)
+            }.value
+            guard !Task.isCancelled else { return }
+            if outlineHeadings != headings {
+                outlineHeadings = headings
+                var titles: [Int: String] = [:]
+                for h in headings {
+                    titles[h.id] = h.title
+                }
+                headingTitles = titles
+            }
+        }
         .onDisappear {
+            editorPositionTracker.detach()
             let pendingSave = saveTask
             saveTask = nil
             let session = session
@@ -218,11 +264,62 @@ struct SecondaryNotePaneView: View {
                     EditorTextViewProbe { textView, scrollView in
                         NotesGeometry.configureMarkdownEditorTextView(textView)
                         LeafspanScrollChrome.apply(to: scrollView)
+                        let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
+                        editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
+                        editorPositionTracker.attach(to: textView, identity: identity)
                     }
                     .frame(width: 0, height: 0)
                 }
+                .overlay(alignment: .trailing) {
+                    if showsScrollOutlineRail, !scrollHeadings.isEmpty {
+                        MarkdownEditorScrollOutline(
+                            headings: scrollHeadings,
+                            activity: editorPositionTracker.outlineActivity,
+                            ink: theme.ink,
+                            onSelect: { heading in
+                                editorPositionTracker.reveal(utf16Offset: heading.utf16Offset)
+                            }
+                        )
+                        .transition(.opacity)
+                    }
+                }
+                .onChange(of: showsScrollOutlineRail) { _, shown in
+                    editorPositionTracker.tracksOutlineActivity = shown
+                }
+                .onChange(of: jumpRequest?.id) { _, _ in
+                    applyPendingEditorJump()
+                }
+                .onAppear {
+                    applyPendingEditorJump()
+                }
                 .accessibilityIdentifier("pks-secondary-note-editor")
         }
+    }
+
+    private func applyPendingEditorJump() {
+        guard let request = jumpRequest, request.id != lastHandledJumpID else { return }
+        if let heading = request.heading {
+            lastHandledJumpID = request.id
+            editorPositionTracker.reveal(utf16Offset: heading.utf16Offset)
+        } else if let lineIndex = request.lineIndex {
+            lastHandledJumpID = request.id
+            let offset = utf16Offset(forLineIndex: lineIndex, in: session.draft)
+            editorPositionTracker.reveal(utf16Offset: offset)
+        }
+    }
+
+    private func utf16Offset(forLineIndex targetLine: Int, in text: String) -> Int {
+        guard targetLine > 0 else { return 0 }
+        var currentLine = 0
+        var offset = 0
+        for scalar in text.unicodeScalars {
+            if currentLine == targetLine { break }
+            offset += scalar.utf16.count
+            if scalar == "\n" {
+                currentLine += 1
+            }
+        }
+        return offset
     }
 
     private var previewContent: some View {
@@ -233,57 +330,135 @@ struct SecondaryNotePaneView: View {
                 preferredWidth: theme.typography.pageWidth + widthAdjustment,
                 horizontalInset: horizontalInset
             )
-            ScrollView {
-                Group {
-                    if let parsedContent {
-                    MarkdownPreviewContentView(content: parsedContent)
-                        .equatable()
-                        .markdownTheme(MarkdownReadingThemeCache.theme(
-                            for: theme,
-                            fontAdjustment: fontAdjustment,
-                            lineAdjustment: lineAdjustment,
-                            centerDocumentTitle: true,
-                            headingSectionID: nil,
-                            trackedHeadingLevels: []
-                        ))
-                        .font(.system(
-                            size: theme.typography.bodySize + fontAdjustment,
-                            design: theme.typography.design
-                        ))
-                        .markdownImageProvider(LocalMarkdownImageProvider(note: session.fileURL, root: root))
-                        .environment(\.openURL, OpenURLAction { url in
-                            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                                return .systemAction
-                            }
-                            // In-note `#heading` anchors would otherwise scroll the primary
-                            // pane; the secondary pane has no anchor scrolling yet.
-                            guard url.scheme == nil || url.isFileURL,
-                                  !url.relativeString.hasPrefix("#") else { return .discarded }
-                            onOpenInternalLink(url, session.fileURL)
-                            return .handled
-                        })
-                        .textSelection(.enabled)
-                } else {
-                    ProgressView(language.text("Preparing Markdown preview…"))
-                        .frame(maxWidth: .infinity, minHeight: 160)
-                }
-            }
-                .frame(maxWidth: contentWidth, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .padding(.leading, horizontalInset)
-                .padding(.trailing, max(horizontalInset, 28))
-                .padding(.vertical, NotesGeometry.documentInset)
-                .background {
-                    EnclosingScrollViewProbe { scrollView in
-                        LeafspanScrollChrome.apply(to: scrollView)
+            let trackedLevels = Set(outlineHeadings.map(\.level))
+            ScrollViewReader { scroll in
+                ScrollView {
+                    Group {
+                        if let parsedContent {
+                            MarkdownPreviewContentView(content: parsedContent)
+                                .equatable()
+                                .markdownTheme(MarkdownReadingThemeCache.theme(
+                                    for: theme,
+                                    fontAdjustment: fontAdjustment,
+                                    lineAdjustment: lineAdjustment,
+                                    centerDocumentTitle: true,
+                                    headingSectionID: nil,
+                                    trackedHeadingLevels: trackedLevels
+                                ))
+                                .font(.system(
+                                    size: theme.typography.bodySize + fontAdjustment,
+                                    design: theme.typography.design
+                                ))
+                                .markdownImageProvider(LocalMarkdownImageProvider(note: session.fileURL, root: root))
+                                .environment(\.openURL, OpenURLAction { url in
+                                    if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                                        return .systemAction
+                                    }
+                                    if url.relativeString.hasPrefix("#"),
+                                       let fragment = WorkspaceFiles.knowledgeFragment(in: url.relativeString),
+                                       let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft),
+                                       let targetID = headingLocationStore.targetID(for: matched.id) {
+                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                            scroll.scrollTo(targetID, anchor: .top)
+                                        }
+                                        return .handled
+                                    }
+                                    guard url.scheme == nil || url.isFileURL,
+                                          !url.relativeString.hasPrefix("#") else { return .discarded }
+                                    onOpenInternalLink(url, session.fileURL)
+                                    return .handled
+                                })
+                                .textSelection(.enabled)
+                        } else {
+                            ProgressView(language.text("Preparing Markdown preview…"))
+                                .frame(maxWidth: .infinity, minHeight: 160)
+                        }
                     }
-                    .frame(width: 0, height: 0)
+                    .coordinateSpace(.named("markdown-reading-content"))
+                    .background {
+                        GeometryReader { contentGeometry in
+                            let quantizedMinY = (contentGeometry.frame(in: .named("markdown-reading-viewport")).minY / 4).rounded() * 4
+                            Color.clear.preference(
+                                key: MarkdownContentOriginKey.self,
+                                value: quantizedMinY
+                            )
+                        }
+                    }
+                    .frame(maxWidth: contentWidth, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .padding(.leading, horizontalInset)
+                    .padding(.trailing, max(horizontalInset, scrollHeadings.isEmpty ? 28 : 38))
+                    .padding(.vertical, NotesGeometry.documentInset)
+                    .background {
+                        EnclosingScrollViewProbe { scrollView in
+                            LeafspanScrollChrome.apply(to: scrollView)
+                        }
+                        .frame(width: 0, height: 0)
+                    }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        session.readingMode = .edit
+                    })
                 }
-                .simultaneousGesture(TapGesture(count: 2).onEnded {
-                    session.readingMode = .edit
-                })
+                .coordinateSpace(.named("markdown-reading-viewport"))
+                .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
+                    headingLocationStore.replace(with: newLocations)
+                }
+                .onPreferenceChange(MarkdownContentOriginKey.self) { contentOriginY in
+                    headingLocationStore.updateContentOrigin(
+                        contentOriginY ?? 0,
+                        viewportHeight: geometry.size.height
+                    )
+                }
+                .overlay {
+                    if showsScrollOutlineRail, parsedContent != nil, !scrollHeadings.isEmpty {
+                        MarkdownPreviewScrollOutline(
+                            headings: scrollHeadings,
+                            titles: headingTitles,
+                            headingLocationStore: headingLocationStore,
+                            ink: theme.ink,
+                            viewportHeight: geometry.size.height
+                        ) { heading, targetID in
+                            if let targetID {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                    scroll.scrollTo(targetID, anchor: .top)
+                                }
+                            } else if let fallbackID = headingLocationStore.targetID(for: heading.id) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                    scroll.scrollTo(fallbackID, anchor: .top)
+                                }
+                            }
+                        }
+                        .transition(.opacity)
+                    }
+                }
+                .onChange(of: session.id) { _, _ in
+                    headingLocationStore.reset()
+                }
+                .onChange(of: outlineHeadings) { _, next in
+                    headingLocationStore.configure(
+                        headings: next,
+                        titles: headingTitles,
+                        viewportHeight: geometry.size.height
+                    )
+                }
+                .onChange(of: jumpRequest?.id) { _, _ in
+                    headingLocationStore.configure(
+                        headings: outlineHeadings,
+                        titles: headingTitles,
+                        viewportHeight: geometry.size.height
+                    )
+                    applyPendingPreviewJump(scroll: scroll)
+                }
+                .onAppear {
+                    headingLocationStore.configure(
+                        headings: outlineHeadings,
+                        titles: headingTitles,
+                        viewportHeight: geometry.size.height
+                    )
+                    applyPendingPreviewJump(scroll: scroll)
+                }
+                .background(theme.canvas)
             }
-            .background(theme.canvas)
         }
         .overlay {
             theme.splitPreviewWash
@@ -305,6 +480,21 @@ struct SecondaryNotePaneView: View {
             parsedRevision = rev
         }
         .accessibilityIdentifier("pks-secondary-note-preview")
+    }
+
+    private func applyPendingPreviewJump(scroll: ScrollViewProxy) {
+        guard let request = jumpRequest, request.id != lastHandledJumpID else { return }
+        if let heading = request.heading {
+            if let targetID = headingLocationStore.targetID(for: heading.id) {
+                lastHandledJumpID = request.id
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                    scroll.scrollTo(targetID, anchor: .top)
+                }
+            }
+        } else if request.lineIndex != nil {
+            // Switch to edit mode so line-level backlink jumps land on the exact line.
+            session.readingMode = .edit
+        }
     }
 
     private func scheduleAutoSave() {

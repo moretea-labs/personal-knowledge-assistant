@@ -35,6 +35,24 @@ struct InspectorPanelView: View {
     let onJumpToPDFAnnotation: (PDFStudyAnnotation) -> Void
     let onExportPDFAnnotations: () -> Void
 
+    var inspectedDocumentTitle: String? = nil
+    var inspectedDocumentIcon: String = "doc.text"
+    var inspectedPDFURL: URL? = nil
+    var inspectedIsMarkdown: Bool = true
+    var inspectedIsEmptyPicker: Bool = false
+    var isDualPane: Bool = false
+    var inspectedPane: WorkbenchSlot = .primary
+    var isInspectorLocked: Bool = false
+    var primaryPaneTitle: String = ""
+    var secondaryPaneTitle: String = ""
+    var onSelectInspectedPane: (WorkbenchSlot) -> Void = { _ in }
+    var onToggleInspectorLock: () -> Void = {}
+    var onOpenOutgoingLink: ((RelationshipLinkPresentation, Bool) -> Void)? = nil
+    var onOpenBacklinkLocationInPane: ((NoteBacklink, NoteBacklinkLocation, Bool) -> Void)? = nil
+    var onOpenRelatedHit: ((SearchHit, Bool) -> Void)? = nil
+    var onRefreshRelationships: (() -> Void)? = nil
+    var onLoadMoreCloudBacklinks: (() -> Void)? = nil
+
     @State private var selectedAnnotationColorFilter: PDFHighlightColor?
     @Namespace private var inspectorTabNamespace
 
@@ -60,6 +78,97 @@ struct InspectorPanelView: View {
             .padding(.vertical, 8)
     }
 
+    private var otherPaneSymbol: String {
+        if isDualPane {
+            return inspectedPane == .primary
+                ? "rectangle.righthalf.inset.filled"
+                : "rectangle.lefthalf.inset.filled"
+        }
+        return "rectangle.split.2x1"
+    }
+
+    private var otherPaneHelp: String {
+        language.text(isDualPane ? "Open in other pane" : "Open in split pane")
+    }
+
+    @ViewBuilder
+    private var dualPaneSourceBar: some View {
+        if isDualPane {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    dualPaneSourcePill(
+                        slot: .primary,
+                        badge: language.text("Left"),
+                        title: primaryPaneTitle
+                    )
+                    dualPaneSourcePill(
+                        slot: .secondary,
+                        badge: language.text("Right"),
+                        title: secondaryPaneTitle
+                    )
+                    Button(action: onToggleInspectorLock) {
+                        Image(systemName: isInspectorLocked ? "lock.fill" : "lock.open")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(isInspectorLocked ? theme.brandAccent : .secondary)
+                            .frame(width: 22, height: 22)
+                            .background(
+                                isInspectorLocked
+                                    ? theme.brandAccent.opacity(colorScheme == .dark ? 0.18 : 0.12)
+                                    : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(language.text(isInspectorLocked
+                        ? "Unlock inspector to follow active pane"
+                        : "Lock inspector to current pane"))
+                    .accessibilityLabel(language.text(isInspectorLocked
+                        ? "Unlock inspector to follow active pane"
+                        : "Lock inspector to current pane"))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(theme.chromeToolbarSurface(for: colorScheme).opacity(0.65))
+
+                Rectangle()
+                    .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                    .frame(height: 0.5)
+            }
+            .accessibilityIdentifier("pks-inspector-dual-pane-source-bar")
+        }
+    }
+
+    private func dualPaneSourcePill(slot: WorkbenchSlot, badge: String, title: String) -> some View {
+        let selected = inspectedPane == slot
+        return Button {
+            onSelectInspectedPane(slot)
+        } label: {
+            HStack(spacing: 4) {
+                Text(badge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(selected ? theme.brandAccent : .secondary)
+                Text(title.isEmpty ? badge : title)
+                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                selected
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.07)
+                    : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(title.isEmpty ? badge : "\(badge): \(title)")
+    }
+
     @ViewBuilder
     private func relationshipButton(
         title: String,
@@ -67,6 +176,9 @@ struct InspectorPanelView: View {
         symbol: String,
         hoverActionTitle: String? = nil,
         interactionHint: String? = nil,
+        secondaryActionSymbol: String? = nil,
+        secondaryActionHelp: String? = nil,
+        onSecondaryAction: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) -> some View {
         RelationshipRowButton(
@@ -75,6 +187,9 @@ struct InspectorPanelView: View {
             symbol: symbol,
             hoverActionTitle: hoverActionTitle,
             interactionHint: interactionHint,
+            secondaryActionSymbol: secondaryActionSymbol,
+            secondaryActionHelp: secondaryActionHelp,
+            onSecondaryAction: onSecondaryAction,
             action: action
         )
     }
@@ -111,27 +226,54 @@ struct InspectorPanelView: View {
                 .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(height: 0.5)
 
+            dualPaneSourceBar
+
+            if inspectedIsEmptyPicker {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(language.text("Choose a file in this pane to view its outline and links."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(16)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 4)
-                    Label(model.title, systemImage: "doc.text")
-                    .font(.subheadline.weight(.medium)).lineLimit(1)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                if model.previewPDF == nil {
+                    Label(inspectedDocumentTitle ?? model.title, systemImage: inspectedDocumentIcon)
+                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                if inspectedIsMarkdown {
                     relationshipSectionTitle(language.text("Links from this note"))
                     if outgoingLinkPresentations.isEmpty {
                         relationshipEmpty(language.text("No links from this note."))
                     } else {
                         ForEach(Array(outgoingLinkPresentations.enumerated()), id: \.offset) { _, presentation in
                             let link = presentation.link
+                            let canOpenInOtherPane: Bool = switch presentation.kind {
+                            case .currentDocument, .leafspanNote, .leafspanPDF, .workspaceFile:
+                                true
+                            case .web, .unavailable:
+                                false
+                            }
                             relationshipButton(
                                 title: MindMapOutline.displayMarkdownLinkLabel(link.label),
                                 detail: presentation.detail(language: language),
                                 symbol: presentation.kind.symbol,
                                 hoverActionTitle: presentation.kind.hoverActionTitle(language: language),
-                                interactionHint: presentation.kind.interactionHint(language: language)
+                                interactionHint: presentation.kind.interactionHint(language: language),
+                                secondaryActionSymbol: canOpenInOtherPane ? otherPaneSymbol : nil,
+                                secondaryActionHelp: canOpenInOtherPane ? otherPaneHelp : nil,
+                                onSecondaryAction: canOpenInOtherPane ? {
+                                    if let onOpenOutgoingLink {
+                                        onOpenOutgoingLink(presentation, true)
+                                    }
+                                } : nil
                             ) {
-                                if presentation.kind == .unavailable {
+                                if let onOpenOutgoingLink {
+                                    onOpenOutgoingLink(presentation, false)
+                                } else if presentation.kind == .unavailable {
                                     onBeginLinkRepair(link.target)
                                 } else {
                                     showingBacklinks = false
@@ -142,6 +284,11 @@ struct InspectorPanelView: View {
                                 }
                             }
                             .contextMenu {
+                                if canOpenInOtherPane, let onOpenOutgoingLink {
+                                    Button(otherPaneHelp) {
+                                        onOpenOutgoingLink(presentation, true)
+                                    }
+                                }
                                 Button(language.text("Change link target…")) {
                                     onBeginLinkRepair(link.target)
                                 }
@@ -151,17 +298,17 @@ struct InspectorPanelView: View {
                     Color.clear.frame(height: 10)
                 }
 
-                relationshipSectionTitle(language.text(model.previewPDF == nil
+                relationshipSectionTitle(language.text(inspectedPDFURL == nil
                                                       ? "Notes linking here"
                                                       : "Linked Notes"))
                 if relationshipState.loadingBacklinks {
-                    relationshipEmpty(language.text(model.previewPDF == nil
+                    relationshipEmpty(language.text(inspectedPDFURL == nil
                                                     ? "Finding notes that link here…"
                                                     : "Finding notes linked to this PDF…"))
                 } else if relationshipState.backlinks.isEmpty {
                     relationshipEmpty(language.text(relationshipState.backlinkSkippedCloudFiles > 0
                                                     ? "No local backlinks found yet."
-                                                    : (model.previewPDF == nil
+                                                    : (inspectedPDFURL == nil
                                                         ? "No backlinks in this workspace."
                                                         : "No notes link to this PDF yet.")))
                 } else {
@@ -177,9 +324,31 @@ struct InspectorPanelView: View {
                                 title: backlink.title,
                                 detail: detail,
                                 symbol: "arrow.turn.up.left",
-                                interactionHint: language.text("Open in Leafspan")
+                                interactionHint: language.text("Open in Leafspan"),
+                                secondaryActionSymbol: otherPaneSymbol,
+                                secondaryActionHelp: otherPaneHelp,
+                                onSecondaryAction: {
+                                    if let onOpenBacklinkLocationInPane {
+                                        onOpenBacklinkLocationInPane(backlink, location, true)
+                                    } else {
+                                        onOpenBacklinkLocation(backlink, location)
+                                    }
+                                }
                             ) {
-                                onOpenBacklinkLocation(backlink, location)
+                                if let onOpenBacklinkLocationInPane {
+                                    onOpenBacklinkLocationInPane(backlink, location, false)
+                                } else {
+                                    onOpenBacklinkLocation(backlink, location)
+                                }
+                            }
+                            .contextMenu {
+                                Button(otherPaneHelp) {
+                                    if let onOpenBacklinkLocationInPane {
+                                        onOpenBacklinkLocationInPane(backlink, location, true)
+                                    } else {
+                                        onOpenBacklinkLocation(backlink, location)
+                                    }
+                                }
                             }
                         }
                     }
@@ -190,7 +359,11 @@ struct InspectorPanelView: View {
                         relationshipState.backlinkSkippedCloudFiles
                     ))
                     Button(language.text("Check up to 6 more cloud notes")) {
-                        model.loadMoreCloudBacklinks()
+                        if let onLoadMoreCloudBacklinks {
+                            onLoadMoreCloudBacklinks()
+                        } else {
+                            model.loadMoreCloudBacklinks()
+                        }
                     }
                     .buttonStyle(.borderless)
                     .disabled(relationshipState.loadingBacklinks)
@@ -199,7 +372,7 @@ struct InspectorPanelView: View {
                     .padding(.bottom, 10)
                 }
 
-                if model.previewPDF == nil {
+                if inspectedIsMarkdown {
                     Divider()
                         .opacity(0.42)
                         .padding(.horizontal, 14)
@@ -220,6 +393,7 @@ struct InspectorPanelView: View {
                         ForEach(relationshipState.relatedHits) { hit in
                             let source = language.text(hit.sourceLabel)
                             let snippet = hit.snippet?.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let isLocalHit = hit.webURL == nil && hit.localFileURL != nil
                             relationshipButton(
                                 title: hit.title,
                                 detail: snippet.flatMap { $0.isEmpty ? nil : "\(source) · \($0)" }
@@ -227,19 +401,33 @@ struct InspectorPanelView: View {
                                 symbol: hit.webURL == nil ? "doc.text.magnifyingglass" : "globe",
                                 interactionHint: language.text(
                                     hit.webURL == nil ? "Open in Leafspan" : "Open in browser"
-                                )
+                                ),
+                                secondaryActionSymbol: isLocalHit ? otherPaneSymbol : nil,
+                                secondaryActionHelp: isLocalHit ? otherPaneHelp : nil,
+                                onSecondaryAction: isLocalHit ? {
+                                    if let onOpenRelatedHit {
+                                        onOpenRelatedHit(hit, true)
+                                    } else {
+                                        model.openResult(hit)
+                                    }
+                                } : nil
                             ) {
-                                showingBacklinks = false
-                                model.openResult(hit)
+                                if let onOpenRelatedHit {
+                                    onOpenRelatedHit(hit, false)
+                                } else {
+                                    showingBacklinks = false
+                                    model.openResult(hit)
+                                }
+                            }
                         }
                     }
-                }
                 }
             }
             .padding(.trailing, 10)
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("pks-relationships-scroll")
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -280,7 +468,7 @@ struct InspectorPanelView: View {
             .buttonStyle(.plain)
             .disabled(!hasPrimaryInspectorContent)
 
-            if let pdf = model.previewPDF {
+            if let pdf = inspectedPDFURL {
                 let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count
                 let isChinese = language.resolved == .simplifiedChinese
                 Button {
@@ -327,7 +515,11 @@ struct InspectorPanelView: View {
                         showingPDFAnnotations = false
                         showingBacklinks = true
                     }
-                    model.loadRelationships()
+                    if let onRefreshRelationships {
+                        onRefreshRelationships()
+                    } else {
+                        model.loadRelationships()
+                    }
                 } else {
                     showingProUpsell = true
                 }
@@ -394,10 +586,30 @@ struct InspectorPanelView: View {
                         .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
                         .frame(height: 0.5)
 
-                    if showingMindMap {
+                    dualPaneSourceBar
+
+                    if inspectedIsEmptyPicker {
+                        Text(language.text("Choose a file in this pane to view its outline and links."))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else if showingMindMap && inspectedPane == .primary {
                         mindMapInspectorDetailsContent
-                    } else if model.previewPDF != nil {
+                    } else if inspectedPDFURL != nil {
                         pdfInspectorOutlineContent
+                    } else if !inspectedIsMarkdown {
+                        Text(language.text("No outline for this file type."))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else if outlineHeadings.isEmpty {
+                        Text(language.text("No document outline"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     } else {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 2) {
@@ -441,7 +653,7 @@ struct InspectorPanelView: View {
                         .accessibilityIdentifier("pks-outline-list")
                     }
                 }
-            } else if showingPDFAnnotations, let pdf = model.previewPDF {
+            } else if showingPDFAnnotations, let pdf = inspectedPDFURL {
                 pdfAnnotationsPanel(pdf: pdf)
             } else if showingBacklinks {
                 relationshipsPanel
@@ -481,6 +693,8 @@ struct InspectorPanelView: View {
             Rectangle()
                 .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(height: 0.5)
+
+            dualPaneSourceBar
 
             HStack(spacing: 6) {
                 Button {

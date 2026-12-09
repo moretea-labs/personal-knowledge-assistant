@@ -65,9 +65,11 @@ enum SecondaryPaneContent {
 /// users can view PDF + PDF, PDF + Whiteboard, or PDF + Image independently.
 struct StandaloneSecondaryPDFView: NSViewRepresentable {
     let url: URL
+    var controller: PDFReaderController? = nil
 
     final class Coordinator {
         var loadedURL: URL?
+        weak var controller: PDFReaderController?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -80,19 +82,44 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
         view.backgroundColor = .textBackgroundColor
+        context.coordinator.controller = controller
         loadIfNeeded(into: view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: PDFView, context: Context) {
+        context.coordinator.controller = controller
         loadIfNeeded(into: nsView, coordinator: context.coordinator)
+    }
+
+    static func dismantleNSView(_ nsView: PDFView, coordinator: Coordinator) {
+        let controller = coordinator.controller
+        Task { @MainActor in
+            controller?.detach(view: nsView)
+        }
     }
 
     private func loadIfNeeded(into view: PDFView, coordinator: Coordinator) {
         let standardized = url.standardizedFileURL
         guard coordinator.loadedURL != standardized else { return }
         coordinator.loadedURL = standardized
-        view.document = PDFDocument(url: standardized)
+        if let document = PDFDocument(url: standardized) {
+            if let controller {
+                Task { @MainActor in
+                    controller.attach(
+                        view: view,
+                        document: document,
+                        url: standardized,
+                        requestedPage: nil,
+                        requestedAnchor: nil
+                    )
+                }
+            } else {
+                view.document = document
+            }
+        } else {
+            view.document = nil
+        }
     }
 }
 
@@ -104,6 +131,8 @@ struct SecondaryWorkspacePaneView: View {
 
     let content: SecondaryPaneContent
     let isActive: Bool
+    var pdfReaderController: PDFReaderController? = nil
+    var jumpRequest: SecondaryNoteJumpRequest? = nil
     let theme: NotesTheme
     let fontAdjustment: Double
     let lineAdjustment: Double
@@ -124,6 +153,7 @@ struct SecondaryWorkspacePaneView: View {
 
     @State private var pickerQuery: String = ""
     @State private var isDropTargeted = false
+    @State private var isPaneHovered = false
 
     var body: some View {
         Group {
@@ -131,6 +161,8 @@ struct SecondaryWorkspacePaneView: View {
                 SecondaryNotePaneView(
                     session: session,
                     isActive: isActive,
+                    showsScrollOutlineRail: isActive || isPaneHovered,
+                    jumpRequest: jumpRequest,
                     theme: theme,
                     fontAdjustment: fontAdjustment,
                     lineAdjustment: lineAdjustment,
@@ -150,6 +182,9 @@ struct SecondaryWorkspacePaneView: View {
                 }
                 .background(theme.canvas)
             }
+        }
+        .onHover { hovering in
+            isPaneHovered = hovering
         }
         .simultaneousGesture(
             TapGesture().onEnded {
@@ -244,7 +279,7 @@ struct SecondaryWorkspacePaneView: View {
         case .emptyPicker:
             emptyPickerView
         case .pdf(let url):
-            StandaloneSecondaryPDFView(url: url)
+            StandaloneSecondaryPDFView(url: url, controller: pdfReaderController)
                 .id(url.standardizedFileURL)
         case .image(let url):
             ImageReaderView(url: url, language: language)

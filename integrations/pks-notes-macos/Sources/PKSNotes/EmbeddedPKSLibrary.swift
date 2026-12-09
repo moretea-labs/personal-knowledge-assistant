@@ -23,6 +23,7 @@ actor EmbeddedPKSLibrarySourceRegistry {
 
     private let suiteName: String?
     private let defaultsKey: String
+    private var pendingPurgesKey: String { defaultsKey + ".pendingPurges" }
     private let encoder = PropertyListEncoder()
     private let decoder = PropertyListDecoder()
 
@@ -79,12 +80,14 @@ actor EmbeddedPKSLibrarySourceRegistry {
         }
 
         let previous = existingIndex.map { current[$0] }
+        let pendingPurges = Set(pendingPurgeSourceIDs())
+        let reusablePreviousID = previous.flatMap { pendingPurges.contains($0.id) ? nil : $0.id }
         let source = EmbeddedPKSLibrarySource(
-            id: previous?.id ?? "leafspan-library-\(UUID().uuidString.lowercased())",
+            id: reusablePreviousID ?? "leafspan-library-\(UUID().uuidString.lowercased())",
             name: resolved.lastPathComponent.isEmpty ? resolved.path : resolved.lastPathComponent,
             bookmark: bookmark,
             lastKnownPath: resolved.path,
-            createdAt: previous?.createdAt ?? Date()
+            createdAt: reusablePreviousID != nil ? (previous?.createdAt ?? Date()) : Date()
         )
         if let existingIndex {
             current[existingIndex] = source
@@ -99,8 +102,29 @@ actor EmbeddedPKSLibrarySourceRegistry {
         try persist(sources().filter { $0.id != id })
     }
 
+    func pendingPurgeSourceIDs() -> [String] {
+        defaults().stringArray(forKey: pendingPurgesKey) ?? []
+    }
+
+    func markPendingPurge(id: String) {
+        var current = pendingPurgeSourceIDs()
+        guard !current.contains(id) else { return }
+        current.append(id)
+        defaults().set(current, forKey: pendingPurgesKey)
+    }
+
+    func clearPendingPurge(id: String) {
+        let updated = pendingPurgeSourceIDs().filter { $0 != id }
+        if updated.isEmpty {
+            defaults().removeObject(forKey: pendingPurgesKey)
+        } else {
+            defaults().set(updated, forKey: pendingPurgesKey)
+        }
+    }
+
     func removeAll() {
         defaults().removeObject(forKey: defaultsKey)
+        defaults().removeObject(forKey: pendingPurgesKey)
     }
 
     static func resolve(_ source: EmbeddedPKSLibrarySource) throws -> URL {
@@ -478,20 +502,58 @@ actor EmbeddedPKSLibraryReconciler {
         }
     }
 
+    /// Retry any persisted source-removal intents that previously failed or were interrupted
+    /// across the non-atomic registry / SQLite boundary.
+    @discardableResult
+    func drainPendingPurges() async -> Int {
+        let pendingIDs = await registry.pendingPurgeSourceIDs()
+        guard !pendingIDs.isEmpty, let core = resolveOrRecoverCore() else { return 0 }
+        var purgedCount = 0
+        for sourceID in pendingIDs {
+            await invalidateSource(id: sourceID)
+            do {
+                _ = try await core.purgeSource(sourceId: sourceID)
+                try? await registry.remove(id: sourceID)
+                await registry.clearPendingPurge(id: sourceID)
+                purgedCount += 1
+            } catch {
+                continue
+            }
+        }
+        return purgedCount
+    }
+
     @discardableResult
     func reconcileIfNeeded(force: Bool = false) async -> EmbeddedPKSLibraryIndexSummary? {
         guard !isReconciling else { return nil }
-        let sources = await registry.sources()
-        guard !sources.isEmpty else { return nil }
+        let hasPendingPurges = !(await registry.pendingPurgeSourceIDs()).isEmpty
+        var sources = await registry.sources()
+        guard !sources.isEmpty || hasPendingPurges else { return nil }
 
         let currentTime = now()
-        if !force, let lastReconciledAt, currentTime.timeIntervalSince(lastReconciledAt) < cooldown {
+        if !force, !hasPendingPurges, let lastReconciledAt, currentTime.timeIntervalSince(lastReconciledAt) < cooldown {
             return nil
         }
 
         isReconciling = true
         defer { isReconciling = false }
+
+        if hasPendingPurges {
+            _ = await drainPendingPurges()
+            sources = await registry.sources()
+        }
+
         await syncWatchers()
+        guard !sources.isEmpty else {
+            lastReconciledAt = now()
+            return EmbeddedPKSLibraryIndexSummary(
+                scannedFiles: 0,
+                indexedContentFiles: 0,
+                metadataOnlyFiles: 0,
+                deferredFiles: 0,
+                deletedDocuments: 0
+            )
+        }
 
         guard let indexer = resolveIndexer() else { return nil }
         let activeIDs = Set(sources.map(\.id))
@@ -599,7 +661,9 @@ actor EmbeddedPKSLibraryReconciler {
             }
             return nil
         }
-        guard let source = await registry.sources().first(where: { $0.id == sourceID }),
+        let pendingPurges = await registry.pendingPurgeSourceIDs()
+        guard !pendingPurges.contains(sourceID),
+              let source = await registry.sources().first(where: { $0.id == sourceID }),
               let indexer = resolveIndexer() else {
             return nil
         }
@@ -616,6 +680,9 @@ actor EmbeddedPKSLibraryReconciler {
 
     private func isSourceValid(id sourceID: String, expectedEpoch: UInt64) async -> Bool {
         guard sourceEpochs[sourceID, default: 0] == expectedEpoch else { return false }
+        if await registry.pendingPurgeSourceIDs().contains(sourceID) {
+            return false
+        }
         return await registry.sources().contains { $0.id == sourceID }
     }
 

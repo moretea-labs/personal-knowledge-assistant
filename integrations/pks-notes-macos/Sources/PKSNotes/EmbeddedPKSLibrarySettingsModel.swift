@@ -178,6 +178,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         statusMessage = nil
         statusIsError = false
         do {
+            await registry.markPendingPurge(id: source.id)
             await EmbeddedPKSLibraryReconciler.shared.invalidateSource(id: source.id)
             await indexer?.clearStamps(forSourceID: source.id)
             let core = try ensureCore()
@@ -186,6 +187,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 lastMaintenanceReport = maintenance
             }
             try await registry.remove(id: source.id)
+            await registry.clearPendingPurge(id: source.id)
             sources = await registry.sources()
             await EmbeddedPKSLibraryReconciler.shared.syncWatchers()
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese

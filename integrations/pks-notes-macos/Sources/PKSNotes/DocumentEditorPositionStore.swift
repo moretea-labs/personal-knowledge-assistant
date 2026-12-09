@@ -333,4 +333,26 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         }
         isRestoring = false
     }
+
+    func reveal(utf16Offset: Int) {
+        guard let textView else { return }
+        let textLength = (textView.string as NSString).length
+        let clamped = max(0, min(utf16Offset, textLength))
+        let range = NSRange(location: clamped, length: 0)
+        textView.setSelectedRange(range)
+        textView.scrollRangeToVisible(range)
+        if let layoutManager = textView.layoutManager,
+           let textContainer = textView.textContainer {
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: min(clamped, max(0, textLength - 1)))
+            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+            let origin = textView.textContainerOrigin
+            let targetY = max(0, lineRect.minY + origin.y - 48)
+            if let clipView, let documentView = clipView.documentView {
+                let maxY = max(0, documentView.bounds.height - clipView.bounds.height)
+                clipView.scroll(to: NSPoint(x: clipView.bounds.origin.x, y: min(targetY, maxY)))
+                textView.enclosingScrollView?.reflectScrolledClipView(clipView)
+            }
+        }
+        updateVisiblePosition(force: true)
+    }
 }

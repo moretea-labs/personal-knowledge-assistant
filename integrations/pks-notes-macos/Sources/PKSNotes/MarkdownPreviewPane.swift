@@ -797,6 +797,7 @@ struct MarkdownPreviewPane: View {
     let onRepairLink: (String) -> Void
     var onDoubleClick: () -> Void = {}
     var onAttachScrollView: ((NSScrollView) -> Void)? = nil
+    var showsScrollOutlineRail: Bool = true
     @Binding var cache: MarkdownPreviewSnapshot?
 
     private struct RenderKey: Hashable {
@@ -971,7 +972,7 @@ struct MarkdownPreviewPane: View {
                 )
             }
             .overlay {
-                if !rendered.isEmpty, !scrollHeadings.isEmpty {
+                if showsScrollOutlineRail, !rendered.isEmpty, !scrollHeadings.isEmpty {
                     MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
                                                   headingLocationStore: headingLocationStore,
                                                   ink: theme.ink,

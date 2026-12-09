@@ -372,6 +372,7 @@ struct MindMapNodeDragPayload: Codable, Transferable, Equatable, Sendable {
 
 private struct MindMapNodeDropTargetModifier: ViewModifier {
     let exporting: Bool
+    let dragPayload: MindMapNodeDragPayload
     let accent: Color
     let cornerRadius: CGFloat
     let onNodeDrop: ([MindMapNodeDragPayload], CGPoint) -> Bool
@@ -381,44 +382,48 @@ private struct MindMapNodeDropTargetModifier: ViewModifier {
     @State private var externalDropTargeted = false
 
     private var highlighted: Bool {
-        !exporting && (nodeDragTargeted || externalDropTargeted)
+        nodeDragTargeted || externalDropTargeted
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .overlay {
-                if highlighted {
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .strokeBorder(
-                            accent,
-                            style: StrokeStyle(lineWidth: 2.2, dash: [5, 3])
-                        )
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+        if exporting {
+            // Export is a static rendering surface. Attaching drag/drop
+            // providers to an off-screen ImageRenderer/NSHostingView causes
+            // AppKit interaction affordances to leak into the exported pixels.
+            content
+        } else {
+            content
+                .draggable(dragPayload)
+                .overlay {
+                    if highlighted {
+                        RoundedRectangle(cornerRadius: cornerRadius)
+                            .strokeBorder(
+                                accent,
+                                style: StrokeStyle(lineWidth: 2.2, dash: [5, 3])
+                            )
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
-            }
-            .dropDestination(for: MindMapNodeDragPayload.self) { items, location in
-                guard !exporting else { return false }
-                defer { nodeDragTargeted = false }
-                return onNodeDrop(items, location)
-            } isTargeted: { targeted in
-                nodeDragTargeted = !exporting && targeted
-            }
-            .onDrop(
-                of: [
-                    UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText),
-                    .url,
-                    .fileURL
-                ],
-                isTargeted: Binding(
-                    get: { !exporting && externalDropTargeted },
-                    set: { externalDropTargeted = !exporting && $0 }
-                )
-            ) { providers in
-                guard !exporting else { return false }
-                defer { externalDropTargeted = false }
-                return onExternalDrop(providers)
-            }
+                .dropDestination(for: MindMapNodeDragPayload.self) { items, location in
+                    defer { nodeDragTargeted = false }
+                    return onNodeDrop(items, location)
+                } isTargeted: { targeted in
+                    nodeDragTargeted = targeted
+                }
+                .onDrop(
+                    of: [
+                        UTType(exportedAs: PDFCitationPasteboard.type.rawValue, conformingTo: .plainText),
+                        .url,
+                        .fileURL
+                    ],
+                    isTargeted: $externalDropTargeted
+                ) { providers in
+                    defer { externalDropTargeted = false }
+                    return onExternalDrop(providers)
+                }
+        }
     }
 }
 
@@ -3248,14 +3253,14 @@ struct MindMapCanvas: View {
                 .allowsHitTesting(false)
         }
         .contentShape(RoundedRectangle(cornerRadius: cardRadius))
-        .draggable(MindMapNodeDragPayload(
-            canvasSessionID: dragSessionID,
-            revision: projectedRevision ?? revision,
-            nodeID: node.id
-        ))
         .modifier(
             MindMapNodeDropTargetModifier(
                 exporting: exporting || editingNodeID != nil || !projectionIsCurrent,
+                dragPayload: MindMapNodeDragPayload(
+                    canvasSessionID: dragSessionID,
+                    revision: projectedRevision ?? revision,
+                    nodeID: node.id
+                ),
                 accent: accent,
                 cornerRadius: cardRadius,
                 onNodeDrop: { items, location in
@@ -3628,6 +3633,19 @@ struct MindMapCanvas: View {
         }
     }
 
+    /// One canonical static view tree feeds PNG and PDF so the two export
+    /// formats cannot drift in node styling, connector geometry, or canvas fill.
+    private func exportCanvasContent(_ layout: MindMapLayoutSnapshot) -> some View {
+        spatialCanvas(layout, exporting: true)
+            .background {
+                canvasBackground.overlay(
+                    Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
+                )
+            }
+            .environment(\.colorScheme, colorScheme)
+            .frame(width: layout.size.width, height: layout.size.height)
+    }
+
     /// Export the current visible map, not a cropped viewport screenshot.
     /// Reuse the spatial layout, preserve collapsed branches, and adapt PNG
     /// resolution to a bounded raster budget without modifying the source.
@@ -3659,14 +3677,7 @@ struct MindMapCanvas: View {
                 return
             }
 
-            let content = spatialCanvas(layout, exporting: true)
-                .background {
-                    canvasBackground.overlay(
-                        Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
-                    )
-                }
-                .environment(\.colorScheme, colorScheme)
-                .frame(width: size.width, height: size.height)
+            let content = exportCanvasContent(layout)
             let renderer = ImageRenderer(content: content)
             renderer.scale = renderScale
             renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
@@ -3740,8 +3751,7 @@ struct MindMapCanvas: View {
         isExportingMap = true
         exportStatusMessage = language.text("Rendering PDF…")
         exportTask = Task { @MainActor in
-            // Let SwiftUI commit the progress indicator before AppKit lays out
-            // and renders the complete map into its vector PDF representation.
+            // Let SwiftUI commit the progress indicator before rendering.
             try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled else {
                 isExportingMap = false
@@ -3749,18 +3759,36 @@ struct MindMapCanvas: View {
                 return
             }
 
-            let content = spatialCanvas(layout, exporting: true)
-                .background {
-                    canvasBackground.overlay(
-                        Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
-                    )
-                }
-                .environment(\.colorScheme, colorScheme)
-                .frame(width: size.width, height: size.height)
-            let view = NSHostingView(rootView: content)
-            view.frame = NSRect(origin: .zero, size: size)
-            view.layoutSubtreeIfNeeded()
-            let data = view.dataWithPDF(inside: view.bounds)
+            let renderer = ImageRenderer(content: exportCanvasContent(layout))
+            renderer.scale = 1
+            renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
+            renderer.isOpaque = true
+
+            // Draw the same SwiftUI render commands used by PNG directly into a
+            // PDF CGContext. NSHostingView.dataWithPDF omits Canvas and shape
+            // layers for this off-screen view, leaving only text in the PDF.
+            let output = NSMutableData()
+            guard let consumer = CGDataConsumer(data: output as CFMutableData) else {
+                isExportingMap = false
+                exportStatusMessage = nil
+                interchangeError = language.text("Cannot render this mind map as a PDF.")
+                return
+            }
+            var mediaBox = CGRect(origin: .zero, size: size)
+            guard let pdfContext = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+                isExportingMap = false
+                exportStatusMessage = nil
+                interchangeError = language.text("Cannot render this mind map as a PDF.")
+                return
+            }
+            pdfContext.beginPDFPage(nil)
+            renderer.render(rasterizationScale: 1) { _, draw in
+                draw(pdfContext)
+            }
+            pdfContext.endPDFPage()
+            pdfContext.closePDF()
+
+            let data = output as Data
             guard !data.isEmpty else {
                 isExportingMap = false
                 exportStatusMessage = nil
