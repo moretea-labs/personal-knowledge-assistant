@@ -14,13 +14,14 @@ enum WorkspaceSurface: Equatable {
     case pdfOnly(URL)
     case pdfStudy(pdf: URL, note: URL, showingMindMap: Bool)
     case dualMarkdown(primary: URL, secondary: URL)
+    case dualPane(secondaryURL: URL?)
     case mindMap(showSource: Bool)
     case markdown(ReadingMode)
     case externalPreview
 
     var isDualPane: Bool {
         switch self {
-        case .pdfStudy, .dualMarkdown, .mindMap(showSource: true), .markdown(.split):
+        case .pdfStudy, .dualMarkdown, .dualPane, .mindMap(showSource: true), .markdown(.split):
             true
         default:
             false
@@ -38,7 +39,7 @@ enum WorkspaceSurface: Equatable {
         switch self {
         case .pdfStudy(_, _, let showingMindMap):
             NotesGeometry.studySplitThreshold(showingMindMap: showingMindMap)
-        case .dualMarkdown:
+        case .dualMarkdown, .dualPane:
             740
         default:
             NotesGeometry.standardMainMinimumWidth
@@ -51,7 +52,7 @@ enum WorkspaceSurface: Equatable {
     /// layout. Only a true two-document workspace requires a larger stable floor.
     var auxiliaryMinimumMainWidth: CGFloat {
         switch self {
-        case .dualMarkdown:
+        case .dualMarkdown, .dualPane:
             740
         default:
             NotesGeometry.standardMainMinimumWidth
@@ -62,6 +63,8 @@ enum WorkspaceSurface: Equatable {
         loadingNote: Bool,
         selected: URL?,
         secondaryNoteURL: URL? = nil,
+        secondaryPaneActive: Bool = false,
+        secondaryPaneURL: URL? = nil,
         isAnonymousDraft: Bool,
         hasActiveMarkdownDocument: Bool,
         externalBody: String?,
@@ -92,6 +95,25 @@ enum WorkspaceSurface: Equatable {
             }
             return .transientMarkdown
         }
+        let resolvedSecondaryURL = secondaryPaneURL ?? secondaryNoteURL
+        let hasExplicitSecondaryPane = secondaryPaneActive || secondaryPaneURL != nil
+
+        if hasExplicitSecondaryPane {
+            let isPlainPrimaryMarkdown = previewLeafnote == nil
+                && previewImage == nil
+                && previewPDF == nil
+                && !(showingMindMap && mindMapAllowed)
+                && externalBody == nil
+            if isPlainPrimaryMarkdown,
+               let primary = selected,
+               let secondary = resolvedSecondaryURL,
+               ["md", "markdown", "txt"].contains(secondary.pathExtension.lowercased()),
+               primary.standardizedFileURL != secondary.standardizedFileURL {
+                return .dualMarkdown(primary: primary, secondary: secondary)
+            }
+            return .dualPane(secondaryURL: resolvedSecondaryURL)
+        }
+
         if let leafnote = previewLeafnote {
             return .leafnote(leafnote)
         }

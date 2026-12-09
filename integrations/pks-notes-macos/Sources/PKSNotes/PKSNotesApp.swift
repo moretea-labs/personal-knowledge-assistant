@@ -436,7 +436,14 @@ struct NotesWindow: View {
     @Environment(\.openSettings) private var openSettings
     @State private var mode: ReadingMode = .read
     @State private var workbenchState = DualPaneWorkbenchState()
-    @State private var secondarySession: DocumentSession?
+    @State private var secondaryPane: SecondaryPaneContent?
+    @State private var activePane: WorkbenchSlot = .primary
+    @State private var multiSelectedSidebarURLs: [URL] = []
+    @State private var isPrimaryDropTargeted = false
+
+    private var secondarySession: DocumentSession? {
+        secondaryPane?.markdownSession
+    }
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
     @StateObject private var mindMapUndoTarget = MindMapUndoTarget()
     @StateObject private var studyMindMapUndoTarget = MindMapUndoTarget()
@@ -462,7 +469,7 @@ struct NotesWindow: View {
     @State private var quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
     @State private var quickOpenMatches: [NoteItem] = []
     @State private var showingQuickOpen = false
-    @State private var quickOpenOpensInSecondaryPane = false
+    @State private var quickOpenTargetPane: WorkbenchSlot? = nil
     @State private var showingCommandPalette = false
     @State private var showingHelpCenter = false
     @State private var showingBacklinks = false
@@ -655,17 +662,16 @@ struct NotesWindow: View {
         }
         .onChange(of: showingMindMap) { _, visible in
             if !visible { showingMindMapSourcePane = false }
-            if visible { closeSecondaryNote() }
             syncSplitScrollEnabled()
         }
         .onChange(of: mode) { _, _ in
             syncSplitScrollEnabled()
         }
-        .onChange(of: model.previewPDF) { _, pdf in
-            if pdf != nil { closeSecondaryNote() }
+        .onChange(of: model.previewPDF) { _, _ in
             syncSplitScrollEnabled()
         }
         .onChange(of: model.root) { _, _ in
+            multiSelectedSidebarURLs.removeAll()
             closeSecondaryNote()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.commandPalette)) { _ in
@@ -2304,20 +2310,64 @@ struct NotesWindow: View {
         linkRepairRequest = nil
         pdfCaptureRequest = nil
         pdfCaptureCommentary = ""
-        quickOpenOpensInSecondaryPane = false
+        quickOpenTargetPane = nil
         resetMindMapLinkState()
         quickOpenQuery = ""
         quickOpenIndex = 0
         prepareQuickOpenPresentation()
     }
 
-    private func openQuickPickerForSecondaryPane() {
+    private func openQuickPickerForPane(_ slot: WorkbenchSlot) {
         openQuickPicker()
-        quickOpenOpensInSecondaryPane = true
+        quickOpenTargetPane = slot
+    }
+
+    private func openQuickPickerForSecondaryPane() {
+        openQuickPickerForPane(.secondary)
+    }
+
+    private var currentPrimaryURL: URL? {
+        model.previewLeafnote ?? model.previewImage ?? model.previewPDF ?? model.selected
+    }
+
+    private var currentPrimaryTitle: String {
+        if let leafnote = model.previewLeafnote {
+            return leafnote.deletingPathExtension().lastPathComponent
+        }
+        if let image = model.previewImage {
+            return image.lastPathComponent
+        }
+        if let pdf = model.previewPDF {
+            return pdf.lastPathComponent
+        }
+        return model.title
+    }
+
+    private var currentPrimaryIconName: String {
+        if model.previewLeafnote != nil { return "pencil.and.scribble" }
+        if model.previewImage != nil { return "photo" }
+        if model.previewPDF != nil { return "doc.richtext" }
+        if showingMindMap { return "point.3.connected.trianglepath.dotted" }
+        return "doc.text"
+    }
+
+    private var allOpenableWorkspaceItems: [NoteItem] {
+        var result: [NoteItem] = []
+        func walk(_ items: [NoteItem]) {
+            for item in items {
+                if let children = item.children {
+                    walk(children)
+                } else if WorkspaceFiles.opensInsideLeafspan(item.url) {
+                    result.append(item)
+                }
+            }
+        }
+        walk(model.files)
+        return result
     }
 
     private var isAnySplitActive: Bool {
-        if secondarySession != nil { return true }
+        if secondaryPane != nil { return true }
         if model.previewPDF != nil && model.selected != nil { return true }
         if showingMindMap && showingMindMapSourcePane { return true }
         if model.hasActiveMarkdownDocument && !showingMindMap && model.previewPDF == nil && mode == .split {
@@ -2326,30 +2376,89 @@ struct NotesWindow: View {
         return false
     }
 
+    private func openEmptySecondaryPane() {
+        if mode == .split {
+            switchReadingMode(to: .read)
+        }
+        if showingMindMapSourcePane {
+            showingMindMapSourcePane = false
+        }
+        secondaryPane = .emptyPicker
+        activePane = .secondary
+        syncSplitScrollEnabled()
+    }
+
     private func openInSplitPane(_ targetURL: URL) {
-        let isMarkdown = ["md", "markdown", "txt"].contains(targetURL.pathExtension.lowercased())
-        if model.previewPDF != nil, isMarkdown {
-            model.openStudyNote(targetURL)
+        guard WorkspaceFiles.opensInsideLeafspan(targetURL) else {
+            model.openFile(targetURL)
             return
         }
-        if isMarkdown, model.hasActiveMarkdownDocument,
-           model.selected?.standardizedFileURL != targetURL.standardizedFileURL {
-            openSecondaryNote(targetURL)
+        let stdTarget = targetURL.standardizedFileURL
+        if currentPrimaryURL == nil {
+            activePane = .primary
+            model.openFile(stdTarget)
             return
         }
-        model.openFile(targetURL)
+        if currentPrimaryURL?.standardizedFileURL == stdTarget {
+            activePane = .primary
+            return
+        }
+        openSecondaryFile(stdTarget)
+    }
+
+    private func openTwoFilesSideBySide(_ first: URL, _ second: URL) {
+        let firstStd = first.standardizedFileURL
+        let secondStd = second.standardizedFileURL
+        multiSelectedSidebarURLs.removeAll()
+        if mode == .split {
+            switchReadingMode(to: .read)
+        }
+        showingMindMap = false
+        showingMindMapSourcePane = false
+        model.openFile(firstStd)
+        if firstStd != secondStd {
+            openSecondaryFile(secondStd)
+            activePane = .primary
+        } else {
+            closeSecondaryNote()
+        }
+    }
+
+    private func toggleSidebarMultiSelect(_ url: URL) {
+        guard WorkspaceFiles.opensInsideLeafspan(url) else { return }
+        let std = url.standardizedFileURL
+        if let idx = multiSelectedSidebarURLs.firstIndex(where: { $0.standardizedFileURL == std }) {
+            multiSelectedSidebarURLs.remove(at: idx)
+        } else {
+            multiSelectedSidebarURLs.append(std)
+        }
     }
 
     private func openFromSidebar(_ targetURL: URL) {
-        if NSEvent.modifierFlags.contains(.option) {
-            openInSplitPane(targetURL)
-        } else {
-            model.openFile(targetURL)
+        let modifiers = NSEvent.modifierFlags
+        if modifiers.contains(.command) {
+            toggleSidebarMultiSelect(targetURL)
+            return
         }
+        if !multiSelectedSidebarURLs.isEmpty {
+            multiSelectedSidebarURLs.removeAll()
+        }
+        if modifiers.contains(.option) {
+            openInSplitPane(targetURL)
+            return
+        }
+        if secondaryPane != nil && activePane == .secondary {
+            if WorkspaceFiles.opensInsideLeafspan(targetURL) {
+                openSecondaryFile(targetURL)
+                return
+            }
+        }
+        activePane = .primary
+        model.openFile(targetURL)
     }
 
     private func closeActiveSplit() {
-        if secondarySession != nil {
+        if secondaryPane != nil {
             closeSecondaryNote()
         }
         if model.previewPDF != nil && model.selected != nil {
@@ -2361,6 +2470,7 @@ struct NotesWindow: View {
         if mode == .split {
             switchReadingMode(to: .read)
         }
+        activePane = .primary
     }
 
     private func toggleUnifiedSplit() {
@@ -2368,27 +2478,8 @@ struct NotesWindow: View {
             closeActiveSplit()
             return
         }
-        if showingMindMap && model.hasActiveMarkdownDocument {
-            showingMindMapSourcePane = true
-            return
-        }
-        if let pdf = model.previewPDF {
-            if let firstLinked = model.backlinks.first {
-                model.openStudyNote(firstLinked.source.standardizedFileURL)
-            } else {
-                let page = pdfReaderController.referencePageForCurrentSelection()
-                let selectedText = pdfReaderController.selectedText()
-                let anchor = pdfReaderController.selectedSourceAnchor()
-                beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
-            }
-            return
-        }
-        if model.hasActiveMarkdownDocument && model.externalBody == nil {
-            switchReadingMode(to: .split)
-            return
-        }
         if model.root != nil {
-            openQuickPickerForSecondaryPane()
+            openEmptySecondaryPane()
         }
     }
 
@@ -2667,14 +2758,25 @@ struct NotesWindow: View {
             savePDFCapture(to: item.url)
             return
         }
-        if quickOpenOpensInSecondaryPane {
-            quickOpenOpensInSecondaryPane = false
+        if let targetSlot = quickOpenTargetPane {
+            quickOpenTargetPane = nil
             closeQuickPicker()
-            openInSplitPane(item.url)
+            switch targetSlot {
+            case .primary:
+                activePane = .primary
+                model.openFile(item.url)
+            case .secondary:
+                openInSplitPane(item.url)
+            }
             return
         }
         closeQuickPicker()
-        model.openFile(item.url)
+        if secondaryPane != nil && activePane == .secondary && WorkspaceFiles.opensInsideLeafspan(item.url) {
+            openSecondaryFile(item.url)
+        } else {
+            activePane = .primary
+            model.openFile(item.url)
+        }
     }
 
     private func connectMindMapNode(_ nodeID: Int, to target: URL, heading: String? = nil) {
@@ -3553,14 +3655,22 @@ struct NotesWindow: View {
     }
 
     private func fileTreeRow(_ row: NoteTreePresentation.Row) -> some View {
-                        let isSelected = model.selected == row.item.url
-                            || model.previewPDF == row.item.url
-                            || model.previewImage == row.item.url
-                            || model.previewLeafnote == row.item.url
+                        let stdURL = row.item.url.standardizedFileURL
+                        let isPrimaryOpen = currentPrimaryURL?.standardizedFileURL == stdURL
+                        let isSecondaryOpen = secondaryPane?.fileURL?.standardizedFileURL == stdURL
+                        let isMultiSelected = multiSelectedSidebarURLs.contains(where: { $0.standardizedFileURL == stdURL })
+                        let isSelected = isPrimaryOpen || isSecondaryOpen || isMultiSelected
                         return LeafspanHoverContainer { isHovered in
                             Group {
                                 if !row.item.isFolder {
-                                    fileTreeDocumentRow(row, isSelected: isSelected)
+                                    fileTreeDocumentRow(
+                                        row,
+                                        isSelected: isSelected,
+                                        isPrimaryOpen: isPrimaryOpen,
+                                        isSecondaryOpen: isSecondaryOpen,
+                                        isMultiSelected: isMultiSelected,
+                                        isHovered: isHovered
+                                    )
                                 } else {
                                     HStack(spacing: 0) {
                                 // Both folders and documents reserve the same disclosure column.
@@ -3750,46 +3860,112 @@ struct NotesWindow: View {
                         .accessibilityIdentifier(row.item.isFolder ? "pks-folder-\(row.item.name)" : row.item.id)
     }
 
-    private func fileTreeDocumentRow(_ row: NoteTreePresentation.Row, isSelected: Bool) -> some View {
-        Button {
-            treeCursorPath = row.id
-            treeFocused = true
-            openFromSidebar(row.item.url)
-        } label: {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: NotesGeometry.disclosureWidth,
-                                  height: NotesGeometry.treeRowHeight)
-                if model.fileOperationInProgress?.standardizedFileURL == row.item.url.standardizedFileURL {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: NotesGeometry.treeIconWidth,
-                               height: NotesGeometry.treeRowHeight)
-                        .accessibilityLabel(language.text("Updating files…"))
-                } else if model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: NotesGeometry.treeIconWidth,
-                               height: NotesGeometry.treeRowHeight)
-                        .accessibilityLabel(language.text("Opening note…"))
-                } else {
-                    Image(systemName: row.item.iconName)
-                        .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                        .symbolRenderingMode(.monochrome)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                        .frame(width: NotesGeometry.treeIconWidth,
-                               height: NotesGeometry.treeRowHeight)
+    private func fileTreeDocumentRow(
+        _ row: NoteTreePresentation.Row,
+        isSelected: Bool,
+        isPrimaryOpen: Bool,
+        isSecondaryOpen: Bool,
+        isMultiSelected: Bool,
+        isHovered: Bool
+    ) -> some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        let canSplitOpen = WorkspaceFiles.opensInsideLeafspan(row.item.url)
+        return HStack(spacing: 4) {
+            Button {
+                treeCursorPath = row.id
+                treeFocused = true
+                openFromSidebar(row.item.url)
+            } label: {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: NotesGeometry.disclosureWidth,
+                                      height: NotesGeometry.treeRowHeight)
+                    if model.fileOperationInProgress?.standardizedFileURL == row.item.url.standardizedFileURL {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: NotesGeometry.treeIconWidth,
+                                   height: NotesGeometry.treeRowHeight)
+                            .accessibilityLabel(language.text("Updating files…"))
+                    } else if model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: NotesGeometry.treeIconWidth,
+                                   height: NotesGeometry.treeRowHeight)
+                            .accessibilityLabel(language.text("Opening note…"))
+                    } else if isMultiSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: NotesGeometry.treeIconWidth,
+                                   height: NotesGeometry.treeRowHeight)
+                    } else {
+                        Image(systemName: row.item.iconName)
+                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                            .frame(width: NotesGeometry.treeIconWidth,
+                                   height: NotesGeometry.treeRowHeight)
+                    }
+                    Text(row.item.name)
+                        .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(1)
+                        .frame(height: NotesGeometry.treeRowHeight)
+                        .padding(.leading, NotesGeometry.treeTextGap)
                 }
-                Text(row.item.name)
-                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(1)
-                    .frame(height: NotesGeometry.treeRowHeight)
-                    .padding(.leading, NotesGeometry.treeTextGap)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if secondaryPane != nil {
+                if isPrimaryOpen {
+                    Text(isChinese ? "左" : "L")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(activePane == .primary ? Color.white : Color.secondary)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule().fill(
+                                activePane == .primary
+                                    ? Color.accentColor
+                                    : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                            )
+                        )
+                }
+                if isSecondaryOpen {
+                    Text(isChinese ? "右" : "R")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(activePane == .secondary ? Color.white : Color.secondary)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1)
+                        .background(
+                            Capsule().fill(
+                                activePane == .secondary
+                                    ? Color.accentColor
+                                    : Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
+                            )
+                        )
+                }
+            }
+
+            if isHovered && canSplitOpen && !isSecondaryOpen {
+                Button {
+                    openInSplitPane(row.item.url)
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(language.text("Open in Split Pane"))
+                .padding(.trailing, 4)
+            }
         }
-        .buttonStyle(.plain)
         .draggable(row.item.url)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("pks-note-\(row.item.name)")
@@ -3996,9 +4172,10 @@ struct NotesWindow: View {
         mindMapPresentationStore.removePath(removal.url)
         pdfAnnotationStore.removePath(removal.url, in: model.root)
 
-        if let secondaryURL = secondarySession?.fileURL, removal.contains(secondaryURL) {
+        if let secondaryURL = secondaryPane?.fileURL, removal.contains(secondaryURL) {
             closeSecondaryNote()
         }
+        multiSelectedSidebarURLs.removeAll { removal.contains($0) }
         workbenchState.removePath(removal.url)
 
         if removal.contains(loadedPDFURL) {
@@ -4094,7 +4271,7 @@ struct NotesWindow: View {
 
     private func selectedNoteChanged(from oldNote: URL?, to note: URL?) {
         if let note,
-           let secondaryURL = secondarySession?.fileURL,
+           let secondaryURL = secondaryPane?.fileURL,
            note.standardizedFileURL == secondaryURL.standardizedFileURL {
             closeSecondaryNote()
         }
@@ -4242,23 +4419,53 @@ struct NotesWindow: View {
             ToolbarItem(id: "unified-split-menu", placement: .primaryAction) {
                 if model.root != nil && model.externalBody == nil && !model.isTransientExternalDocument {
                     let isChinese = language.resolved == .simplifiedChinese
-                    let recentMarkdownCandidates: [URL] = {
-                        let primaryPath = model.selected?.standardizedFileURL.path
-                        let secondaryPath = secondarySession?.fileURL?.standardizedFileURL.path
+                    let recentSplitCandidates: [URL] = {
+                        let primaryPath = currentPrimaryURL?.standardizedFileURL.path
+                        let secondaryPath = secondaryPane?.fileURL?.standardizedFileURL.path
                         return model.recentNotes.filter { note in
-                            let ext = note.pathExtension.lowercased()
                             let path = note.standardizedFileURL.path
-                            return ["md", "markdown", "txt"].contains(ext)
+                            return WorkspaceFiles.opensInsideLeafspan(note)
                                 && path != primaryPath
                                 && path != secondaryPath
                         }
                     }()
                     Menu {
-                        if model.hasActiveMarkdownDocument && model.previewPDF == nil {
+                        Section(language.text("Open File Side by Side")) {
+                            Button {
+                                openEmptySecondaryPane()
+                            } label: {
+                                Label(
+                                    language.text("Open Right Pane to Pick File"),
+                                    systemImage: "rectangle.split.2x1"
+                                )
+                            }
+
+                            Button {
+                                openQuickPickerForSecondaryPane()
+                            } label: {
+                                Label(
+                                    language.text("Open File Side by Side…"),
+                                    systemImage: "magnifyingglass"
+                                )
+                            }
+
+                            if !recentSplitCandidates.isEmpty {
+                                ForEach(recentSplitCandidates.prefix(6), id: \.path) { file in
+                                    Button {
+                                        openInSplitPane(file)
+                                    } label: {
+                                        let item = NoteItem(url: file, children: nil)
+                                        Label(item.name, systemImage: item.iconName)
+                                    }
+                                }
+                            }
+                        }
+
+                        if model.hasActiveMarkdownDocument && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil {
                             Section(language.text("Same Document Split")) {
                                 Button {
                                     if showingMindMap { showingMindMap = false }
-                                    if secondarySession != nil { closeSecondaryNote() }
+                                    if secondaryPane != nil { closeSecondaryNote() }
                                     switchReadingMode(to: mode == .split ? .read : .split)
                                 } label: {
                                     Label(
@@ -4267,7 +4474,7 @@ struct NotesWindow: View {
                                     )
                                 }
                                 Button {
-                                    if secondarySession != nil { closeSecondaryNote() }
+                                    if secondaryPane != nil { closeSecondaryNote() }
                                     if !showingMindMap {
                                         showingMindMap = true
                                         showingMindMapSourcePane = true
@@ -4283,41 +4490,9 @@ struct NotesWindow: View {
                             }
                         }
 
-                        Section(language.text("Open File Side by Side")) {
-                            Button {
-                                openQuickPickerForSecondaryPane()
-                            } label: {
-                                Label(
-                                    language.text("Choose Note to Open Beside…"),
-                                    systemImage: "magnifyingglass"
-                                )
-                            }
-
-                            if model.previewPDF != nil, !model.backlinks.isEmpty {
-                                ForEach(model.backlinks.prefix(5)) { backlink in
-                                    Button {
-                                        model.openStudyNote(backlink.source.standardizedFileURL)
-                                    } label: {
-                                        Label(backlink.title, systemImage: "doc.text")
-                                    }
-                                }
-                            } else if !recentMarkdownCandidates.isEmpty {
-                                ForEach(recentMarkdownCandidates.prefix(5), id: \.path) { note in
-                                    Button {
-                                        openInSplitPane(note)
-                                    } label: {
-                                        Label(
-                                            note.deletingPathExtension().lastPathComponent,
-                                            systemImage: "doc.text"
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         if isAnySplitActive {
                             Divider()
-                            if secondarySession != nil {
+                            if secondaryPane != nil && !(secondaryPane?.isEmptyPicker ?? true) {
                                 Button {
                                     Task { await swapPrimaryAndSecondaryNote() }
                                 } label: {
@@ -5195,11 +5370,57 @@ struct NotesWindow: View {
             }
             .frame(maxHeight: .infinity)
             .layoutPriority(1)
+            if !multiSelectedSidebarURLs.isEmpty {
+                sidebarMultiSelectBar
+            }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background {
             WorkspaceChromeBackground(theme: theme).ignoresSafeArea()
+        }
+    }
+
+    private var sidebarMultiSelectBar: some View {
+        let count = multiSelectedSidebarURLs.count
+        let isChinese = language.resolved == .simplifiedChinese
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(isChinese ? "已选 \(count) 个文件" : "\(count) selected")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Button(language.text("Cancel")) {
+                    multiSelectedSidebarURLs.removeAll()
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+            if count >= 2 {
+                Button {
+                    openTwoFilesSideBySide(multiSelectedSidebarURLs[0], multiSelectedSidebarURLs[1])
+                } label: {
+                    Label(language.text("Open Side by Side"), systemImage: "rectangle.split.2x1")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Text(language.text("Cmd+Click 1 more file to open side by side"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(theme.chromeToolbarSurface(for: colorScheme))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                .frame(height: 0.5)
         }
     }
 
@@ -5292,12 +5513,19 @@ struct NotesWindow: View {
                         model.openTransientFile(url)
                     }
                 }
-                if ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()),
-                   let current = model.selected,
-                   current.standardizedFileURL != url.standardizedFileURL,
-                   model.previewPDF == nil {
-                    Button(language.text("Open Beside Current Note"), systemImage: "rectangle.split.2x1") {
-                        openSecondaryNote(url)
+                if multiSelectedSidebarURLs.count >= 2 {
+                    Button(language.text("Open Selected 2 Files Side by Side"), systemImage: "rectangle.split.2x1") {
+                        openTwoFilesSideBySide(multiSelectedSidebarURLs[0], multiSelectedSidebarURLs[1])
+                    }
+                    Divider()
+                }
+                Button(language.text("Open in Right Pane"), systemImage: "rectangle.split.2x1") {
+                    openInSplitPane(url)
+                }
+                if secondaryPane != nil {
+                    Button(language.text("Open in Left Pane"), systemImage: "sidebar.left") {
+                        activePane = .primary
+                        model.openFile(url)
                     }
                 }
             } else {
@@ -5812,6 +6040,8 @@ struct NotesWindow: View {
             loadingNote: model.loadingNote,
             selected: model.selected,
             secondaryNoteURL: secondarySession?.fileURL,
+            secondaryPaneActive: secondaryPane != nil,
+            secondaryPaneURL: secondaryPane?.fileURL,
             isAnonymousDraft: model.isAnonymousDraft,
             hasActiveMarkdownDocument: model.hasActiveMarkdownDocument,
             externalBody: model.externalBody,
@@ -6016,8 +6246,8 @@ struct NotesWindow: View {
             renderedNote(live: false)
         case .markdown:
             markdownDocumentHost()
-        case .dualMarkdown:
-            if let secondary = secondarySession {
+        case .dualMarkdown, .dualPane:
+            if let trailingContent = secondaryPane {
                 LeafspanResizableSplit(
                     minLeadingWidth: 320,
                     minTrailingWidth: 320,
@@ -6026,50 +6256,118 @@ struct NotesWindow: View {
                     ratio: $dualMarkdownSplitRatio
                 ) {
                     VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.text")
-                                .symbolRenderingMode(.monochrome)
-                                .font(.system(size: NotesGeometry.symbolSize, weight: .regular))
-                                .foregroundStyle(.secondary)
-                            Text(model.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            LeafspanHoverIconButton(
-                                symbol: mode == .read ? "square.and.pencil" : "book",
-                                cornerRadius: 6
-                            ) {
-                                setReadingMode(mode == .read ? .edit : .read)
+                        Rectangle()
+                            .fill(activePane == .primary ? theme.brandAccent : Color.clear)
+                            .frame(height: 2)
+                        LeafspanSecondaryToolbarBar {
+                            Button {
+                                openQuickPickerForPane(.primary)
+                            } label: {
+                                LeafspanHoverContainer { hovered in
+                                    LeafspanToolbarPillLabel(
+                                        title: currentPrimaryTitle,
+                                        systemImage: currentPrimaryIconName,
+                                        showsChevron: true,
+                                        hovered: hovered
+                                    )
+                                }
                             }
-                            .help(language.text(mode == .read ? "Edit" : "Read"))
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: NotesGeometry.secondaryToolbarHeight)
-                        .background(theme.chromeToolbarSurface(for: colorScheme))
-                        .overlay(alignment: .bottom) {
-                            Rectangle()
-                                .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                                .frame(height: 0.5)
+                            .buttonStyle(.plain)
+                            .help(language.text("Switch left pane file"))
+
+                            if model.isDirty && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil {
+                                Circle()
+                                    .fill(theme.brandAccent)
+                                    .frame(width: 6, height: 6)
+                                    .help(language.text("Unsaved changes"))
+                            }
+
+                            Spacer(minLength: 8)
+
+                            HStack(alignment: .center, spacing: 2) {
+                                if model.hasActiveMarkdownDocument && !showingMindMap && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil {
+                                    LeafspanHoverIconButton(
+                                        symbol: mode == .read ? "square.and.pencil" : "book",
+                                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                                    ) {
+                                        setReadingMode(mode == .read ? .edit : .read)
+                                    }
+                                    .help(language.text(mode == .read ? "Edit" : "Read"))
+                                }
+
+                                if !trailingContent.isEmptyPicker {
+                                    LeafspanHoverIconButton(
+                                        symbol: "arrow.left.arrow.right",
+                                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                                    ) {
+                                        Task { await swapPrimaryAndSecondaryNote() }
+                                    }
+                                    .help(language.text("Swap panes"))
+
+                                    LeafspanHoverIconButton(
+                                        symbol: "xmark",
+                                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                                    ) {
+                                        promoteSecondaryNote()
+                                    }
+                                    .help(language.text("Close left pane"))
+                                }
+                            }
                         }
 
-                        markdownDocumentHost(allowsSplit: false)
+                        dualPrimaryBody
                     }
                     .background(theme.canvas)
+                    .simultaneousGesture(
+                        TapGesture().onEnded {
+                            activePane = .primary
+                        }
+                    )
+                    .overlay {
+                        if isPrimaryDropTargeted {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(theme.brandAccent, lineWidth: 2)
+                                .background(theme.brandAccent.opacity(0.06))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .dropDestination(for: URL.self) { urls, _ in
+                        guard let first = urls.first(where: { WorkspaceFiles.opensInsideLeafspan($0) }) else {
+                            return false
+                        }
+                        activePane = .primary
+                        model.openFile(first)
+                        return true
+                    } isTargeted: { targeted in
+                        isPrimaryDropTargeted = targeted
+                    }
                     .accessibilityIdentifier("pks-dual-primary-note-pane")
                 } trailing: {
-                    SecondaryNotePaneView(
-                        session: secondary,
+                    SecondaryWorkspacePaneView(
+                        content: trailingContent,
+                        isActive: activePane == .secondary,
                         theme: theme,
                         fontAdjustment: fontAdjustment,
                         lineAdjustment: lineAdjustment,
                         widthAdjustment: widthAdjustment,
                         root: model.root,
+                        proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
+                        onRequestPro: { showingProUpsell = true },
+                        primaryURL: currentPrimaryURL,
+                        availableFiles: allOpenableWorkspaceItems,
+                        recentFiles: model.recentNotes,
+                        onActivate: { activePane = .secondary },
+                        onSelectFile: { url in openSecondaryFile(url) },
                         onOpenInternalLink: { url, source in
                             _ = model.openInternalLink(url, relativeTo: source)
                         },
-                        onSwitchNote: { openQuickPickerForSecondaryPane() },
+                        onSwitchFile: { openQuickPickerForSecondaryPane() },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
                         onPromoteToPrimary: { promoteSecondaryNote() },
                         onClose: { closeSecondaryNote() }
@@ -6077,7 +6375,7 @@ struct NotesWindow: View {
                 }
                 .accessibilityIdentifier("pks-dual-markdown-workspace")
             } else {
-                markdownDocumentHost(allowsSplit: false)
+                dualPrimaryBody
                     .background(theme.canvas)
                     .accessibilityIdentifier("pks-dual-markdown-workspace")
             }
@@ -6256,10 +6554,76 @@ struct NotesWindow: View {
         editorPositionTracker.tracksOutlineActivity = (mode == .edit && !showingMindMap)
     }
 
+    @ViewBuilder
+    private var dualPrimaryBody: some View {
+        if let leafnote = model.previewLeafnote {
+            LeafnoteCanvasView(
+                url: leafnote,
+                targetPage: model.previewLeafnotePage,
+                navigationSequence: model.previewLeafnoteNavigationSequence,
+                proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
+                onRequestPro: { showingProUpsell = true }
+            )
+        } else if let image = model.previewImage {
+            ImageReaderView(url: image, language: language)
+        } else if let pdf = model.previewPDF {
+            pdfReader(pdf)
+        } else if showingMindMap && ProAccess.allows(.mindMap, unlocked: purchases.unlocked) && model.hasActiveMarkdownDocument {
+            mindMapPane
+        } else {
+            markdownDocumentHost(allowsSplit: false)
+        }
+    }
+
+    private func openSecondaryFile(_ url: URL) {
+        let targetURL = url.standardizedFileURL
+        if let primary = currentPrimaryURL,
+           primary.standardizedFileURL == targetURL {
+            return
+        }
+        let ext = targetURL.pathExtension.lowercased()
+        if ["md", "markdown", "txt"].contains(ext) {
+            openSecondaryNote(targetURL)
+            return
+        }
+        let existingSession = secondarySession
+        Task { @MainActor in
+            if let existingSession, existingSession.isDirty {
+                switch await DocumentSessionPersistence.flush(existingSession) {
+                case .saved:
+                    break
+                case .unavailable:
+                    model.message = language.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
+                    return
+                case .failed(let error):
+                    model.message = "\(language.text("Save failed")): \(error)"
+                    return
+                }
+            }
+            if mode == .split {
+                switchReadingMode(to: .read)
+            }
+            if ext == "pdf" {
+                secondaryPane = .pdf(targetURL)
+                workbenchState.openSecondary(.pdf(targetURL))
+            } else if ext == "leafnote" {
+                secondaryPane = .leafnote(targetURL)
+                workbenchState.openSecondary(.image(targetURL))
+            } else if WorkspaceFiles.isSupportedImage(targetURL) {
+                secondaryPane = .image(targetURL)
+                workbenchState.openSecondary(.image(targetURL))
+            } else {
+                return
+            }
+            activePane = .secondary
+            syncSplitScrollEnabled()
+        }
+    }
+
     private func openSecondaryNote(_ url: URL) {
         guard ["md", "markdown", "txt"].contains(url.pathExtension.lowercased()) else { return }
         let targetURL = url.standardizedFileURL
-        if let primary = model.selected,
+        if let primary = currentPrimaryURL,
            primary.standardizedFileURL == targetURL {
             return
         }
@@ -6289,15 +6653,15 @@ struct NotesWindow: View {
             }.value
             switch loaded {
             case .success(let content):
-                if let primary = model.selected, primary.standardizedFileURL == targetURL {
+                if let primary = currentPrimaryURL, primary.standardizedFileURL == targetURL {
                     return
                 }
-                let session = DocumentSession(fileURL: targetURL, draft: content, readingMode: .read)
-                showingMindMap = false
-                if model.previewPDF != nil {
-                    model.closePDFPreview()
+                if mode == .split {
+                    switchReadingMode(to: .read)
                 }
-                secondarySession = session
+                let session = DocumentSession(fileURL: targetURL, draft: content, readingMode: .read)
+                secondaryPane = .markdown(session)
+                activePane = .secondary
                 if model.selected != nil {
                     workbenchState.openPrimary(.markdown(UUID()))
                 }
@@ -6310,41 +6674,57 @@ struct NotesWindow: View {
     }
 
     private func closeSecondaryNote() {
-        secondarySession = nil
+        secondaryPane = nil
+        activePane = .primary
         workbenchState.closeSecondary()
         syncSplitScrollEnabled()
     }
 
     private func promoteSecondaryNote() {
-        guard let targetURL = secondarySession?.fileURL else { return }
+        guard let targetURL = secondaryPane?.fileURL else {
+            closeSecondaryNote()
+            return
+        }
         closeSecondaryNote()
         model.openFile(targetURL)
     }
 
     @MainActor
     private func swapPrimaryAndSecondaryNote() async {
-        guard let oldPrimaryURL = model.selected,
-              let oldSecondary = secondarySession,
-              let oldSecondaryURL = oldSecondary.fileURL,
+        guard let oldPrimaryURL = currentPrimaryURL,
+              let oldSecondaryURL = secondaryPane?.fileURL,
               oldPrimaryURL.standardizedFileURL != oldSecondaryURL.standardizedFileURL else { return }
-        if model.isDirty {
-            guard await model.saveAsync(), !model.isDirty,
-                  model.selected?.standardizedFileURL == oldPrimaryURL.standardizedFileURL else {
+
+        if model.isDirty && model.selected?.standardizedFileURL == oldPrimaryURL.standardizedFileURL {
+            guard await model.saveAsync(), !model.isDirty else {
                 return
             }
         }
-        // The SecondaryNotePane action flushes its session before invoking
-        // swapPrimaryAndSecondaryNote. Programmatic closes rely on onDisappear.
-        let oldPrimaryDraft = model.draft
-        let swappedSecondary = DocumentSession(
-            fileURL: oldPrimaryURL,
-            draft: oldPrimaryDraft,
-            readingMode: mode == .edit ? .edit : .read
-        )
-        secondarySession = swappedSecondary
-        workbenchState.swapPanes()
-        syncSplitScrollEnabled()
-        model.openFile(oldSecondaryURL)
+        if let existingSession = secondarySession, existingSession.isDirty {
+            switch await DocumentSessionPersistence.flush(existingSession) {
+            case .saved:
+                break
+            case .unavailable, .failed:
+                return
+            }
+        }
+
+        let oldPrimaryExt = oldPrimaryURL.pathExtension.lowercased()
+        if ["md", "markdown", "txt"].contains(oldPrimaryExt),
+           model.selected?.standardizedFileURL == oldPrimaryURL.standardizedFileURL {
+            let swappedSecondary = DocumentSession(
+                fileURL: oldPrimaryURL,
+                draft: model.draft,
+                readingMode: mode == .edit ? .edit : .read
+            )
+            secondaryPane = .markdown(swappedSecondary)
+            workbenchState.swapPanes()
+            syncSplitScrollEnabled()
+            model.openFile(oldSecondaryURL)
+        } else {
+            model.openFile(oldSecondaryURL)
+            openSecondaryFile(oldPrimaryURL)
+        }
     }
 
     private var mindMapPane: some View {

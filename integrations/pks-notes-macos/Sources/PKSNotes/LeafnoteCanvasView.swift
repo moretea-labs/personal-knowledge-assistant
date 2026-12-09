@@ -470,6 +470,57 @@ private struct LeafnoteViewportGestureCapture: NSViewRepresentable {
 ///
 /// Shares the exact `LeafspanInkDocumentDescriptor` schema with Leafspan iPad so
 /// Apple Pencil sketches and Excalidraw-style vector diagrams stay 100% synced across devices.
+enum LeafspanConnectorHitTester {
+    static func distanceToSegment(point: CGPoint, start: CGPoint, end: CGPoint) -> CGFloat {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let lengthSquared = dx * dx + dy * dy
+        guard lengthSquared > 0.0001 else {
+            return hypot(point.x - start.x, point.y - start.y)
+        }
+        let t = max(0, min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared))
+        let projX = start.x + t * dx
+        let projY = start.y + t * dy
+        return hypot(point.x - projX, point.y - projY)
+    }
+
+    static func distanceToPolyline(point: CGPoint, waypoints: [CGPoint]) -> CGFloat {
+        guard waypoints.count >= 2 else {
+            if let only = waypoints.first {
+                return hypot(point.x - only.x, point.y - only.y)
+            }
+            return .greatestFiniteMagnitude
+        }
+        var best = CGFloat.greatestFiniteMagnitude
+        for idx in 0..<(waypoints.count - 1) {
+            let d = distanceToSegment(point: point, start: waypoints[idx], end: waypoints[idx + 1])
+            if d < best { best = d }
+        }
+        return best
+    }
+
+    static func closestConnectorID(
+        at point: CGPoint,
+        routes: [(id: String, waypoints: [CGPoint], labelPoint: CGPoint, hasLabel: Bool)],
+        tolerance: CGFloat = 12
+    ) -> String? {
+        var bestID: String?
+        var bestDistance = tolerance
+        for route in routes {
+            let lineDistance = distanceToPolyline(point: point, waypoints: route.waypoints)
+            let labelDistance: CGFloat = route.hasLabel
+                ? max(0, hypot(point.x - route.labelPoint.x, point.y - route.labelPoint.y) - 18)
+                : .greatestFiniteMagnitude
+            let effective = min(lineDistance, labelDistance)
+            if effective <= bestDistance {
+                bestDistance = effective
+                bestID = route.id
+            }
+        }
+        return bestID
+    }
+}
+
 struct LeafnoteCanvasView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
@@ -534,6 +585,7 @@ struct LeafnoteCanvasView: View {
 
     @State private var stylePopoverNodeID: String?
     @State private var connectorPopoverID: String?
+    @State private var connectorPopoverAnchor: CGPoint?
     @State private var editingConnectorLabel = ""
     @State private var editingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
     @State private var editingConnectorFont: LeafspanCanvasFontFamily = .handwritten
@@ -722,15 +774,20 @@ struct LeafnoteCanvasView: View {
                             beginInlineEdit(for: node)
                         }
                     }
-                    .onTapGesture {
-                        commitInlineEdit()
+                    .onTapGesture { location in
                         showingMoreShapesPopover = false
+                        if isEditingVectors, let hit = hitTestConnector(at: location) {
+                            openConnectorEditor(for: hit, at: location)
+                            return
+                        }
+                        commitInlineEdit()
                         selectedNodeID = nil
                         selectedNodeIDs.removeAll()
                         selectedConnectorID = nil
                         connectingFromNodeID = nil
                         stylePopoverNodeID = nil
                         connectorPopoverID = nil
+                        connectorPopoverAnchor = nil
                     }
                     .gesture(
                         DragGesture(minimumDistance: 2, coordinateSpace: .named("leafnote-canvas"))
@@ -975,13 +1032,18 @@ struct LeafnoteCanvasView: View {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                         )
-                        .onTapGesture {
+                        .onTapGesture { location in
+                            if isEditingVectors, let hit = hitTestConnector(at: location) {
+                                openConnectorEditor(for: hit, at: location)
+                                return
+                            }
                             commitInlineEdit()
                             selectedNodeID = nil
                             selectedConnectorID = nil
                             connectingFromNodeID = nil
                             stylePopoverNodeID = nil
                             connectorPopoverID = nil
+                            connectorPopoverAnchor = nil
                         }
 
                     if let inkImage {
@@ -1996,6 +2058,37 @@ struct LeafnoteCanvasView: View {
         }
     }
 
+    private func openConnectorEditor(for conn: LeafspanCanvasConnector, at anchor: CGPoint) {
+        commitInlineEdit()
+        selectedNodeID = nil
+        selectedNodeIDs.removeAll()
+        stylePopoverNodeID = nil
+        selectedConnectorID = conn.id
+        editingConnectorLabel = conn.label ?? ""
+        editingConnectorStyle = conn.style
+        editingConnectorFont = conn.effectiveFontFamily
+        connectorPopoverAnchor = anchor
+        connectorPopoverID = conn.id
+    }
+
+    private func hitTestConnector(at screenPoint: CGPoint) -> LeafspanCanvasConnector? {
+        let nodes = activeNodes
+        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let routes: [(id: String, waypoints: [CGPoint], labelPoint: CGPoint, hasLabel: Bool)] = activeConnectors.compactMap { conn in
+            guard let route = routedConnectorScreenGeometry(
+                for: conn,
+                nodesByID: nodesByID,
+                allNodes: nodes
+            ) else { return nil }
+            let hasLabel = !(conn.label?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return (id: conn.id, waypoints: route.waypoints, labelPoint: route.labelPoint, hasLabel: hasLabel)
+        }
+        guard let hitID = LeafspanConnectorHitTester.closestConnectorID(at: screenPoint, routes: routes, tolerance: 12) else {
+            return nil
+        }
+        return activeConnectors.first(where: { $0.id == hitID })
+    }
+
     private var connectorHitHandles: some View {
         let nodes = activeNodes
         let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
@@ -2008,14 +2101,9 @@ struct LeafnoteCanvasView: View {
                 ) {
                     let mid = route.labelPoint
                     let isSelected = selectedConnectorID == conn.id
+                    let popoverAnchor = (connectorPopoverID == conn.id ? connectorPopoverAnchor : nil) ?? mid
                     Button {
-                        commitInlineEdit()
-                        selectedNodeID = nil
-                        selectedConnectorID = conn.id
-                        editingConnectorLabel = conn.label ?? ""
-                        editingConnectorStyle = conn.style
-                        editingConnectorFont = conn.effectiveFontFamily
-                        connectorPopoverID = conn.id
+                        openConnectorEditor(for: conn, at: mid)
                     } label: {
                         Circle()
                             .fill(isSelected ? Color.accentColor : Color.accentColor.opacity(0.18))
@@ -2033,15 +2121,28 @@ struct LeafnoteCanvasView: View {
                     .buttonStyle(.plain)
                     .help(language.text("Edit, reverse, or delete connector"))
                     .position(x: mid.x, y: mid.y)
-                    .popover(
-                        isPresented: Binding(
-                            get: { connectorPopoverID == conn.id },
-                            set: { if !$0 && connectorPopoverID == conn.id { connectorPopoverID = nil } }
-                        ),
-                        arrowEdge: .top
-                    ) {
-                        connectorEditorPopover(for: conn)
-                    }
+
+                    // Attach popover BEFORE .position so NSPopover anchors to the 20x20
+                    // click point rather than the full-canvas .position wrapper bounds.
+                    Color.clear
+                        .frame(width: 20, height: 20)
+                        .allowsHitTesting(false)
+                        .popover(
+                            isPresented: Binding(
+                                get: { connectorPopoverID == conn.id },
+                                set: {
+                                    if !$0 && connectorPopoverID == conn.id {
+                                        connectorPopoverID = nil
+                                        connectorPopoverAnchor = nil
+                                    }
+                                }
+                            ),
+                            attachmentAnchor: .rect(.bounds),
+                            arrowEdge: .top
+                        ) {
+                            connectorEditorPopover(for: conn)
+                        }
+                        .position(x: popoverAnchor.x, y: popoverAnchor.y)
                 }
             }
         }

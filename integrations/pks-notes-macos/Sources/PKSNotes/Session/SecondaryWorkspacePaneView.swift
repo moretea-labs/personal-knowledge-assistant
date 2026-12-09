@@ -1,0 +1,388 @@
+import SwiftUI
+import PDFKit
+
+/// Represents any supported document (or an inline file picker) hosted in the
+/// trailing (right) pane of Leafspan's dual-pane workspace.
+@MainActor
+enum SecondaryPaneContent {
+    case emptyPicker
+    case markdown(DocumentSession)
+    case pdf(URL)
+    case image(URL)
+    case leafnote(URL)
+
+    var fileURL: URL? {
+        switch self {
+        case .emptyPicker:
+            return nil
+        case .markdown(let session):
+            return session.fileURL
+        case .pdf(let url), .image(let url), .leafnote(let url):
+            return url
+        }
+    }
+
+    var markdownSession: DocumentSession? {
+        if case .markdown(let session) = self { return session }
+        return nil
+    }
+
+    var isEmptyPicker: Bool {
+        if case .emptyPicker = self { return true }
+        return false
+    }
+
+    var iconName: String {
+        switch self {
+        case .emptyPicker:
+            return "rectangle.split.2x1"
+        case .markdown:
+            return "doc.text"
+        case .pdf:
+            return "doc.richtext"
+        case .image:
+            return "photo"
+        case .leafnote:
+            return "pencil.and.scribble"
+        }
+    }
+
+    func displayTitle(language: AppLanguage) -> String {
+        switch self {
+        case .emptyPicker:
+            return language.text("Choose File…")
+        case .markdown(let session):
+            return session.displayTitle
+        case .pdf(let url), .image(let url):
+            return url.lastPathComponent
+        case .leafnote(let url):
+            return url.deletingPathExtension().lastPathComponent
+        }
+    }
+}
+
+/// Lightweight, self-contained PDFKit viewer for the secondary split pane so
+/// users can view PDF + PDF, PDF + Whiteboard, or PDF + Image independently.
+struct StandaloneSecondaryPDFView: NSViewRepresentable {
+    let url: URL
+
+    final class Coordinator {
+        var loadedURL: URL?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displaysPageBreaks = true
+        view.backgroundColor = .textBackgroundColor
+        loadIfNeeded(into: view, coordinator: context.coordinator)
+        return view
+    }
+
+    func updateNSView(_ nsView: PDFView, context: Context) {
+        loadIfNeeded(into: nsView, coordinator: context.coordinator)
+    }
+
+    private func loadIfNeeded(into view: PDFView, coordinator: Coordinator) {
+        let standardized = url.standardizedFileURL
+        guard coordinator.loadedURL != standardized else { return }
+        coordinator.loadedURL = standardized
+        view.document = PDFDocument(url: standardized)
+    }
+}
+
+/// Universal trailing (right) pane capable of hosting Markdown, PDF, Image,
+/// Leafnote Whiteboard, or an inline file picker for arbitrary split combinations.
+struct SecondaryWorkspacePaneView: View {
+    @Environment(\.notesLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
+
+    let content: SecondaryPaneContent
+    let isActive: Bool
+    let theme: NotesTheme
+    let fontAdjustment: Double
+    let lineAdjustment: Double
+    let widthAdjustment: Double
+    let root: URL?
+    let proUnlocked: Bool
+    let onRequestPro: () -> Void
+    let primaryURL: URL?
+    let availableFiles: [NoteItem]
+    let recentFiles: [URL]
+    let onActivate: () -> Void
+    let onSelectFile: (URL) -> Void
+    let onOpenInternalLink: (URL, URL?) -> Void
+    let onSwitchFile: () -> Void
+    let onSwapWithPrimary: @MainActor () async -> Void
+    let onPromoteToPrimary: () -> Void
+    let onClose: () -> Void
+
+    @State private var pickerQuery: String = ""
+    @State private var isDropTargeted = false
+
+    var body: some View {
+        Group {
+            if case .markdown(let session) = content {
+                SecondaryNotePaneView(
+                    session: session,
+                    isActive: isActive,
+                    theme: theme,
+                    fontAdjustment: fontAdjustment,
+                    lineAdjustment: lineAdjustment,
+                    widthAdjustment: widthAdjustment,
+                    root: root,
+                    onOpenInternalLink: onOpenInternalLink,
+                    onSwitchNote: onSwitchFile,
+                    onSwapWithPrimary: onSwapWithPrimary,
+                    onPromoteToPrimary: onPromoteToPrimary,
+                    onClose: onClose
+                )
+            } else {
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(isActive ? theme.brandAccent : Color.clear)
+                        .frame(height: 2)
+                    nonMarkdownHeaderBar
+                    nonMarkdownBody
+                }
+                .background(theme.canvas)
+            }
+        }
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                onActivate()
+            }
+        )
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(theme.brandAccent, lineWidth: 2)
+                    .background(theme.brandAccent.opacity(0.06))
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let first = urls.first(where: { WorkspaceFiles.opensInsideLeafspan($0) }) else {
+                return false
+            }
+            onActivate()
+            onSelectFile(first)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
+        .accessibilityIdentifier("pks-secondary-workspace-pane")
+    }
+
+    private var nonMarkdownHeaderBar: some View {
+        LeafspanSecondaryToolbarBar {
+            Button(action: onSwitchFile) {
+                LeafspanHoverContainer { hovered in
+                    LeafspanToolbarPillLabel(
+                        title: content.displayTitle(language: language),
+                        systemImage: content.iconName,
+                        showsChevron: true,
+                        hovered: hovered
+                    )
+                }
+            }
+            .buttonStyle(.plain)
+            .help(language.text("Switch split pane file"))
+
+            Spacer(minLength: 8)
+
+            HStack(alignment: .center, spacing: 2) {
+                if !content.isEmptyPicker {
+                    LeafspanHoverIconButton(
+                        symbol: "arrow.left.arrow.right",
+                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                    ) {
+                        Task { await onSwapWithPrimary() }
+                    }
+                    .help(language.text("Swap panes"))
+                    .accessibilityLabel(language.text("Swap panes"))
+
+                    LeafspanHoverIconButton(
+                        symbol: "arrow.up.right.square",
+                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                    ) {
+                        onPromoteToPrimary()
+                    }
+                    .help(language.text("Open file only"))
+                    .accessibilityLabel(language.text("Open file only"))
+                }
+
+                LeafspanHoverIconButton(
+                    symbol: "xmark",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                ) {
+                    onClose()
+                }
+                .help(language.text("Close split pane"))
+                .accessibilityLabel(language.text("Close split pane"))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var nonMarkdownBody: some View {
+        switch content {
+        case .emptyPicker:
+            emptyPickerView
+        case .pdf(let url):
+            StandaloneSecondaryPDFView(url: url)
+                .id(url.standardizedFileURL)
+        case .image(let url):
+            ImageReaderView(url: url, language: language)
+                .id(url.standardizedFileURL)
+        case .leafnote(let url):
+            LeafnoteCanvasView(
+                url: url,
+                proUnlocked: proUnlocked,
+                onRequestPro: onRequestPro
+            )
+            .id(url.standardizedFileURL)
+        case .markdown:
+            EmptyView()
+        }
+    }
+
+    private var filteredPickerFiles: [NoteItem] {
+        let primaryPath = primaryURL?.standardizedFileURL.path
+        let trimmed = pickerQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let openable = availableFiles.filter { item in
+            !item.isFolder
+                && WorkspaceFiles.opensInsideLeafspan(item.url)
+                && item.url.standardizedFileURL.path != primaryPath
+        }
+        if trimmed.isEmpty {
+            // Prioritize recent openable files first, then workspace files
+            let recentPaths = Set(recentFiles.map { $0.standardizedFileURL.path })
+            let recentItems = recentFiles.compactMap { url -> NoteItem? in
+                let stdPath = url.standardizedFileURL.path
+                guard stdPath != primaryPath, WorkspaceFiles.opensInsideLeafspan(url) else { return nil }
+                return openable.first(where: { $0.url.standardizedFileURL.path == stdPath })
+            }
+            let others = openable.filter { !recentPaths.contains($0.url.standardizedFileURL.path) }
+            return Array((recentItems + others).prefix(40))
+        }
+        return Array(openable.filter { item in
+            item.name.lowercased().contains(trimmed)
+                || item.url.lastPathComponent.lowercased().contains(trimmed)
+                || relativePath(for: item.url).lowercased().contains(trimmed)
+        }.prefix(40))
+    }
+
+    private func relativePath(for url: URL) -> String {
+        guard let root else { return url.deletingLastPathComponent().lastPathComponent }
+        let rootPath = root.standardizedFileURL.path
+        let filePath = url.standardizedFileURL.deletingLastPathComponent().path
+        if filePath == rootPath { return "" }
+        if filePath.hasPrefix(rootPath + "/") {
+            return String(filePath.dropFirst(rootPath.count + 1))
+        }
+        return url.deletingLastPathComponent().lastPathComponent
+    }
+
+    private var emptyPickerView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(language.text("Open a File in Right Pane"))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(language.text("Click any file in the sidebar, drag a file here, or pick one below."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                TextField(language.text("Search files in workspace…"), text: $pickerQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                if !pickerQuery.isEmpty {
+                    Button {
+                        pickerQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08), lineWidth: 0.75)
+            )
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    if filteredPickerFiles.isEmpty {
+                        Text(language.text("No matching files found"))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 20)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    } else {
+                        ForEach(filteredPickerFiles) { item in
+                            Button {
+                                onSelectFile(item.url)
+                            } label: {
+                                LeafspanHoverContainer { hovered in
+                                    HStack(spacing: 8) {
+                                        Image(systemName: item.iconName)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 18)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(item.name)
+                                                .font(.system(size: 13, weight: .medium))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            let folder = relativePath(for: item.url)
+                                            if !folder.isEmpty {
+                                                Text(folder)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(hovered ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05) : Color.clear)
+                                    )
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}

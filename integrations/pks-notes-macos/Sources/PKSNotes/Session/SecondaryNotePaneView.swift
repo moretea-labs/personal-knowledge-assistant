@@ -9,6 +9,7 @@ struct SecondaryNotePaneView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let session: DocumentSession
+    var isActive: Bool = false
     let theme: NotesTheme
     let fontAdjustment: Double
     let lineAdjustment: Double
@@ -35,6 +36,9 @@ struct SecondaryNotePaneView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Rectangle()
+                .fill(isActive ? theme.brandAccent : Color.clear)
+                .frame(height: 2)
             headerBar
             if let saveError {
                 HStack(spacing: 6) {

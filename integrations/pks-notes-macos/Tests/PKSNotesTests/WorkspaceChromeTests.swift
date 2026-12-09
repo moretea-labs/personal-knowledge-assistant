@@ -335,6 +335,148 @@ final class WorkspaceChromeTests: XCTestCase {
         XCTAssertEqual(sameFile, .markdown(.edit))
     }
 
+    func testWorkspaceSurfaceSupportsArbitraryDualPaneCombinations() {
+        let noteA = URL(fileURLWithPath: "/tmp/note-a.md")
+        let noteB = URL(fileURLWithPath: "/tmp/note-b.md")
+        let pdfA = URL(fileURLWithPath: "/tmp/paper-a.pdf")
+        let pdfB = URL(fileURLWithPath: "/tmp/paper-b.pdf")
+        let board = URL(fileURLWithPath: "/tmp/diagram.leafnote")
+        let img = URL(fileURLWithPath: "/tmp/figure.png")
+
+        // Empty right-pane picker
+        let emptyPicker = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: noteA,
+            secondaryPaneActive: true,
+            secondaryPaneURL: nil,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(emptyPicker, .dualPane(secondaryURL: nil))
+        XCTAssertTrue(emptyPicker.isDualPane)
+        XCTAssertEqual(emptyPicker.minimumMainWidth, 740)
+
+        // PDF + PDF
+        let dualPDF = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: nil,
+            secondaryPaneActive: true,
+            secondaryPaneURL: pdfB,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: false,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: pdfA,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(dualPDF, .dualPane(secondaryURL: pdfB))
+        XCTAssertTrue(dualPDF.isDualPane)
+
+        // Whiteboard (.leafnote) + Markdown
+        let boardAndNote = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: nil,
+            secondaryPaneActive: true,
+            secondaryPaneURL: noteB,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: false,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewLeafnote: board,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(boardAndNote, .dualPane(secondaryURL: noteB))
+        XCTAssertTrue(boardAndNote.isDualPane)
+
+        // Image + Whiteboard
+        let imageAndBoard = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: nil,
+            secondaryPaneActive: true,
+            secondaryPaneURL: board,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: false,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: img,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(imageAndBoard, .dualPane(secondaryURL: board))
+        XCTAssertTrue(imageAndBoard.isDualPane)
+
+        // Markdown + Markdown still resolves to .dualMarkdown
+        let dualMD = WorkspaceSurface.resolve(
+            loadingNote: false,
+            selected: noteA,
+            secondaryPaneActive: true,
+            secondaryPaneURL: noteB,
+            isAnonymousDraft: false,
+            hasActiveMarkdownDocument: true,
+            externalBody: nil,
+            transientExternalURL: nil,
+            previewImage: nil,
+            previewPDF: nil,
+            showingMindMap: false,
+            showingMindMapSourcePane: false,
+            mindMapAllowed: true,
+            mode: .read
+        )
+        XCTAssertEqual(dualMD, .dualMarkdown(primary: noteA, secondary: noteB))
+    }
+
+    func testConnectorHitTesterFindsClosestConnectorWithinTolerance() {
+        let routes: [(id: String, waypoints: [CGPoint], labelPoint: CGPoint, hasLabel: Bool)] = [
+            (
+                id: "c1",
+                waypoints: [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)],
+                labelPoint: CGPoint(x: 50, y: 0),
+                hasLabel: false
+            ),
+            (
+                id: "c2",
+                waypoints: [CGPoint(x: 0, y: 40), CGPoint(x: 100, y: 40)],
+                labelPoint: CGPoint(x: 50, y: 40),
+                hasLabel: true
+            )
+        ]
+
+        // Direct click near line c1
+        XCTAssertEqual(
+            LeafspanConnectorHitTester.closestConnectorID(at: CGPoint(x: 20, y: 8), routes: routes, tolerance: 12),
+            "c1"
+        )
+        // Click near c2 label pill
+        XCTAssertEqual(
+            LeafspanConnectorHitTester.closestConnectorID(at: CGPoint(x: 55, y: 58), routes: routes, tolerance: 12),
+            "c2"
+        )
+        // Click far away returns nil
+        XCTAssertNil(
+            LeafspanConnectorHitTester.closestConnectorID(at: CGPoint(x: 50, y: 120), routes: routes, tolerance: 12)
+        )
+    }
+
     func testSplitScrollMathMapsProportionalOffsetsAndGuardsZeroOverflow() {
         let mid = SplitScrollMath.targetOriginY(
             sourceOriginY: 500,
