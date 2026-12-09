@@ -3841,18 +3841,14 @@ struct NotesWindow: View {
                 vaults: model.registeredVaults,
                 currentPath: model.root?.resolvingSymlinksInPath().path,
                 onOpen: { vault in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        sidebarTab = .notes
-                    }
+                    sidebarTab = .notes
                     if vault.path == model.root?.resolvingSymlinksInPath().path {
                         return true
                     }
                     return model.openRegisteredVault(vault)
                 },
                 onAdd: {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                        sidebarTab = .notes
-                    }
+                    sidebarTab = .notes
                     model.chooseWorkspace()
                 },
                 onManage: { showingVaultManager = true },
@@ -4495,6 +4491,9 @@ struct NotesWindow: View {
                 theme: theme,
                 selectedTab: $sidebarTab,
                 onSelectTab: { tab in
+                    if tab != .notes && treeFocused {
+                        treeFocused = false
+                    }
                     if tab == .search {
                         searchFieldFocused = true
                     } else {
@@ -4525,6 +4524,7 @@ struct NotesWindow: View {
                             .font(.system(size: 15, weight: .semibold))
                             .tracking(-0.25)
                             .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Spacer(minLength: 0)
                     Menu {
@@ -4581,6 +4581,7 @@ struct NotesWindow: View {
                 .padding(.leading, 14)
                 .padding(.trailing, 10)
                 .frame(height: NotesGeometry.secondaryToolbarHeight)
+                .transaction { $0.animation = nil }
                 .sheet(isPresented: $showingVaultManager) {
                     VaultManagerView(
                         vaults: model.registeredVaults,
@@ -4865,11 +4866,12 @@ struct NotesWindow: View {
                     guard let pending = treeRevealRequest, pending != path else { return }
                     treeRevealRequest = nil
                 }
-                .focusable(sidebarTab == .notes)
+                .focusable()
                 // The row highlight already conveys keyboard focus. Avoid
                 // a second large blue rectangle around the entire file tree.
                 .focusEffectDisabled()
                 .focused($treeFocused)
+                .transaction { $0.animation = nil }
                 .onMoveCommand { direction in
                     guard sidebarTab == .notes else { return }
                     let mapped: NoteTreePresentation.Direction

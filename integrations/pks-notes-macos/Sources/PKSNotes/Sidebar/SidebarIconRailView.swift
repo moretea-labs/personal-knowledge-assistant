@@ -94,12 +94,11 @@ struct SidebarIconRailView: View {
     private func railButton(_ tab: SidebarTab, symbol: String, title: String) -> some View {
         let selected = selectedTab == tab
         return Button {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                selectedTab = tab
-            }
+            selectedTab = tab
             onSelectTab(tab)
         } label: {
             railIcon(symbol, selected: selected, hovered: hoveredTab == tab)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
