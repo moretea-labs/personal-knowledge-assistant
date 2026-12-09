@@ -86,6 +86,182 @@ public enum LeafspanDiagramLayoutEngine {
         return CGPoint(x: center.x + dx * t, y: center.y + dy * t)
     }
 
+    /// Obstacle-aware routed connector output (screen or world space).
+    public struct RoutedConnector: Equatable, Sendable {
+        public let waypoints: [CGPoint]
+        public let labelPoint: CGPoint
+        public let detoured: Bool
+
+        public init(waypoints: [CGPoint], labelPoint: CGPoint, detoured: Bool) {
+            self.waypoints = waypoints
+            self.labelPoint = labelPoint
+            self.detoured = detoured
+        }
+    }
+
+    /// Liang-Barsky exact line segment vs axis-aligned rectangle intersection test.
+    public static func segmentIntersectsRect(_ p1: CGPoint, _ p2: CGPoint, rect: CGRect) -> Bool {
+        let dx = p2.x - p1.x
+        let dy = p2.y - p1.y
+        var t0: CGFloat = 0
+        var t1: CGFloat = 1
+
+        let checks: [(CGFloat, CGFloat)] = [
+            (-dx, p1.x - rect.minX),
+            (dx, rect.maxX - p1.x),
+            (-dy, p1.y - rect.minY),
+            (dy, rect.maxY - p1.y),
+        ]
+        for (p, q) in checks {
+            if abs(p) < 1e-6 {
+                if q < 0 { return false }
+            } else {
+                let r = q / p
+                if p < 0 {
+                    if r > t1 { return false }
+                    if r > t0 { t0 = r }
+                } else {
+                    if r < t0 { return false }
+                    if r < t1 { t1 = r }
+                }
+            }
+        }
+        return t0 <= t1
+    }
+
+    /// Routes a connector between two nodes while avoiding intermediate obstacle node bounds.
+    /// Produces clean orthogonal elbows or detour channels so straight/elbow/curved lines
+    /// and their midpoint labels never cut through blocking elements.
+    public static func routeConnector(
+        fromCenter: CGPoint,
+        fromSize: CGSize,
+        fromShape: LeafspanCanvasNodeShape,
+        toCenter: CGPoint,
+        toSize: CGSize,
+        toShape: LeafspanCanvasNodeShape,
+        obstacleRects: [CGRect],
+        style: LeafspanCanvasConnectorStyle,
+        clearance: CGFloat = 14
+    ) -> RoutedConnector {
+        let directStart = edgeAnchor(center: fromCenter, size: fromSize, shape: fromShape, toward: toCenter)
+        let directEnd = edgeAnchor(center: toCenter, size: toSize, shape: toShape, toward: fromCenter)
+
+        let inflatedObstacles = obstacleRects.map { $0.insetBy(dx: -clearance, dy: -clearance) }
+        let dx = toCenter.x - fromCenter.x
+        let dy = toCenter.y - fromCenter.y
+        let preferVertical = abs(dy) >= abs(dx) * 0.65
+
+        // Build candidate direct path segments to test against obstacles
+        let directCandidatePoints: [CGPoint]
+        if style == .elbow {
+            if abs(directStart.x - directEnd.x) < 3 || abs(directStart.y - directEnd.y) < 3 {
+                directCandidatePoints = [directStart, directEnd]
+            } else if preferVertical {
+                let midY = (directStart.y + directEnd.y) * 0.5
+                directCandidatePoints = [
+                    directStart,
+                    CGPoint(x: directStart.x, y: midY),
+                    CGPoint(x: directEnd.x, y: midY),
+                    directEnd,
+                ]
+            } else {
+                let midX = (directStart.x + directEnd.x) * 0.5
+                directCandidatePoints = [
+                    directStart,
+                    CGPoint(x: midX, y: directStart.y),
+                    CGPoint(x: midX, y: directEnd.y),
+                    directEnd,
+                ]
+            }
+        } else {
+            directCandidatePoints = [directStart, directEnd]
+        }
+
+        // Collect all obstacle rectangles hit by any segment of the direct candidate
+        var blockingUnion: CGRect?
+        for rect in inflatedObstacles {
+            var hits = false
+            for idx in 0..<(directCandidatePoints.count - 1) {
+                if segmentIntersectsRect(directCandidatePoints[idx], directCandidatePoints[idx + 1], rect: rect) {
+                    hits = true
+                    break
+                }
+            }
+            if hits {
+                blockingUnion = blockingUnion.map { $0.union(rect) } ?? rect
+            }
+        }
+
+        if let blocked = blockingUnion {
+            let gutterPad = max(18, clearance * 1.4)
+            let midX = (fromCenter.x + toCenter.x) * 0.5
+            let midY = (fromCenter.y + toCenter.y) * 0.5
+            if preferVertical {
+                let leftGutter = blocked.minX - gutterPad
+                let rightGutter = blocked.maxX + gutterPad
+                let gutterX = abs(midX - leftGutter) <= abs(rightGutter - midX) ? leftGutter : rightGutter
+                let exitStart = edgeAnchor(
+                    center: fromCenter,
+                    size: fromSize,
+                    shape: fromShape,
+                    toward: CGPoint(x: gutterX, y: fromCenter.y)
+                )
+                let enterEnd = edgeAnchor(
+                    center: toCenter,
+                    size: toSize,
+                    shape: toShape,
+                    toward: CGPoint(x: gutterX, y: toCenter.y)
+                )
+                let waypoints = [
+                    exitStart,
+                    CGPoint(x: gutterX, y: exitStart.y),
+                    CGPoint(x: gutterX, y: enterEnd.y),
+                    enterEnd,
+                ]
+                let labelPt = CGPoint(x: gutterX, y: (exitStart.y + enterEnd.y) * 0.5)
+                return RoutedConnector(waypoints: waypoints, labelPoint: labelPt, detoured: true)
+            } else {
+                let topGutter = blocked.minY - gutterPad
+                let bottomGutter = blocked.maxY + gutterPad
+                let gutterY = abs(midY - topGutter) <= abs(bottomGutter - midY) ? topGutter : bottomGutter
+                let exitStart = edgeAnchor(
+                    center: fromCenter,
+                    size: fromSize,
+                    shape: fromShape,
+                    toward: CGPoint(x: fromCenter.x, y: gutterY)
+                )
+                let enterEnd = edgeAnchor(
+                    center: toCenter,
+                    size: toSize,
+                    shape: toShape,
+                    toward: CGPoint(x: toCenter.x, y: gutterY)
+                )
+                let waypoints = [
+                    exitStart,
+                    CGPoint(x: exitStart.x, y: gutterY),
+                    CGPoint(x: enterEnd.x, y: gutterY),
+                    enterEnd,
+                ]
+                let labelPt = CGPoint(x: (exitStart.x + enterEnd.x) * 0.5, y: gutterY)
+                return RoutedConnector(waypoints: waypoints, labelPoint: labelPt, detoured: true)
+            }
+        }
+
+        let labelPt: CGPoint
+        if directCandidatePoints.count == 4 {
+            labelPt = CGPoint(
+                x: (directCandidatePoints[1].x + directCandidatePoints[2].x) * 0.5,
+                y: (directCandidatePoints[1].y + directCandidatePoints[2].y) * 0.5
+            )
+        } else {
+            labelPt = CGPoint(
+                x: (directStart.x + directEnd.x) * 0.5,
+                y: (directStart.y + directEnd.y) * 0.5
+            )
+        }
+        return RoutedConnector(waypoints: directCandidatePoints, labelPoint: labelPt, detoured: false)
+    }
+
     public static func autoArrangeVertically(
         in descriptor: inout LeafspanInkDocumentDescriptor,
         pageID: LeafspanInkPageID,
@@ -95,64 +271,94 @@ public enum LeafspanDiagramLayoutEngine {
         let pageNodes = descriptor.nodes.filter { $0.pageID == pageID }
         guard pageNodes.count >= 2 else { return 0 }
 
-        let pageConns = descriptor.connectors.filter { $0.pageID == pageID }
+        let nodeIDs = Set(pageNodes.map(\.id))
+        let pageConns = descriptor.connectors.filter {
+            $0.pageID == pageID && nodeIDs.contains($0.fromNodeID) && nodeIDs.contains($0.toNodeID) && $0.fromNodeID != $0.toNodeID
+        }
         var incomingCount: [String: Int] = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, 0) })
         var outgoing: [String: [String]] = [:]
+        var incomingParents: [String: [String]] = [:]
         for c in pageConns {
-            if incomingCount[c.toNodeID] != nil && incomingCount[c.fromNodeID] != nil {
-                incomingCount[c.toNodeID, default: 0] += 1
-                outgoing[c.fromNodeID, default: []].append(c.toNodeID)
-            }
+            incomingCount[c.toNodeID, default: 0] += 1
+            outgoing[c.fromNodeID, default: []].append(c.toNodeID)
+            incomingParents[c.toNodeID, default: []].append(c.fromNodeID)
         }
 
-        let sortedByY = pageNodes.sorted { $0.y < $1.y }
+        let sortedInitial = pageNodes.sorted { ($0.y, $0.x, $0.id) < ($1.y, $1.x, $1.id) }
         var levelOf: [String: Int] = [:]
-        var queue = sortedByY.filter { (incomingCount[$0.id] ?? 0) == 0 }.map(\.id)
-        if queue.isEmpty, let first = sortedByY.first { queue = [first.id] }
-        for id in queue { levelOf[id] = 0 }
+        var roots = sortedInitial.filter { (incomingCount[$0.id] ?? 0) == 0 }.map(\.id)
+        if roots.isEmpty, let first = sortedInitial.first { roots = [first.id] }
+        for id in roots { levelOf[id] = 0 }
 
+        // Longest-path topological relaxation (bounded by nodeCount to safely handle cycles)
+        let maxIterations = pageNodes.count
+        var queue = roots
         var head = 0
         while head < queue.count {
             let cur = queue[head]
             head += 1
-            let nextLevel = (levelOf[cur] ?? 0) + 1
+            let curLevel = levelOf[cur] ?? 0
+            guard curLevel < maxIterations else { continue }
             for child in outgoing[cur] ?? [] {
-                if levelOf[child] == nil {
-                    levelOf[child] = nextLevel
+                let candidate = curLevel + 1
+                if candidate > (levelOf[child] ?? -1) {
+                    levelOf[child] = candidate
                     queue.append(child)
                 }
             }
         }
         var maxLevel = levelOf.values.max() ?? 0
-        for node in sortedByY where levelOf[node.id] == nil {
+        for node in sortedInitial where levelOf[node.id] == nil {
             maxLevel += 1
             levelOf[node.id] = maxLevel
         }
 
-        var rows: [[LeafspanCanvasNode]] = Array(repeating: [], count: maxLevel + 1)
-        for node in pageNodes.sorted(by: { $0.x < $1.x }) {
-            rows[levelOf[node.id] ?? 0].append(node)
+        // Group into contiguous non-empty rows
+        var rowsByLevel: [Int: [LeafspanCanvasNode]] = [:]
+        for node in pageNodes {
+            rowsByLevel[levelOf[node.id] ?? 0, default: []].append(node)
         }
+        let sortedLevels = rowsByLevel.keys.sorted()
 
+        let hGap = 56.0
+        let vGap = 72.0
         let centerX = isInfinite
             ? (pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count))
             : Double(canvasSize.width) / 2
-        var cursorY = isInfinite ? max(180.0, (pageNodes.map(\.y).min() ?? 240.0)) : 160.0
-        let hGap = 44.0
-        let vGap = 64.0
+        var cursorY = isInfinite ? (pageNodes.map(\.y).min() ?? 240.0) : 140.0
 
-        for row in rows where !row.isEmpty {
+        // Track assigned X per node so downstream rows sort by parent barycenter (minimizing edge crossings)
+        var assignedX: [String: Double] = [:]
+
+        for level in sortedLevels {
+            guard var row = rowsByLevel[level], !row.isEmpty else { continue }
+            row.sort { lhs, rhs in
+                let lhsParents = (incomingParents[lhs.id] ?? []).compactMap { assignedX[$0] }
+                let rhsParents = (incomingParents[rhs.id] ?? []).compactMap { assignedX[$0] }
+                let lhsBary = lhsParents.isEmpty ? lhs.x : (lhsParents.reduce(0, +) / Double(lhsParents.count))
+                let rhsBary = rhsParents.isEmpty ? rhs.x : (rhsParents.reduce(0, +) / Double(rhsParents.count))
+                if abs(lhsBary - rhsBary) > 0.5 {
+                    return lhsBary < rhsBary
+                }
+                if abs(lhs.x - rhs.x) > 0.5 {
+                    return lhs.x < rhs.x
+                }
+                return lhs.id < rhs.id
+            }
+
             let totalW = row.map(\.width).reduce(0, +) + hGap * Double(max(0, row.count - 1))
             let maxH = row.map(\.height).max() ?? 60.0
-            var x = centerX - totalW / 2
+            // Shift the whole row start instead of clamping individual nodes so nodes NEVER overlap
+            var cursorX = isInfinite ? (centerX - totalW / 2) : max(24.0, centerX - totalW / 2)
             for node in row {
-                let targetX = max(node.width / 2 + 16, x + node.width / 2)
+                let targetX = cursorX + node.width / 2
                 let targetY = cursorY + maxH / 2
                 if let idx = descriptor.nodes.firstIndex(where: { $0.id == node.id }) {
                     descriptor.nodes[idx].x = targetX
                     descriptor.nodes[idx].y = targetY
                 }
-                x += node.width + hGap
+                assignedX[node.id] = targetX
+                cursorX += node.width + hGap
             }
             cursorY += maxH + vGap
         }
@@ -359,6 +565,17 @@ public enum LeafspanDiagramMutator {
                 roughness: 0.35,
                 connectorStyle: .curved
             )
+        }
+    }
+
+    /// Applies one connector line style across all existing connectors on `pageID`.
+    public static func applyConnectorStyle(
+        _ style: LeafspanCanvasConnectorStyle,
+        to descriptor: inout LeafspanInkDocumentDescriptor,
+        pageID: LeafspanInkPageID
+    ) {
+        for idx in descriptor.connectors.indices where descriptor.connectors[idx].pageID == pageID {
+            descriptor.connectors[idx].style = style
         }
     }
 

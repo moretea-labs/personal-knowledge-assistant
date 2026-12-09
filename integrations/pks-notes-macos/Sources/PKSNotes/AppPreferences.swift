@@ -825,6 +825,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Clear": "取消选择",
         "Move & Pan": "自由移动（拖节点/拖空白）",
         "Box Select": "框选多选",
+        "Elbow": "折线",
+        "Switch global connector line style": "全局切换连线类型",
+        "Connector style": "已切换连线",
     ]
 }
 

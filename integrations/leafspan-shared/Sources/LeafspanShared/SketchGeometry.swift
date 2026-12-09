@@ -322,6 +322,13 @@ public enum LeafspanSketchGeometry {
             let dy = end.y - c2.y
             tipAngle = (abs(dx) < 0.5 && abs(dy) < 0.5) ? atan2(end.y - start.y, end.x - start.x) : atan2(dy, dx)
 
+        case .elbow:
+            let midY = (start.y + end.y) * 0.5
+            let pts = [start, CGPoint(x: start.x, y: midY), CGPoint(x: end.x, y: midY), end]
+            ops.append(contentsOf: roundedPolylineOps(pts, cornerRadius: 10))
+            let prev = pts[pts.count - 2]
+            tipAngle = atan2(end.y - prev.y, end.x - prev.x)
+
         case .straight, .dashed:
             let maxOffset = max(0.4, min(2.0, dist * 0.009)) * r
             appendSketchLineOps(
@@ -350,6 +357,82 @@ public enum LeafspanSketchGeometry {
         appendSketchLineOps(from: end, to: rightTip, maxOffset: 0.65 * r, bowing: 0.5 * r, overshoot: 0, into: &headOps, rng: &rng)
 
         return (LeafspanSketchPath(ops: ops), LeafspanSketchPath(ops: headOps), tipAngle)
+    }
+
+    /// Builds a clean obstacle-avoiding or orthogonal connector path + arrowhead from pre-routed waypoints.
+    public static func routedConnectorSketch(
+        waypoints: [CGPoint],
+        style: LeafspanCanvasConnectorStyle,
+        seed: String,
+        roughness: CGFloat = 1.0,
+        arrowLength: CGFloat = 11.0
+    ) -> (curve: LeafspanSketchPath, arrowhead: LeafspanSketchPath, tipAngle: CGFloat) {
+        guard waypoints.count >= 2 else {
+            return (LeafspanSketchPath(ops: []), LeafspanSketchPath(ops: []), 0)
+        }
+        if waypoints.count == 2 {
+            return connectorSketch(
+                from: waypoints[0],
+                to: waypoints[1],
+                style: style,
+                seed: seed,
+                roughness: roughness,
+                arrowLength: arrowLength
+            )
+        }
+
+        let cornerRadius: CGFloat = (style == .curved) ? 24 : 10
+        let ops = roundedPolylineOps(waypoints, cornerRadius: cornerRadius)
+        let end = waypoints[waypoints.count - 1]
+        let prev = waypoints[waypoints.count - 2]
+        let tipAngle = atan2(end.y - prev.y, end.x - prev.x)
+        let spread: CGFloat = 0.44
+        let leftTip = CGPoint(
+            x: end.x - arrowLength * cos(tipAngle - spread),
+            y: end.y - arrowLength * sin(tipAngle - spread)
+        )
+        let rightTip = CGPoint(
+            x: end.x - arrowLength * cos(tipAngle + spread),
+            y: end.y - arrowLength * sin(tipAngle + spread)
+        )
+        let arrowOps: [LeafspanSketchOp] = [
+            .move(p(leftTip)),
+            .line(p(end)),
+            .line(p(rightTip)),
+        ]
+        return (LeafspanSketchPath(ops: ops), LeafspanSketchPath(ops: arrowOps), tipAngle)
+    }
+
+    private static func roundedPolylineOps(
+        _ points: [CGPoint],
+        cornerRadius: CGFloat
+    ) -> [LeafspanSketchOp] {
+        guard points.count >= 2 else { return [] }
+        var ops: [LeafspanSketchOp] = [.move(p(points[0]))]
+        guard points.count > 2 else {
+            ops.append(.line(p(points[1])))
+            return ops
+        }
+        for i in 1..<(points.count - 1) {
+            let prev = points[i - 1]
+            let curr = points[i]
+            let next = points[i + 1]
+            let v1 = CGPoint(x: curr.x - prev.x, y: curr.y - prev.y)
+            let v2 = CGPoint(x: next.x - curr.x, y: next.y - curr.y)
+            let len1 = hypot(v1.x, v1.y)
+            let len2 = hypot(v2.x, v2.y)
+            if len1 < 1 || len2 < 1 {
+                ops.append(.line(p(curr)))
+                continue
+            }
+            let r = min(cornerRadius, len1 * 0.45, len2 * 0.45)
+            let entry = CGPoint(x: curr.x - (v1.x / len1) * r, y: curr.y - (v1.y / len1) * r)
+            let exit = CGPoint(x: curr.x + (v2.x / len2) * r, y: curr.y + (v2.y / len2) * r)
+            ops.append(.line(p(entry)))
+            ops.append(.quadCurve(to: p(exit), control: p(curr)))
+        }
+        ops.append(.line(p(points[points.count - 1])))
+        return ops
     }
 
     // MARK: - Legacy Polyline APIs (Preserved for Cross-Platform Compatibility)
@@ -466,7 +549,7 @@ public enum LeafspanSketchGeometry {
                 let x = u * u * u * start.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * end.x
                 let y = u * u * u * start.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * end.y
                 base = CGPoint(x: x, y: y)
-            case .straight, .dashed:
+            case .straight, .dashed, .elbow:
                 base = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
             }
             let edgeAttenuation = sin(t * .pi)

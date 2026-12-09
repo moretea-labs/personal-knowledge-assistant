@@ -237,6 +237,7 @@ public enum LeafspanDiagramThemePreset: String, Codable, CaseIterable, Hashable,
 
 public enum LeafspanCanvasConnectorStyle: String, Codable, CaseIterable, Hashable, Sendable {
     case curved
+    case elbow
     case straight
     case dashed
 }

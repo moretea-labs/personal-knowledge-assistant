@@ -1508,6 +1508,32 @@ struct LeafnoteCanvasView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(language.text("Switch whole diagram style"))
+
+                Menu {
+                    ForEach(LeafspanCanvasConnectorStyle.allCases, id: \.self) { style in
+                        Button {
+                            applyGlobalConnectorStyle(style)
+                        } label: {
+                            Label(
+                                connectorStyleLabel(style),
+                                systemImage: pendingConnectorStyle == style ? "checkmark" : "arrow.up.right"
+                            )
+                        }
+                    }
+                } label: {
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(
+                            title: connectorStyleLabel(pendingConnectorStyle),
+                            systemImage: "arrow.up.right",
+                            showsChevron: true,
+                            hovered: hovered
+                        )
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(language.text("Switch global connector line style"))
             }
 
             if !isInfiniteCanvas && (pageCount > 1 || isEditingVectors) {
@@ -1849,23 +1875,52 @@ struct LeafnoteCanvasView: View {
 
     // MARK: - Connectors
 
+    private func routedConnectorScreenGeometry(
+        for conn: LeafspanCanvasConnector,
+        nodesByID: [String: LeafspanCanvasNode],
+        allNodes: [LeafspanCanvasNode]
+    ) -> LeafspanDiagramLayoutEngine.RoutedConnector? {
+        guard let from = nodesByID[conn.fromNodeID],
+              let to = nodesByID[conn.toNodeID] else { return nil }
+        let c1 = nodeScreenCenter(from)
+        let c2 = nodeScreenCenter(to)
+        let size1 = nodeEffectiveSize(from)
+        let size2 = nodeEffectiveSize(to)
+        let s1 = CGSize(width: size1.width * zoomScale, height: size1.height * zoomScale)
+        let s2 = CGSize(width: size2.width * zoomScale, height: size2.height * zoomScale)
+        let obstacles: [CGRect] = allNodes.compactMap { other in
+            guard other.id != from.id && other.id != to.id else { return nil }
+            let oc = nodeScreenCenter(other)
+            let os = nodeEffectiveSize(other)
+            let ow = os.width * zoomScale
+            let oh = os.height * zoomScale
+            return CGRect(x: oc.x - ow * 0.5, y: oc.y - oh * 0.5, width: ow, height: oh)
+        }
+        return LeafspanDiagramLayoutEngine.routeConnector(
+            fromCenter: c1,
+            fromSize: s1,
+            fromShape: from.shape,
+            toCenter: c2,
+            toSize: s2,
+            toShape: to.shape,
+            obstacleRects: obstacles,
+            style: conn.style,
+            clearance: max(10, 14 * zoomScale)
+        )
+    }
+
     private var connectorCanvas: some View {
         Canvas { context, _ in
-            let nodesByID = Dictionary(uniqueKeysWithValues: activeNodes.map { ($0.id, $0) })
+            let nodes = activeNodes
+            let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
             for conn in activeConnectors {
-                guard let from = nodesByID[conn.fromNodeID],
-                      let to = nodesByID[conn.toNodeID] else { continue }
-                let c1 = nodeScreenCenter(from)
-                let c2 = nodeScreenCenter(to)
-                let size1 = nodeEffectiveSize(from)
-                let size2 = nodeEffectiveSize(to)
-                let s1 = CGSize(width: size1.width * zoomScale, height: size1.height * zoomScale)
-                let s2 = CGSize(width: size2.width * zoomScale, height: size2.height * zoomScale)
-                let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
-                let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
-                let sketch = LeafspanSketchGeometry.connectorSketch(
-                    from: start,
-                    to: end,
+                guard let route = routedConnectorScreenGeometry(
+                    for: conn,
+                    nodesByID: nodesByID,
+                    allNodes: nodes
+                ) else { continue }
+                let sketch = LeafspanSketchGeometry.routedConnectorSketch(
+                    waypoints: route.waypoints,
                     style: conn.style,
                     seed: conn.id,
                     roughness: max(0.7, min(1.3, zoomScale)),
@@ -1888,7 +1943,7 @@ struct LeafnoteCanvasView: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
                 )
                 if let label = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-                    let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                    let mid = route.labelPoint
                     let resolved = context.resolve(
                         Text(label)
                             .font(LeafspanSketchFont.swiftUIFont(for: conn.effectiveFontFamily, size: max(10, 12 * zoomScale), bold: false))
@@ -1942,18 +1997,16 @@ struct LeafnoteCanvasView: View {
     }
 
     private var connectorHitHandles: some View {
-        let nodesByID = Dictionary(uniqueKeysWithValues: activeNodes.map { ($0.id, $0) })
+        let nodes = activeNodes
+        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
         return ZStack(alignment: .topLeading) {
             ForEach(activeConnectors) { conn in
-                if let from = nodesByID[conn.fromNodeID],
-                   let to = nodesByID[conn.toNodeID] {
-                    let c1 = nodeScreenCenter(from)
-                    let c2 = nodeScreenCenter(to)
-                    let s1 = CGSize(width: from.width * zoomScale, height: from.height * zoomScale)
-                    let s2 = CGSize(width: to.width * zoomScale, height: to.height * zoomScale)
-                    let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
-                    let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
-                    let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+                if let route = routedConnectorScreenGeometry(
+                    for: conn,
+                    nodesByID: nodesByID,
+                    allNodes: nodes
+                ) {
+                    let mid = route.labelPoint
                     let isSelected = selectedConnectorID == conn.id
                     Button {
                         commitInlineEdit()
@@ -2104,6 +2157,7 @@ struct LeafnoteCanvasView: View {
     private func connectorStyleLabel(_ style: LeafspanCanvasConnectorStyle) -> String {
         switch style {
         case .curved: language.text("Curved")
+        case .elbow: language.text("Elbow")
         case .straight: language.text("Straight")
         case .dashed: language.text("Dashed")
         }
@@ -3057,6 +3111,18 @@ struct LeafnoteCanvasView: View {
 
     // MARK: - Canvas Mode & Whole-Diagram Style Switching
 
+    private func applyGlobalConnectorStyle(_ style: LeafspanCanvasConnectorStyle) {
+        pendingConnectorStyle = style
+        guard var current = descriptor else { return }
+        if !activeConnectors.isEmpty {
+            pushUndoSnapshot(current)
+            LeafspanDiagramMutator.applyConnectorStyle(style, to: &current, pageID: activePageID)
+            descriptor = current
+            persist(current)
+        }
+        flashStatus("\(language.text("Connector style")): \(connectorStyleLabel(style))")
+    }
+
     private func applyWholeDiagramThemePreset(_ preset: LeafspanDiagramThemePreset) {
         activeThemePreset = preset
         let presetStyle = LeafspanDiagramMutator.style(for: preset, shape: .rectangle)
@@ -3822,11 +3888,27 @@ enum LeafnoteCanvasExporter {
                     let c2 = CGPoint(x: to.x - origin.x, y: to.y - origin.y)
                     let s1 = CGSize(width: from.width, height: from.height)
                     let s2 = CGSize(width: to.width, height: to.height)
-                    let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
-                    let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
-                    let sketch = LeafspanSketchGeometry.connectorSketch(
-                        from: start,
-                        to: end,
+                    let obstacles: [CGRect] = nodes.compactMap { other in
+                        guard other.id != from.id && other.id != to.id else { return nil }
+                        return CGRect(
+                            x: (other.x - origin.x) - other.width * 0.5,
+                            y: (other.y - origin.y) - other.height * 0.5,
+                            width: other.width,
+                            height: other.height
+                        )
+                    }
+                    let route = LeafspanDiagramLayoutEngine.routeConnector(
+                        fromCenter: c1,
+                        fromSize: s1,
+                        fromShape: from.shape,
+                        toCenter: c2,
+                        toSize: s2,
+                        toShape: to.shape,
+                        obstacleRects: obstacles,
+                        style: conn.style
+                    )
+                    let sketch = LeafspanSketchGeometry.routedConnectorSketch(
+                        waypoints: route.waypoints,
                         style: conn.style,
                         seed: conn.id,
                         roughness: 1.0,

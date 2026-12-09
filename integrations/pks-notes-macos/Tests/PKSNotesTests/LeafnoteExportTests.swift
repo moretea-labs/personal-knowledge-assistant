@@ -237,6 +237,84 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(hits, ["n1", "n2"])
     }
 
+    func testAutoArrangeZeroOverlapAndObstacleAvoidingConnectorRouting() {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        var descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape))
+                )
+            ],
+            layers: []
+        )
+
+        // Create a wide fan-out near x=50 (which previously caused per-node clamping overlaps!)
+        // plus a skip-level DAG edge (root -> leaf) alongside (root -> mid -> leaf).
+        let root = LeafspanDiagramMutator.addNode(to: &descriptor, pageID: pageID, shape: .rounded, title: "Root", x: 50, y: 50)
+        var children: [LeafspanCanvasNode] = []
+        for i in 0..<6 {
+            let child = LeafspanDiagramMutator.addNode(to: &descriptor, pageID: pageID, shape: .rectangle, title: "Child \(i)", x: 40 + Double(i) * 10, y: 80)
+            children.append(child)
+            _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: root.id, to: child.id, style: .straight)
+        }
+        let leaf = LeafspanDiagramMutator.addNode(to: &descriptor, pageID: pageID, shape: .database, title: "Leaf", x: 50, y: 120)
+        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: children[2].id, to: leaf.id, style: .straight)
+        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: root.id, to: leaf.id, style: .straight)
+
+        let arranged = LeafspanDiagramLayoutEngine.autoArrangeVertically(
+            in: &descriptor,
+            pageID: pageID,
+            canvasSize: CGSize(width: 4800, height: 3600),
+            isInfinite: true
+        )
+        XCTAssertEqual(arranged, 8)
+
+        // Pairwise zero-overlap invariant across all arranged nodes
+        let rects: [CGRect] = descriptor.nodes.map {
+            CGRect(x: $0.x - $0.width * 0.5, y: $0.y - $0.height * 0.5, width: $0.width, height: $0.height)
+        }
+        for i in 0..<rects.count {
+            for j in (i + 1)..<rects.count {
+                XCTAssertFalse(rects[i].intersects(rects[j]), "Arranged nodes \(i) and \(j) overlapped: \(rects[i]) vs \(rects[j])")
+            }
+        }
+
+        // Longest-path layering puts `leaf` strictly below `children[2]`
+        let placedMid = descriptor.nodes.first(where: { $0.id == children[2].id })!
+        let placedLeaf = descriptor.nodes.first(where: { $0.id == leaf.id })!
+        XCTAssertGreaterThan(placedLeaf.y, placedMid.y + 40)
+
+        // Obstacle-avoiding connector routing: straight line from A(300,100) to C(300,400) blocked by B(300,250)
+        let obstacleRect = CGRect(x: 300 - 82, y: 250 - 30, width: 164, height: 60)
+        let route = LeafspanDiagramLayoutEngine.routeConnector(
+            fromCenter: CGPoint(x: 300, y: 100),
+            fromSize: CGSize(width: 164, height: 60),
+            fromShape: .rectangle,
+            toCenter: CGPoint(x: 300, y: 400),
+            toSize: CGSize(width: 164, height: 60),
+            toShape: .rectangle,
+            obstacleRects: [obstacleRect],
+            style: .straight
+        )
+        XCTAssertTrue(route.detoured)
+        XCTAssertEqual(route.waypoints.count, 4)
+        XCTAssertFalse(obstacleRect.contains(route.labelPoint))
+        for idx in 0..<(route.waypoints.count - 1) {
+            XCTAssertFalse(
+                LeafspanDiagramLayoutEngine.segmentIntersectsRect(route.waypoints[idx], route.waypoints[idx + 1], rect: obstacleRect),
+                "Detoured segment \(idx) should not intersect obstacle"
+            )
+        }
+
+        // Global connector style switching
+        LeafspanDiagramMutator.applyConnectorStyle(.elbow, to: &descriptor, pageID: pageID)
+        XCTAssertTrue(descriptor.connectors.allSatisfy { $0.style == .elbow })
+    }
+
     func testLeafnotePageOperationsAddDuplicateAndDeleteWithLayerCleanup() async throws {
         let pkgURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafnotePageOps-\(UUID().uuidString).leafnote", isDirectory: true)
