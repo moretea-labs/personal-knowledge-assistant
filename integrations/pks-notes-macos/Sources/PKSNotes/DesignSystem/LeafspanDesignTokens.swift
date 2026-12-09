@@ -48,13 +48,35 @@ enum LeafspanRawTokens {
     enum HorizontalRhythm {
         static let headerBandHeight: CGFloat = 38
         static let controlHeight: CGFloat = 26
-        static let iconSize: CGFloat = 12
+        static let iconSize: CGFloat = 12.5
+        static let iconBoxSize: CGFloat = 14
         static let labelSize: CGFloat = 12
         static let chevronSize: CGFloat = 8.5
         static let itemSpacing: CGFloat = 4
         static let groupSpacing: CGFloat = 8
         static let horizontalInset: CGFloat = 12
         static let dividerHeight: CGFloat = 14
+
+        /// Optical size correction for SF Symbols so denser or taller glyphs match
+        /// the perceived visual mass of standard icons at `.regular` stroke weight.
+        static func opticalSymbolSize(for symbol: String, base: CGFloat = iconSize) -> CGFloat {
+            switch symbol {
+            case "paintpalette", "square.and.arrow.up", "doc.badge.plus", "arrow.up.right.square":
+                return base - 0.5
+            case "point.3.connected.trianglepath.dotted", "rectangle.split.2x1":
+                return base - 0.5
+            case "xmark", "arrow.uturn.backward", "arrow.uturn.forward", "arrow.up.left.and.arrow.down.right":
+                return base - 1.0
+            case "minus.magnifyingglass", "plus.magnifyingglass":
+                return base - 0.5
+            case "chevron.left.forwardslash.chevron.right", "infinity":
+                return base + 0.5
+            case "chevron.left", "chevron.right":
+                return base - 1.5
+            default:
+                return base
+            }
+        }
     }
 }
 
@@ -175,17 +197,27 @@ struct LeafspanToolbarPillLabel: View {
             if let systemImage {
                 Image(systemName: systemImage)
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.iconSize, weight: .medium))
+                    .font(.system(
+                        size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(for: systemImage),
+                        weight: .regular
+                    ))
+                    .frame(
+                        width: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
+                        height: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
+                        alignment: .center
+                    )
             }
             if let title {
                 Text(title)
                     .font(.system(size: LeafspanRawTokens.HorizontalRhythm.labelSize, weight: .medium))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             if showsChevron {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.chevronSize, weight: .semibold))
-                    .opacity(0.65)
+                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.chevronSize, weight: .regular))
+                    .opacity(0.6)
+                    .padding(.leading, -1)
             }
         }
         .foregroundStyle(LeafspanSemanticTokens.controlForeground(active: active, hovered: hovered))

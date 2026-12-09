@@ -245,7 +245,10 @@ struct LeafspanHoverIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: symbolSize, weight: .regular))
+                .font(.system(
+                    size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(for: symbol, base: symbolSize),
+                    weight: .regular
+                ))
                 .modifier(LeafspanChromeIconLabel(
                     hovered: isHovered,
                     active: isActive,

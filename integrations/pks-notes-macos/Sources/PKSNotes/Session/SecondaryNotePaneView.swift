@@ -17,6 +17,7 @@ struct SecondaryNotePaneView: View {
     /// Opens an internal (relative/root/file) link found in this pane's note.
     /// The note's own URL is passed so relative paths resolve from its directory.
     var onOpenInternalLink: (URL, URL?) -> Void = { _, _ in }
+    var onSwitchNote: (() -> Void)? = nil
     let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
     let onClose: () -> Void
@@ -71,17 +72,41 @@ struct SecondaryNotePaneView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "doc.text")
-                .symbolRenderingMode(.monochrome)
-                .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(session.displayTitle)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(session.fileURL?.path ?? session.displayTitle)
+        LeafspanSecondaryToolbarBar {
+            if let onSwitchNote {
+                Button(action: onSwitchNote) {
+                    LeafspanHoverContainer { hovered in
+                        LeafspanToolbarPillLabel(
+                            title: session.displayTitle,
+                            systemImage: "doc.text",
+                            showsChevron: true,
+                            hovered: hovered
+                        )
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(language.text("Switch split pane note"))
+            } else {
+                HStack(alignment: .center, spacing: 5) {
+                    Image(systemName: "doc.text")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(
+                            size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(for: "doc.text"),
+                            weight: .regular
+                        ))
+                        .frame(
+                            width: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
+                            height: LeafspanRawTokens.HorizontalRhythm.iconBoxSize
+                        )
+                        .foregroundStyle(.secondary)
+                    Text(session.displayTitle)
+                        .font(.system(size: LeafspanRawTokens.HorizontalRhythm.labelSize, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(session.fileURL?.path ?? session.displayTitle)
+                }
+            }
             if session.isDirty {
                 Circle()
                     .fill(theme.brandAccent)
@@ -90,65 +115,65 @@ struct SecondaryNotePaneView: View {
             }
             Spacer(minLength: 8)
 
-            LeafspanHoverIconButton(
-                symbol: session.readingMode == .read ? "square.and.pencil" : "book",
-                cornerRadius: 6
-            ) {
-                if session.readingMode == .edit {
-                    runAfterSaveFlush {
-                        session.readingMode = .read
+            HStack(alignment: .center, spacing: 2) {
+                LeafspanHoverIconButton(
+                    symbol: session.readingMode == .read ? "square.and.pencil" : "book",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                ) {
+                    if session.readingMode == .edit {
+                        runAfterSaveFlush {
+                            session.readingMode = .read
+                        }
+                    } else {
+                        session.readingMode = .edit
                     }
-                } else {
-                    session.readingMode = .edit
                 }
-            }
-            .disabled(isFlushingSave)
-            .help(language.text(session.readingMode == .read ? "Edit" : "Read"))
-            .accessibilityLabel(language.text(session.readingMode == .read ? "Edit" : "Read"))
-            .accessibilityIdentifier("pks-secondary-note-mode-toggle")
+                .disabled(isFlushingSave)
+                .help(language.text(session.readingMode == .read ? "Edit" : "Read"))
+                .accessibilityLabel(language.text(session.readingMode == .read ? "Edit" : "Read"))
+                .accessibilityIdentifier("pks-secondary-note-mode-toggle")
 
-            LeafspanHoverIconButton(
-                symbol: "arrow.left.arrow.right",
-                cornerRadius: 6
-            ) {
-                runAfterSaveFlushAsync(onSwapWithPrimary)
-            }
-            .disabled(isFlushingSave)
-            .help(language.text("Swap panes"))
-            .accessibilityLabel(language.text("Swap panes"))
-            .accessibilityIdentifier("pks-secondary-note-swap")
+                LeafspanHoverIconButton(
+                    symbol: "arrow.left.arrow.right",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                ) {
+                    runAfterSaveFlushAsync(onSwapWithPrimary)
+                }
+                .disabled(isFlushingSave)
+                .help(language.text("Swap panes"))
+                .accessibilityLabel(language.text("Swap panes"))
+                .accessibilityIdentifier("pks-secondary-note-swap")
 
-            LeafspanHoverIconButton(
-                symbol: "arrow.up.right.square",
-                cornerRadius: 6
-            ) {
-                runAfterSaveFlush(onPromoteToPrimary)
-            }
-            .disabled(isFlushingSave)
-            .help(language.text("Open note only"))
-            .accessibilityLabel(language.text("Open note only"))
-            .accessibilityIdentifier("pks-secondary-note-promote")
+                LeafspanHoverIconButton(
+                    symbol: "arrow.up.right.square",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                ) {
+                    runAfterSaveFlush(onPromoteToPrimary)
+                }
+                .disabled(isFlushingSave)
+                .help(language.text("Open note only"))
+                .accessibilityLabel(language.text("Open note only"))
+                .accessibilityIdentifier("pks-secondary-note-promote")
 
-            LeafspanHoverIconButton(
-                symbol: "xmark",
-                size: 24,
-                cornerRadius: 6,
-                symbolSize: 11
-            ) {
-                runAfterSaveFlush(onClose)
+                LeafspanHoverIconButton(
+                    symbol: "xmark",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                ) {
+                    runAfterSaveFlush(onClose)
+                }
+                .disabled(isFlushingSave)
+                .help(language.text("Close split pane"))
+                .accessibilityLabel(language.text("Close split pane"))
+                .accessibilityIdentifier("pks-secondary-note-close")
             }
-            .disabled(isFlushingSave)
-            .help(language.text("Close split pane"))
-            .accessibilityLabel(language.text("Close split pane"))
-            .accessibilityIdentifier("pks-secondary-note-close")
-        }
-        .padding(.horizontal, 12)
-        .frame(height: NotesGeometry.secondaryToolbarHeight)
-        .background(theme.chromeToolbarSurface(for: colorScheme))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                .frame(height: 0.5)
         }
     }
 

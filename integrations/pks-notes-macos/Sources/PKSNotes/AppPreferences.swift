@@ -805,6 +805,13 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Blueprint": "商务蓝图",
         "Switch whole diagram style": "整体切换流程图风格",
         "Applied style": "已切换风格",
+        "Same Document Split": "同文件双模式",
+        "Edit + Preview": "编辑 + 预览",
+        "Mind Map + Source": "思维导图 + 源码",
+        "Open File Side by Side": "并排打开另一文件",
+        "Choose Note to Open Beside…": "选择笔记并排打开…",
+        "Split View": "分栏视图",
+        "Switch split pane note": "切换分栏笔记",
     ]
 }
 
