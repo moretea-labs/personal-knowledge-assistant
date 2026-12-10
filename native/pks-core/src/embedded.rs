@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     ffi::{CStr, CString, c_char},
-    path::Path,
+    path::{Path, PathBuf},
     ptr,
     time::Duration,
 };
@@ -17,7 +17,75 @@ const CHUNK_OVERLAP_CHARS: usize = 180;
 const WAL_MAINTENANCE_BYTES: u64 = 16 * 1024 * 1024;
 const COMPACTION_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
 const COMPACTION_HEADROOM_BYTES: u64 = 64 * 1024 * 1024;
+pub const EMBEDDED_SCHEMA_VERSION: u32 = 1;
+pub const EMBEDDED_PARSER_VERSION: u32 = 1;
+pub const EMBEDDED_TOKENIZER: &str = "unicode61";
 pub const EMBEDDED_INDEX_GENERATION: i64 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedIndexVersion {
+    pub schema_version: u32,
+    pub parser_version: u32,
+    pub chunk_max_chars: usize,
+    pub chunk_overlap_chars: usize,
+    pub embedding_provider: String,
+    pub embedding_dimensions: usize,
+    pub tokenizer: String,
+    pub index_generation: i64,
+}
+
+impl EmbeddedIndexVersion {
+    pub fn current() -> Self {
+        Self {
+            schema_version: EMBEDDED_SCHEMA_VERSION,
+            parser_version: EMBEDDED_PARSER_VERSION,
+            chunk_max_chars: CHUNK_MAX_CHARS,
+            chunk_overlap_chars: CHUNK_OVERLAP_CHARS,
+            embedding_provider: format!("hash-ngram-v1-{EMBEDDING_DIMENSIONS}"),
+            embedding_dimensions: EMBEDDING_DIMENSIONS,
+            tokenizer: EMBEDDED_TOKENIZER.to_string(),
+            index_generation: EMBEDDED_INDEX_GENERATION,
+        }
+    }
+
+    /// Deterministic SHA-256 fingerprint across schema, parser, chunking, embedding,
+    /// tokenizer, and index generation parameters (DL-08).
+    pub fn config_fingerprint(&self) -> String {
+        let canonical = format!(
+            "schema={}|parser={}|chunk={}:{}|emb={}:{}|tok={}|gen={}",
+            self.schema_version,
+            self.parser_version,
+            self.chunk_max_chars,
+            self.chunk_overlap_chars,
+            self.embedding_provider,
+            self.embedding_dimensions,
+            self.tokenizer,
+            self.index_generation,
+        );
+        digest_hex(&canonical)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedIndexVersionStatus {
+    pub contract_version: u32,
+    pub version: EmbeddedIndexVersion,
+    pub config_fingerprint: String,
+    pub previous_fingerprint: Option<String>,
+    pub invalidation_scope: String,
+    pub pending_reindex_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ShadowPromoteResult {
+    pub contract_version: u32,
+    pub promoted: bool,
+    pub rollback_path: Option<String>,
+    pub cleaned_stale_files: usize,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -332,6 +400,9 @@ CREATE TABLE IF NOT EXISTS sync_state(
   source_id TEXT PRIMARY KEY,cursor TEXT,last_scan_at TEXT,last_error TEXT,
   stats_json TEXT DEFAULT '{}'
 );
+CREATE TABLE IF NOT EXISTS index_meta(
+  key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT NOT NULL
+);
 "#,
     )
 }
@@ -348,37 +419,507 @@ impl PksHandle {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=16777216;",
         )?;
         migrate(&db)?;
-        Self::reconcile_index_generation(&db, EMBEDDED_INDEX_GENERATION)?;
+        Self::reconcile_index_version(&db, &EmbeddedIndexVersion::current())?;
         Ok(Self::from_connection(db))
     }
 
     pub fn reconcile_index_generation(db: &Connection, expected: i64) -> rusqlite::Result<bool> {
-        let current: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if current == expected {
-            return Ok(false);
+        let mut version = EmbeddedIndexVersion::current();
+        version.index_generation = expected;
+        let scope = Self::reconcile_index_version(db, &version)?;
+        Ok(scope != "none")
+    }
+
+    /// Compares persisted `index_meta` descriptor/fingerprint and `user_version` against
+    /// `expected`. When drifted, performs targeted invalidation while preserving live
+    /// searchable chunks/FTS until incremental re-indexing completes, and preserving
+    /// soft-deleted tombstones and user-authored tables (`corrections`,
+    /// `medical_observations`, `structured_records`).
+    pub fn reconcile_index_version(
+        db: &Connection,
+        expected: &EmbeddedIndexVersion,
+    ) -> rusqlite::Result<String> {
+        let current_gen: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let stored_desc_json: Option<String> = db
+            .query_row(
+                "SELECT value FROM index_meta WHERE key='index_version_descriptor'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let stored_fp: Option<String> = db
+            .query_row(
+                "SELECT value FROM index_meta WHERE key='config_fingerprint'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let expected_fp = expected.config_fingerprint();
+        let expected_json = serde_json::to_string(expected)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let now = database_now(db)?;
+
+        let write_meta = |conn: &Connection, prev_fp: Option<&str>, scope: &str| -> rusqlite::Result<()> {
+            conn.execute(
+                "INSERT INTO index_meta(key,value,updated_at) VALUES('index_version_descriptor',?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![expected_json, now],
+            )?;
+            conn.execute(
+                "INSERT INTO index_meta(key,value,updated_at) VALUES('config_fingerprint',?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![expected_fp, now],
+            )?;
+            conn.execute(
+                "INSERT INTO index_meta(key,value,updated_at) VALUES('last_invalidation_scope',?1,?2)
+                 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                params![scope, now],
+            )?;
+            if let Some(prev) = prev_fp {
+                conn.execute(
+                    "INSERT INTO index_meta(key,value,updated_at) VALUES('previous_fingerprint',?1,?2)
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                    params![prev, now],
+                )?;
+            }
+            conn.pragma_update(None, "user_version", expected.index_generation)?;
+            Ok(())
+        };
+
+        // Fresh DB (user_version == 0 and no stored descriptor): initialize metadata cleanly.
+        if current_gen == 0 && stored_desc_json.is_none() {
+            write_meta(db, None, "none")?;
+            return Ok("none".to_string());
         }
-        if current == 0 {
-            db.pragma_update(None, "user_version", expected)?;
-            return Ok(false);
+
+        // Legacy DB created before index_meta existed with matching generation: backfill without invalidating.
+        if current_gen == expected.index_generation && stored_desc_json.is_none() && stored_fp.is_none() {
+            write_meta(db, None, "none")?;
+            return Ok("none".to_string());
         }
+
+        // Already up to date.
+        if current_gen == expected.index_generation && stored_fp.as_deref() == Some(expected_fp.as_str()) {
+            return Ok("none".to_string());
+        }
+
+        let stored_desc: Option<EmbeddedIndexVersion> = stored_desc_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok());
+
+        let scope = match stored_desc.as_ref() {
+            Some(prev)
+                if prev.schema_version == expected.schema_version
+                    && prev.index_generation == expected.index_generation
+                    && prev.tokenizer == expected.tokenizer
+                    && (prev.parser_version != expected.parser_version
+                        || prev.chunk_max_chars != expected.chunk_max_chars
+                        || prev.chunk_overlap_chars != expected.chunk_overlap_chars
+                        || prev.embedding_provider != expected.embedding_provider
+                        || prev.embedding_dimensions != expected.embedding_dimensions) =>
+            {
+                "content_chunks"
+            }
+            _ => "schema_generation",
+        };
+
         db.execute_batch("BEGIN IMMEDIATE;")?;
         let res = (|| -> rusqlite::Result<()> {
-            db.execute(
-                "UPDATE documents SET content_hash=NULL, index_status='pending' WHERE deleted_at IS NULL",
-                [],
-            )?;
-            db.pragma_update(None, "user_version", expected)?;
+            if scope == "content_chunks" {
+                db.execute(
+                    "UPDATE documents SET content_hash=NULL, index_status='pending'
+                     WHERE deleted_at IS NULL AND index_status != 'metadata_only'",
+                    [],
+                )?;
+            } else {
+                db.execute(
+                    "UPDATE documents SET content_hash=NULL, index_status='pending'
+                     WHERE deleted_at IS NULL",
+                    [],
+                )?;
+            }
+            write_meta(db, stored_fp.as_deref(), scope)?;
             db.execute_batch("COMMIT;")?;
             Ok(())
         })();
         if res.is_err() {
             let _ = db.execute_batch("ROLLBACK;");
         }
-        res.map(|()| true)
+        res.map(|()| scope.to_string())
     }
 
     pub fn index_generation(&self) -> rusqlite::Result<i64> {
         self.db.pragma_query_value(None, "user_version", |r| r.get(0))
+    }
+
+    pub fn index_version_status(&self) -> rusqlite::Result<EmbeddedIndexVersionStatus> {
+        let version: EmbeddedIndexVersion = self
+            .db
+            .query_row(
+                "SELECT value FROM index_meta WHERE key='index_version_descriptor'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(EmbeddedIndexVersion::current);
+        let config_fingerprint = self
+            .db
+            .query_row(
+                "SELECT value FROM index_meta WHERE key='config_fingerprint'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| version.config_fingerprint());
+        let previous_fingerprint = self
+            .db
+            .query_row(
+                "SELECT value FROM index_meta WHERE key='previous_fingerprint'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        let invalidation_scope = self
+            .db
+            .query_row(
+                "SELECT value FROM index_meta WHERE key='last_invalidation_scope'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| "none".to_string());
+        let pending_reindex_count: i64 = self.db.query_row(
+            "SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL AND index_status='pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(EmbeddedIndexVersionStatus {
+            contract_version: CONTRACT_VERSION,
+            version,
+            config_fingerprint,
+            previous_fingerprint,
+            invalidation_scope,
+            pending_reindex_count: pending_reindex_count.max(0) as usize,
+        })
+    }
+
+    /// Computes a same-directory shadow DB path so atomic `rename` stays on the same filesystem.
+    pub fn shadow_database_path(live_path: impl AsRef<Path>, target_generation: i64) -> PathBuf {
+        let live = live_path.as_ref();
+        let file_name = live
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("knowledge.db");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        live.with_file_name(format!(
+            "{file_name}.gen-{target_generation}.shadow-{stamp}-{}",
+            std::process::id()
+        ))
+    }
+
+    /// Opens a fresh shadow embedded DB for `target_version` in the same directory as `live_path`.
+    /// Copies preserved user-authored records (`corrections`, verified `medical_observations`,
+    /// `user_correction` `structured_records`) from `live_path` if present so atomic promotion
+    /// never drops Class B user data.
+    pub fn open_shadow_embedded(
+        live_path: impl AsRef<Path>,
+        target_version: &EmbeddedIndexVersion,
+    ) -> rusqlite::Result<(Self, PathBuf)> {
+        let live = live_path.as_ref();
+        let shadow_path = Self::shadow_database_path(live, target_version.index_generation);
+        if let Some(parent) = shadow_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        }
+        let db = Connection::open(&shadow_path)?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=16777216;",
+        )?;
+        migrate(&db)?;
+        Self::reconcile_index_version(&db, target_version)?;
+
+        if live.exists()
+            && let Ok(src) = Connection::open_with_flags(live, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        {
+            let _ = db.execute_batch("BEGIN IMMEDIATE;");
+            let copy_res = (|| -> rusqlite::Result<()> {
+                if let Ok(mut stmt) = src.prepare(
+                    "SELECT id,target_id,field,old_value,new_value,reason,created_at FROM corrections",
+                ) {
+                    let rows = stmt.query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, String>(6)?,
+                        ))
+                    })?;
+                    for row in rows.flatten() {
+                        db.execute(
+                            "INSERT OR REPLACE INTO corrections(id,target_id,field,old_value,new_value,reason,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                            params![row.0, row.1, row.2, row.3, row.4, row.5, row.6],
+                        )?;
+                    }
+                }
+                if let Ok(mut stmt) = src.prepare(
+                    "SELECT id,observation_type,value,unit,observed_at,source_document_id,source_anchor,extraction_method,confidence,verified,created_at FROM medical_observations WHERE verified=1",
+                ) {
+                    let rows = stmt.query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, f64>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, Option<String>>(6)?,
+                            r.get::<_, String>(7)?,
+                            r.get::<_, f64>(8)?,
+                            r.get::<_, i64>(9)?,
+                            r.get::<_, String>(10)?,
+                        ))
+                    })?;
+                    for row in rows.flatten() {
+                        db.execute(
+                            "INSERT OR REPLACE INTO medical_observations(id,observation_type,value,unit,observed_at,source_document_id,source_anchor,extraction_method,confidence,verified,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                            params![row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9, row.10],
+                        )?;
+                    }
+                }
+                if let Ok(mut stmt) = src.prepare(
+                    "SELECT id,domain,record_type,entity_key,data_json,source_document_id,authority,confidence,observed_at,created_at,updated_at FROM structured_records WHERE authority='user_correction'",
+                ) {
+                    let rows = stmt.query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, String>(6)?,
+                            r.get::<_, f64>(7)?,
+                            r.get::<_, Option<String>>(8)?,
+                            r.get::<_, String>(9)?,
+                            r.get::<_, String>(10)?,
+                        ))
+                    })?;
+                    for row in rows.flatten() {
+                        db.execute(
+                            "INSERT OR REPLACE INTO structured_records(id,domain,record_type,entity_key,data_json,source_document_id,authority,confidence,observed_at,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                            params![row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, row.8, row.9, row.10],
+                        )?;
+                    }
+                }
+                db.execute_batch("COMMIT;")?;
+                Ok(())
+            })();
+            if copy_res.is_err() {
+                let _ = db.execute_batch("ROLLBACK;");
+            }
+        }
+
+        Ok((Self::from_connection(db), shadow_path))
+    }
+
+    fn remove_sqlite_sidecars(path: &Path) {
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = std::ffi::OsString::from(path);
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(Path::new(&sidecar));
+        }
+    }
+
+    fn move_sqlite_sidecars(from: &Path, to: &Path) {
+        for suffix in ["-wal", "-shm"] {
+            let mut src = std::ffi::OsString::from(from);
+            src.push(suffix);
+            let src_path = Path::new(&src);
+            if src_path.exists() {
+                let mut dst = std::ffi::OsString::from(to);
+                dst.push(suffix);
+                let _ = std::fs::rename(src_path, Path::new(&dst));
+            }
+        }
+    }
+
+    /// Atomically promotes a verified shadow DB into `live_path` with rollback protection
+    /// and stale generation cleanup (DL-08).
+    pub fn promote_shadow_database(
+        live_path: impl AsRef<Path>,
+        shadow_path: impl AsRef<Path>,
+        keep_rollback_count: usize,
+    ) -> rusqlite::Result<ShadowPromoteResult> {
+        let live = live_path.as_ref();
+        let shadow = shadow_path.as_ref();
+        if !shadow.exists() {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "shadow database does not exist".into(),
+            ));
+        }
+
+        // Verify shadow DB integrity and flush WAL before touching live DB.
+        {
+            let conn = Connection::open(shadow)?;
+            conn.busy_timeout(Duration::from_secs(5))?;
+            let quick: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+            if quick != "ok" {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                    Some(quick),
+                ));
+            }
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')", [])?;
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+        Self::remove_sqlite_sidecars(shadow);
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let file_name = live
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("knowledge.db");
+
+        let mut rollback_path: Option<PathBuf> = None;
+        if live.exists() {
+            let old_gen: i64 = Connection::open_with_flags(live, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .ok()
+                .and_then(|c| c.pragma_query_value(None, "user_version", |r| r.get(0)).ok())
+                .unwrap_or(0);
+            let backup = live.with_file_name(format!("{file_name}.gen-{old_gen}.prev-{stamp}"));
+            std::fs::rename(live, &backup)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            Self::move_sqlite_sidecars(live, &backup);
+            rollback_path = Some(backup);
+        }
+
+        if let Err(err) = std::fs::rename(shadow, live) {
+            if let Some(backup) = rollback_path.as_ref() {
+                let _ = std::fs::rename(backup, live);
+                Self::move_sqlite_sidecars(backup, live);
+            }
+            return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(err)));
+        }
+
+        let cleaned_stale_files = Self::cleanup_stale_generations(live, keep_rollback_count)?;
+        let retained_rollback = rollback_path
+            .filter(|p| p.exists())
+            .map(|p| p.display().to_string());
+
+        Ok(ShadowPromoteResult {
+            contract_version: CONTRACT_VERSION,
+            promoted: true,
+            rollback_path: retained_rollback,
+            cleaned_stale_files,
+        })
+    }
+
+    /// Rolls back `live_path` to a previously retained `.prev-*` snapshot after verifying integrity.
+    pub fn rollback_shadow_database(
+        live_path: impl AsRef<Path>,
+        rollback_path: impl AsRef<Path>,
+    ) -> rusqlite::Result<bool> {
+        let live = live_path.as_ref();
+        let backup = rollback_path.as_ref();
+        if !backup.exists() {
+            return Ok(false);
+        }
+        {
+            let conn = Connection::open(backup)?;
+            let quick: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+            if quick != "ok" {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                    Some(quick),
+                ));
+            }
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let file_name = live
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("knowledge.db");
+        let displaced = live.with_file_name(format!("{file_name}.rollback-displaced-{stamp}"));
+        if live.exists() {
+            std::fs::rename(live, &displaced)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            Self::remove_sqlite_sidecars(live);
+        }
+        if let Err(err) = std::fs::rename(backup, live) {
+            if displaced.exists() {
+                let _ = std::fs::rename(&displaced, live);
+            }
+            return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(err)));
+        }
+        Self::move_sqlite_sidecars(backup, live);
+        let _ = std::fs::remove_file(&displaced);
+        Self::remove_sqlite_sidecars(&displaced);
+        Ok(true)
+    }
+
+    /// Removes stale `.gen-*.shadow-*` files and excess `.gen-*.prev-*` rollback snapshots beyond
+    /// `keep_rollback_count`. Never deletes `live_path` or `.corrupt-*` quarantine files.
+    pub fn cleanup_stale_generations(
+        live_path: impl AsRef<Path>,
+        keep_rollback_count: usize,
+    ) -> rusqlite::Result<usize> {
+        let live = live_path.as_ref();
+        let Some(parent) = live.parent() else {
+            return Ok(0);
+        };
+        let Some(file_name) = live.file_name().and_then(|n| n.to_str()) else {
+            return Ok(0);
+        };
+        let prefix = format!("{file_name}.gen-");
+        let Ok(entries) = std::fs::read_dir(parent) else {
+            return Ok(0);
+        };
+        let mut shadows: Vec<PathBuf> = Vec::new();
+        let mut prevs: Vec<(String, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with(&prefix) || name.ends_with("-wal") || name.ends_with("-shm") {
+                continue;
+            }
+            if name.contains(".shadow-") {
+                shadows.push(path);
+            } else if name.contains(".prev-") {
+                prevs.push((name.to_string(), path));
+            }
+        }
+        let mut removed = 0usize;
+        for shadow in shadows {
+            if std::fs::remove_file(&shadow).is_ok() {
+                removed += 1;
+            }
+            Self::remove_sqlite_sidecars(&shadow);
+        }
+        // Sort descending by filename (nanosecond stamp suffix) so newest rollbacks are kept.
+        prevs.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, old_prev) in prevs.into_iter().skip(keep_rollback_count) {
+            if std::fs::remove_file(&old_prev).is_ok() {
+                removed += 1;
+            }
+            Self::remove_sqlite_sidecars(&old_prev);
+        }
+        Ok(removed)
     }
 
     pub fn check_embedded_integrity(&self) -> rusqlite::Result<()> {
@@ -1033,4 +1574,12 @@ pub unsafe extern "C" fn pks_maintain_storage_json(
         Err(_) => return ptr::null_mut(),
     };
     json_result(unsafe { &mut *handle }.maintain_embedded_storage_with_contract(&request))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pks_index_version_status_json(handle: *mut PksHandle) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    json_result(unsafe { &*handle }.index_version_status())
 }

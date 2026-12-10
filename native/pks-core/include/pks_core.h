@@ -38,6 +38,9 @@ char *pks_purge_source_json(PksHandle *handle, const char *request_json);
 /* Runs bounded WAL checkpoint and freelist/FTS compaction when thresholds are met. */
 char *pks_maintain_storage_json(PksHandle *handle, const char *request_json);
 
+/* Returns current index version descriptor, config fingerprint, and pending reindex count. */
+char *pks_index_version_status_json(PksHandle *handle);
+
 void pks_string_free(char *value);
 void pks_close(PksHandle *handle);
 

@@ -219,6 +219,7 @@ actor EmbeddedPKSLibraryIndexer {
     private let fileManager: FileManager
     private let isDataless: @Sendable (URL) -> Bool
     private var lastKnownStampsBySource: [String: [String: FileStamp]] = [:]
+    private var lastKnownConfigFingerprint: String?
 
     init(
         core: EmbeddedPKSCore,
@@ -280,6 +281,15 @@ actor EmbeddedPKSLibraryIndexer {
         // Constrain all indexed files to the granted root, including symlink targets.
         let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        if let versionStatus = try? await core.indexVersionStatus() {
+            if let previousFingerprint = lastKnownConfigFingerprint,
+               previousFingerprint != versionStatus.configFingerprint {
+                lastKnownStampsBySource.removeAll()
+            } else if versionStatus.pendingReindexCount > 0 {
+                lastKnownStampsBySource.removeValue(forKey: source.id)
+            }
+            lastKnownConfigFingerprint = versionStatus.configFingerprint
+        }
         let previousStamps = lastKnownStampsBySource[source.id] ?? [:]
         var nextStamps: [String: FileStamp] = [:]
         nextStamps.reserveCapacity(fileURLs.count)

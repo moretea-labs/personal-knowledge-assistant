@@ -446,3 +446,23 @@ Embedded 侧同样通过 `throw EmbeddedPKSLibraryError.enumerationFailed` 阻�
 | macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testDatalessRootDoesNotEnumerateOrFinalizeExistingIndex` |
 | macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testDatalessSubdirectoryAbortsRefreshWithoutPurgingIndexedChildren` |
 | Host TS Service | `tests/core.test.ts` | Cloud placeholder (`EAGAIN`/deferred) 保留记录不误删；离线根目录 (`ENOENT`) `scanFailed` 阻断软删除并保留诊断错误 |
+
+
+---
+
+## 10. DL-08 Index Versioning、影子重建与回滚契约
+
+### 版本描述符与 Config Fingerprint
+Rust Embedded (`native/pks-core/src/embedded.rs`) 与 Host TS (`src/db/database.ts`) 均在 `index_meta` 表中持久化结构化版本描述符（`index_version_descriptor`）与确定性 SHA-256 指纹（`config_fingerprint`），覆盖全部 6 类索引语义参数：
+- `schemaVersion`、`parserVersion`、`chunkMaxChars` / `chunkOverlapChars`、`embeddingProvider` / `embeddingDimensions`、`tokenizer`、`indexGeneration`（同步映射至 `PRAGMA user_version`）。
+
+### 定向失效与搜索语义一致性
+- **`content_chunks` 作用域**（仅 parser / chunking / embedding 参数变化）：在 `BEGIN IMMEDIATE` 事务内仅将 `deleted_at IS NULL AND index_status != 'metadata_only'` 的活跃正文文档标记为 `content_hash = NULL, index_status = 'pending'`；`metadata_only` 文档（如未抽取正文的 PDF）与软删除墓碑保持不变。
+- **`schema_generation` 作用域**（schema / tokenizer / indexGeneration 变化）：将全部活跃文档（`deleted_at IS NULL`）标记为 `pending`，仍保留软删除墓碑与 Class B 用户数据（`corrections`、`medical_observations`、`structured_records`）。
+- **搜索语义一致性**：增量迁移期间不清空在线 `chunks` / `chunks_fts`，旧索引保持可检索，避免升级窗口期搜索结果“白屏”；客户端（`EmbeddedPKSLibraryIndexer`）检测到 `configFingerprint` 变化或 `pendingReindexCount > 0` 时自动清空内存 mtime/inode 快路径缓存，确保待重建文档被完整重算。
+
+### 影子重建、原子切换、旧 Generation 清理与回滚
+- **影子库创建（`open_shadow_embedded`）**：在主库同目录创建 `<db>.gen-<N>.shadow-<stamp>-<pid>`（同文件系统保证 `rename` 原子性），并从主库复制 Class B 用户数据（`corrections`、已验证 `medical_observations`、`authority='user_correction'` 的 `structured_records`）。
+- **原子切换（`promote_shadow_database`）**：切换前对影子库执行 `PRAGMA quick_check(1)` + `chunks_fts` `integrity-check` + `PRAGMA wal_checkpoint(TRUNCATE)` 刷盘；随后将旧主库（含 `-wal`/`-shm`）原子移至 `<db>.gen-<old>.prev-<stamp>` 作为回滚快照，再将影子库原子 `rename` 为主库路径；若切换中途失败自动还原旧快照。
+- **旧 Generation 清理（`cleanup_stale_generations`）**：自动清理残留 `.gen-*.shadow-*` 临时文件及超出 `keep_rollback_count` 配额的旧 `.gen-*.prev-*` 快照（含伴随 `-wal`/`-shm`），绝不删除在线主库或 `.corrupt-*` 隔离样本。
+- **回滚（`rollback_shadow_database`）**：校验回滚快照完整性后原子换回主库路径，确保升级异常时可一键回退到上一可用 generation。

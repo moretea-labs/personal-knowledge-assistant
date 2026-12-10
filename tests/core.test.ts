@@ -980,3 +980,48 @@ test('PKSService multi-round churn soak keeps host index and storage bounded wit
     x.svc.db.close();
   }
 });
+
+
+test('DL-08 host index version config fingerprint and targeted invalidation preserve live chunks and tombstones', async () => {
+  const { unlink } = await import('node:fs/promises');
+  const x = await setup();
+  try {
+    await writeFile(join(x.docs, 'keep.md'), '# Keep\nHostDL08SearchableBody');
+    await writeFile(join(x.docs, 'gone.md'), '# Gone\nWillBeDeleted');
+    await x.svc.sync();
+
+    // Soft-delete gone.md
+    await unlink(join(x.docs, 'gone.md'));
+    await x.svc.sync();
+
+    const status0 = x.svc.db.getIndexVersionStatus();
+    assert.equal(status0.configFingerprint.length, 64);
+    assert.equal(status0.invalidationScope, 'none');
+    assert.equal(status0.pendingReindexCount, 0);
+
+    // 1) Chunking change -> targeted content_chunks invalidation, preserving live chunks & tombstones
+    const vChunk = { ...status0.version, chunkMaxChars: 2048 };
+    const r1 = x.svc.db.reconcileIndexVersion(vChunk);
+    assert.equal(r1.invalidationScope, 'content_chunks');
+    assert.equal(r1.previousFingerprint, status0.configFingerprint);
+
+    const status1 = x.svc.db.getIndexVersionStatus();
+    assert.equal(status1.pendingReindexCount, 1);
+    const liveHits = await x.svc.search('HostDL08SearchableBody', { mode: 'fts' });
+    assert.ok(liveHits.length >= 1, 'live chunks remain searchable during incremental migration');
+
+    const goneRow = x.svc.db.db.prepare("SELECT index_status FROM documents WHERE title='gone.md'").get() as any;
+    assert.equal(goneRow?.index_status, 'deleted');
+
+    // Idempotent repeat
+    const r1Repeat = x.svc.db.reconcileIndexVersion(vChunk);
+    assert.equal(r1Repeat.invalidationScope, 'none');
+
+    // 2) Generation upgrade -> schema_generation invalidation
+    const vGen2 = { ...vChunk, indexGeneration: 2 };
+    const r2 = x.svc.db.reconcileIndexVersion(vGen2);
+    assert.equal(r2.invalidationScope, 'schema_generation');
+  } finally {
+    x.svc.db.close();
+  }
+});

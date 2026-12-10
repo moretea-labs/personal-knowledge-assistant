@@ -1,8 +1,41 @@
 // @ts-nocheck
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { statSync, statfsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensureDir } from '../util/fs.js';
+
+export interface HostIndexVersionDescriptor {
+  schemaVersion: number;
+  parserVersion: number;
+  chunkMaxChars: number;
+  chunkOverlapChars: number;
+  embeddingProvider: string;
+  embeddingDimensions: number;
+  tokenizer: string;
+  indexGeneration: number;
+}
+
+export function defaultHostIndexVersion(
+  embeddingProvider = 'hash-ngram-v1-256',
+  embeddingDimensions = 256
+): HostIndexVersionDescriptor {
+  return {
+    schemaVersion: 1,
+    parserVersion: 1,
+    chunkMaxChars: 1800,
+    chunkOverlapChars: 180,
+    embeddingProvider,
+    embeddingDimensions,
+    tokenizer: 'unicode61 remove_diacritics 2',
+    indexGeneration: 1,
+  };
+}
+
+export function computeHostIndexConfigFingerprint(v: HostIndexVersionDescriptor): string {
+  const canonical = `schema=${v.schemaVersion}|parser=${v.parserVersion}|chunk=${v.chunkMaxChars}:${v.chunkOverlapChars}|emb=${v.embeddingProvider}:${v.embeddingDimensions}|tok=${v.tokenizer}|gen=${v.indexGeneration}`;
+  return createHash('sha256').update(canonical).digest('hex');
+}
 
 export class KnowledgeDB {
   db!: DatabaseSync;
@@ -37,8 +70,89 @@ CREATE TABLE IF NOT EXISTS corrections(id TEXT PRIMARY KEY,target_id TEXT NOT NU
 CREATE TABLE IF NOT EXISTS sync_state(source_id TEXT PRIMARY KEY,cursor TEXT,last_scan_at TEXT,last_error TEXT,stats_json TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS collections(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,description TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS document_collections(document_id TEXT NOT NULL,collection_id TEXT NOT NULL,PRIMARY KEY(document_id,collection_id));
+CREATE TABLE IF NOT EXISTS index_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT NOT NULL);
 `);
     for(const sql of ["ALTER TABLE chunks ADD COLUMN embedding_provider TEXT","ALTER TABLE chunks ADD COLUMN embedding_dim INTEGER"]){try{this.db.exec(sql);}catch{}}
+    this.reconcileIndexVersion(defaultHostIndexVersion());
+  }
+  reconcileIndexVersion(expected: HostIndexVersionDescriptor = defaultHostIndexVersion()) {
+    const now = new Date().toISOString();
+    const expectedFp = computeHostIndexConfigFingerprint(expected);
+    const expectedJson = JSON.stringify(expected);
+    const uvRow = this.db.prepare('PRAGMA user_version').get() as any;
+    const currentGen = Number(uvRow ? Object.values(uvRow)[0] ?? 0 : 0);
+    const storedDescRow = this.db.prepare("SELECT value FROM index_meta WHERE key='index_version_descriptor'").get() as any;
+    const storedFpRow = this.db.prepare("SELECT value FROM index_meta WHERE key='config_fingerprint'").get() as any;
+    const storedDescJson: string | null = storedDescRow?.value ?? null;
+    const storedFp: string | null = storedFpRow?.value ?? null;
+
+    const writeMeta = (prevFp: string | null, scope: string) => {
+      const upsert = this.db.prepare(
+        'INSERT INTO index_meta(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at'
+      );
+      upsert.run('index_version_descriptor', expectedJson, now);
+      upsert.run('config_fingerprint', expectedFp, now);
+      upsert.run('last_invalidation_scope', scope, now);
+      if (prevFp) upsert.run('previous_fingerprint', prevFp, now);
+      this.db.exec(`PRAGMA user_version = ${Math.trunc(expected.indexGeneration)}`);
+    };
+
+    if ((currentGen === 0 && !storedDescJson) || (currentGen === expected.indexGeneration && !storedDescJson && !storedFp)) {
+      writeMeta(null, 'none');
+      return { invalidationScope: 'none' as const, configFingerprint: expectedFp, previousFingerprint: null as string | null };
+    }
+    if (currentGen === expected.indexGeneration && storedFp === expectedFp) {
+      return { invalidationScope: 'none' as const, configFingerprint: expectedFp, previousFingerprint: null as string | null };
+    }
+
+    let prevDesc: HostIndexVersionDescriptor | null = null;
+    try { prevDesc = storedDescJson ? JSON.parse(storedDescJson) : null; } catch {}
+    const isContentOnly =
+      prevDesc &&
+      prevDesc.schemaVersion === expected.schemaVersion &&
+      prevDesc.indexGeneration === expected.indexGeneration &&
+      prevDesc.tokenizer === expected.tokenizer &&
+      (prevDesc.parserVersion !== expected.parserVersion ||
+        prevDesc.chunkMaxChars !== expected.chunkMaxChars ||
+        prevDesc.chunkOverlapChars !== expected.chunkOverlapChars ||
+        prevDesc.embeddingProvider !== expected.embeddingProvider ||
+        prevDesc.embeddingDimensions !== expected.embeddingDimensions);
+    const scope = isContentOnly ? ('content_chunks' as const) : ('schema_generation' as const);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (scope === 'content_chunks') {
+        this.db.prepare("UPDATE documents SET content_hash=NULL, index_status='pending' WHERE deleted_at IS NULL AND index_status != 'metadata_only'").run();
+      } else {
+        this.db.prepare("UPDATE documents SET content_hash=NULL, index_status='pending' WHERE deleted_at IS NULL").run();
+      }
+      writeMeta(storedFp, scope);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+    return { invalidationScope: scope, configFingerprint: expectedFp, previousFingerprint: storedFp };
+  }
+  getIndexVersionStatus() {
+    const readMeta = (key: string): string | null => {
+      const row = this.db.prepare('SELECT value FROM index_meta WHERE key=?').get(key) as any;
+      return row?.value ?? null;
+    };
+    let version = defaultHostIndexVersion();
+    const raw = readMeta('index_version_descriptor');
+    if (raw) { try { version = JSON.parse(raw); } catch {} }
+    const configFingerprint = readMeta('config_fingerprint') || computeHostIndexConfigFingerprint(version);
+    const previousFingerprint = readMeta('previous_fingerprint');
+    const invalidationScope = readMeta('last_invalidation_scope') || 'none';
+    const pendingRow = this.db.prepare("SELECT COUNT(*) n FROM documents WHERE deleted_at IS NULL AND index_status='pending'").get() as any;
+    return {
+      version,
+      configFingerprint,
+      previousFingerprint,
+      invalidationScope,
+      pendingReindexCount: Number(pendingRow?.n ?? 0),
+    };
   }
   // SQLite is the one cross-process write coordinator. Yield between BUSY attempts
   // instead of blocking another connection's asynchronous filesystem operation.

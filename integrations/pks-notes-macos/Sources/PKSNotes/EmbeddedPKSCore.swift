@@ -82,6 +82,26 @@ struct EmbeddedPKSExpiredIndexPurgeResult: Decodable, Sendable, Equatable {
     let purgedSyncStates: Int
 }
 
+struct EmbeddedPKSIndexVersion: Decodable, Sendable, Equatable {
+    let schemaVersion: UInt32
+    let parserVersion: UInt32
+    let chunkMaxChars: Int
+    let chunkOverlapChars: Int
+    let embeddingProvider: String
+    let embeddingDimensions: Int
+    let tokenizer: String
+    let indexGeneration: Int64
+}
+
+struct EmbeddedPKSIndexVersionStatus: Decodable, Sendable, Equatable {
+    let contractVersion: Int
+    let version: EmbeddedPKSIndexVersion
+    let configFingerprint: String
+    let previousFingerprint: String?
+    let invalidationScope: String
+    let pendingReindexCount: Int
+}
+
 enum EmbeddedPKSCoreError: Error {
     case unavailable
     case openFailed
@@ -312,6 +332,19 @@ actor EmbeddedPKSCore {
         return result
     }
 
+    func indexVersionStatus() throws -> EmbeddedPKSIndexVersionStatus {
+        guard let raw = pks_index_version_status_json(handle) else {
+            throw EmbeddedPKSCoreError.operationFailed
+        }
+        defer { pks_string_free(raw) }
+        let data = Data(String(cString: raw).utf8)
+        let result = try decoder.decode(EmbeddedPKSIndexVersionStatus.self, from: data)
+        guard result.contractVersion == 1 else {
+            throw EmbeddedPKSCoreError.unsupportedContract
+        }
+        return result
+    }
+
     private func call(
         _ request: Data,
         using function: (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
@@ -376,6 +409,10 @@ actor EmbeddedPKSCore {
 
     @discardableResult
     func purgeExpiredIndexData(retentionDays: UInt32 = 30) throws -> EmbeddedPKSExpiredIndexPurgeResult {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    func indexVersionStatus() throws -> EmbeddedPKSIndexVersionStatus {
         throw EmbeddedPKSCoreError.unavailable
     }
 }

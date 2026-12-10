@@ -486,3 +486,230 @@ fn index_generation_upgrade_invalidates_active_hashes_and_preserves_tombstones()
     drop(conn);
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn index_version_config_fingerprint_and_targeted_invalidation() {
+    let root = std::env::temp_dir().join(format!("pks-dl08-fp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let path = root.join("knowledge.db");
+    let mut core = PksHandle::open_embedded(&path).unwrap();
+
+    let status0 = core.index_version_status().unwrap();
+    assert_eq!(status0.version, pks_core::EmbeddedIndexVersion::current());
+    assert_eq!(status0.config_fingerprint.len(), 64);
+    assert_eq!(status0.invalidation_scope, "none");
+    assert_eq!(status0.pending_reindex_count, 0);
+
+    let root_uri = root.join("vault").display().to_string();
+    core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+        contract_version: Some(1),
+        source_id: "dl08_src".into(),
+        source_type: "local".into(),
+        source_name: Some("DL08".into()),
+        root_uri: Some(root_uri.clone()),
+        uri: format!("{root_uri}/note.md"),
+        title: "Quantum Note".into(),
+        text: Some("# Quantum\nStable searchable chunk body".into()),
+        created_at: None,
+        modified_at: None,
+        document_type: Some("note".into()),
+        tags: vec![],
+        index_status: Some("indexed".into()),
+    })
+    .unwrap();
+    core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+        contract_version: Some(1),
+        source_id: "dl08_src".into(),
+        source_type: "local".into(),
+        source_name: Some("DL08".into()),
+        root_uri: Some(root_uri.clone()),
+        uri: format!("{root_uri}/paper.pdf"),
+        title: "Paper.pdf".into(),
+        text: None,
+        created_at: None,
+        modified_at: None,
+        document_type: Some("pdf".into()),
+        tags: vec![],
+        index_status: Some("metadata_only".into()),
+    })
+    .unwrap();
+    core.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+        contract_version: Some(1),
+        source_id: "dl08_src".into(),
+        source_type: "local".into(),
+        source_name: Some("DL08".into()),
+        root_uri: Some(root_uri.clone()),
+        uri: format!("{root_uri}/gone.md"),
+        title: "Gone".into(),
+        text: Some("Removed body".into()),
+        created_at: None,
+        modified_at: None,
+        document_type: Some("note".into()),
+        tags: vec![],
+        index_status: Some("indexed".into()),
+    })
+    .unwrap();
+    core.finalize_embedded_source(&pks_core::FinalizeSourceRequest {
+        contract_version: Some(1),
+        source_id: "dl08_src".into(),
+        seen_uris: vec![format!("{root_uri}/note.md"), format!("{root_uri}/paper.pdf")],
+    })
+    .unwrap();
+    drop(core);
+
+    // 1) Chunking config change triggers targeted `content_chunks` invalidation:
+    // active content note becomes pending, metadata_only PDF stays metadata_only,
+    // tombstone stays deleted, and existing chunks remain searchable until reindex.
+    let conn = Connection::open(&path).unwrap();
+    let mut chunk_v2 = pks_core::EmbeddedIndexVersion::current();
+    chunk_v2.chunk_max_chars = 2_048;
+    let scope1 = PksHandle::reconcile_index_version(&conn, &chunk_v2).unwrap();
+    assert_eq!(scope1, "content_chunks");
+
+    let note_status: String = conn
+        .query_row("SELECT index_status FROM documents WHERE title='Quantum Note'", [], |r| r.get(0))
+        .unwrap();
+    let pdf_status: String = conn
+        .query_row("SELECT index_status FROM documents WHERE title='Paper.pdf'", [], |r| r.get(0))
+        .unwrap();
+    let gone_status: String = conn
+        .query_row("SELECT index_status FROM documents WHERE title='Gone'", [], |r| r.get(0))
+        .unwrap();
+    let live_chunks: i64 = conn
+        .query_row("SELECT COUNT(*) FROM chunks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(note_status, "pending");
+    assert_eq!(pdf_status, "metadata_only");
+    assert_eq!(gone_status, "deleted");
+    assert!(live_chunks >= 1, "existing chunks must remain searchable during incremental migration");
+
+    // Idempotent second call with same config.
+    let scope1_repeat = PksHandle::reconcile_index_version(&conn, &chunk_v2).unwrap();
+    assert_eq!(scope1_repeat, "none");
+
+    // 2) Generation upgrade triggers `schema_generation` invalidation across all active docs
+    // while still preserving tombstones.
+    let mut gen_v2 = chunk_v2.clone();
+    gen_v2.index_generation = 2;
+    let scope2 = PksHandle::reconcile_index_version(&conn, &gen_v2).unwrap();
+    assert_eq!(scope2, "schema_generation");
+    let pdf_status_after_gen: String = conn
+        .query_row("SELECT index_status FROM documents WHERE title='Paper.pdf'", [], |r| r.get(0))
+        .unwrap();
+    let gone_status_after_gen: String = conn
+        .query_row("SELECT index_status FROM documents WHERE title='Gone'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(pdf_status_after_gen, "pending");
+    assert_eq!(gone_status_after_gen, "deleted");
+
+    drop(conn);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shadow_rebuild_atomic_promote_cleanup_and_rollback() {
+    let root = std::env::temp_dir().join(format!("pks-dl08-shadow-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let live_path = root.join("knowledge.db");
+    let root_uri = root.join("vault").display().to_string();
+
+    // Populate live DB (generation 1) + a Class B user correction row.
+    {
+        let mut live = PksHandle::open_embedded(&live_path).unwrap();
+        live.index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+            contract_version: Some(1),
+            source_id: "shadow_src".into(),
+            source_type: "local".into(),
+            source_name: Some("Shadow".into()),
+            root_uri: Some(root_uri.clone()),
+            uri: format!("{root_uri}/v1.md"),
+            title: "V1 Doc".into(),
+            text: Some("Original generation one content".into()),
+            created_at: None,
+            modified_at: None,
+            document_type: Some("note".into()),
+            tags: vec![],
+            index_status: Some("indexed".into()),
+        })
+        .unwrap();
+    }
+    {
+        let conn = Connection::open(&live_path).unwrap();
+        conn.execute(
+            "INSERT INTO corrections(id,target_id,field,old_value,new_value,reason,created_at)
+             VALUES('corr-1','doc-1','title','old','new','user fix','2026-12-10T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    }
+
+    // Plant stale shadow and old rollback artifacts to verify cleanup.
+    let stale_shadow = root.join("knowledge.db.gen-1.shadow-000001-999");
+    let old_prev = root.join("knowledge.db.gen-0.prev-000001");
+    fs::write(&stale_shadow, b"stale").unwrap();
+    fs::write(&old_prev, b"old-prev").unwrap();
+
+    // Build shadow DB for generation 2.
+    let mut v2 = pks_core::EmbeddedIndexVersion::current();
+    v2.index_generation = 2;
+    let shadow_path = {
+        let (mut shadow, spath) = PksHandle::open_shadow_embedded(&live_path, &v2).unwrap();
+        shadow
+            .index_embedded_document(&pks_core::EmbeddedDocumentRequest {
+                contract_version: Some(1),
+                source_id: "shadow_src".into(),
+                source_type: "local".into(),
+                source_name: Some("Shadow".into()),
+                root_uri: Some(root_uri.clone()),
+                uri: format!("{root_uri}/v2.md"),
+                title: "V2 Doc".into(),
+                text: Some("Rebuilt generation two content".into()),
+                created_at: None,
+                modified_at: None,
+                document_type: Some("note".into()),
+                tags: vec![],
+                index_status: Some("indexed".into()),
+            })
+            .unwrap();
+        spath
+    };
+
+    // Promote shadow DB atomically, keeping 1 rollback snapshot.
+    let promoted = PksHandle::promote_shadow_database(&live_path, &shadow_path, 1).unwrap();
+    assert!(promoted.promoted);
+    let rollback_path = promoted.rollback_path.expect("rollback snapshot should be retained");
+    assert!(promoted.cleaned_stale_files >= 2);
+    assert!(!stale_shadow.exists());
+    assert!(!old_prev.exists());
+
+    // Verify promoted live DB has generation 2, V2 Doc, and preserved Class B correction.
+    {
+        let conn = Connection::open(&live_path).unwrap();
+        let generation: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(generation, 2);
+        let v2_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM documents WHERE title='V2 Doc'", [], |r| r.get(0))
+            .unwrap();
+        let corr_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM corrections WHERE id='corr-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v2_count, 1);
+        assert_eq!(corr_count, 1);
+    }
+
+    // Roll back to generation 1 snapshot and verify V1 Doc is restored.
+    let rolled_back = PksHandle::rollback_shadow_database(&live_path, &rollback_path).unwrap();
+    assert!(rolled_back);
+    {
+        let conn = Connection::open(&live_path).unwrap();
+        let generation: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(generation, 1);
+        let v1_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM documents WHERE title='V1 Doc'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v1_count, 1);
+    }
+
+    fs::remove_dir_all(root).unwrap();
+}

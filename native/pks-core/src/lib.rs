@@ -1,11 +1,12 @@
 mod embedded;
 
 pub use embedded::{
-    EmbeddedDocumentRequest, EmbeddedIndexResponse, EmbeddedRecoveryResult,
-    EmbeddedStorageMaintenance,
+    EMBEDDED_INDEX_GENERATION, EMBEDDED_PARSER_VERSION, EMBEDDED_SCHEMA_VERSION,
+    EMBEDDED_TOKENIZER, EmbeddedDocumentRequest, EmbeddedIndexResponse, EmbeddedIndexVersion,
+    EmbeddedIndexVersionStatus, EmbeddedRecoveryResult, EmbeddedStorageMaintenance,
     ExpiredIndexPurgeResult, FinalizeSourceRequest, FinalizeSourceResponse,
-    PurgeExpiredIndexDataRequest, PurgeExpiredIndexDataResponse, PurgeSourceRequest,
-    MaintainStorageRequest, MaintainStorageResponse, PurgeSourceResponse,
+    MaintainStorageRequest, MaintainStorageResponse, PurgeExpiredIndexDataRequest,
+    PurgeExpiredIndexDataResponse, PurgeSourceRequest, PurgeSourceResponse, ShadowPromoteResult,
 };
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
