@@ -205,7 +205,9 @@ The architecture is implemented, but the following are still separate acceptance
   - macOS `EmbeddedPKSLibrarySettingsModel` + `GlobalSearchSettingsView` and iPadOS `IPadWorkspaceCoordinator` expose compact local diagnostics and essential maintenance actions (**Clear Caches**, **Optimize**, **Rebuild Index**, **Check Integrity** backed by `pks_check_integrity_json`).
 
 ### Benchmark & Churn Soak Baselines (`DL-15`, `DL-16`)
-- **Rust embedded benchmark**: `cargo run --manifest-path native/pks-core/Cargo.toml --release --example bench_embedded` (`SCALE=1000` and `SCALE=10000` baselines recorded on `main`).
+- **DL-15 baseline report**: [`docs/DL-15-BASELINE-REPORT.md`](DL-15-BASELINE-REPORT.md) records isolated `1k / 10k / 50k / 100k` Rust baselines, specialized long-doc/200p-PDF/2k-mindmap metrics, Swift `LeafspanShared` release timings, Node `benchmark:metadata` (`20k`) timings, and initial regression budgets.
+- **Rust embedded benchmark**: `cargo run --manifest-path native/pks-core/Cargo.toml --release --example bench_embedded -- --scales 1000,10000,50000,100000 --specialized --json`.
+- **Swift scale baseline tests**: `swift test --package-path integrations/leafspan-shared -c release --filter DL15ScaleBaselineTests`.
 - **Rust 10-round soak**: `cargo test --manifest-path native/pks-core/Cargo.toml --release storage_maintenance` (bounded size, zero ghost hits).
 - **Host 5-round soak**: `npm test` (`tests/core.test.ts` multi-round churn soak).
 

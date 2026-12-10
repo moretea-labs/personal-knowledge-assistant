@@ -1250,14 +1250,16 @@ impl PksHandle {
             ],
         )?;
         if requires_reindex {
-            tx.execute(
-                "DELETE FROM chunks_fts WHERE document_id=?1",
-                params![document_id],
-            )?;
-            tx.execute(
-                "DELETE FROM chunks WHERE document_id=?1",
-                params![document_id],
-            )?;
+            if existing.is_some() {
+                tx.execute(
+                    "DELETE FROM chunks_fts WHERE document_id=?1",
+                    params![document_id],
+                )?;
+                tx.execute(
+                    "DELETE FROM chunks WHERE document_id=?1",
+                    params![document_id],
+                )?;
+            }
 
             for chunk in prepared {
                 let chunk_hash = digest_hex(&chunk.text);
