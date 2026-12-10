@@ -859,6 +859,9 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Elbow": "折线",
         "Switch global connector line style": "全局切换连线类型",
         "Connector style": "已切换连线",
+        "Workspace access expired or was revoked. Choose the folder again to reauthorize.": "工作区访问权限已过期或被撤销，请重新选择文件夹授权。",
+        "Workspace folder is currently unavailable offline in iCloud Drive.": "工作区文件夹当前在 iCloud 云盘中处于离线不可用状态。",
+        "The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.": "该文件存在尚未解决的 iCloud / 文件提供程序冲突。请先解决冲突或另存副本后再覆盖。",
     ]
 }
 

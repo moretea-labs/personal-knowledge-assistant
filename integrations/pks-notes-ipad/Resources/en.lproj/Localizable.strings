@@ -435,3 +435,5 @@
 "Actual Size" = "Actual Size";
 "Could not create PDF export file." = "Could not create PDF export file.";
 "Edit Mind Map" = "Edit Mind Map";
+"Workspace folder could not be found. Choose it again." = "Workspace folder could not be found. Choose it again.";
+"Workspace permission expired or was revoked. Choose the folder again to reauthorize." = "Workspace permission expired or was revoked. Choose the folder again to reauthorize.";

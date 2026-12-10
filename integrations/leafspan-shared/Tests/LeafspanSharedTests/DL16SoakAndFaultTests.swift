@@ -100,9 +100,10 @@ final class DL16SoakAndFaultTests: XCTestCase {
         let localSha = try sha256(localNote)
         let placeholderSha = try sha256(placeholder)
 
-        // Conflict scanner must not crash on placeholder stub
+        // Conflict scanner detects .icloud placeholder stub without crashing
         let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
-        XCTAssertTrue(conflicts.isEmpty)
+        XCTAssertEqual(conflicts.count, 1)
+        XCTAssertEqual(conflicts.first?.kind, .evictedPlaceholder)
 
         // Search over local entries succeeds and ignores unmaterialized placeholder
         let entries = LeafspanSearchEntry.entries(from: [

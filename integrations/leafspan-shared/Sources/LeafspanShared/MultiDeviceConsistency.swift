@@ -229,6 +229,11 @@ public enum LeafspanCloudConflictDetector: Sendable {
         return values?.ubiquitousItemDownloadingStatus == .notDownloaded
     }
 
+    private static func isHiddenICloudPlaceholderFilename(_ filename: String) -> Bool {
+        filename.hasPrefix(".") && filename.hasSuffix(".icloud")
+    }
+
+
     public static func isConflictCopyFilename(_ filename: String) -> Bool {
         filename.contains(" (Conflict ")
     }
@@ -249,7 +254,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
                 conflictCopyURLs: []
             )
         }
-        if isEvictedCloudPlaceholder(at: url) {
+        if isEvictedCloudPlaceholder(at: url) || isHiddenICloudPlaceholderFilename(url.lastPathComponent) {
             return LeafspanCloudConflictItem(
                 url: url,
                 relativePath: relativePath,
@@ -281,8 +286,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
                 .isRegularFileKey,
                 .ubiquitousItemHasUnresolvedConflictsKey,
                 .ubiquitousItemDownloadingStatusKey
-            ],
-            options: [.skipsHiddenFiles]
+            ]
         ) else {
             return []
         }
