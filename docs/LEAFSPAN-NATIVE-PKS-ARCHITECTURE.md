@@ -200,7 +200,9 @@ The architecture is implemented, but the following are still separate acceptance
 ### Cache & Attachment Governance (`DL-09`, `DL-10`, `DL-12`)
 - **Memory-bounded caches**: iPad `IPadPDFDocumentMemoryCache` (96 MiB), `IPadPageThumbMemoryCache` (32 MiB), and `IPadEditorialMarkdownReader.preparedCache` (8 MiB) enforce byte-cost accounting and clear on `UIApplication.didReceiveMemoryWarningNotification`; macOS `LocalAttachmentImageCache` enforces a 96 MiB byte-cost budget.
 - **Read-only attachment audit**: `LeafspanAttachmentAuditor.audit(workspaceRoot:)` is wired into macOS Library Settings (`Check Orphaned Attachments`) and reports unreferenced assets without deleting files.
-- **Diagnostics & manual action**: macOS Library Settings displays derived index size (`.db` + `-wal` + `-shm`) and exposes **Optimize Index** (`purgeExpiredIndexData` + `maintainStorage`).
+- **Diagnostics & manual action (`DL-12`)**:
+  - `LeafspanShared/MaintenanceDiagnostics.swift` defines `LeafspanStorageInventorySnapshot` (separating `canonicalDocumentsBytes` from `reclaimableBytes`), `LeafspanMaintenanceStatus` (`autoMaintenanceEnabled` default `true`, `lastSuccessAt`, `lastErrorSummary`, `deferredCount`, `lastIntegrityStatus`), `LeafspanTempAndCacheCleaner`, and `LeafspanLocalDiagnosticsReport` (privacy-safe: `uploadsContent == false`, `includesDocumentBodies == false`, paths redacted).
+  - macOS `EmbeddedPKSLibrarySettingsModel` + `GlobalSearchSettingsView` and iPadOS `IPadWorkspaceCoordinator` expose compact local diagnostics and essential maintenance actions (**Clear Caches**, **Optimize**, **Rebuild Index**, **Check Integrity** backed by `pks_check_integrity_json`).
 
 ### Benchmark & Churn Soak Baselines (`DL-15`, `DL-16`)
 - **Rust embedded benchmark**: `cargo run --manifest-path native/pks-core/Cargo.toml --release --example bench_embedded` (`SCALE=1000` and `SCALE=10000` baselines recorded on `main`).

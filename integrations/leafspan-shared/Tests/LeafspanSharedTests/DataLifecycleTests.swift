@@ -601,4 +601,82 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertTrue(parity.macOSOnlyCapabilities.contains("embedded_pks_rust_fts_semantic_index"))
         XCTAssertTrue(parity.iPadOSOnlyCapabilities.contains("apple_pencil_kit_handwritten_studio"))
     }
+
+    func testStorageInventoryDiagnosticsAndPrivacySafeRedaction() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-DL12-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let ws = base.appendingPathComponent("Workspace", isDirectory: true)
+        let cacheDir = base.appendingPathComponent("Caches/Leafspan", isDirectory: true)
+        let trashDir = ws.appendingPathComponent(".leafspan/attachment-trash/item1", isDirectory: true)
+        let wsTmpDir = ws.appendingPathComponent(".leafspan/tmp", isDirectory: true)
+        let dbDir = base.appendingPathComponent("PKS", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: wsTmpDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dbDir, withIntermediateDirectories: true)
+
+        let noteURL = ws.appendingPathComponent("SecretNote.md")
+        try Data(repeating: 0x41, count: 1200).write(to: noteURL)
+        try Data(repeating: 0x42, count: 300).write(to: trashDir.appendingPathComponent("trashed.png"))
+        try Data(repeating: 0x43, count: 400).write(to: cacheDir.appendingPathComponent("thumb.png"))
+        try Data(repeating: 0x44, count: 250).write(to: wsTmpDir.appendingPathComponent("partial.tmp"))
+        let dbURL = dbDir.appendingPathComponent("knowledge.db")
+        try Data(repeating: 0x45, count: 800).write(to: dbURL)
+        try Data(repeating: 0x46, count: 150).write(to: dbDir.appendingPathComponent("knowledge.db.corrupt-123"))
+
+        let snapshot = LeafspanStorageInventoryScanner.scan(
+            workspaceRoots: [ws],
+            indexDatabaseURL: dbURL,
+            cacheDirectories: [cacheDir],
+            indexReclaimableBytes: 100
+        )
+
+        XCTAssertEqual(snapshot.canonicalDocumentCount, 1)
+        XCTAssertEqual(snapshot.canonicalDocumentsBytes, 1200)
+        XCTAssertEqual(snapshot.indexBytes, 800)
+        XCTAssertEqual(snapshot.cacheBytes, 400)
+        XCTAssertEqual(snapshot.historyBytes, 300)
+        XCTAssertEqual(snapshot.tempFilesBytes, 400)
+        // Reclaimable = cache (400) + temp (400) + indexReclaimable (100) = 900; excludes canonical (1200) & history (300)
+        XCTAssertEqual(snapshot.reclaimableBytes, 900)
+
+        let status = LeafspanMaintenanceStatus(
+            autoMaintenanceEnabled: true,
+            lastSuccessAt: Date(),
+            lastErrorSummary: LeafspanPrivacySafeDiagnostics.sanitizeText("Failed opening /Users/alice/Notes/SecretNote.md"),
+            deferredCount: 2,
+            lastIntegrityCheckAt: Date(),
+            lastIntegrityStatus: .healthy
+        )
+        XCTAssertTrue(status.autoMaintenanceEnabled)
+        XCTAssertFalse(status.lastErrorSummary?.contains("/Users/alice") ?? true)
+        XCTAssertTrue(status.lastErrorSummary?.contains("<redacted-path>") ?? false)
+
+        let report = LeafspanLocalDiagnosticsReport(
+            platform: "macOS",
+            workspaceRoots: [ws],
+            inventory: snapshot,
+            status: status
+        )
+        XCTAssertFalse(report.uploadsContent)
+        XCTAssertFalse(report.includesDocumentBodies)
+        XCTAssertEqual(report.workspaceCount, 1)
+        let summary = report.formattedSummary(chinese: false)
+        XCTAssertFalse(summary.contains("SecretNote"))
+        XCTAssertFalse(summary.contains(ws.path))
+
+        let reclaimed = LeafspanTempAndCacheCleaner.clearRebuildableCaches(
+            cacheDirectories: [cacheDir],
+            workspaceRoots: [ws],
+            indexDatabaseURL: dbURL
+        )
+        XCTAssertEqual(reclaimed, 800)
+        XCTAssertTrue(fm.fileExists(atPath: noteURL.path))
+        XCTAssertTrue(fm.fileExists(atPath: trashDir.appendingPathComponent("trashed.png").path))
+        XCTAssertFalse(fm.fileExists(atPath: cacheDir.appendingPathComponent("thumb.png").path))
+        XCTAssertFalse(fm.fileExists(atPath: wsTmpDir.appendingPathComponent("partial.tmp").path))
+    }
 }

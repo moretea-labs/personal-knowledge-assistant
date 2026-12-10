@@ -41,6 +41,9 @@ char *pks_maintain_storage_json(PksHandle *handle, const char *request_json);
 /* Returns current index version descriptor, config fingerprint, and pending reindex count. */
 char *pks_index_version_status_json(PksHandle *handle);
 
+/* Runs non-destructive SQLite quick_check + FTS5 integrity-check and returns JSON status. */
+char *pks_check_integrity_json(PksHandle *handle);
+
 void pks_string_free(char *value);
 void pks_close(PksHandle *handle);
 

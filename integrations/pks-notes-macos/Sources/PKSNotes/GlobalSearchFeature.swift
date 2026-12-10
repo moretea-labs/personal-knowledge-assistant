@@ -2223,6 +2223,15 @@ struct GlobalSearchSettingsView: View {
 
     private var chinese: Bool { AppLanguage.current.resolved == .simplifiedChinese }
 
+    private func integrityLabel(_ status: LeafspanIntegrityStatus) -> String {
+        switch status {
+        case .healthy: return chinese ? "正常" : "Healthy"
+        case .corrupt: return chinese ? "异常" : "Corrupt"
+        case .unavailable: return chinese ? "不可用" : "Unavailable"
+        case .unknown: return chinese ? "未检查" : "Not checked"
+        }
+    }
+
     var body: some View {
         Form {
             Section(chinese ? "搜索资料库" : "Search Library") {
@@ -2402,6 +2411,88 @@ struct GlobalSearchSettingsView: View {
                 }
             }
 
+            Section(chinese ? "维护与本地诊断" : "Maintenance & Diagnostics") {
+                Toggle(
+                    chinese ? "自动维护（默认开启）" : "Automatic maintenance",
+                    isOn: Binding(
+                        get: { librarySettings.maintenanceStatus.autoMaintenanceEnabled },
+                        set: { librarySettings.setAutoMaintenanceEnabled($0) }
+                    )
+                )
+
+                if let inventory = librarySettings.storageInventory {
+                    let fmt: (UInt64) -> String = { bytes in
+                        ByteCountFormatter.string(
+                            fromByteCount: Int64(min(bytes, UInt64(Int64.max))),
+                            countStyle: .file
+                        )
+                    }
+                    HStack {
+                        Text(chinese ? "原始文档（不纳入清理）" : "Original Documents (Excluded)")
+                        Spacer()
+                        Text("\(fmt(inventory.canonicalDocumentsBytes)) (\(inventory.canonicalDocumentCount))")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+
+                    HStack {
+                        Text(chinese ? "可清理空间" : "Reclaimable Space")
+                        Spacer()
+                        Text(fmt(inventory.reclaimableBytes))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+
+                    Text(
+                        chinese
+                            ? "索引 \(fmt(inventory.indexBytes)) · 缓存 \(fmt(inventory.cacheBytes)) · 历史/回收站 \(fmt(inventory.historyBytes)) · 临时 \(fmt(inventory.tempFilesBytes))"
+                            : "Index \(fmt(inventory.indexBytes)) · Caches \(fmt(inventory.cacheBytes)) · History/Trash \(fmt(inventory.historyBytes)) · Temp \(fmt(inventory.tempFilesBytes))"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+
+                let mStatus = librarySettings.maintenanceStatus
+                let lastSuccessText = mStatus.lastSuccessAt.map {
+                    DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short)
+                } ?? (chinese ? "尚未执行" : "Never")
+                Text(
+                    chinese
+                        ? "上次成功：\(lastSuccessText) · 延迟待下载：\(mStatus.deferredCount) · 完整性：\(integrityLabel(mStatus.lastIntegrityStatus))"
+                        : "Last success: \(lastSuccessText) · Deferred: \(mStatus.deferredCount) · Integrity: \(integrityLabel(mStatus.lastIntegrityStatus))"
+                )
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+                if let err = mStatus.lastErrorSummary, !err.isEmpty {
+                    Text(chinese ? "最近错误：\(err)" : "Last error: \(err)")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
+
+                HStack(spacing: 8) {
+                    Button(chinese ? "清理缓存" : "Clear Caches") {
+                        Task { await librarySettings.clearRebuildableCaches() }
+                    }
+                    Button(chinese ? "优化索引" : "Optimize") {
+                        Task { await librarySettings.optimizeIndexStorage() }
+                    }
+                    Button(chinese ? "重建索引" : "Rebuild Index") {
+                        Task { await librarySettings.rebuildIndex() }
+                    }
+                    Button(chinese ? "完整性检查" : "Check Integrity") {
+                        Task { await librarySettings.checkIndexIntegrity() }
+                    }
+                }
+                .disabled(librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil || librarySettings.isRunningMaintenance)
+
+                Text(chinese
+                     ? "诊断仅保留在本地，不上传任何文档正文或个人路径。"
+                     : "Diagnostics stay local; no document content or personal paths are uploaded.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             Section(chinese ? "快捷键" : "Shortcut") {
             Toggle(chinese ? "启用全局快捷键" : "Enable global shortcut", isOn: $enabled)
             HStack {
@@ -2438,6 +2529,7 @@ struct GlobalSearchSettingsView: View {
         .formStyle(.grouped)
         .padding(.top, 12)
         .onAppear { controller.configure() }
+        .task { await librarySettings.reload() }
         .task { await librarySettings.reload() }
         .task { await librarySettings.refreshDiagnostics() }
         .onDisappear { stopRecording() }

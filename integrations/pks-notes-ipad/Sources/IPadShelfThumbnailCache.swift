@@ -140,6 +140,10 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    var cacheDirectoryURL: URL? {
+        diskCacheDirectory
+    }
+
     private lazy var diskCacheDirectory: URL? = {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
             return nil

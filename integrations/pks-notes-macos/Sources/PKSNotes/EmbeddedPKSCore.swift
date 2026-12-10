@@ -66,6 +66,12 @@ struct EmbeddedPKSRecoveryResult: Decodable, Sendable, Equatable {
     let quarantinedPath: String?
 }
 
+struct EmbeddedPKSIntegrityResult: Decodable, Sendable, Equatable {
+    let contractVersion: Int
+    let healthy: Bool
+    let detail: String
+}
+
 struct EmbeddedPKSPurgeSourceResult: Decodable, Sendable, Equatable {
     let contractVersion: Int
     let sourceId: String
@@ -345,6 +351,19 @@ actor EmbeddedPKSCore {
         return result
     }
 
+    func checkIntegrity() throws -> EmbeddedPKSIntegrityResult {
+        guard let raw = pks_check_integrity_json(handle) else {
+            throw EmbeddedPKSCoreError.operationFailed
+        }
+        defer { pks_string_free(raw) }
+        let data = Data(String(cString: raw).utf8)
+        let result = try decoder.decode(EmbeddedPKSIntegrityResult.self, from: data)
+        guard result.contractVersion == 1 else {
+            throw EmbeddedPKSCoreError.unsupportedContract
+        }
+        return result
+    }
+
     private func call(
         _ request: Data,
         using function: (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
@@ -413,6 +432,10 @@ actor EmbeddedPKSCore {
     }
 
     func indexVersionStatus() throws -> EmbeddedPKSIndexVersionStatus {
+        throw EmbeddedPKSCoreError.unavailable
+    }
+
+    func checkIntegrity() throws -> EmbeddedPKSIntegrityResult {
         throw EmbeddedPKSCoreError.unavailable
     }
 }

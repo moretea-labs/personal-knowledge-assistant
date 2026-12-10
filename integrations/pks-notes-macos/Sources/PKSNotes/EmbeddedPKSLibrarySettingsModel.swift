@@ -30,23 +30,33 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var orphanedAttachmentEntries: [LeafspanOrphanedAttachmentEntry] = []
     @Published private(set) var trashedAttachmentEntries: [LeafspanTrashedAttachmentEntry] = []
     @Published private(set) var isAuditingAttachments = false
+    @Published private(set) var storageInventory: LeafspanStorageInventorySnapshot?
+    @Published private(set) var maintenanceStatus: LeafspanMaintenanceStatus
+    @Published private(set) var diagnosticsReport: LeafspanLocalDiagnosticsReport?
+    @Published private(set) var isRunningMaintenance = false
 
     static let expiredPurgeCooldown: TimeInterval = 24 * 60 * 60
+    static let autoMaintenanceKey = "leafspan.maintenance.autoEnabled"
 
     // All settings windows share the same embedded index and source registry.
     // MainActor reentrancy across awaits must not permit refresh/remove overlap.
     private static var activeSourceOperations: Set<String> = []
 
     private let registry: EmbeddedPKSLibrarySourceRegistry
+    private let userDefaults: UserDefaults
     private var core: EmbeddedPKSCore?
     private var indexer: EmbeddedPKSLibraryIndexer?
     private(set) var lastExpiredPurgeAt: Date?
 
     init(
         registry: EmbeddedPKSLibrarySourceRegistry = EmbeddedPKSLibrarySourceRegistry(),
-        core: EmbeddedPKSCore? = nil
+        core: EmbeddedPKSCore? = nil,
+        userDefaults: UserDefaults = .standard
     ) {
         self.registry = registry
+        self.userDefaults = userDefaults
+        let autoEnabled = userDefaults.object(forKey: Self.autoMaintenanceKey) as? Bool ?? true
+        self.maintenanceStatus = LeafspanMaintenanceStatus(autoMaintenanceEnabled: autoEnabled)
         self.core = core
         if let core {
             self.indexer = EmbeddedPKSLibraryIndexer(core: core)
@@ -56,6 +66,13 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     func reload() async {
         sources = await registry.sources()
         await loadTrashedAttachments()
+        await refreshStorageInventory()
+    }
+
+    func setAutoMaintenanceEnabled(_ enabled: Bool) {
+        userDefaults.set(enabled, forKey: Self.autoMaintenanceKey)
+        maintenanceStatus.autoMaintenanceEnabled = enabled
+        updateDiagnosticsReport(roots: sources.map { URL(fileURLWithPath: $0.lastKnownPath) })
     }
 
     @discardableResult
@@ -116,16 +133,24 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             if let maintenance = summary.maintenance {
                 lastMaintenanceReport = maintenance
             }
+            maintenanceStatus.lastSuccessAt = Date()
+            maintenanceStatus.lastErrorSummary = nil
+            maintenanceStatus.deferredCount = summary.deferredFiles
             statusMessage = Self.summaryMessage(summary)
             statusIsError = false
+            await refreshStorageInventory()
             return summary
         } catch EmbeddedPKSLibraryError.datalessPlaceholder {
+            maintenanceStatus.lastErrorAt = Date()
+            maintenanceStatus.lastErrorSummary = "dataless_placeholder"
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "资料库文件夹尚未下载。请先在 Finder 中下载，再刷新索引。"
                 : "Library folder is not downloaded. Download it in Finder, then refresh."
             statusIsError = true
             throw EmbeddedPKSLibraryError.datalessPlaceholder
         } catch {
+            maintenanceStatus.lastErrorAt = Date()
+            maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "索引刷新失败，请检查文件夹权限后重试。"
                 : "Index refresh failed. Check folder access and try again."
@@ -166,16 +191,24 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 maintenance: lastMaintenanceReport
             ))
             let now = Date()
-            let shouldPurge = lastExpiredPurgeAt.map { now.timeIntervalSince($0) >= Self.expiredPurgeCooldown } ?? true
-            if shouldPurge, let indexer {
-                if let purge = await indexer.purgeExpiredIndexData(retentionDays: 30) {
-                    lastExpiredPurgeResult = purge
-                    lastExpiredPurgeAt = now
+            maintenanceStatus.lastSuccessAt = now
+            maintenanceStatus.lastErrorSummary = nil
+            maintenanceStatus.deferredCount = totalDeferred
+            if maintenanceStatus.autoMaintenanceEnabled {
+                let shouldPurge = lastExpiredPurgeAt.map { now.timeIntervalSince($0) >= Self.expiredPurgeCooldown } ?? true
+                if shouldPurge, let indexer {
+                    if let purge = await indexer.purgeExpiredIndexData(retentionDays: 30) {
+                        lastExpiredPurgeResult = purge
+                        lastExpiredPurgeAt = now
+                    }
                 }
             }
+            await refreshStorageInventory()
         } catch is CancellationError {
             return
         } catch {
+            maintenanceStatus.lastErrorAt = Date()
+            maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusIsError = true
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "部分资料库索引刷新失败"
@@ -241,7 +274,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             lastExpiredPurgeResult = purge
             lastExpiredPurgeAt = Date()
             lastMaintenanceReport = maintenance
+            maintenanceStatus.lastSuccessAt = Date()
+            maintenanceStatus.lastErrorSummary = nil
             updateIndexDatabaseBytes()
+            await refreshStorageInventory()
             let sizeText = ByteCountFormatter.string(
                 fromByteCount: Int64(min(indexDatabaseBytes, UInt64(Int64.max))),
                 countStyle: .file
@@ -250,11 +286,170 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 ? "索引优化完成（派生索引 \(sizeText)）"
                 : "Index optimized (derived index \(sizeText))."
         } catch {
+            maintenanceStatus.lastErrorAt = Date()
+            maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusIsError = true
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "索引优化失败"
                 : "Unable to optimize index."
         }
+    }
+
+    func refreshStorageInventory(workspaceRoots: [URL] = []) async {
+        updateIndexDatabaseBytes()
+        let currentSources = await registry.sources()
+        sources = currentSources
+        var roots = currentSources.map { URL(fileURLWithPath: $0.lastKnownPath).standardizedFileURL }
+        roots.append(contentsOf: workspaceRoots.map(\.standardizedFileURL))
+        let dbURL = core?.databaseFileURL ?? (try? EmbeddedPKSCore.defaultDatabaseURL())
+        let cacheDirs = Self.defaultCacheDirectories()
+        let reclaimableIndex = lastMaintenanceReport?.reclaimableBytes ?? 0
+
+        let snapshot = await Task.detached(priority: .utility) {
+            LeafspanStorageInventoryScanner.scan(
+                workspaceRoots: roots,
+                indexDatabaseURL: dbURL,
+                cacheDirectories: cacheDirs,
+                indexReclaimableBytes: reclaimableIndex
+            )
+        }.value
+        storageInventory = snapshot
+        updateDiagnosticsReport(roots: roots)
+    }
+
+    func clearRebuildableCaches(workspaceRoots: [URL] = []) async {
+        guard !isRunningMaintenance else { return }
+        isRunningMaintenance = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isRunningMaintenance = false }
+
+        let currentSources = await registry.sources()
+        var roots = currentSources.map { URL(fileURLWithPath: $0.lastKnownPath).standardizedFileURL }
+        roots.append(contentsOf: workspaceRoots.map(\.standardizedFileURL))
+        let dbURL = core?.databaseFileURL ?? (try? EmbeddedPKSCore.defaultDatabaseURL())
+        let cacheDirs = Self.defaultCacheDirectories()
+
+        URLCache.shared.removeAllCachedResponses()
+        LeafspanResourceGovernor.shared.updateMemoryPressure(.critical)
+        LeafspanResourceGovernor.shared.updateMemoryPressure(.normal)
+
+        let reclaimed = await Task.detached(priority: .utility) {
+            LeafspanTempAndCacheCleaner.clearRebuildableCaches(
+                cacheDirectories: cacheDirs,
+                workspaceRoots: roots,
+                indexDatabaseURL: dbURL
+            )
+        }.value
+
+        maintenanceStatus.lastSuccessAt = Date()
+        maintenanceStatus.lastErrorSummary = nil
+        await refreshStorageInventory(workspaceRoots: workspaceRoots)
+        let sizeText = ByteCountFormatter.string(
+            fromByteCount: Int64(min(reclaimed, UInt64(Int64.max))),
+            countStyle: .file
+        )
+        statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+            ? "已清理可重建缓存与临时文件（释放 \(sizeText)，原始文档未改动）"
+            : "Cleared rebuildable caches and temporary files (\(sizeText) freed; original documents untouched)."
+    }
+
+    func rebuildIndex() async {
+        guard !isRefreshingAll, workingSourceID == nil, !isRunningMaintenance else { return }
+        isRunningMaintenance = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isRunningMaintenance = false }
+
+        do {
+            let core = try ensureCore()
+            let currentSources = await registry.sources()
+            for source in currentSources {
+                _ = try await core.purgeSource(sourceId: source.id)
+                await indexer?.clearStamps(forSourceID: source.id)
+            }
+            if !currentSources.isEmpty {
+                await refreshAll()
+            } else {
+                _ = try await core.maintainStorage()
+                maintenanceStatus.lastSuccessAt = Date()
+                maintenanceStatus.lastErrorSummary = nil
+                await refreshStorageInventory()
+            }
+            statusIsError = false
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "索引重建完成"
+                : "Index rebuild completed."
+        } catch {
+            maintenanceStatus.lastErrorAt = Date()
+            maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
+            statusIsError = true
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "索引重建失败"
+                : "Unable to rebuild index."
+        }
+    }
+
+    func checkIndexIntegrity() async {
+        guard !isRunningMaintenance else { return }
+        isRunningMaintenance = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isRunningMaintenance = false }
+
+        do {
+            let core = try ensureCore()
+            let result = try await core.checkIntegrity()
+            maintenanceStatus.lastIntegrityCheckAt = Date()
+            if result.healthy {
+                maintenanceStatus.lastIntegrityStatus = .healthy
+                maintenanceStatus.lastSuccessAt = Date()
+                maintenanceStatus.lastErrorSummary = nil
+                statusIsError = false
+                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                    ? "索引完整性检查通过"
+                    : "Index integrity check passed."
+            } else {
+                maintenanceStatus.lastIntegrityStatus = .corrupt
+                maintenanceStatus.lastErrorAt = Date()
+                maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeText(result.detail)
+                statusIsError = true
+                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                    ? "检测到索引异常，建议执行“重建索引”。"
+                    : "Index integrity issue detected. Use Rebuild Index to repair."
+            }
+            await refreshStorageInventory()
+        } catch {
+            maintenanceStatus.lastIntegrityCheckAt = Date()
+            maintenanceStatus.lastIntegrityStatus = .unavailable
+            maintenanceStatus.lastErrorAt = Date()
+            maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
+            statusIsError = true
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "无法完成完整性检查"
+                : "Unable to complete integrity check."
+            await refreshStorageInventory()
+        }
+    }
+
+    private func updateDiagnosticsReport(roots: [URL]) {
+        guard let inventory = storageInventory else { return }
+        diagnosticsReport = LeafspanLocalDiagnosticsReport(
+            platform: "macOS",
+            workspaceRoots: roots,
+            inventory: inventory,
+            status: maintenanceStatus
+        )
+    }
+
+    private static func defaultCacheDirectories() -> [URL] {
+        guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return []
+        }
+        return [
+            cachesDir.appendingPathComponent("Leafspan", isDirectory: true),
+            cachesDir.appendingPathComponent("com.moretea.leafspan", isDirectory: true)
+        ]
     }
 
     func auditOrphanedAttachments() async {

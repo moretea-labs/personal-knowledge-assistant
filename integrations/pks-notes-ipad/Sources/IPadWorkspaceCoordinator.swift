@@ -18,6 +18,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var reauthorizationRequiredPath: String?
     @Published private(set) var unresolvedCloudConflicts: [LeafspanCloudConflictItem] = []
+    @Published private(set) var storageInventory: LeafspanStorageInventorySnapshot?
+    @Published private(set) var maintenanceStatus = LeafspanMaintenanceStatus(
+        autoMaintenanceEnabled: UserDefaults.standard.object(forKey: "leafspan.maintenance.autoEnabled") as? Bool ?? true
+    )
 
     @Published private(set) var isLoadingWorkspace = false
     @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
@@ -52,6 +56,62 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     func openWorkspaceForUITest(_ url: URL) {
         activateWorkspace(url, persistBookmark: false)
+    }
+
+    func setAutoMaintenanceEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: "leafspan.maintenance.autoEnabled")
+        maintenanceStatus.autoMaintenanceEnabled = enabled
+    }
+
+    func refreshStorageInventory() async {
+        let roots = root.map { [$0] } ?? []
+        let cacheDirs = IPadShelfThumbnailCache.shared.cacheDirectoryURL.map { [$0] } ?? []
+        let snapshot = await Task.detached(priority: .utility) {
+            LeafspanStorageInventoryScanner.scan(
+                workspaceRoots: roots,
+                cacheDirectories: cacheDirs
+            )
+        }.value
+        storageInventory = snapshot
+    }
+
+    @discardableResult
+    func clearRebuildableCaches() async -> UInt64 {
+        let roots = root.map { [$0] } ?? []
+        let cacheDirs = IPadShelfThumbnailCache.shared.cacheDirectoryURL.map { [$0] } ?? []
+        IPadShelfThumbnailCache.shared.clearMemoryCaches()
+        URLCache.shared.removeAllCachedResponses()
+        LeafspanResourceGovernor.shared.updateMemoryPressure(.critical)
+        LeafspanResourceGovernor.shared.updateMemoryPressure(.normal)
+        let reclaimed = await Task.detached(priority: .utility) {
+            LeafspanTempAndCacheCleaner.clearRebuildableCaches(
+                cacheDirectories: cacheDirs,
+                workspaceRoots: roots
+            )
+        }.value
+        maintenanceStatus.lastSuccessAt = Date()
+        maintenanceStatus.lastErrorSummary = nil
+        await refreshStorageInventory()
+        return reclaimed
+    }
+
+    func verifyWorkspaceIntegrity() async {
+        guard let root else {
+            maintenanceStatus.lastIntegrityCheckAt = Date()
+            maintenanceStatus.lastIntegrityStatus = .unavailable
+            return
+        }
+        let result = await Task.detached(priority: .utility) {
+            let conflicts = LeafspanCloudConflictDetector.scan(workspaceRoot: root)
+            let datalessCount = conflicts.filter { $0.isDatalessPlaceholder }.count
+            return (conflicts.count, datalessCount)
+        }.value
+        maintenanceStatus.deferredCount = result.1
+        maintenanceStatus.lastIntegrityCheckAt = Date()
+        maintenanceStatus.lastIntegrityStatus = .healthy
+        maintenanceStatus.lastSuccessAt = Date()
+        maintenanceStatus.lastErrorSummary = nil
+        await refreshStorageInventory()
     }
 
     func restoreLastWorkspaceIfAvailable() {

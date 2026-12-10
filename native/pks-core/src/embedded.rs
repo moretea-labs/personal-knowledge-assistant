@@ -173,6 +173,14 @@ pub struct EmbeddedRecoveryResult {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct EmbeddedIntegrityCheckResult {
+    pub contract_version: u32,
+    pub healthy: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ExpiredIndexPurgeResult {
     pub purged_documents: usize,
     pub purged_chunks: usize,
@@ -937,6 +945,21 @@ impl PksHandle {
         Ok(())
     }
 
+    pub fn check_embedded_integrity_report(&self) -> rusqlite::Result<EmbeddedIntegrityCheckResult> {
+        match self.check_embedded_integrity() {
+            Ok(()) => Ok(EmbeddedIntegrityCheckResult {
+                contract_version: CONTRACT_VERSION,
+                healthy: true,
+                detail: "ok".to_string(),
+            }),
+            Err(err) => Ok(EmbeddedIntegrityCheckResult {
+                contract_version: CONTRACT_VERSION,
+                healthy: false,
+                detail: format!("integrity_check_failed: {err}"),
+            }),
+        }
+    }
+
     pub fn recover_corrupt_embedded_database(
         path: impl AsRef<Path>,
     ) -> rusqlite::Result<EmbeddedRecoveryResult> {
@@ -1582,4 +1605,12 @@ pub unsafe extern "C" fn pks_index_version_status_json(handle: *mut PksHandle) -
         return ptr::null_mut();
     }
     json_result(unsafe { &*handle }.index_version_status())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pks_check_integrity_json(handle: *mut PksHandle) -> *mut c_char {
+    if handle.is_null() {
+        return ptr::null_mut();
+    }
+    json_result(unsafe { &*handle }.check_embedded_integrity_report())
 }

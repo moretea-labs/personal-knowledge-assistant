@@ -253,5 +253,52 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertEqual(model.orphanedAttachmentEntries.map(\.attachment.relativePath), ["Assets/orphan.png"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: assets.appendingPathComponent("orphan.png").path))
     }
+
+    func testMaintenanceEntryDiagnosticsAndIntegrityCheck() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Settings-DL12-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "# Local Note\n\nBody text".write(
+            to: root.appendingPathComponent("Note.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let suite = "Leafspan-Library-Settings-DL12-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(
+            registry: registry,
+            core: core,
+            userDefaults: defaults
+        )
+        XCTAssertTrue(model.maintenanceStatus.autoMaintenanceEnabled)
+        _ = await model.add(folder: root, excludingWorkspace: nil)
+
+        await model.refreshStorageInventory()
+        let inventory = try XCTUnwrap(model.storageInventory)
+        XCTAssertEqual(inventory.canonicalDocumentCount, 1)
+        XCTAssertGreaterThan(inventory.canonicalDocumentsBytes, 0)
+        XCTAssertGreaterThan(inventory.indexBytes, 0)
+
+        await model.checkIndexIntegrity()
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertEqual(model.maintenanceStatus.lastIntegrityStatus, .healthy)
+        XCTAssertNotNil(model.maintenanceStatus.lastSuccessAt)
+
+        await model.rebuildIndex()
+        XCTAssertFalse(model.statusIsError)
+        let report = try XCTUnwrap(model.diagnosticsReport)
+        XCTAssertFalse(report.uploadsContent)
+        XCTAssertFalse(report.includesDocumentBodies)
+    }
     #endif
 }
