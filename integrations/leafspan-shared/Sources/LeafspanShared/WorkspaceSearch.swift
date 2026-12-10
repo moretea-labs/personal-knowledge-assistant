@@ -206,7 +206,14 @@ public enum LeafspanWorkspaceSearch {
         searchBodies: Bool = true, limits: Limits = Limits(),
         cache: LeafspanWorkspaceSearchCache? = nil
     ) -> Result {
-        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let rawTerms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let terms: [String] = {
+            if LeafspanChineseTokenizer.containsHan(query) {
+                let segmented = LeafspanChineseTokenizer.tokenize(query, includeBigramsForCompoundHan: false)
+                if !segmented.isEmpty { return segmented }
+            }
+            return rawTerms
+        }()
         guard !terms.isEmpty, limits.results > 0 else { return Result() }
         let rootPath = root.standardizedFileURL.path
         let canonicalRootPath = root.standardizedFileURL.resolvingSymlinksInPath().path

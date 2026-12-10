@@ -1025,3 +1025,56 @@ test('DL-08 host index version config fingerprint and targeted invalidation pres
     x.svc.db.close();
   }
 });
+
+
+test('DL-14: Chinese word segmentation and semantic recall beyond 5000 chunks without unbounded cache', async () => {
+  const { SearchEngine, evaluateSemanticRecall } = await import('../src/core/search.js');
+  const { HashEmbeddingProvider } = await import('../src/core/embedding.js');
+  const x = await setup();
+  try {
+    const db = x.svc.db.db;
+    const emb = new HashEmbeddingProvider(64);
+    const now = new Date().toISOString();
+    db.prepare(`INSERT OR IGNORE INTO sources(id,type,name,root_uri,config_json,enabled,created_at,updated_at) VALUES('src_dl14','local_folder','DL14','/tmp/dl14','{}',1,?,?)`).run(now, now);
+
+    // 1) Chinese segmentation: query "数据库索引优化" matches "数据库的索引需要全面优化"
+    const zhText = '今天整理了数据库的索引需要全面优化的实施方案。';
+    const zhVec = JSON.stringify(await emb.embed(zhText));
+    db.prepare(`INSERT INTO documents(id,source_id,source_type,uri,canonical_uri,title,document_type,modified_at,index_status) VALUES('doc_zh','src_dl14','local_folder','/tmp/dl14/zh.md','/tmp/dl14/zh.md','zh.md','note','2026-01-01T00:00:00.000Z','indexed')`).run();
+    db.prepare(`INSERT INTO chunks(id,document_id,ordinal,text,embedding_json,embedding_provider,embedding_dim,content_hash) VALUES('chk_zh','doc_zh',0,?,?,?,64,'h_zh')`).run(zhText, zhVec, emb.id);
+    db.prepare(`INSERT INTO chunks_fts(chunk_id,document_id,title,text) VALUES('chk_zh','doc_zh','zh.md',?)`).run(zhText);
+
+    const engine = new SearchEngine(x.svc.db, emb);
+    const zhHits = await engine.search('数据库索引优化', { mode: 'fts', limit: 5 });
+    assert.ok(zhHits.some((h) => h.documentId === 'doc_zh'), 'Segmented Chinese FTS query should recall doc_zh');
+
+    // 2) Semantic > 5000 chunks: place target document in the oldest chunk, then add 5050 newer filler chunks
+    const targetText = 'quantum lattice entanglement spectroscopy calibration notes';
+    const targetVec = JSON.stringify(await emb.embed(targetText));
+    db.prepare(`INSERT INTO documents(id,source_id,source_type,uri,canonical_uri,title,document_type,modified_at,index_status) VALUES('doc_old_target','src_dl14','local_folder','/tmp/dl14/old.md','/tmp/dl14/old.md','old.md','note','2020-01-01T00:00:00.000Z','indexed')`).run();
+    db.prepare(`INSERT INTO chunks(id,document_id,ordinal,text,embedding_json,embedding_provider,embedding_dim,content_hash) VALUES('chk_old_target','doc_old_target',0,?,?,?,64,'h_old')`).run(targetText, targetVec, emb.id);
+
+    const fillerText = 'daily meeting grocery list weather forecast';
+    const fillerVec = JSON.stringify(await emb.embed(fillerText));
+    const insDoc = db.prepare(`INSERT INTO documents(id,source_id,source_type,uri,canonical_uri,title,document_type,modified_at,index_status) VALUES(?,'src_dl14','local_folder',?,?,'filler.md','note','2026-12-01T00:00:00.000Z','indexed')`);
+    const insChk = db.prepare(`INSERT INTO chunks(id,document_id,ordinal,text,embedding_json,embedding_provider,embedding_dim,content_hash) VALUES(?,?,0,?,?,?,64,'h_f')`);
+    db.exec('BEGIN');
+    for (let i = 0; i < 5050; i++) {
+      const did = `doc_f_${i}`;
+      const uri = `/tmp/dl14/f_${i}.md`;
+      insDoc.run(did, uri, uri);
+      insChk.run(`chk_f_${i}`, did, fillerText, fillerVec, emb.id);
+    }
+    db.exec('COMMIT');
+
+    const evalResult = await evaluateSemanticRecall(
+      engine,
+      [{ query: 'quantum lattice entanglement spectroscopy', expectedDocumentId: 'doc_old_target' }],
+      10
+    );
+    assert.equal(evalResult.meanRecallAtK, 1, 'Oldest chunk beyond 5000 must still be recalled');
+    assert.equal((engine as any).semanticCache, null, 'Large corpus (>5000 chunks) must not populate unbounded semanticCache');
+  } finally {
+    x.svc.db.close();
+  }
+});

@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 struct EmbeddedPKSLibrarySource: Codable, Equatable, Identifiable, Sendable {
     let id: String
@@ -218,17 +219,20 @@ actor EmbeddedPKSLibraryIndexer {
     private let core: EmbeddedPKSCore
     private let fileManager: FileManager
     private let isDataless: @Sendable (URL) -> Bool
+    private let pdfContentScope: LeafspanPDFContentScopePolicy
     private var lastKnownStampsBySource: [String: [String: FileStamp]] = [:]
     private var lastKnownConfigFingerprint: String?
 
     init(
         core: EmbeddedPKSCore,
         fileManager: FileManager = .default,
-        isDataless: @escaping @Sendable (URL) -> Bool = { WorkspaceFiles.isDataless($0) }
+        isDataless: @escaping @Sendable (URL) -> Bool = { WorkspaceFiles.isDataless($0) },
+        pdfContentScope: LeafspanPDFContentScopePolicy = .disabled
     ) {
         self.core = core
         self.fileManager = fileManager
         self.isDataless = isDataless
+        self.pdfContentScope = pdfContentScope
     }
 
     func clearStamps(forSourceID sourceID: String) {
@@ -340,6 +344,7 @@ actor EmbeddedPKSLibraryIndexer {
                 continue
             }
             var text: String?
+            var pdfIndexStatus: String?
             if Self.contentExtensions.contains(ext),
                byteCount <= Self.maximumTextBytes {
                 do {
@@ -349,6 +354,16 @@ actor EmbeddedPKSLibraryIndexer {
                     // with metadata-only and silently lose searchable content.
                     throw EmbeddedPKSLibraryError.enumerationFailed
                 }
+            } else if ext == "pdf", pdfContentScope.enabled {
+                let extraction = LeafspanPDFContentExtractor.extract(
+                    from: canonical,
+                    workspaceRoot: root,
+                    policy: pdfContentScope,
+                    fileSizeBytes: byteCount,
+                    isDataless: false
+                )
+                text = extraction.text
+                pdfIndexStatus = extraction.indexStatus.rawValue
             }
 
             let contentAvailable = text != nil
@@ -360,6 +375,7 @@ actor EmbeddedPKSLibraryIndexer {
             } else {
                 documentType = "note"
             }
+            let resolvedStatus = pdfIndexStatus ?? (contentAvailable ? "indexed" : "metadata_only")
 
             _ = try await core.index(EmbeddedPKSDocument(
                 sourceId: source.id,
@@ -371,7 +387,7 @@ actor EmbeddedPKSLibraryIndexer {
                 createdAt: values.creationDate.map { formatter.string(from: $0) },
                 modifiedAt: values.contentModificationDate.map { formatter.string(from: $0) },
                 documentType: documentType,
-                indexStatus: contentAvailable ? "indexed" : "metadata_only"
+                indexStatus: resolvedStatus
             ))
             nextStamps[canonical.path] = FileStamp(
                 modifiedTimeInterval: modInterval,

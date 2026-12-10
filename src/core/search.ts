@@ -192,7 +192,7 @@ export class SearchEngine {
 
   private fts(query:string, limit:number, opts:any):SearchResult[] {
     const w=this.where(opts);
-    const tokens=query.normalize('NFKC').toLocaleLowerCase().match(/\p{Script=Han}+|[\p{L}\p{N}]+/gu)||[];
+    const tokens=tokenizeFtsQuery(query);
     const safe=tokens.map((x:string)=>`"${x.replace(/["']/g,'')}"`).join(' OR ');
     const coverageTerms=relatedKeywords(query);
     if(!safe||!coverageTerms.length)return[];
@@ -214,19 +214,21 @@ export class SearchEngine {
       // literal short Chinese substring can be absent from FTS5 results.
       // Run a bounded exact-content fallback only when needed; no extra index.
       const literal=query.trim().normalize('NFKC');
-      if(ranked.length<limit&&/^[\p{Script=Han}]{2,8}$/u.test(literal)){
+      const hanPhrases=extractHanPhrases(literal);
+      if(ranked.length<limit&&hanPhrases.length>0){
         const seen=new Set(rows.map(r=>r.chunk_id));
-        const literalKey=JSON.stringify([literal,w.sql,w.args,limit]);
+        const literalKey=JSON.stringify([hanPhrases,w.sql,w.args,limit]);
         const literalLocalRevision=(this.db.db.prepare('SELECT total_changes() n').get() as any).n;
         const literalExternalRevision=(this.db.db.prepare('PRAGMA data_version').get() as any).data_version;
         const literalRevision=literalLocalRevision+':'+literalExternalRevision;
         let extra=this.literalCache?.key===literalKey&&this.literalCache.revision===literalRevision
           ? this.literalCache.rows : null;
         if(!extra){
+          const predicate=hanPhrases.map(()=>'instr(c.text,?)>0').join(' AND ');
           extra=this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
             FROM chunks c JOIN documents d ON d.id=c.document_id
-            WHERE instr(c.text,?)>0 AND ${w.sql} ORDER BY d.modified_at DESC LIMIT ?`)
-            .all(literal,...w.args,limit) as any[];
+            WHERE ${predicate} AND ${w.sql} ORDER BY d.modified_at DESC LIMIT ?`)
+            .all(...hanPhrases,...w.args,limit) as any[];
           this.literalCache={key:literalKey,revision:literalRevision,rows:extra};
         }
         for(const r of extra){
@@ -235,7 +237,7 @@ export class SearchEngine {
           coverageByChunk.set(r.chunk_id,String(r.text));
           results.push({documentId:r.document_id,chunkId:r.chunk_id,title:r.title,uri:r.uri,
             sourceType:r.source_type,documentType:r.document_type,modifiedAt:r.modified_at,
-            snippet:snippet(r.text,literal),score:0.82/(1+results.length*0.08),
+            snippet:snippet(r.text,hanPhrases[0]),score:0.82/(1+results.length*0.08),
             reasons:['literal_substring'],page:r.page??undefined,headingPath:r.heading_path??undefined});
 
         }
@@ -249,37 +251,74 @@ export class SearchEngine {
     let q; try { q=await this.embeddings.embed(query); } catch { return []; }
     const w=this.where(opts);
     const key=JSON.stringify([this.embeddings.id,w.sql,w.args]);
-    // total_changes covers same-connection indexing/mutations; data_version
-    // covers commits from other SQLite connections. Neither changes the index.
     const localRevision=(this.db.db.prepare('SELECT total_changes() n').get() as any).n;
     const externalRevision=(this.db.db.prepare('PRAGMA data_version').get() as any).data_version;
     const revision=localRevision+':'+externalRevision;
-    let candidates=this.semanticCache?.key===key&&this.semanticCache.revision===revision
-      ? this.semanticCache.rows : null;
-    if(!candidates){
-      const rows=this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path,c.embedding_json FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.embedding_json IS NOT NULL AND c.embedding_provider=? AND ${w.sql} ORDER BY d.modified_at DESC LIMIT 5000`).all(this.embeddings.id,...w.args) as any[];
-      let vectorBytes=0;
-      candidates=rows.map(r=>{
-        let parsed:number[];
-        try { parsed=JSON.parse(r.embedding_json); } catch { parsed=[]; }
-        const vector=Float32Array.from(Array.isArray(parsed)?parsed:[]);
-        vectorBytes+=vector.byteLength;
-        const norm=Math.sqrt(vector.reduce((sum,value)=>sum+value*value,0))||1;
-        const {embedding_json,...data}=r;
-        return {r:data,vector,norm};
-      });
-      // No persistent vector store or unbounded memoization: one view at a
-      // time, with a fixed memory budget. Large remote vectors stay uncached.
-      this.semanticCache=vectorBytes<=12*1024*1024
-        ? {key,revision,rows:candidates} : null;
-    }
     const qNorm=Math.sqrt(q.reduce((sum:number,value:number)=>sum+value*value,0))||1;
-    return candidates.map(({r,vector,norm})=>{
+    const scoreRow=(r:any,vector:Float32Array,norm:number)=>{
       const n=Math.min(q.length,vector.length);
       let dot=0;
       for(let i=0;i<n;i++)dot+=q[i]*vector[i];
-      return {r,s:dot/(qNorm*norm)};
-    }).filter(x=>x.s>0.12).sort((a,b)=>b.s-a.s).slice(0,limit).map(x=>({
+      return dot/(qNorm*norm);
+    };
+
+    const cached=this.semanticCache?.key===key&&this.semanticCache.revision===revision
+      ? this.semanticCache.rows : null;
+    if(cached){
+      return cached.map(({r,vector,norm})=>({r,s:scoreRow(r,vector,norm)}))
+        .filter(x=>x.s>0.12).sort((a,b)=>b.s-a.s).slice(0,limit).map(x=>({
+          documentId:x.r.document_id,chunkId:x.r.chunk_id,title:x.r.title,uri:x.r.uri,
+          sourceType:x.r.source_type,documentType:x.r.document_type,modifiedAt:x.r.modified_at,
+          snippet:snippet(x.r.text,query),score:x.s*0.82,reasons:['semantic_hash'],
+          page:x.r.page??undefined,headingPath:x.r.heading_path??undefined
+        }));
+    }
+
+    // Stream in bounded keyset batches (never truncating older chunks at 5000 and
+    // never allocating an unbounded cache). Only cache if total corpus fits <= 5000
+    // rows AND <= 12 MiB.
+    const batchSize=1000;
+    let lastRowId=0;
+    let totalScanned=0;
+    let vectorBytes=0;
+    const smallCorpusCache:any[]=[];
+    let cacheEligible=true;
+    const topK:{r:any;s:number}[]=[];
+    const stmt=this.db.db.prepare(`SELECT c.rowid _rowid,d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path,c.embedding_json FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.rowid>? AND c.embedding_json IS NOT NULL AND c.embedding_provider=? AND ${w.sql} ORDER BY c.rowid ASC LIMIT ?`);
+
+    while(true){
+      const rows=stmt.all(lastRowId,this.embeddings.id,...w.args,batchSize) as any[];
+      if(!rows.length)break;
+      lastRowId=Number(rows[rows.length-1]._rowid);
+      for(const row of rows){
+        totalScanned+=1;
+        let parsed:number[];
+        try { parsed=JSON.parse(row.embedding_json); } catch { parsed=[]; }
+        const vector=Float32Array.from(Array.isArray(parsed)?parsed:[]);
+        vectorBytes+=vector.byteLength;
+        const norm=Math.sqrt(vector.reduce((sum,value)=>sum+value*value,0))||1;
+        const {embedding_json,_rowid,...data}=row;
+        if(cacheEligible){
+          if(totalScanned>5000||vectorBytes>12*1024*1024){
+            cacheEligible=false;
+            smallCorpusCache.length=0;
+          } else {
+            smallCorpusCache.push({r:data,vector,norm});
+          }
+        }
+        const s=scoreRow(data,vector,norm);
+        if(s<=0.12)continue;
+        if(topK.length<limit||s>topK[topK.length-1].s){
+          topK.push({r:data,s});
+          topK.sort((a,b)=>b.s-a.s);
+          if(topK.length>limit)topK.pop();
+        }
+      }
+      if(rows.length<batchSize)break;
+    }
+
+    this.semanticCache=cacheEligible?{key,revision,rows:smallCorpusCache}:null;
+    return topK.map(x=>({
       documentId:x.r.document_id,chunkId:x.r.chunk_id,title:x.r.title,uri:x.r.uri,
       sourceType:x.r.source_type,documentType:x.r.document_type,modifiedAt:x.r.modified_at,
       snippet:snippet(x.r.text,query),score:x.s*0.82,reasons:['semantic_hash'],
@@ -341,3 +380,78 @@ function locatorSubject(q:string){
   return cleaned || q.trim();
 }
 function normalizeCatalogText(s:string){return String(s||'').normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');}
+
+
+function tokenizeFtsQuery(query:string):string[]{
+  const normalized=query.normalize('NFKC').toLocaleLowerCase();
+  const segmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
+  const out:string[]=[];
+  const seen=new Set<string>();
+  const add=(t:string)=>{if(t&&!seen.has(t)){seen.add(t);out.push(t);}};
+  for(const part of segmenter.segment(normalized)){
+    if(!part.isWordLike)continue;
+    const seg=part.segment.trim();
+    if(!seg)continue;
+    if(/\p{Script=Han}/u.test(seg)){
+      add(seg);
+      if(seg.length>=3){
+        const chars=Array.from(seg);
+        for(let i=0;i+1<chars.length;i++)add(chars[i]+chars[i+1]);
+      }
+    } else if(/[\p{L}\p{N}]+/u.test(seg)){
+      add(seg);
+    }
+    if(out.length>=32)break;
+  }
+  return out;
+}
+
+function extractHanPhrases(query:string):string[]{
+  const segmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
+  const phrases:string[]=[];
+  const seen=new Set<string>();
+  for(const part of segmenter.segment(query)){
+    if(!part.isWordLike)continue;
+    const seg=part.segment.trim();
+    if(/^[\p{Script=Han}]{2,12}$/u.test(seg)&&!seen.has(seg)){
+      seen.add(seg);
+      phrases.push(seg);
+    }
+  }
+  if(phrases.length>0)return phrases.slice(0,6);
+  const runs=query.match(/[\p{Script=Han}]{2,8}/gu)||[];
+  return runs.slice(0,4);
+}
+
+export interface SemanticRecallEvaluation {
+  queryCount: number;
+  meanRecallAtK: number;
+  p95LatencyMs: number;
+  results: Array<{ query: string; expectedDocumentId: string; hitAtRank: number | null; latencyMs: number }>;
+}
+
+export async function evaluateSemanticRecall(
+  engine: SearchEngine,
+  cases: Array<{ query: string; expectedDocumentId: string }>,
+  limit = 10
+): Promise<SemanticRecallEvaluation> {
+  const results: SemanticRecallEvaluation['results'] = [];
+  let hits = 0;
+  for (const item of cases) {
+    const start = performance.now();
+    const found = await engine.search(item.query, { mode: 'semantic', limit });
+    const latencyMs = Number((performance.now() - start).toFixed(2));
+    const idx = found.findIndex((r) => r.documentId === item.expectedDocumentId);
+    const hitAtRank = idx >= 0 ? idx + 1 : null;
+    if (hitAtRank !== null) hits += 1;
+    results.push({ query: item.query, expectedDocumentId: item.expectedDocumentId, hitAtRank, latencyMs });
+  }
+  const sortedLatencies = results.map((r) => r.latencyMs).sort((a, b) => a - b);
+  const p95Idx = sortedLatencies.length ? Math.min(sortedLatencies.length - 1, Math.floor(sortedLatencies.length * 0.95)) : 0;
+  return {
+    queryCount: cases.length,
+    meanRecallAtK: cases.length ? hits / cases.length : 1,
+    p95LatencyMs: sortedLatencies[p95Idx] ?? 0,
+    results
+  };
+}

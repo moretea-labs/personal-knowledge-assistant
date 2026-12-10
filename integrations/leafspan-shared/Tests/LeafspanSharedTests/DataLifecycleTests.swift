@@ -937,4 +937,126 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertTrue(rules.isIgnored(relativePath: "drafts", isDirectory: true))
         XCTAssertFalse(rules.isIgnored(relativePath: "drafts", isDirectory: false))
     }
+
+    func testDL14PDFContentAndOCRIndependentScope() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-pdf-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("scan.pdf")
+        try Data("%PDF-1.4 mock".utf8).write(to: pdfURL)
+
+        // Disabled scope keeps metadata-only and does not extract PDF text
+        let disabled = LeafspanPDFContentExtractor.extract(
+            from: pdfURL,
+            workspaceRoot: root,
+            policy: .disabled,
+            nativePageProvider: { _, _ in (2, ["Native page 1", ""]) }
+        )
+        XCTAssertEqual(disabled.indexStatus, .disabledMetadataOnly)
+        XCTAssertNil(disabled.text)
+
+        // Dataless cloud placeholder must be skipped safely
+        let dataless = LeafspanPDFContentExtractor.extract(
+            from: pdfURL,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            isDataless: true
+        )
+        XCTAssertEqual(dataless.indexStatus, .skippedDataless)
+        XCTAssertNil(dataless.text)
+
+        // Native + OCR independent scope extracts native pages and OCRs only sparse pages
+        let ocrResult = LeafspanPDFContentExtractor.extract(
+            from: pdfURL,
+            workspaceRoot: root,
+            policy: LeafspanPDFContentScopePolicy(
+                enabled: true,
+                indexNativeText: true,
+                ocrEnabled: true,
+                maxPagesPerDocument: 5,
+                ocrMaxPagesPerDocument: 2,
+                ocrMinimumNativeCharsPerPage: 10
+            ),
+            nativePageProvider: { _, _ in (2, ["足够长的原生PDF第一页正文内容", "短"]) },
+            ocrPageHandler: { _, pageIndex, _ in
+                pageIndex == 1 ? "第二页扫描件OCR识别文本" : nil
+            }
+        )
+        XCTAssertEqual(ocrResult.indexStatus, .indexedOCR)
+        XCTAssertEqual(ocrResult.nativePagesExtracted, 1)
+        XCTAssertEqual(ocrResult.ocrPagesProcessed, 1)
+        XCTAssertTrue(ocrResult.text?.contains("足够长的原生PDF第一页正文内容") == true)
+        XCTAssertTrue(ocrResult.text?.contains("第二页扫描件OCR识别文本") == true)
+    }
+
+    func testDL14ChineseWordSegmentationAndWorkspaceSearch() throws {
+        let tokens = LeafspanChineseTokenizer.tokenize("数据库索引优化", includeBigramsForCompoundHan: false)
+        XCTAssertTrue(tokens.contains("数据库"))
+        XCTAssertTrue(tokens.contains("索引") || tokens.contains("优化"))
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-zh-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("tuning.md")
+        try "今天整理了数据库的索引需要全面优化的方案。".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let entries = LeafspanSearchEntry.entries(from: [
+            LeafspanDocument(url: noteURL, kind: .markdown)
+        ])
+        let result = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: root,
+            query: "数据库索引优化"
+        )
+        XCTAssertEqual(result.hits.count, 1)
+        XCTAssertEqual(result.hits.first?.uri, noteURL.path)
+    }
+
+    func testDL14IncrementalBacklinks() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-backlinks-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let targetURL = root.appendingPathComponent("Target.md")
+        let noteA = root.appendingPathComponent("NoteA.md")
+        let noteB = root.appendingPathComponent("NoteB.md")
+        try "# Target".write(to: targetURL, atomically: true, encoding: .utf8)
+        try "See [[Target]] for details.".write(to: noteA, atomically: true, encoding: .utf8)
+        try "Unrelated note.".write(to: noteB, atomically: true, encoding: .utf8)
+
+        let stampA1 = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: 25)
+        let stampB1 = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: 15)
+        let stampT1 = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: 8)
+
+        let index = LeafspanIncrementalBacklinkIndex()
+        let r1 = index.reconcile(files: [(targetURL, stampT1), (noteA, stampA1), (noteB, stampB1)])
+        XCTAssertEqual(r1.parsedCount, 3)
+        XCTAssertEqual(r1.skippedUnchangedCount, 0)
+
+        let targetDoc = LeafspanDocument(url: targetURL, kind: .markdown)
+        XCTAssertEqual(index.candidateSources(forTarget: targetDoc.url), [noteA.standardizedFileURL.path])
+
+        // Reconcile again with identical stamps -> 0 re-parses
+        let r2 = index.reconcile(files: [(targetURL, stampT1), (noteA, stampA1), (noteB, stampB1)])
+        XCTAssertEqual(r2.parsedCount, 0)
+        XCTAssertEqual(r2.skippedUnchangedCount, 3)
+
+        // Incrementally update NoteB to link Target.md
+        try "Now links [target](Target.md).".write(to: noteB, atomically: true, encoding: .utf8)
+        let stampB2 = LeafspanFileStamp(modifiedTimeInterval: 200, fileSize: 30)
+        index.updateFile(source: noteB, stamp: stampB2, content: "Now links [target](Target.md).")
+        XCTAssertEqual(
+            index.candidateSources(forTarget: targetDoc.url),
+            [noteA.standardizedFileURL.path, noteB.standardizedFileURL.path]
+        )
+
+        // Incrementally remove NoteA
+        index.removeFile(source: noteA)
+        XCTAssertEqual(index.candidateSources(forTarget: targetDoc.url), [noteB.standardizedFileURL.path])
+    }
 }

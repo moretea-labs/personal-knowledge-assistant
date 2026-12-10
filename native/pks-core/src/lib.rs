@@ -675,25 +675,136 @@ impl PksHandle {
             return Ok(Vec::new());
         };
         let query_vector = hash_embedding(&req.query, dimensions as usize);
-        let candidates = self.load_semantic_candidates(dimensions)?;
-        let vector_bytes = candidates
-            .iter()
-            .map(|candidate| candidate.vector.len() * std::mem::size_of::<f32>())
-            .sum::<usize>();
+        let provider = format!("hash-ngram-v1-{dimensions}");
+        let batch_size: i64 = 1000;
+        let mut last_rowid: i64 = 0;
+        let mut total_scanned: usize = 0;
+        let mut vector_bytes: usize = 0;
+        let mut cache_eligible = true;
+        let mut small_corpus_cache: Vec<SemanticCandidate> = Vec::new();
+        let mut top_k: Vec<SearchResult> = Vec::new();
 
-        if vector_bytes <= SEMANTIC_CACHE_VECTOR_BUDGET_BYTES {
+        let mut stmt = self.db.prepare(
+            "SELECT c.rowid,d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status,c.embedding_json FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.rowid>?1 AND c.embedding_json IS NOT NULL AND c.embedding_provider=?2 AND c.embedding_dim=?3 AND d.deleted_at IS NULL ORDER BY c.rowid ASC LIMIT ?4",
+        )?;
+
+        loop {
+            let rows = stmt.query_map(params![last_rowid, provider, dimensions, batch_size], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                    r.get::<_, String>(9)?,
+                    r.get::<_, Option<i64>>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                    r.get::<_, String>(13)?,
+                ))
+            })?;
+
+            let mut batch_count: i64 = 0;
+            for row in rows {
+                batch_count += 1;
+                let (
+                    rowid,
+                    document_id,
+                    chunk_id,
+                    title,
+                    uri,
+                    source_type,
+                    source_id,
+                    document_type,
+                    modified_at,
+                    text,
+                    page,
+                    heading_path,
+                    index_status,
+                    encoded,
+                ) = row?;
+                last_rowid = rowid;
+                total_scanned += 1;
+                let vector: Vec<f32> = match serde_json::from_str(&encoded) {
+                    Ok(vector) => vector,
+                    Err(_) => continue,
+                };
+                vector_bytes += vector.len() * std::mem::size_of::<f32>();
+                let candidate = SemanticCandidate {
+                    document_id,
+                    chunk_id,
+                    title,
+                    uri,
+                    source_type,
+                    source_id,
+                    document_type,
+                    modified_at,
+                    text,
+                    page,
+                    heading_path,
+                    index_status,
+                    vector,
+                };
+                if cache_eligible {
+                    if total_scanned > 5000 || vector_bytes > SEMANTIC_CACHE_VECTOR_BUDGET_BYTES {
+                        cache_eligible = false;
+                        small_corpus_cache.clear();
+                    } else {
+                        small_corpus_cache.push(candidate.clone());
+                    }
+                }
+                if req.exclude_uri.as_deref() != Some(candidate.uri.as_str())
+                    && matches_filters(
+                        req,
+                        &candidate.source_type,
+                        candidate.document_type.as_deref(),
+                        candidate.modified_at.as_deref(),
+                    )
+                {
+                    let similarity = cosine(&query_vector, &candidate.vector);
+                    if similarity > 0.12 {
+                        let hit = SearchResult {
+                            document_id: candidate.document_id,
+                            chunk_id: Some(candidate.chunk_id),
+                            title: candidate.title,
+                            uri: candidate.uri,
+                            source_type: candidate.source_type,
+                            document_type: candidate.document_type,
+                            modified_at: candidate.modified_at,
+                            index_status: candidate.index_status,
+                            snippet: make_snippet(&candidate.text, &req.query),
+                            score: similarity * 0.82,
+                            reasons: vec!["semantic_hash".into()],
+                            page: candidate.page,
+                            heading_path: candidate.heading_path,
+                        };
+                        top_k.push(hit);
+                        top_k.sort_by(|a, b| b.score.total_cmp(&a.score));
+                        if top_k.len() > limit {
+                            top_k.truncate(limit);
+                        }
+                    }
+                }
+            }
+            if batch_count < batch_size {
+                break;
+            }
+        }
+
+        if cache_eligible {
             *self.semantic_cache.borrow_mut() = Some(SemanticCache {
                 revision,
                 dimensions,
-                candidates,
+                candidates: small_corpus_cache,
             });
-            let cache = self.semantic_cache.borrow();
-            let cache = cache.as_ref().expect("semantic cache was just populated");
-            Ok(self.rank_semantic_candidates(req, limit, &query_vector, &cache.candidates))
         } else {
             self.semantic_cache.borrow_mut().take();
-            Ok(self.rank_semantic_candidates(req, limit, &query_vector, &candidates))
         }
+        Ok(top_k)
     }
 
     fn related(&self, req: &SearchRequest, limit: usize) -> rusqlite::Result<Vec<SearchResult>> {

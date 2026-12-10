@@ -26,7 +26,7 @@ export function splitSections(text) {
         sections.push({ text: text.trim(), startOffset: 0, endOffset: text.trim().length });
     return { text, sections, metadata: {} };
 }
-export async function parseDocument(path) {
+export async function parseDocument(path, opts) {
     const ext = extname(path).toLowerCase();
     if (['.md', '.markdown', '.txt', '.json', '.csv', '.tsv', '.yaml', '.yml', '.html', '.htm', '.log'].includes(ext)) {
         let t = await readFile(path, 'utf8');
@@ -35,10 +35,20 @@ export async function parseDocument(path) {
         return splitSections(t);
     }
     if (ext === '.pdf') {
-        const t = command('pdftotext', ['-layout', path, '-']);
-        if (t)
-            return splitSections(t);
-        return { text: '', sections: [], metadata: { parserWarning: 'pdftotext unavailable or PDF has no native text' } };
+        const maxPages = opts?.pdfMaxPages ?? 200;
+        const t = command('pdftotext', ['-f', '1', '-l', String(maxPages), '-layout', path, '-']);
+        if (t && t.trim().length > 0) {
+            const parsed = splitSections(t);
+            return { ...parsed, metadata: { ...parsed.metadata, pdfIndexScope: 'pdf_native', pdfMaxPages: maxPages } };
+        }
+        if (opts?.pdfOcrEnabled && opts?.pdfOcrFallback) {
+            const ocrText = await opts.pdfOcrFallback(path, maxPages);
+            if (ocrText && ocrText.trim().length > 0) {
+                const parsed = splitSections(ocrText);
+                return { ...parsed, metadata: { ...parsed.metadata, pdfIndexScope: 'pdf_ocr', pdfMaxPages: maxPages } };
+            }
+        }
+        return { text: '', sections: [], metadata: { pdfIndexScope: 'metadata_only', parserWarning: 'pdftotext unavailable or PDF has no native text' } };
     }
     if (ext === '.docx') {
         const xml = unzipEntry(path, 'word/document.xml');

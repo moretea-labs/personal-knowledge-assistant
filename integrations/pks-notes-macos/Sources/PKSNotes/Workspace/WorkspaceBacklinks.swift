@@ -359,7 +359,8 @@ enum WorkspaceBacklinks {
         root: URL,
         files: [NoteItem],
         fileIndex suppliedFileIndex: WorkspaceFileIndexSnapshot? = nil,
-        parseCache: WorkspaceBacklinkParseCache? = nil
+        parseCache: WorkspaceBacklinkParseCache? = nil,
+        incrementalIndex: LeafspanIncrementalBacklinkIndex? = nil
     ) -> BacklinkScanResult {
         let target = target.standardizedFileURL
         guard WorkspaceFiles.contains(target, in: root),
@@ -373,7 +374,26 @@ enum WorkspaceBacklinks {
 
         let fileIndex = suppliedFileIndex
             ?? WorkspaceFileIndexSnapshot(root: root, markdownFiles: markdownFiles(files))
-        let candidates = fileIndex.markdownFiles
+        let candidates: [URL]
+        if let incrementalIndex {
+            let stampedFiles: [(url: URL, stamp: LeafspanFileStamp)] = fileIndex.markdownFiles.compactMap { url in
+                guard !WorkspaceFiles.isDataless(url),
+                      let stamp = WorkspaceFiles.fileStamp(url) else { return nil }
+                let modifiedTimeInterval = TimeInterval(stamp.modificationSeconds)
+                    + (TimeInterval(stamp.modificationNanoseconds) / 1_000_000_000.0)
+                return (url, LeafspanFileStamp(
+                    modifiedTimeInterval: modifiedTimeInterval,
+                    fileSize: stamp.size,
+                    deviceID: stamp.device,
+                    inode: stamp.inode
+                ))
+            }
+            _ = incrementalIndex.reconcile(files: stampedFiles)
+            let allowed = incrementalIndex.candidateSources(forTarget: target)
+            candidates = fileIndex.markdownFiles.filter { allowed.contains($0.standardizedFileURL.path) }
+        } else {
+            candidates = fileIndex.markdownFiles
+        }
         var result: [NoteBacklink] = []
         var skippedDatalessFiles = 0
         var skippedUnavailableFiles = 0

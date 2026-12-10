@@ -238,7 +238,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             }
             try await registry.remove(id: source.id)
             _ = LeafspanWorkspaceUnlinkCleaner.unlink(
-                workspaceRoot: URL(fileURLWithPath: source.folderPath, isDirectory: true),
+                workspaceRoot: URL(fileURLWithPath: source.lastKnownPath, isDirectory: true),
                 policy: LeafspanWorkspaceUnlinkPolicy(
                     removeRegisteredBookmarks: false,
                     purgeDerivedIndexScope: false,
