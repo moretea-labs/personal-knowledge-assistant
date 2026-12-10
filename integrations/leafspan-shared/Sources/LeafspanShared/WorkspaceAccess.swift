@@ -39,11 +39,22 @@ public enum LeafspanWorkspaceScanner {
         recursive: Bool = true,
         maxDepth: Int = 8
     ) throws -> [LeafspanDocument] {
-        try scanInternal(root: root, recursive: recursive, depth: 0, maxDepth: maxDepth)
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot)
+        return try scanInternal(
+            workspaceRoot: canonicalRoot,
+            currentDirectory: canonicalRoot,
+            ignoreRules: ignoreRules,
+            recursive: recursive,
+            depth: 0,
+            maxDepth: maxDepth
+        )
     }
 
     private static func scanInternal(
-        root: URL,
+        workspaceRoot: URL,
+        currentDirectory: URL,
+        ignoreRules: LeafspanIgnoreRules,
         recursive: Bool,
         depth: Int,
         maxDepth: Int
@@ -56,10 +67,12 @@ public enum LeafspanWorkspaceScanner {
             .contentModificationDateKey
         ]
         let urls = try FileManager.default.contentsOfDirectory(
-            at: root,
+            at: currentDirectory,
             includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles]
         )
+
+        let rootPrefix = workspaceRoot.path.hasSuffix("/") ? workspaceRoot.path : workspaceRoot.path + "/"
 
         return urls.compactMap { url -> LeafspanDocument? in
             guard let values = try? url.resourceValues(forKeys: keys) else {
@@ -68,20 +81,37 @@ public enum LeafspanWorkspaceScanner {
             if values.isHidden == true || values.isSymbolicLink == true {
                 return nil
             }
+            guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+                url,
+                in: workspaceRoot,
+                allowSymlinks: false
+            ) else {
+                return nil
+            }
+
+            let relPath = validatedURL.path.hasPrefix(rootPrefix)
+                ? String(validatedURL.path.dropFirst(rootPrefix.count))
+                : validatedURL.lastPathComponent
+            let isDir = values.isDirectory == true
+            if ignoreRules.isIgnored(relativePath: relPath, isDirectory: isDir) {
+                return nil
+            }
 
             let modifiedAt = values.contentModificationDate
-            if values.isDirectory == true {
-                let packageKind = LeafspanDocumentKind(url: url)
+            if isDir {
+                let packageKind = LeafspanDocumentKind(url: validatedURL)
                 if packageKind == .mindMap || packageKind == .handwritten {
-                    return LeafspanDocument(url: url, kind: packageKind, modifiedAt: modifiedAt)
+                    return LeafspanDocument(url: validatedURL, kind: packageKind, modifiedAt: modifiedAt)
                 }
-                if ignoredDirectoryNames.contains(url.lastPathComponent) {
+                if ignoredDirectoryNames.contains(validatedURL.lastPathComponent) {
                     return nil
                 }
                 let children: [LeafspanDocument]
                 if recursive, depth < maxDepth {
                     children = (try? scanInternal(
-                        root: url,
+                        workspaceRoot: workspaceRoot,
+                        currentDirectory: validatedURL,
+                        ignoreRules: ignoreRules,
                         recursive: true,
                         depth: depth + 1,
                         maxDepth: maxDepth
@@ -89,13 +119,13 @@ public enum LeafspanWorkspaceScanner {
                 } else {
                     children = []
                 }
-                return LeafspanDocument(url: url, kind: .folder, children: children, modifiedAt: modifiedAt)
+                return LeafspanDocument(url: validatedURL, kind: .folder, children: children, modifiedAt: modifiedAt)
             }
 
             guard values.isRegularFile == true else { return nil }
-            let kind = LeafspanDocumentKind(url: url)
+            let kind = LeafspanDocumentKind(url: validatedURL)
             guard kind.opensInsideLeafspan else { return nil }
-            return LeafspanDocument(url: url, kind: kind, modifiedAt: modifiedAt)
+            return LeafspanDocument(url: validatedURL, kind: kind, modifiedAt: modifiedAt)
         }
         .sorted {
             if $0.kind == .folder, $1.kind != .folder { return true }

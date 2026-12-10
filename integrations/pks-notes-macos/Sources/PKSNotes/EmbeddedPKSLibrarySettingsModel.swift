@@ -237,6 +237,15 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 lastMaintenanceReport = maintenance
             }
             try await registry.remove(id: source.id)
+            _ = LeafspanWorkspaceUnlinkCleaner.unlink(
+                workspaceRoot: URL(fileURLWithPath: source.folderPath, isDirectory: true),
+                policy: LeafspanWorkspaceUnlinkPolicy(
+                    removeRegisteredBookmarks: false,
+                    purgeDerivedIndexScope: false,
+                    clearRebuildableCaches: false,
+                    pruneScopedPreferences: true
+                )
+            )
             await registry.clearPendingPurge(id: source.id)
             sources = await registry.sources()
             await EmbeddedPKSLibraryReconciler.shared.syncWatchers()

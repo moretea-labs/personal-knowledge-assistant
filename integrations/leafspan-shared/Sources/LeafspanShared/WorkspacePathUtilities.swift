@@ -9,10 +9,10 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
     }
 
     public static func isContained(_ url: URL, in root: URL) -> Bool {
-        let rootPath = root.standardizedFileURL.path
-        let docPath = url.standardizedFileURL.path
-        if docPath == rootPath { return true }
-        return docPath.hasPrefix(normalizedFolderPrefix(rootPath))
+        if case .success = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) {
+            return true
+        }
+        return false
     }
 
     public static func isDescendant(_ url: URL?, ofFolder folderURL: URL) -> Bool {

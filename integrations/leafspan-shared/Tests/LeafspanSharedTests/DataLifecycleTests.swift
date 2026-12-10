@@ -679,4 +679,262 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: cacheDir.appendingPathComponent("thumb.png").path))
         XCTAssertFalse(fm.fileExists(atPath: wsTmpDir.appendingPathComponent("partial.tmp").path))
     }
+
+    func testDL13BookmarkStaleRefreshAndRevokedHandling() {
+        let workspace = URL(fileURLWithPath: "/tmp/leafspan-bookmark-ws", isDirectory: true)
+        let fakeBookmark = Data([0x01, 0x02, 0x03])
+        let refreshedBookmark = Data([0x04, 0x05, 0x06])
+
+        // 1. Stale bookmark with active security scope refreshes cleanly
+        let staleRefreshed = LeafspanBookmarkCoordinator.resolve(
+            bookmarkData: fakeBookmark,
+            securityScoped: true,
+            lastKnownPath: workspace.path,
+            resolveURL: { _ in (workspace, true) },
+            startAccessing: { _ in true },
+            stopAccessing: { _ in },
+            refreshBookmark: { _ in refreshedBookmark }
+        )
+        XCTAssertEqual(
+            staleRefreshed,
+            .resolved(
+                url: workspace.standardizedFileURL.resolvingSymlinksInPath(),
+                refreshedBookmarkData: refreshedBookmark
+            )
+        )
+
+        // 2. Stale bookmark where refresh fails stops security access and requests reauthorization
+        var stopped = false
+        let staleFailed = LeafspanBookmarkCoordinator.resolve(
+            bookmarkData: fakeBookmark,
+            securityScoped: true,
+            lastKnownPath: workspace.path,
+            resolveURL: { _ in (workspace, true) },
+            startAccessing: { _ in true },
+            stopAccessing: { _ in stopped = true },
+            refreshBookmark: { _ in throw NSError(domain: "test", code: 1) }
+        )
+        XCTAssertTrue(stopped)
+        if case .staleNeedsReauthorization = staleFailed {
+            // expected
+        } else {
+            XCTFail("Expected staleNeedsReauthorization, got \(staleFailed)")
+        }
+
+        // 3. Denied security-scoped access returns revokedOrInvalid
+        let revoked = LeafspanBookmarkCoordinator.resolve(
+            bookmarkData: fakeBookmark,
+            securityScoped: true,
+            lastKnownPath: workspace.path,
+            resolveURL: { _ in (workspace, false) },
+            startAccessing: { _ in false },
+            stopAccessing: { _ in },
+            refreshBookmark: { _ in refreshedBookmark }
+        )
+        if case .revokedOrInvalid = revoked {
+            // expected
+        } else {
+            XCTFail("Expected revokedOrInvalid, got \(revoked)")
+        }
+    }
+
+    func testDL13SymlinkAndPathTraversalBlocked() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-sec-\(UUID().uuidString)", isDirectory: true)
+        let ws = base.appendingPathComponent("ws", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let sibling = base.appendingPathComponent("ws-secret", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createDirectory(at: sibling, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let safeNote = ws.appendingPathComponent("note.md")
+        try "# Safe".write(to: safeNote, atomically: true, encoding: .utf8)
+
+        let secretFile = outside.appendingPathComponent("secret.md")
+        try "# Secret".write(to: secretFile, atomically: true, encoding: .utf8)
+
+        let symlinkInWS = ws.appendingPathComponent("escape.md")
+        try fm.createSymbolicLink(at: symlinkInWS, withDestinationURL: secretFile)
+
+        // Symlink inside workspace pointing outside must be rejected
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isContained(symlinkInWS, in: ws))
+        if case .failure = LeafspanPathSecurity.validateContainedURL(symlinkInWS, in: ws, allowSymlinks: false) {
+            // expected
+        } else {
+            XCTFail("Expected symlink escape to fail validation")
+        }
+
+        // Sibling prefix directory must be rejected
+        let siblingFile = sibling.appendingPathComponent("note.md")
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isContained(siblingFile, in: ws))
+
+        // Relative path traversal & absolute path must be rejected
+        XCTAssertEqual(
+            LeafspanPathSecurity.validateRelativePath("../outside/secret.md", in: ws),
+            .failure(.escapesWorkspaceRoot(candidate: "../outside/secret.md", root: ws.path))
+        )
+        XCTAssertEqual(
+            LeafspanPathSecurity.validateRelativePath("/etc/passwd", in: ws),
+            .failure(.absolutePathNotAllowed("/etc/passwd"))
+        )
+
+        // Workspace scanner skips symlinked escape file
+        let scanned = try LeafspanWorkspaceScanner.scan(root: ws)
+        XCTAssertEqual(scanned.map(\.name), ["note"])
+    }
+
+    func testDL13WorkspaceUnlinkCleanupPreservesCanonicalDocuments() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-unlink-\(UUID().uuidString)", isDirectory: true)
+        let ws = base.appendingPathComponent("ws", isDirectory: true)
+        let cacheDir = base.appendingPathComponent("cache", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let noteURL = ws.appendingPathComponent("KeepMe.md")
+        try "# Canonical".write(to: noteURL, atomically: true, encoding: .utf8)
+        try Data(repeating: 0xAA, count: 512).write(to: cacheDir.appendingPathComponent("thumb.bin"))
+
+        let suiteName = "leafspan.dl13.unlink.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let canonicalWS = ws.standardizedFileURL.resolvingSymlinksInPath()
+        let wsID = LeafspanWorkspaceIdentity.computeID(for: canonicalWS)
+        let studyKey = LeafspanWorkspacePreferenceCleanup.studyNotePrefix + canonicalWS.path + "/KeepMe.md"
+        let sessionKey = LeafspanWorkspacePreferenceCleanup.sessionContextPrefix + wsID
+        defaults.set("study-state", forKey: studyKey)
+        defaults.set("session-state", forKey: sessionKey)
+
+        var bookmarkRemoved = false
+        var securityStopped = false
+        var purgedIndex = false
+
+        let receipt = LeafspanWorkspaceUnlinkCleaner.unlink(
+            workspaceRoot: ws,
+            defaults: defaults,
+            cacheDirectories: [cacheDir],
+            stopSecurityScope: { _ in securityStopped = true },
+            removeBookmarkEntry: { _ in bookmarkRemoved = true },
+            purgeDerivedIndex: { _ in
+                purgedIndex = true
+                return true
+            }
+        )
+
+        XCTAssertTrue(receipt.canonicalFilesUntouched)
+        XCTAssertTrue(fm.fileExists(atPath: noteURL.path))
+        XCTAssertEqual(receipt.removedPreferenceKeysCount, 2)
+        XCTAssertNil(defaults.object(forKey: studyKey))
+        XCTAssertNil(defaults.object(forKey: sessionKey))
+        XCTAssertEqual(receipt.reclaimedCacheBytes, 512)
+        XCTAssertTrue(receipt.purgedDerivedIndex)
+        XCTAssertTrue(receipt.stoppedSecurityScope)
+        XCTAssertTrue(bookmarkRemoved)
+        XCTAssertTrue(securityStopped)
+        XCTAssertTrue(purgedIndex)
+    }
+
+    func testDL13UserDataBackupRestoreAndCompatibilityRollback() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-backup-\(UUID().uuidString)", isDirectory: true)
+        let ws = base.appendingPathComponent("ws", isDirectory: true)
+        let backupDir = base.appendingPathComponent("backup", isDirectory: true)
+        let restoreWS = base.appendingPathComponent("restored", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let noteURL = ws.appendingPathComponent("Alpha.md")
+        try "# Alpha\nBody".write(to: noteURL, atomically: true, encoding: .utf8)
+        let derivedDB = ws.appendingPathComponent("knowledge.db")
+        try Data(repeating: 0x11, count: 64).write(to: derivedDB)
+        try "*.ignored\n".write(to: ws.appendingPathComponent(".leafspanignore"), atomically: true, encoding: .utf8)
+        try "skip".write(to: ws.appendingPathComponent("secret.ignored"), atomically: true, encoding: .utf8)
+
+        let exportResult = try LeafspanPortableExportManager.exportBackup(
+            from: ws,
+            to: backupDir,
+            appVersion: "1.0.0",
+            coreSchemaVersion: 4,
+            extraUserMetadata: ["favorites.json": Data("[]".utf8)]
+        )
+        let exportedPaths = Set(exportResult.manifest.entries.map(\.relativePath))
+        XCTAssertTrue(exportedPaths.contains("Alpha.md"))
+        XCTAssertTrue(exportedPaths.contains(".leafspan/favorites.json"))
+        XCTAssertFalse(exportedPaths.contains("knowledge.db"))
+        XCTAssertFalse(exportedPaths.contains("secret.ignored"))
+
+        let restoreResult = try LeafspanPortableExportManager.restoreBackup(
+            from: backupDir,
+            to: restoreWS
+        )
+        XCTAssertEqual(restoreResult.conflictCount, 0)
+        XCTAssertEqual(
+            try String(contentsOf: restoreWS.appendingPathComponent("Alpha.md"), encoding: .utf8),
+            "# Alpha\nBody"
+        )
+
+        // Modifying target file and restoring with .createConflictCopy preserves both
+        try "# Alpha Modified".write(to: restoreWS.appendingPathComponent("Alpha.md"), atomically: true, encoding: .utf8)
+        let conflictRestore = try LeafspanPortableExportManager.restoreBackup(
+            from: backupDir,
+            to: restoreWS,
+            conflictPolicy: .createConflictCopy
+        )
+        XCTAssertEqual(conflictRestore.conflictCount, 1)
+        XCTAssertEqual(conflictRestore.conflictURLs.count, 1)
+
+        // Tampered payload fails SHA-256 verification
+        let payloadNote = backupDir.appendingPathComponent("payload/Alpha.md")
+        try "tampered".write(to: payloadNote, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try LeafspanPortableExportManager.restoreBackup(from: backupDir, to: restoreWS))
+
+        // Version compatibility checks
+        XCTAssertEqual(LeafspanCompatibilityMatrix.evaluate(dataVersion: 1), .compatible)
+        XCTAssertEqual(
+            LeafspanCompatibilityMatrix.evaluate(dataVersion: 1, minSupportedVersion: 1, currentVersion: 2),
+            .requiresMigration(fromVersion: 1, toVersion: 2)
+        )
+        XCTAssertEqual(
+            LeafspanCompatibilityMatrix.evaluate(dataVersion: 99, minSupportedVersion: 1, currentVersion: 1),
+            .incompatibleTooNew(dataVersion: 99, maxSupportedVersion: 1)
+        )
+    }
+
+    func testDL13EncodingLineEndingsAndIgnoreRules() throws {
+        // UTF-8 BOM + CRLF round-trip
+        let crlfBytes = Data([0xEF, 0xBB, 0xBF]) + Data("line1\r\nline2\r\n".utf8)
+        let decoded = try LeafspanTextEncodingPolicy.decode(crlfBytes).get()
+        XCTAssertEqual(decoded.encoding, .utf8BOM)
+        XCTAssertEqual(decoded.originalLineEnding, .crlf)
+        XCTAssertEqual(decoded.textNormalizedLF, "line1\nline2\n")
+
+        let reencoded = LeafspanTextEncodingPolicy.encode(
+            decoded.textNormalizedLF,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
+        XCTAssertEqual(reencoded, crlfBytes)
+
+        // Binary data with null byte rejected
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decode(Data([0x41, 0x00, 0x42])),
+            .failure(.binaryDataDetected)
+        )
+
+        // Ignore rules with negation and directory match
+        let rules = LeafspanIgnoreRules.parse("""
+        # comment
+        *.tmp
+        !keep.tmp
+        drafts/
+        """)
+        XCTAssertTrue(rules.isIgnored(relativePath: "scratch.tmp", isDirectory: false))
+        XCTAssertFalse(rules.isIgnored(relativePath: "keep.tmp", isDirectory: false))
+        XCTAssertTrue(rules.isIgnored(relativePath: "drafts", isDirectory: true))
+        XCTAssertFalse(rules.isIgnored(relativePath: "drafts", isDirectory: false))
+    }
 }
