@@ -94,6 +94,19 @@ final class DL16SoakAndFaultTests: XCTestCase {
 
         let localNote = root.appendingPathComponent("local.md")
         let placeholder = root.appendingPathComponent(".RemoteOnly.md.icloud")
+        let hiddenDir = root.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: hiddenDir, withIntermediateDirectories: true)
+        try "ignored".write(
+            to: hiddenDir.appendingPathComponent("obj (Conflict 2026-12-10).md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data("stub".utf8).write(to: hiddenDir.appendingPathComponent(".Nested.md.icloud"))
+        try "ignored".write(
+            to: root.appendingPathComponent(".hidden (Conflict 2026-12-10).md"),
+            atomically: true,
+            encoding: .utf8
+        )
         try "# Local\nLocalLiveToken\n".write(to: localNote, atomically: true, encoding: .utf8)
         try Data("bplist00_stub_placeholder".utf8).write(to: placeholder)
 

@@ -230,7 +230,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
     }
 
     private static func isHiddenICloudPlaceholderFilename(_ filename: String) -> Bool {
-        filename.hasPrefix(".") && filename.hasSuffix(".icloud")
+        filename.hasPrefix(".") && filename.hasSuffix(".icloud") && filename.count > ".icloud".count + 1
     }
 
 
@@ -283,6 +283,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
         guard let enumerator = fileManager.enumerator(
             at: canonicalRoot,
             includingPropertiesForKeys: [
+                .isDirectoryKey,
                 .isRegularFileKey,
                 .ubiquitousItemHasUnresolvedConflictsKey,
                 .ubiquitousItemDownloadingStatusKey
@@ -293,6 +294,17 @@ public enum LeafspanCloudConflictDetector: Sendable {
 
         var results: [LeafspanCloudConflictItem] = []
         for case let url as URL in enumerator {
+            let name = url.lastPathComponent
+            if name.hasPrefix(".") {
+                let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                if isDirectory {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                if !isHiddenICloudPlaceholderFilename(name) {
+                    continue
+                }
+            }
             if let item = inspectFile(at: url, workspaceRoot: canonicalRoot) {
                 results.append(item)
             }
