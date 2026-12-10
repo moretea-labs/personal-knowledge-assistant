@@ -437,3 +437,7 @@
 "Edit Mind Map" = "Edit Mind Map";
 "Workspace folder could not be found. Choose it again." = "Workspace folder could not be found. Choose it again.";
 "Workspace permission expired or was revoked. Choose the folder again to reauthorize." = "Workspace permission expired or was revoked. Choose the folder again to reauthorize.";
+"Links & Backlinks" = "Links & Backlinks";
+"No outgoing links in this note." = "No outgoing links in this note.";
+"Outgoing Links" = "Outgoing Links";
+"Insert Citation Node" = "Insert Citation Node";

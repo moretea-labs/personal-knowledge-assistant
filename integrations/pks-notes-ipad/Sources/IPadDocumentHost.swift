@@ -20,6 +20,7 @@ struct IPadDocumentHost: View {
     @State private var isChoosingCompanion = false
     @State private var showingProPaywall = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
+    @State private var isPDFStudyNoteActive = false
 
     private var companionDocument: LeafspanDocument? {
         guard let companionID = foundation.interaction.companionDocumentID,
@@ -44,7 +45,7 @@ struct IPadDocumentHost: View {
             if let document,
                let companionDocument,
                foundation.isSplit,
-               document.kind != .pdf {
+               !(document.kind == .pdf && isPDFStudyNoteActive) {
                 IPadCompanionHost(
                     activePane: $activeCompanionPane,
                     primaryTitle: document.name,
@@ -59,7 +60,10 @@ struct IPadDocumentHost: View {
                         onPDFPageChange: { page in
                             foundation.updateSession(document: document) { $0.viewport.page = page }
                         },
-                        onStudyModeChange: onStudyModeChange,
+                        onStudyModeChange: { active in
+                            isPDFStudyNoteActive = active
+                            onStudyModeChange?(active)
+                        },
                         isActive: foundation.interaction.focusedPane == .primary,
                         onActivate: { foundation.focusPane(.primary) }
                     )
@@ -101,7 +105,10 @@ struct IPadDocumentHost: View {
                             foundation.updateSession(document: document) { $0.viewport.page = page }
                         }
                     },
-                    onStudyModeChange: onStudyModeChange
+                    onStudyModeChange: { active in
+                        isPDFStudyNoteActive = active
+                        onStudyModeChange?(active)
+                    }
                 )
                 .id(document?.id)
             }
@@ -127,11 +134,15 @@ struct IPadDocumentHost: View {
                 activeCompanionPane = target
             }
         }
+        .onChange(of: document?.id) { _, _ in
+            isPDFStudyNoteActive = false
+        }
 
         .sheet(isPresented: $isChoosingCompanion) {
             IPadCompanionDocumentPicker(
                 documents: eligibleCompanionDocuments,
                 onSelect: { selected in
+                    isPDFStudyNoteActive = false
                     foundation.activateCompanion(selected)
                     activeCompanionPane = .companion
                 }
@@ -167,15 +178,16 @@ struct IPadDocumentHost: View {
                             foundation.closeInspector()
                             workspace.selectedDocument = target
                         },
-                        onOpenBacklinkInSplit: inspected.kind != .pdf ? { target in
+                        onOpenBacklinkInSplit: { target in
                             foundation.closeInspector()
+                            isPDFStudyNoteActive = false
                             foundation.activateCompanion(target)
                             activeCompanionPane = .companion
-                        } : nil
+                        }
                     )
                     .navigationTitle(
                         foundation.interaction.inspector == .relationships
-                            ? String(localized: "Backlinks")
+                            ? String(localized: "Links & Backlinks")
                             : String(localized: "Document Info")
                     )
                     .navigationBarTitleDisplayMode(.inline)
@@ -215,13 +227,12 @@ struct IPadDocumentHost: View {
                     .accessibilityIdentifier("leafspan.host.backToLibrary")
                 }
 
-                if foundation.isSplit {
-                    if let currentDoc = document, let compDoc = companionDocument, compDoc.kind != .pdf {
+                if foundation.isSplit && !(document?.kind == .pdf && isPDFStudyNoteActive) {
+                    if let currentDoc = document, let compDoc = companionDocument {
                         Button {
-                            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                                workspace.selectedDocument = compDoc
-                                foundation.activateCompanion(currentDoc)
-                            }
+                            isPDFStudyNoteActive = false
+                            workspace.selectedDocument = compDoc
+                            foundation.activateCompanion(currentDoc)
                         } label: {
                             Image(systemName: "arrow.left.arrow.right")
                                 .font(.system(size: 13.5, weight: .semibold))
@@ -269,6 +280,13 @@ struct IPadDocumentHost: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 28)
+                            .onEnded { value in
+                                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
+                                switchAdjacentOpenTab(step: value.translation.width < 0 ? 1 : -1)
+                            }
+                    )
                     .popover(isPresented: $showsDocumentSwitcher, arrowEdge: .top) {
                         documentSwitcherPopover(current: document)
                     }
@@ -298,7 +316,7 @@ struct IPadDocumentHost: View {
                             Divider()
                         }
 
-                        if document.kind != .pdf, !eligibleCompanionDocuments.isEmpty {
+                        if !eligibleCompanionDocuments.isEmpty {
                             Button {
                                 isChoosingCompanion = true
                             } label: {
@@ -329,7 +347,7 @@ struct IPadDocumentHost: View {
                                 showingProPaywall = true
                             }
                         } label: {
-                            Label(String(localized: "Backlinks"), systemImage: "link")
+                            Label(String(localized: "Links & Backlinks"), systemImage: "link")
                         }
 
                         Button {
@@ -351,7 +369,7 @@ struct IPadDocumentHost: View {
         let openList = workspace.openTabs
         let openIDs = Set(openList.map(\.id))
         let recentOnly = workspace.recentDocuments.filter { !openIDs.contains($0.id) }.prefix(8)
-        let canSetCompanion = current.kind != .pdf
+        let canSetCompanion = true
 
         return VStack(alignment: .leading, spacing: 0) {
             ScrollView {
@@ -461,6 +479,7 @@ struct IPadDocumentHost: View {
             if canSetCompanion && !isPrimary {
                 Button {
                     showsDocumentSwitcher = false
+                    isPDFStudyNoteActive = false
                     foundation.activateCompanion(doc)
                     activeCompanionPane = .companion
                 } label: {
@@ -507,7 +526,7 @@ struct IPadDocumentHost: View {
         let isActive = tab.id == document?.id
         return HStack(spacing: 6) {
             Button {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                if workspace.selectedDocument?.id != tab.id {
                     workspace.selectedDocument = tab
                 }
             } label: {
@@ -554,8 +573,9 @@ struct IPadDocumentHost: View {
         )
         .hoverEffect(.highlight)
         .contextMenu {
-            if tab.id != document?.id, document?.kind != .pdf {
+            if tab.id != document?.id {
                 Button {
+                    isPDFStudyNoteActive = false
                     foundation.activateCompanion(tab)
                     activeCompanionPane = .companion
                 } label: {
@@ -603,6 +623,17 @@ struct IPadDocumentHost: View {
         }
     }
 
+    private func switchAdjacentOpenTab(step: Int) {
+        let tabs = workspace.openTabs
+        guard tabs.count >= 2,
+              let currentID = document?.id,
+              let idx = tabs.firstIndex(where: { $0.id == currentID }) else { return }
+        let nextIndex = (idx + step + tabs.count) % tabs.count
+        let target = tabs[nextIndex]
+        guard target.id != currentID else { return }
+        workspace.selectedDocument = target
+    }
+
     private func currentPresentationMode(
         for target: LeafspanDocument
     ) -> LeafspanDocumentPresentationMode? {
@@ -631,6 +662,9 @@ private struct IPadDocumentInfoView: View {
 
     @State private var backlinks: [LeafspanDocument] = []
     @State private var isLoadingBacklinks = true
+    @State private var outlinks = LeafspanOutlinkScanResult()
+    @State private var isLoadingOutlinks = true
+    @Environment(\.openURL) private var openURL
     @State private var copiedPath = false
     @State private var sizeText = "—"
     @State private var modifiedText = "—"
@@ -701,6 +735,111 @@ private struct IPadDocumentInfoView: View {
                     .frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.bordered)
+
+                if document.kind == .markdown {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(String(localized: "Outgoing Links"))
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(appearance.theme.secondaryInk)
+                            Spacer()
+                            if !isLoadingOutlinks {
+                                Text("\(outlinks.documents.count + outlinks.webLinks.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                            }
+                        }
+
+                        if isLoadingOutlinks {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 6)
+                        } else if outlinks.isEmpty {
+                            Text(String(localized: "No outgoing links in this note."))
+                                .font(.footnote)
+                                .foregroundStyle(appearance.theme.mutedInk)
+                                .padding(.vertical, 4)
+                        } else {
+                            VStack(spacing: 6) {
+                                ForEach(outlinks.documents) { linkDoc in
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            onSelectBacklink(linkDoc)
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Image(systemName: linkDoc.kind.iPadSymbolName)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(linkDoc.kind.iPadTint(theme: appearance.theme))
+                                                Text(linkDoc.name)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(appearance.theme.ink)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 0)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if let onOpenBacklinkInSplit {
+                                            Button {
+                                                onOpenBacklinkInSplit(linkDoc)
+                                            } label: {
+                                                Image(systemName: "rectangle.split.2x1")
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                                    .frame(width: 28, height: 28)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel(String(localized: "Open in Split View"))
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(appearance.theme.surface)
+                                    )
+                                }
+
+                                ForEach(outlinks.webLinks) { webLink in
+                                    Button {
+                                        openURL(webLink.url)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "globe")
+                                                .font(.subheadline)
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(webLink.label)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(appearance.theme.ink)
+                                                    .lineLimit(1)
+                                                Text(webLink.host)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(appearance.theme.mutedInk)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "arrow.up.right")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.mutedInk)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(appearance.theme.surface)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -849,8 +988,13 @@ private struct IPadDocumentInfoView: View {
             sizeText = meta.0
             modifiedText = meta.1
             extraMetrics = meta.2
-            backlinks = await workspace.backlinks(for: document)
+            isLoadingOutlinks = true
+            async let loadedBacklinks = workspace.backlinks(for: document)
+            async let loadedOutlinks = workspace.outlinks(for: document)
+            backlinks = await loadedBacklinks
+            outlinks = await loadedOutlinks
             isLoadingBacklinks = false
+            isLoadingOutlinks = false
         }
     }
 

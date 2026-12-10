@@ -437,3 +437,7 @@
 "Edit Mind Map" = "编辑思维导图";
 "Workspace folder could not be found. Choose it again." = "找不到工作区文件夹，请重新选择。";
 "Workspace permission expired or was revoked. Choose the folder again to reauthorize." = "工作区访问权限已过期或被撤销，请重新选择文件夹授权。";
+"Links & Backlinks" = "链接与反向链接";
+"No outgoing links in this note." = "当前笔记没有外链。";
+"Outgoing Links" = "外链";
+"Insert Citation Node" = "插入引用节点";

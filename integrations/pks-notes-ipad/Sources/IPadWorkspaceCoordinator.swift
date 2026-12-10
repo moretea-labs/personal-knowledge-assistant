@@ -931,6 +931,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
     }
 
+    func outlinks(for source: LeafspanDocument) async -> LeafspanOutlinkScanResult {
+        await LeafspanOutlinkScanner.scan(
+            source: source,
+            candidates: flattenedOpenableDocuments,
+            workspaceRoot: root,
+            readContent: { url in
+                (try? IPadCoordinatedFileReader.loadMarkdown(from: url))?.draft
+            }
+        )
+    }
+
 
     @Published private(set) var favoriteLocators: Set<String> = []
 

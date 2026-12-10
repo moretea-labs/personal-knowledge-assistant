@@ -91,6 +91,8 @@ struct LeafspanIPadRootView: View {
                 .transition(.opacity)
             } else if let activeDocument = workspace.selectedDocument {
                 // Level 2: Dedicated full-screen Document Studio (Reader / Editor / PDF / Handwritten / Mind Map)
+                // Keep the NavigationStack & IPadDocumentHost identity stable across open-tab switches
+                // so switching documents never tears down the chrome or flashes a slide transition.
                 NavigationStack {
                     IPadDocumentHost(
                         document: activeDocument,
@@ -100,7 +102,6 @@ struct LeafspanIPadRootView: View {
                         }
                     )
                 }
-                .id(activeDocument.id)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
                 // Level 1: PDF Expert / Goodnotes-style Library & Function Hub
@@ -155,7 +156,8 @@ struct LeafspanIPadRootView: View {
                 .environmentObject(appearance)
         }
         .background(appearance.theme.canvas.ignoresSafeArea())
-        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.selectedDocument?.id)
+        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.selectedDocument != nil)
+        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.root == nil)
         .onChange(of: workspace.root) { _, newRoot in
             if newRoot == nil {
                 foundation.bindWorkspace(root: nil, documents: [])

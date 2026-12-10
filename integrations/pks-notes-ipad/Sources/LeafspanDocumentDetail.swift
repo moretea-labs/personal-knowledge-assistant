@@ -154,6 +154,74 @@ private enum IPadMarkdownPresentation {
     case studyNote
 }
 
+private final class IPadMarkdownMemoryCache: @unchecked Sendable {
+    static let shared = IPadMarkdownMemoryCache()
+
+    private final class Box {
+        let state: LeafspanMarkdownDocumentState
+        init(_ state: LeafspanMarkdownDocumentState) { self.state = state }
+    }
+
+    private let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 16
+        c.totalCostLimit = 8 * 1024 * 1024
+        return c
+    }()
+    private let lock = NSLock()
+    private var keysByPath: [String: Set<NSString>] = [:]
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.evictAll()
+        }
+    }
+
+    private func cacheKey(for url: URL) -> NSString {
+        let path = url.standardizedFileURL.path
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtimeMs = Int64(((values?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        let size = values?.fileSize ?? 0
+        return "\(path)#\(mtimeMs)#\(size)" as NSString
+    }
+
+    func cached(for url: URL) -> LeafspanMarkdownDocumentState? {
+        cache.object(forKey: cacheKey(for: url))?.state
+    }
+
+    func store(_ state: LeafspanMarkdownDocumentState, for url: URL) {
+        let path = url.standardizedFileURL.path
+        let key = cacheKey(for: url)
+        let cost = max(1, state.draft.utf8.count)
+        cache.setObject(Box(state), forKey: key, cost: cost)
+        lock.lock()
+        keysByPath[path, default: []].insert(key)
+        lock.unlock()
+    }
+
+    func invalidate(url: URL) {
+        let path = url.standardizedFileURL.path
+        lock.lock()
+        let keys = keysByPath.removeValue(forKey: path) ?? []
+        lock.unlock()
+        for key in keys {
+            cache.removeObject(forKey: key)
+        }
+    }
+
+    func evictAll() {
+        cache.removeAllObjects()
+        lock.lock()
+        keysByPath.removeAll()
+        lock.unlock()
+    }
+}
+
 private struct MarkdownFilePreview: View {
     let url: URL
     var presentation: IPadMarkdownPresentation = .document
@@ -191,6 +259,35 @@ private struct MarkdownFilePreview: View {
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
     @State private var showsAssetPicker = false
     @State private var editorSelectionBox: Any?
+    @State private var isCitationDropTargeted = false
+
+    init(
+        url: URL,
+        presentation: IPadMarkdownPresentation = .document,
+        insertionRequest: Binding<String?>? = nil,
+        onOpenLink: ((URL) -> Bool)? = nil,
+        initialPresentationMode: LeafspanDocumentPresentationMode? = nil,
+        onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil,
+        isActive: Bool = true,
+        onActivate: (() -> Void)? = nil
+    ) {
+        self.url = url
+        self.presentation = presentation
+        self.insertionRequest = insertionRequest
+        self.onOpenLink = onOpenLink
+        self.initialPresentationMode = initialPresentationMode
+        self.onPresentationModeChange = onPresentationModeChange
+        self.isActive = isActive
+        self.onActivate = onActivate
+        if let cached = IPadMarkdownMemoryCache.shared.cached(for: url) {
+            _document = State(initialValue: cached)
+            _loadedURL = State(initialValue: url)
+        } else {
+            _document = State(initialValue: LeafspanMarkdownDocumentState())
+            _loadedURL = State(initialValue: nil)
+        }
+        _mode = State(initialValue: IPadMarkdownMode(sharedMode: initialPresentationMode))
+    }
 
     private var headings: [LeafspanMarkdownHeading] {
         cachedHeadings
@@ -272,17 +369,25 @@ private struct MarkdownFilePreview: View {
             isLoadingDocument = false
             loadFailed = false
             loadErrorDetail = nil
-            loadedURL = nil
+            if loadedURL != url {
+                loadedURL = nil
+            }
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapSelectionRequest = nil
             configureMindMapUndoTarget()
+            if loadedURL == url, !document.draft.isEmpty {
+                applyPendingReference()
+            }
             do {
                 let targetURL = url
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
                 }.value
                 guard !Task.isCancelled else { return }
-                document = loaded
+                IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
+                if loadedURL != url || !document.isDirty {
+                    document = loaded
+                }
                 loadFailed = false
                 loadErrorDetail = nil
                 saveFailed = false
@@ -543,6 +648,19 @@ private struct MarkdownFilePreview: View {
             editorQuickInsertBar
                 .padding(.bottom, 16)
                 .padding(.horizontal, 16)
+        }
+        .overlay {
+            if isCitationDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: String.self) { items, _ in
+            handleDroppedCitation(items)
+        } isTargeted: { targeted in
+            isCitationDropTargeted = targeted
         }
         .sheet(isPresented: $showsAssetPicker) {
             IPadMarkdownAssetPickerSheet(
@@ -842,6 +960,32 @@ private struct MarkdownFilePreview: View {
                 return .systemAction
             }
         )
+        .overlay {
+            if isCitationDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: String.self) { items, _ in
+            handleDroppedCitation(items)
+        } isTargeted: { targeted in
+            isCitationDropTargeted = targeted
+        }
+    }
+
+    private func handleDroppedCitation(_ items: [String]) -> Bool {
+        guard loadedURL == url, !loadFailed else { return false }
+        let merged = items
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("leafspan-mindmap-node:") }
+            .joined(separator: "\n\n")
+        guard !merged.isEmpty else { return false }
+        let prefix = document.draft.isEmpty ? "" : (document.draft.hasSuffix("\n\n") ? "" : (document.draft.hasSuffix("\n") ? "\n" : "\n\n"))
+        appendMarkdownSnippet(prefix + merged + "\n")
+        onActivate?()
+        return true
     }
 
     private func openInternalNoteLink(_ link: URL) -> Bool {
@@ -1044,6 +1188,8 @@ private struct MarkdownFilePreview: View {
                     try LeafspanMarkdownFileIO.save(snapshot)
                 }.value
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
                 if document.revision == snapshot.revision {
                     document = saved
                 }
@@ -2003,6 +2149,29 @@ private struct PDFFilePreview: View {
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = false
     @AppStorage("leafspan.ipad.pdfLastMarkupColor") private var pdfLastMarkupColorKey = "yellow"
     @AppStorage("leafspan.ipad.pdfLastMarkupType") private var pdfLastMarkupTypeKey = "highlight"
+
+    init(
+        url: URL,
+        workspaceRoot: URL?,
+        initialPage: Int? = nil,
+        onPageChange: ((Int) -> Void)? = nil,
+        onStudyModeChange: ((Bool) -> Void)? = nil,
+        isActive: Bool = true
+    ) {
+        self.url = url
+        self.workspaceRoot = workspaceRoot
+        self.initialPage = initialPage
+        self.onPageChange = onPageChange
+        self.onStudyModeChange = onStudyModeChange
+        self.isActive = isActive
+        let cached = IPadPDFDocumentMemoryCache.shared.cachedDocument(for: url)
+        _document = State(initialValue: cached)
+        if let initialPage, let cached, cached.pageCount > 0 {
+            _currentPage = State(initialValue: min(max(1, initialPage), cached.pageCount))
+        } else {
+            _currentPage = State(initialValue: max(1, initialPage ?? 1))
+        }
+    }
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
 
     private var activePDFInkColor: UIColor {
@@ -2080,9 +2249,12 @@ private struct PDFFilePreview: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(pdfReloadToken)") {
-            document = nil
+            let hadCachedDocument = (document != nil)
+            if !hadCachedDocument {
+                document = nil
+                currentPage = max(1, initialPage ?? 1)
+            }
             loadFailed = false
-            currentPage = 1
             showsStudyNote = false
             studyPane = .primary
             pendingPageReference = nil
@@ -2350,6 +2522,7 @@ private struct PDFFilePreview: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .draggable(formattedPDFCitation(excerpt: nil, pageNumber: currentPage))
                         }
 
                         Rectangle()
@@ -3045,6 +3218,7 @@ private struct PDFFilePreview: View {
                                             .frame(width: 28, height: 30)
                                     }
                                     .buttonStyle(.plain)
+                                    .draggable(formattedPDFCitation(excerpt: item.excerpt, pageNumber: item.pageNumber))
                                     .accessibilityLabel(String(localized: "Quote to Note"))
 
                                     Button(role: .destructive) {
@@ -3109,6 +3283,17 @@ private struct PDFFilePreview: View {
             platform.copyText(combined)
             showPDFStatus(String(localized: "Copied highlights with page links"))
         }
+    }
+
+    private func formattedPDFCitation(excerpt: String?, pageNumber: Int) -> String {
+        let ref: String
+        if let workspaceRoot {
+            ref = LeafspanPDFPageReference.markdown(for: url, page: pageNumber, root: workspaceRoot) ?? "p.\(pageNumber)"
+        } else {
+            ref = "p.\(pageNumber)"
+        }
+        let cleaned = excerpt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return cleaned.isEmpty ? ref : "> \(cleaned)\n\(ref)"
     }
 
     private func sendPDFQuoteToNote(excerpt: String, pageNumber: Int) {
@@ -3463,6 +3648,7 @@ private struct PDFFilePreview: View {
                         .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
                 }
                 .buttonStyle(.plain)
+                .draggable(formattedPDFCitation(excerpt: active.excerpt, pageNumber: max(1, doc.index(for: active.page) + 1)))
                 .accessibilityLabel(String(localized: "Quote to Note"))
 
                 Button {
@@ -3708,6 +3894,19 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
         lock.lock()
         keysByPath.removeAll()
         lock.unlock()
+    }
+
+    func cachedDocument(for url: URL) -> PDFDocument? {
+        let path = url.standardizedFileURL.path
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let mtimeMs = Int64((mtime * 1000).rounded())
+        let fileSize = values?.fileSize ?? 0
+        lock.lock()
+        let generation = generationByPath[path] ?? 0
+        lock.unlock()
+        let key = "\(path)#\(mtimeMs)#\(fileSize)#g\(generation)" as NSString
+        return cache.object(forKey: key)
     }
 
     func load(url: URL) -> PDFDocument? {
@@ -5062,7 +5261,34 @@ private struct IPadMindMapPreview: View {
             from: items,
             targetID: targetID
         ) else {
-            return false
+            // External text / PDF citation drop -> attach as a new child node under targetID
+            let externalLines = items
+                .filter { !$0.hasPrefix("leafspan-mindmap-node:") }
+                .flatMap { $0.components(separatedBy: .newlines) }
+                .map { line -> String in
+                    var trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.hasPrefix("> ") {
+                        trimmed = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    return trimmed
+                }
+                .filter { !$0.isEmpty }
+            let joined = externalLines.joined(separator: " ")
+            guard !joined.isEmpty,
+                  let added = LeafspanMindMapEditing.addChildWithOutcome(
+                      in: markdown,
+                      parentID: targetID,
+                      title: joined
+                  ) else {
+                return false
+            }
+            collapsed.remove(targetID)
+            commitEditedMarkdown(
+                added.source,
+                selecting: added.nodeID,
+                actionName: String(localized: "Insert Citation Node")
+            )
+            return true
         }
 
         let sourceIsList = LeafspanMindMapEditing.isListNode(
