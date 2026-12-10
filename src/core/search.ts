@@ -273,10 +273,11 @@ export class SearchEngine {
     const externalRevision=(this.db.db.prepare('PRAGMA data_version').get() as any).data_version;
     const revision=localRevision+':'+externalRevision;
     const qNorm=Math.sqrt(q.reduce((sum:number,value:number)=>sum+value*value,0))||1;
+    const qFloat32=Float32Array.from(q);
     const scoreRow=(r:any,vector:Float32Array,norm:number)=>{
-      const n=Math.min(q.length,vector.length);
+      const n=Math.min(qFloat32.length,vector.length);
       let dot=0;
-      for(let i=0;i<n;i++)dot+=q[i]*vector[i];
+      for(let i=0;i<n;i++)dot+=qFloat32[i]*vector[i];
       return dot/(qNorm*norm);
     };
 
@@ -327,8 +328,10 @@ export class SearchEngine {
         const s=scoreRow(data,vector,norm);
         if(s<=0.12)continue;
         if(topK.length<limit||s>topK[topK.length-1].s){
-          topK.push({r:data,s});
-          topK.sort((a,b)=>b.s-a.s);
+          const entry={r:data,s};
+          let idx=topK.findIndex(item=>item.s<s);
+          if(idx===-1)idx=topK.length;
+          topK.splice(idx,0,entry);
           if(topK.length>limit)topK.pop();
         }
       }
