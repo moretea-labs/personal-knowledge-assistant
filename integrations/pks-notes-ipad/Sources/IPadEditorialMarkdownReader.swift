@@ -861,7 +861,7 @@ enum IPadCalloutKind {
         }
     }
 
-    func tint(theme: IPadThemePreset) -> Color {
+    func tint(theme: IPadActiveTheme) -> Color {
         switch self {
         case .note: return theme.accent
         case .tip: return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.44, green: 0.80, blue: 0.64, alpha: 1) : UIColor(red: 0.14, green: 0.54, blue: 0.39, alpha: 1) })
@@ -933,7 +933,7 @@ private enum IPadCodeSyntaxHighlighter {
     ]
 
     @MainActor
-    static func highlight(_ code: String, language: String, theme: IPadThemePreset) -> AttributedString {
+    static func highlight(_ code: String, language: String, theme: IPadActiveTheme) -> AttributedString {
         let cacheKey = "\(theme.rawValue)|\(language.lowercased())|\(code.hashValue)|\(code.count)"
         if let cached = IPadRenderMemoCache.code(for: cacheKey) {
             return cached

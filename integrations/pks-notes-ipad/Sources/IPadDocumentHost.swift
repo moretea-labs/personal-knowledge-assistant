@@ -303,6 +303,7 @@ struct IPadDocumentHost: View {
                 .popover(isPresented: $showsAppearancePopover) {
                     IPadAppearancePopover()
                         .environmentObject(appearance)
+                        .environmentObject(platform)
                 }
 
                 if let document {
@@ -354,6 +355,14 @@ struct IPadDocumentHost: View {
                             platform.share(url: document.url)
                         } label: {
                             Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+                        }
+
+                        Divider()
+
+                        Button {
+                            platform.requestSettings()
+                        } label: {
+                            Label(String(localized: "Settings…"), systemImage: "gearshape")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")

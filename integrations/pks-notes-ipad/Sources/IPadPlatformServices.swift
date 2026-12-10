@@ -11,6 +11,7 @@ final class IPadPlatformServices: ObservableObject {
     @Published var switchTabRequest: IPadTabSwitchRequest?
     @Published var isDocumentImporterPresented = false
     @Published var isAppearanceRequested = false
+    @Published var isSettingsPresented = false
     @Published var shareCurrentDocumentTrigger = 0
     @Published var shareRequest: IPadShareRequest?
 
@@ -52,6 +53,10 @@ final class IPadPlatformServices: ObservableObject {
 
     func requestAppearance() {
         isAppearanceRequested = true
+    }
+
+    func requestSettings() {
+        isSettingsPresented = true
     }
 
     func requestShareCurrentDocument() {
@@ -187,8 +192,8 @@ struct LeafspanIPadCommands: Commands {
         }
 
         CommandGroup(replacing: .appSettings) {
-            Button(String(localized: "Appearance…")) {
-                platform.requestAppearance()
+            Button(String(localized: "Settings…")) {
+                platform.requestSettings()
             }
             .keyboardShortcut(",", modifiers: .command)
         }

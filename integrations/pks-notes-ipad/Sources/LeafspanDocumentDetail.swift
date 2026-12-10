@@ -2172,7 +2172,13 @@ private struct PDFFilePreview: View {
             _currentPage = State(initialValue: max(1, initialPage ?? 1))
         }
     }
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
+    @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
+
+    private var effectivePDFDarkComfort: Bool {
+        pdfDarkComfort || (pdfDarkFollowsAppearance && colorScheme == .dark)
+    }
 
     private var activePDFInkColor: UIColor {
         let palette: [UIColor] = [
@@ -2429,8 +2435,8 @@ private struct PDFFilePreview: View {
                         }
                     }
                 )
-                    .colorInvert(if: pdfDarkComfort)
-                    .opacity(pdfDarkComfort ? 0.90 : 1.0)
+                    .colorInvert(if: effectivePDFDarkComfort)
+                    .opacity(effectivePDFDarkComfort ? 0.90 : 1.0)
                     .background(appearance.theme.canvas)
 
                 VStack(spacing: 10) {

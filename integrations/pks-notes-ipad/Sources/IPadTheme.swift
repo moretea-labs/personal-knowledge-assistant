@@ -1,6 +1,7 @@
 import LeafspanShared
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     case paper
@@ -61,7 +62,7 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
         let mindMapBranchPalette: [Color]
     }
 
-    private static func hexColor(_ hex: String) -> UIColor {
+    static func hexColor(_ hex: String) -> UIColor {
         let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var value: UInt64 = 0
         Scanner(string: cleaned).scanHexInt64(&value)
@@ -71,7 +72,7 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
         return UIColor(red: r, green: g, blue: b, alpha: 1.0)
     }
 
-    private static func pair(_ lightHex: String, _ darkHex: String) -> Color {
+    static func pair(_ lightHex: String, _ darkHex: String) -> Color {
         let light = hexColor(lightHex)
         let dark = hexColor(darkHex)
         return Color(uiColor: UIColor { traits in
@@ -275,9 +276,114 @@ enum IPadReadingScale: String, CaseIterable, Identifiable {
     }
 }
 
+enum IPadColorSchemePreference: String, CaseIterable, Identifiable, Equatable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: String(localized: "System")
+        case .light: String(localized: "Light")
+        case .dark: String(localized: "Dark")
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+struct IPadActiveTheme: Equatable {
+    let rawValue: String
+    let displayName: String
+    let preset: IPadThemePreset
+    let communityThemeID: String?
+    let canvas: Color
+    let sidebarCanvas: Color
+    let surface: Color
+    let codeBackground: Color
+    let ink: Color
+    let secondaryInk: Color
+    let mutedInk: Color
+    let accent: Color
+    let hairline: Color
+    let selectionFill: Color
+    let quoteBar: Color
+    let mindMapBranchPalette: [Color]
+
+    static func from(preset: IPadThemePreset) -> IPadActiveTheme {
+        IPadActiveTheme(
+            rawValue: "preset:\(preset.rawValue)",
+            displayName: preset.displayName,
+            preset: preset,
+            communityThemeID: nil,
+            canvas: preset.canvas,
+            sidebarCanvas: preset.sidebarCanvas,
+            surface: preset.surface,
+            codeBackground: preset.codeBackground,
+            ink: preset.ink,
+            secondaryInk: preset.secondaryInk,
+            mutedInk: preset.mutedInk,
+            accent: preset.accent,
+            hairline: preset.hairline,
+            selectionFill: preset.selectionFill,
+            quoteBar: preset.quoteBar,
+            mindMapBranchPalette: preset.mindMapBranchPalette
+        )
+    }
+
+    static func from(community: LeafspanCommunityTheme, fallback: IPadThemePreset = .paper) -> IPadActiveTheme {
+        let canvas = IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark)
+        let ink = IPadThemePreset.pair(community.colors.ink.light, community.colors.ink.dark)
+        let codeBackground = IPadThemePreset.pair(community.colors.codeBackground.light, community.colors.codeBackground.dark)
+        let accentPair = community.chrome?.accent ?? community.colors.link
+        let accent = IPadThemePreset.pair(accentPair.light, accentPair.dark)
+        let sidebarCanvas = community.chrome.map { IPadThemePreset.pair($0.toolbarSurface.light, $0.toolbarSurface.dark) } ?? codeBackground
+        let surface = community.chrome.map { IPadThemePreset.pair($0.glassTint.light, $0.glassTint.dark) } ?? codeBackground
+        return IPadActiveTheme(
+            rawValue: "community:\(community.id)",
+            displayName: community.name,
+            preset: fallback,
+            communityThemeID: community.id,
+            canvas: canvas,
+            sidebarCanvas: sidebarCanvas,
+            surface: surface,
+            codeBackground: codeBackground,
+            ink: ink,
+            secondaryInk: ink.opacity(0.62),
+            mutedInk: ink.opacity(0.42),
+            accent: accent,
+            hairline: ink.opacity(0.09),
+            selectionFill: accent.opacity(0.12),
+            quoteBar: accent.opacity(0.65),
+            mindMapBranchPalette: [
+                accent,
+                IPadThemePreset.pair("#2E7D63", "#64C5A3"),
+                IPadThemePreset.pair("#A85B2A", "#E39B66"),
+                IPadThemePreset.pair("#6853A6", "#A994EA"),
+                IPadThemePreset.pair("#B14B5C", "#E88B9A"),
+                IPadThemePreset.pair("#3A748A", "#7ABFD6"),
+            ]
+        )
+    }
+}
+
 @MainActor
 final class IPadAppearanceStore: ObservableObject {
     @AppStorage("leafspan.ipad.themePreset") private var storedTheme = IPadThemePreset.paper.rawValue {
+        didSet { objectWillChange.send() }
+    }
+    @AppStorage("leafspan.ipad.communityThemeID") private var storedCommunityThemeID = "" {
+        didSet { objectWillChange.send() }
+    }
+    @AppStorage("leafspan.ipad.colorSchemePreference") private var storedColorScheme = IPadColorSchemePreference.system.rawValue {
         didSet { objectWillChange.send() }
     }
     @AppStorage("leafspan.ipad.fontStyle") private var storedFontStyle = IPadReadingFontStyle.sans.rawValue {
@@ -287,9 +393,78 @@ final class IPadAppearanceStore: ObservableObject {
         didSet { objectWillChange.send() }
     }
 
-    var theme: IPadThemePreset {
+    @Published private(set) var installedCommunityThemes: [LeafspanCommunityTheme] = []
+    private let communityStore = LeafspanCommunityThemeStore.applicationDefault
+
+    init() {
+        installedCommunityThemes = communityStore.installed()
+    }
+
+    var colorSchemePreference: IPadColorSchemePreference {
+        get { IPadColorSchemePreference(rawValue: storedColorScheme) ?? .system }
+        set { storedColorScheme = newValue.rawValue }
+    }
+
+    var preferredColorScheme: ColorScheme? { colorSchemePreference.colorScheme }
+
+    var themePreset: IPadThemePreset {
         get { IPadThemePreset(rawValue: storedTheme) ?? .paper }
-        set { storedTheme = newValue.rawValue }
+        set {
+            storedTheme = newValue.rawValue
+            storedCommunityThemeID = ""
+        }
+    }
+
+    var activeCommunityTheme: LeafspanCommunityTheme? {
+        guard !storedCommunityThemeID.isEmpty else { return nil }
+        return installedCommunityThemes.first(where: { $0.id == storedCommunityThemeID })
+            ?? communityStore.load(id: storedCommunityThemeID)
+    }
+
+    var theme: IPadActiveTheme {
+        if let community = activeCommunityTheme {
+            return .from(community: community, fallback: themePreset)
+        }
+        return .from(preset: themePreset)
+    }
+
+    func selectPreset(_ preset: IPadThemePreset) {
+        storedTheme = preset.rawValue
+        storedCommunityThemeID = ""
+    }
+
+    func selectCommunityTheme(_ community: LeafspanCommunityTheme) {
+        storedCommunityThemeID = community.id
+    }
+
+    func reloadCommunityThemes() {
+        installedCommunityThemes = communityStore.installed()
+        if !storedCommunityThemeID.isEmpty,
+           !installedCommunityThemes.contains(where: { $0.id == storedCommunityThemeID }) {
+            storedCommunityThemeID = ""
+        }
+    }
+
+    @discardableResult
+    func importCommunityTheme(from url: URL) throws -> LeafspanCommunityTheme {
+        let imported = try communityStore.importFile(url)
+        installedCommunityThemes = communityStore.installed()
+        storedCommunityThemeID = imported.id
+        return imported
+    }
+
+    func deleteCommunityTheme(id: String) throws {
+        try communityStore.delete(id: id)
+        if storedCommunityThemeID == id { storedCommunityThemeID = "" }
+        installedCommunityThemes = communityStore.installed()
+    }
+
+    func exportStarterThemeTempURL() throws -> URL {
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(starter.id).\(LeafspanCommunityTheme.fileExtension)")
+        try communityStore.export(starter, to: outURL)
+        return outURL
     }
 
     var fontStyle: IPadReadingFontStyle {
@@ -311,18 +486,10 @@ final class IPadAppearanceStore: ObservableObject {
         let size: CGFloat
         let weight: Font.Weight
         switch level {
-        case 1:
-            size = base + 12
-            weight = .bold
-        case 2:
-            size = base + 6.5
-            weight = .semibold
-        case 3:
-            size = base + 3
-            weight = .semibold
-        default:
-            size = base + 1
-            weight = .medium
+        case 1: size = base + 12; weight = .bold
+        case 2: size = base + 6.5; weight = .semibold
+        case 3: size = base + 3; weight = .semibold
+        default: size = base + 1; weight = .medium
         }
         return .system(size: size, weight: weight, design: fontStyle.fontDesign)
     }
@@ -353,16 +520,14 @@ struct IPadFloatingGlassPill<Content: View>: View {
                             .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                     )
             }
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.08),
-                radius: colorScheme == .dark ? 10 : 12,
-                y: 4
-            )
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.08), radius: colorScheme == .dark ? 10 : 12, y: 4)
     }
 }
 
 struct IPadAppearancePopover: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var platform: IPadPlatformServices
+    @Environment(\.dismiss) private var dismiss
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -371,31 +536,38 @@ struct IPadAppearancePopover: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(String(localized: "Appearance Mode"))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                    Picker(
+                        String(localized: "Appearance Mode"),
+                        selection: Binding(get: { appearance.colorSchemePreference }, set: { appearance.colorSchemePreference = $0 })
+                    ) {
+                        ForEach(IPadColorSchemePreference.allCases) { option in
+                            Text(option.displayName).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 VStack(alignment: .leading, spacing: 10) {
                     Text(String(localized: "Typography"))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(appearance.theme.secondaryInk)
-
                     Picker(
                         String(localized: "Font Style"),
-                        selection: Binding(
-                            get: { appearance.fontStyle },
-                            set: { appearance.fontStyle = $0 }
-                        )
+                        selection: Binding(get: { appearance.fontStyle }, set: { appearance.fontStyle = $0 })
                     ) {
                         ForEach(IPadReadingFontStyle.allCases) { style in
                             Text(style.displayName).tag(style)
                         }
                     }
                     .pickerStyle(.segmented)
-
                     Picker(
                         String(localized: "Text Size"),
-                        selection: Binding(
-                            get: { appearance.readingScale },
-                            set: { appearance.readingScale = $0 }
-                        )
+                        selection: Binding(get: { appearance.readingScale }, set: { appearance.readingScale = $0 })
                     ) {
                         ForEach(IPadReadingScale.allCases) { scale in
                             Text(scale.displayName).tag(scale)
@@ -408,78 +580,111 @@ struct IPadAppearancePopover: View {
                     Text(String(localized: "Reading Theme"))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(appearance.theme.secondaryInk)
-
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(IPadThemePreset.allCases) { preset in
                             themeSwatchCard(preset)
                         }
                     }
                 }
+
+                if !appearance.installedCommunityThemes.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(localized: "Community Themes"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                        ForEach(appearance.installedCommunityThemes) { community in
+                            let selected = appearance.activeCommunityTheme?.id == community.id
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    appearance.selectCommunityTheme(community)
+                                }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Circle()
+                                        .fill(IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark))
+                                        .frame(width: 22, height: 22)
+                                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 1))
+                                    Text(community.name)
+                                        .font(.subheadline.weight(selected ? .semibold : .medium))
+                                        .foregroundStyle(appearance.theme.ink)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.subheadline)
+                                            .foregroundStyle(appearance.theme.accent)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? appearance.theme.selectionFill : appearance.theme.surface))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Button {
+                    dismiss()
+                    Task { @MainActor in platform.requestSettings() }
+                } label: {
+                    HStack {
+                        Label(String(localized: "All Settings…"), systemImage: "gearshape")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                    }
+                    .foregroundStyle(appearance.theme.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
+                }
+                .buttonStyle(.plain)
             }
             .padding(18)
         }
-        .frame(width: 330, height: 470)
+        .frame(width: 340, height: 520)
         .background(appearance.theme.canvas)
     }
 
     private func themeSwatchCard(_ preset: IPadThemePreset) -> some View {
-        let selected = appearance.theme == preset
+        let selected = appearance.activeCommunityTheme == nil && appearance.themePreset == preset
         return Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                appearance.theme = preset
-            }
+            withAnimation(.easeInOut(duration: 0.18)) { appearance.selectPreset(preset) }
         } label: {
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(preset.canvas)
                         .frame(width: 32, height: 32)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(preset.hairline, lineWidth: 1)
-                        )
-
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(preset.hairline, lineWidth: 1))
                     VStack(spacing: 3) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(preset.ink)
-                            .frame(width: 16, height: 2.5)
+                        RoundedRectangle(cornerRadius: 1.5).fill(preset.ink).frame(width: 16, height: 2.5)
                         HStack(spacing: 3) {
-                            Circle()
-                                .fill(preset.accent)
-                                .frame(width: 5, height: 5)
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(preset.ink.opacity(0.45))
-                                .frame(width: 9, height: 2)
+                            Circle().fill(preset.accent).frame(width: 5, height: 5)
+                            RoundedRectangle(cornerRadius: 1.5).fill(preset.ink.opacity(0.45)).frame(width: 9, height: 2)
                         }
                     }
                 }
-
                 Text(preset.displayName)
                     .font(.subheadline.weight(selected ? .semibold : .medium))
                     .foregroundStyle(appearance.theme.ink)
                     .lineLimit(1)
-
                 Spacer(minLength: 0)
-
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline)
                         .foregroundStyle(appearance.theme.accent)
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(selected ? appearance.theme.selectionFill : appearance.theme.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        selected ? appearance.theme.accent.opacity(0.55) : Color.clear,
-                        lineWidth: 1.2
-                    )
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(selected ? appearance.theme.accent.opacity(0.55) : Color.clear, lineWidth: 1.2))
             )
         }
         .buttonStyle(.plain)
@@ -488,6 +693,10 @@ struct IPadAppearancePopover: View {
 
 extension LeafspanDocumentKind {
     func iPadTint(theme: IPadThemePreset) -> Color {
+        iPadTint(theme: .from(preset: theme))
+    }
+
+    func iPadTint(theme: IPadActiveTheme) -> Color {
         switch self {
         case .folder:
             return theme.secondaryInk
@@ -531,6 +740,272 @@ extension LeafspanDocumentKind {
         case .mindMap: "point.3.connected.trianglepath.dotted"
         case .handwritten: "pencil.and.scribble"
         case .other: "doc"
+        }
+    }
+}
+
+
+struct IPadSettingsView: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var purchases: LeafspanProPurchases
+    @Environment(\.dismiss) private var dismiss
+
+    @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
+    @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
+    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
+    @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
+    @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = false
+
+    @State private var showingThemeImporter = false
+    @State private var showingProPaywall = false
+    @State private var statusBanner: String?
+    @State private var errorMessage: String?
+
+    private static var themeImportTypes: [UTType] {
+        var types: [UTType] = [.json, .plainText, .data]
+        if let custom = UTType(filenameExtension: LeafspanCommunityTheme.fileExtension) {
+            types.insert(custom, at: 0)
+        }
+        return types
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(String(localized: "Appearance")) {
+                    Picker(
+                        String(localized: "Appearance Mode"),
+                        selection: Binding(get: { appearance.colorSchemePreference }, set: { appearance.colorSchemePreference = $0 })
+                    ) {
+                        ForEach(IPadColorSchemePreference.allCases) { option in
+                            Text(option.displayName).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker(
+                        String(localized: "Reading Theme"),
+                        selection: Binding(get: { appearance.themePreset }, set: { appearance.selectPreset($0) })
+                    ) {
+                        ForEach(IPadThemePreset.allCases) { preset in
+                            Text(preset.displayName).tag(preset)
+                        }
+                    }
+
+                    Picker(
+                        String(localized: "Font Style"),
+                        selection: Binding(get: { appearance.fontStyle }, set: { appearance.fontStyle = $0 })
+                    ) {
+                        ForEach(IPadReadingFontStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker(
+                        String(localized: "Text Size"),
+                        selection: Binding(get: { appearance.readingScale }, set: { appearance.readingScale = $0 })
+                    ) {
+                        ForEach(IPadReadingScale.allCases) { scale in
+                            Text(scale.displayName).tag(scale)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(String(localized: "Community Themes")) {
+                    Button {
+                        showingThemeImporter = true
+                    } label: {
+                        Label(String(localized: "Import .leafspan-theme…"), systemImage: "square.and.arrow.down")
+                    }
+
+                    Button {
+                        do {
+                            let starterURL = try appearance.exportStarterThemeTempURL()
+                            platform.share(url: starterURL)
+                        } catch {
+                            errorMessage = error.localizedDescription
+                        }
+                    } label: {
+                        Label(String(localized: "Export Starter Template…"), systemImage: "square.and.arrow.up")
+                    }
+
+                    if appearance.installedCommunityThemes.isEmpty {
+                        Text(String(localized: "No imported community themes yet. Themes exported from Leafspan on macOS work directly here."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(appearance.installedCommunityThemes) { community in
+                            let isSelected = appearance.activeCommunityTheme?.id == community.id
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark))
+                                    .frame(width: 24, height: 24)
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(community.name)
+                                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                    Text(community.id)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(appearance.theme.accent)
+                                        .fontWeight(.semibold)
+                                } else {
+                                    Button(String(localized: "Apply")) {
+                                        appearance.selectCommunityTheme(community)
+                                        showStatus(String(localized: "Applied theme"))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    do {
+                                        try appearance.deleteCommunityTheme(id: community.id)
+                                        showStatus(String(localized: "Removed theme"))
+                                    } catch {
+                                        errorMessage = error.localizedDescription
+                                    }
+                                } label: {
+                                    Label(String(localized: "Delete"), systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section(String(localized: "PDF Reading")) {
+                    Toggle(String(localized: "PDF Dark Comfort"), isOn: $pdfDarkComfort)
+                    Toggle(String(localized: "Auto-enable PDF Dark Mode in Dark Appearance"), isOn: $pdfDarkFollowsAppearance)
+                }
+
+                Section(String(localized: "Handwriting & Apple Pencil")) {
+                    Toggle(String(localized: "Allow Finger Drawing"), isOn: $fingerDrawsPreference)
+                    Toggle(String(localized: "Pixel Eraser by Default"), isOn: $pixelEraserPreference)
+                    Toggle(String(localized: "PDF Markup: Apple Pencil Only"), isOn: $pdfInkPencilOnly)
+                }
+
+                Section(String(localized: "Workspace & Storage")) {
+                    HStack {
+                        Text(String(localized: "Current Workspace"))
+                        Spacer()
+                        Text(workspace.root?.lastPathComponent ?? String(localized: "None"))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Button {
+                        dismiss()
+                        Task { @MainActor in platform.requestWorkspacePicker() }
+                    } label: {
+                        Label(String(localized: "Switch Workspace…"), systemImage: "folder")
+                    }
+
+                    Button {
+                        IPadShelfThumbnailCache.shared.clearMemoryCaches()
+                        showStatus(String(localized: "Cleared memory caches"))
+                    } label: {
+                        Label(String(localized: "Clear Thumbnail Cache"), systemImage: "trash.slash")
+                    }
+                }
+
+                Section(String(localized: "Leafspan Pro")) {
+                    HStack {
+                        Text(String(localized: "Status"))
+                        Spacer()
+                        Text(purchases.isPro ? String(localized: "Pro Active") : String(localized: "Free"))
+                            .foregroundStyle(purchases.isPro ? appearance.theme.accent : .secondary)
+                            .fontWeight(.medium)
+                    }
+
+                    if !purchases.isPro {
+                        Button { showingProPaywall = true } label: {
+                            Label(String(localized: "Upgrade to Leafspan Pro"), systemImage: "sparkles")
+                        }
+                    }
+
+                    Button {
+                        Task {
+                            await purchases.restorePurchases()
+                            showStatus(String(localized: "Checked purchases"))
+                        }
+                    } label: {
+                        Label(String(localized: "Restore Purchases"), systemImage: "arrow.clockwise")
+                    }
+                }
+            }
+            .navigationTitle(String(localized: "Settings"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Done")) { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let statusBanner {
+                    Text(statusBanner)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .fileImporter(
+                isPresented: $showingThemeImporter,
+                allowedContentTypes: Self.themeImportTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let fileURL = urls.first else { return }
+                    do {
+                        let imported = try appearance.importCommunityTheme(from: fileURL)
+                        showStatus(String(format: String(localized: "Imported theme \"%@\""), imported.name))
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                case .failure(let error):
+                    errorMessage = error.localizedDescription
+                }
+            }
+            .sheet(isPresented: $showingProPaywall) {
+                IPadProPaywallView()
+                    .environmentObject(purchases)
+                    .environmentObject(appearance)
+            }
+            .alert(
+                String(localized: "Theme Error"),
+                isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+            ) {
+                Button(String(localized: "OK"), role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+            .onAppear { appearance.reloadCommunityThemes() }
+        }
+    }
+
+    private func showStatus(_ message: String) {
+        withAnimation(.easeInOut(duration: 0.18)) { statusBanner = message }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            withAnimation(.easeInOut(duration: 0.2)) {
+                if statusBanner == message { statusBanner = nil }
+            }
         }
     }
 }

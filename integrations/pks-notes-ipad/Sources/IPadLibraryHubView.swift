@@ -420,8 +420,20 @@ struct IPadLibraryHubView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Appearance"))
                 .popover(isPresented: $showsAppearancePopover) {
-                    IPadAppearancePopover().environmentObject(appearance)
+                    IPadAppearancePopover()
+                        .environmentObject(appearance)
+                        .environmentObject(platform)
                 }
+
+                Button { platform.requestSettings() } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Settings"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

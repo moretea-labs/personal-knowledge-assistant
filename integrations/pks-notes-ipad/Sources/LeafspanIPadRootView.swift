@@ -150,10 +150,19 @@ struct LeafspanIPadRootView: View {
                 .transition(.opacity)
             }
         }
+        .preferredColorScheme(appearance.preferredColorScheme)
         .sheet(isPresented: $showingProPaywall) {
             IPadProPaywallView()
                 .environmentObject(purchases)
                 .environmentObject(appearance)
+        }
+        .sheet(isPresented: $platform.isSettingsPresented) {
+            IPadSettingsView()
+                .environmentObject(appearance)
+                .environmentObject(workspace)
+                .environmentObject(platform)
+                .environmentObject(purchases)
+                .preferredColorScheme(appearance.preferredColorScheme)
         }
         .background(appearance.theme.canvas.ignoresSafeArea())
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.selectedDocument != nil)
@@ -382,6 +391,7 @@ struct LeafspanIPadRootView: View {
         .popover(isPresented: $showsAppearancePopover) {
             IPadAppearancePopover()
                 .environmentObject(appearance)
+                .environmentObject(platform)
         }
     }
 }
