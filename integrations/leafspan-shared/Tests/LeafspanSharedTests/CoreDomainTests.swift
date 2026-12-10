@@ -281,4 +281,26 @@ final class CoreDomainTests: XCTestCase {
         ])
         XCTAssertEqual(result.webLinks.first?.label, "Apple Docs")
     }
+
+    func testCommunityThemeStoreImportLoadAndDelete() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-theme-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let store = LeafspanCommunityThemeStore(directoryURL: tempDir.appendingPathComponent("Themes", isDirectory: true))
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        XCTAssertTrue(starter.isValid)
+
+        let exportedURL = tempDir.appendingPathComponent("starter.leafspan-theme")
+        try store.export(starter, to: exportedURL)
+
+        let imported = try store.importFile(exportedURL)
+        XCTAssertEqual(imported.id, starter.id)
+        XCTAssertEqual(store.installed().map(\.id), [starter.id])
+        XCTAssertEqual(store.load(id: starter.id)?.name, starter.name)
+
+        try store.delete(id: starter.id)
+        XCTAssertTrue(store.installed().isEmpty)
+    }
 }
