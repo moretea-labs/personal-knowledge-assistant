@@ -5291,8 +5291,8 @@ private struct IPadMindMapPreview: View {
             collapsed.remove(targetID)
             commitEditedMarkdown(
                 added.source,
-                selecting: added.nodeID,
-                actionName: String(localized: "Insert Citation Node")
+                preferredNodeID: added.nodeID,
+                action: .addChild
             )
             return true
         }
