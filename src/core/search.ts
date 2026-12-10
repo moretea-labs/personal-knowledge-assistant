@@ -17,6 +17,8 @@ export class SearchEngine {
   // every time (including "warm" repeats). Same revision-invalidation discipline
   // as semanticCache/catalogCache: SQLite remains canonical.
   private literalCache: { key:string; revision:string; rows:any[] } | null = null;
+  static maxLiteralScanChunks = 60000;
+  static literalBatchRows = 4000;
   constructor(private db:KnowledgeDB, private embeddings:EmbeddingProvider) {}
 
   async search(query:string, opts:{mode?:SearchMode;domain?:string;source?:string;documentType?:string;dateFrom?:string;dateTo?:string;limit?:number;excludeUri?:string}={}):Promise<SearchResult[]> {
@@ -217,7 +219,7 @@ export class SearchEngine {
       const hanPhrases=extractHanPhrases(literal);
       if(ranked.length<limit&&hanPhrases.length>0){
         const seen=new Set(rows.map(r=>r.chunk_id));
-        const literalKey=JSON.stringify([hanPhrases,w.sql,w.args,limit]);
+        const literalKey=JSON.stringify([hanPhrases,w.sql,w.args,limit,SearchEngine.maxLiteralScanChunks,SearchEngine.literalBatchRows]);
         const literalLocalRevision=(this.db.db.prepare('SELECT total_changes() n').get() as any).n;
         const literalExternalRevision=(this.db.db.prepare('PRAGMA data_version').get() as any).data_version;
         const literalRevision=literalLocalRevision+':'+literalExternalRevision;
@@ -225,27 +227,34 @@ export class SearchEngine {
           ? this.literalCache.rows : null;
         if(!extra){
           const predicate=hanPhrases.map(()=>'instr(c.text,?)>0').join(' AND ');
-          const maxScanChunks=60000;
-          const scanStmt=this.db.db.prepare(`SELECT c.rowid _rowid,d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
+          const maxScanChunks=Math.max(1,SearchEngine.maxLiteralScanChunks);
+          const batchSize=Math.max(1,SearchEngine.literalBatchRows);
+          const windowStmt=this.db.db.prepare(`SELECT MAX(rowid) end_rowid, COUNT(*) cnt
+            FROM (SELECT rowid FROM chunks WHERE rowid>? ORDER BY rowid ASC LIMIT ?)`);
+          const scanStmt=this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
             FROM chunks c JOIN documents d ON d.id=c.document_id
-            WHERE c.rowid>? AND ${predicate} AND ${w.sql} LIMIT ?`);
-          const batchSize=4000;
+            WHERE c.rowid>? AND c.rowid<=? AND ${predicate} AND ${w.sql}
+            ORDER BY d.modified_at DESC LIMIT ?`);
           let lastRowId=0;
           let scannedRows=0;
           const collected:any[]=[];
           while(collected.length<limit&&scannedRows<maxScanChunks){
             const batchLimit=Math.min(batchSize,maxScanChunks-scannedRows);
-            const batch=scanStmt.all(lastRowId,...hanPhrases,...w.args,batchLimit) as any[];
-            if(!batch.length)break;
-            lastRowId=Number(batch[batch.length-1]._rowid);
-            scannedRows+=batch.length;
+            const win=windowStmt.get(lastRowId,batchLimit) as any;
+            const cnt=Number(win?.cnt||0);
+            if(!cnt||win?.end_rowid==null)break;
+            const endRowId=Number(win.end_rowid);
+            const remaining=limit-collected.length;
+            const batch=scanStmt.all(lastRowId,endRowId,...hanPhrases,...w.args,remaining) as any[];
             for(const r of batch){
               if(collected.length>=limit)break;
-              const {_rowid,...clean}=r;
-              collected.push(clean);
+              collected.push(r);
             }
-            if(batch.length<batchLimit)break;
+            lastRowId=endRowId;
+            scannedRows+=cnt;
+            if(cnt<batchLimit)break;
           }
+          collected.sort((a,b)=>String(b.modified_at||'').localeCompare(String(a.modified_at||'')));
           extra=collected;
           this.literalCache={key:literalKey,revision:literalRevision,rows:extra};
         }
