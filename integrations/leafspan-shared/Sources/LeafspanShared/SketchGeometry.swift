@@ -217,16 +217,38 @@ public enum LeafspanSketchGeometry {
 
     private final class SketchCGPathCache: @unchecked Sendable {
         static let shared = SketchCGPathCache()
+        private static let baseCostLimit = 12 * 1024 * 1024
+        private static let baseCountLimit = 450
+
         let outlines: NSCache<NSString, CachedCGPathsEntry> = {
             let c = NSCache<NSString, CachedCGPathsEntry>()
-            c.countLimit = 450
+            c.countLimit = baseCountLimit
+            c.totalCostLimit = baseCostLimit
             return c
         }()
         let hachures: NSCache<NSString, CachedCGPathsEntry> = {
             let c = NSCache<NSString, CachedCGPathsEntry>()
-            c.countLimit = 450
+            c.countLimit = baseCountLimit
+            c.totalCostLimit = baseCostLimit
             return c
         }()
+
+        private init() {
+            LeafspanResourceGovernor.shared.registerCache(id: "sketch_cgpath") { [weak self] scale in
+                guard let self else { return }
+                if scale <= 0 {
+                    self.outlines.removeAllObjects()
+                    self.hachures.removeAllObjects()
+                } else {
+                    let costLimit = max(1024, Int(Double(Self.baseCostLimit) * scale))
+                    let countLimit = max(16, Int(Double(Self.baseCountLimit) * scale))
+                    self.outlines.totalCostLimit = costLimit
+                    self.outlines.countLimit = countLimit
+                    self.hachures.totalCostLimit = costLimit
+                    self.hachures.countLimit = countLimit
+                }
+            }
+        }
     }
 
     private static func translated(_ paths: [CGPath], origin: CGPoint) -> [CGPath] {
@@ -252,7 +274,7 @@ public enum LeafspanSketchGeometry {
         }
         let localRect = CGRect(x: 0, y: 0, width: qw, height: qh)
         let built = shapePaths(for: shape, in: localRect, seed: seed, roughness: roughness).map { $0.cgPath() }
-        SketchCGPathCache.shared.outlines.setObject(CachedCGPathsEntry(built), forKey: key)
+        SketchCGPathCache.shared.outlines.setObject(CachedCGPathsEntry(built), forKey: key, cost: max(128, built.count * 512))
         return translated(built, origin: rect.origin)
     }
 
@@ -283,7 +305,7 @@ public enum LeafspanSketchGeometry {
             roughness: roughness,
             spacing: spacing
         ).cgPath()
-        SketchCGPathCache.shared.hachures.setObject(CachedCGPathsEntry([built]), forKey: key)
+        SketchCGPathCache.shared.hachures.setObject(CachedCGPathsEntry([built]), forKey: key, cost: 1024)
         return translated([built], origin: rect.origin).first ?? built
     }
 

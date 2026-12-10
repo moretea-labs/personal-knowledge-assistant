@@ -90,6 +90,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     private let excerptCache: NSCache<NSString, ExcerptEntry> = {
         let cache = NSCache<NSString, ExcerptEntry>()
         cache.countLimit = 300
+        cache.totalCostLimit = 4 * 1024 * 1024
         return cache
     }()
 
@@ -110,6 +111,17 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             queue: nil
         ) { [weak self] _ in
             self?.handleMemoryWarning()
+        }
+        LeafspanResourceGovernor.shared.registerCache(id: "ipad_shelf_thumbnail") { [weak self] scale in
+            guard let self else { return }
+            if scale <= 0 {
+                self.handleMemoryWarning()
+            } else {
+                self.imageCache.totalCostLimit = max(4 * 1024 * 1024, Int(Double(40 * 1024 * 1024) * scale))
+                self.imageCache.countLimit = max(24, Int(Double(180) * scale))
+                self.excerptCache.totalCostLimit = max(512 * 1024, Int(Double(4 * 1024 * 1024) * scale))
+                self.excerptCache.countLimit = max(32, Int(Double(300) * scale))
+            }
         }
     }
 
@@ -275,10 +287,16 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             let cost = Int(generated.size.width * generated.size.height * generated.scale * 4)
             imageCache.setObject(generated, forKey: key, cost: max(1, cost))
             recordCachedImagePath(docPath)
-            if let diskDir {
+            if let diskDir,
+               LeafspanResourceGovernor.shared.currentBudget().allowsDiskCacheWrites,
+               !LeafspanResourceGovernor.shared.isLowDiskSpace(at: diskDir) {
                 scheduleDiskTrimIfNeeded(in: diskDir, didWriteFile: true)
-                Task.detached(priority: .background) {
+                let writer = Task.detached(priority: .background) {
+                    guard !Task.isCancelled else { return }
                     Self.saveDiskThumbnail(generated, for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
+                }
+                _ = LeafspanResourceGovernor.shared.registerTask(scope: .backgroundPrewarm) {
+                    writer.cancel()
                 }
             }
         }

@@ -1,5 +1,6 @@
 import AppKit
 import PDFKit
+import LeafspanShared
 import SwiftUI
 import UniformTypeIdentifiers
 import MarkdownUI
@@ -127,7 +128,9 @@ struct PKSNotesApp: App {
                 .environment(\.notesLanguage, language)
                 .environment(\.locale, language.locale)
                 .task {
+                    LeafspanResourceGovernor.shared.start()
                     try? await Task.sleep(for: .seconds(3))
+                    guard LeafspanResourceGovernor.shared.currentBudget().allowsBackgroundPrewarm else { return }
                     _ = await EmbeddedPKSLibraryReconciler.shared.reconcileIfNeeded()
                 }
                 .onAppear {

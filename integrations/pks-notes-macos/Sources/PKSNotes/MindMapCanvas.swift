@@ -3947,6 +3947,72 @@ struct MindMapCanvas: View {
     }
 
     @MainActor
+
+private struct MindMapLayoutCacheKey: Hashable, Sendable {
+    let nodesDigest: UInt64
+    let nodeCount: Int
+    let collapsedDigest: UInt64
+    let density: MindMapLayoutDensity
+    let style: MindMapVisualStyle
+
+    init(
+        nodes: [MindMapNode],
+        collapsed: Set<Int>,
+        density: MindMapLayoutDensity,
+        style: MindMapVisualStyle
+    ) {
+        var nHash: UInt64 = 14695981039346656037
+        for node in nodes {
+            nHash ^= UInt64(bitPattern: Int64(node.id))
+            nHash &*= 1099511628211
+            nHash ^= UInt64(bitPattern: Int64(node.depth))
+            nHash &*= 1099511628211
+            for byte in node.title.utf8 {
+                nHash ^= UInt64(byte)
+                nHash &*= 1099511628211
+            }
+        }
+        var cHash: UInt64 = 14695981039346656037
+        for id in collapsed.sorted() {
+            cHash ^= UInt64(bitPattern: Int64(id))
+            cHash &*= 1099511628211
+        }
+        self.nodesDigest = nHash
+        self.nodeCount = nodes.count
+        self.collapsedDigest = cHash
+        self.density = density
+        self.style = style
+    }
+}
+
+private struct MindMapLayoutCacheEntry: Sendable {
+    let visible: [MindMapNode]
+    let layout: MindMapLayoutSnapshot
+}
+
+private final class SharedMindMapLayoutCache: @unchecked Sendable {
+    static let shared = SharedMindMapLayoutCache()
+    private let lru = LeafspanCostLRU<MindMapLayoutCacheKey, MindMapLayoutCacheEntry>(
+        maxCostBytes: 12 * 1024 * 1024,
+        maxCount: 24
+    )
+
+    private init() {
+        LeafspanResourceGovernor.shared.registerCache(id: "macos_mindmap_layout") { [weak self] scale in
+            self?.lru.trim(toFraction: scale)
+        }
+    }
+
+    func value(for key: MindMapLayoutCacheKey) -> MindMapLayoutCacheEntry? {
+        lru.value(forKey: key)
+    }
+
+    func store(_ entry: MindMapLayoutCacheEntry, for key: MindMapLayoutCacheKey) {
+        let cost = max(512, entry.visible.count * 384)
+        lru.insert(entry, forKey: key, costBytes: cost)
+    }
+}
+
     private func rebuildVisibleLayout(animated: Bool = false) async {
         let inputNodes = nodes
         let inputPresentations = nodePresentations
@@ -3955,6 +4021,22 @@ struct MindMapCanvas: View {
         let style = mapStyle
         layoutGeneration &+= 1
         let generation = layoutGeneration
+
+        let cacheKey = MindMapLayoutCacheKey(
+            nodes: inputNodes,
+            collapsed: collapsedIDs,
+            density: density,
+            style: style
+        )
+        if inputPresentations.isEmpty,
+           let cached = SharedMindMapLayoutCache.shared.value(for: cacheKey) {
+            visible = cached.visible
+            mapLayout = cached.layout
+            mapContentVersion &+= 1
+            isLayoutRebuilding = false
+            return
+        }
+
         isLayoutRebuilding = true
 
         let worker = Task.detached(priority: .userInitiated) {
@@ -3968,6 +4050,12 @@ struct MindMapCanvas: View {
                 style: style,
                 presentations: inputPresentations
             )
+            if inputPresentations.isEmpty {
+                SharedMindMapLayoutCache.shared.store(
+                    MindMapLayoutCacheEntry(visible: filtered, layout: layout),
+                    for: cacheKey
+                )
+            }
             return (filtered, layout)
         }
         let (filtered, layout) = await withTaskCancellationHandler {

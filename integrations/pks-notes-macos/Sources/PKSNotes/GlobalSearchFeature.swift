@@ -2441,9 +2441,24 @@ struct GlobalSearchSettingsView: View {
 
 @MainActor
 private enum GlobalSearchIconCache {
+    private static let baseCostLimit = 16 * 1024 * 1024
+    private static let baseCountLimit = 256
     private static let cache: NSCache<NSString, NSImage> = {
         let store = NSCache<NSString, NSImage>()
-        store.countLimit = 256
+        store.countLimit = baseCountLimit
+        store.totalCostLimit = baseCostLimit
+        let costLimit = baseCostLimit
+        let countLimit = baseCountLimit
+        LeafspanResourceGovernor.shared.registerCache(id: "macos_global_search_icon") { scale in
+            Task { @MainActor in
+                if scale <= 0 {
+                    GlobalSearchIconCache.cache.removeAllObjects()
+                } else {
+                    GlobalSearchIconCache.cache.totalCostLimit = max(1024, Int(Double(costLimit) * scale))
+                    GlobalSearchIconCache.cache.countLimit = max(16, Int(Double(countLimit) * scale))
+                }
+            }
+        }
         return store
     }()
 
@@ -2461,7 +2476,8 @@ private enum GlobalSearchIconCache {
             return cached
         }
         let image = NSWorkspace.shared.icon(forFile: item.url.path)
-        cache.setObject(image, forKey: nsKey)
+        let cost = max(1024, Int(image.size.width * image.size.height * 4))
+        cache.setObject(image, forKey: nsKey, cost: cost)
         return image
     }
 }

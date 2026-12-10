@@ -179,4 +179,121 @@ final class DataLifecycleTests: XCTestCase {
             XCTAssertFalse(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: false, isLocalQA: true))
         }
     }
+
+    func testCostLRUEvictsByByteBudgetBeforeCountLimit() {
+        let lru = LeafspanCostLRU<String, String>(maxCostBytes: 1000, maxCount: 100)
+        lru.insert("payload-a", forKey: "a", costBytes: 400)
+        lru.insert("payload-b", forKey: "b", costBytes: 400)
+        // Touch "a" so "b" becomes least recently used.
+        XCTAssertEqual(lru.value(forKey: "a"), "payload-a")
+        // Adding 400 bytes exceeds 1000 bytes (total 1200) -> evicts "b" even though count (3) << maxCount (100).
+        lru.insert("payload-c", forKey: "c", costBytes: 400)
+
+        XCTAssertNil(lru.value(forKey: "b"))
+        XCTAssertEqual(lru.value(forKey: "a"), "payload-a")
+        XCTAssertEqual(lru.value(forKey: "c"), "payload-c")
+
+        let metrics = lru.metrics()
+        XCTAssertEqual(metrics.count, 2)
+        XCTAssertEqual(metrics.currentCostBytes, 800)
+        XCTAssertEqual(metrics.evictions, 1)
+
+        lru.trim(toFraction: 0.5) // budget becomes 500 -> evicts another entry
+        XCTAssertLessThanOrEqual(lru.metrics().currentCostBytes, 500)
+        lru.trim(toFraction: 0.0)
+        XCTAssertEqual(lru.metrics().count, 0)
+        XCTAssertEqual(lru.metrics().currentCostBytes, 0)
+    }
+
+    func testResourceGovernorPressureThermalSleepBackgroundTransitions() {
+        let governor = LeafspanResourceGovernor()
+        let cache = LeafspanCostLRU<String, Int>(maxCostBytes: 1000, maxCount: 10)
+        cache.insert(1, forKey: "k1", costBytes: 300)
+        cache.insert(2, forKey: "k2", costBytes: 300)
+        cache.insert(3, forKey: "k3", costBytes: 300)
+
+        governor.registerCache(id: "test_cache") { scale in
+            cache.trim(toFraction: scale)
+        }
+
+        final class CancelledCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            var count = 0
+            func inc() {
+                lock.lock()
+                count += 1
+                lock.unlock()
+            }
+            func get() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return count
+            }
+        }
+        let cancelled = CancelledCounter()
+        _ = governor.registerTask(scope: .backgroundPrewarm) {
+            cancelled.inc()
+        }
+
+        // Low disk disables disk writes without clearing memory cache.
+        governor.updateLowDiskSpace(true)
+        XCTAssertFalse(governor.currentBudget().allowsDiskCacheWrites)
+        XCTAssertTrue(governor.currentBudget().allowsBackgroundPrewarm)
+        governor.updateLowDiskSpace(false)
+
+        // Warning memory pressure trims to 50% and cancels background prewarm.
+        governor.updateMemoryPressure(.warning)
+        XCTAssertEqual(governor.currentBudget().cacheScaleFactor, 0.5)
+        XCTAssertFalse(governor.currentBudget().allowsBackgroundPrewarm)
+        XCTAssertLessThanOrEqual(cache.metrics().currentCostBytes, 500)
+        XCTAssertEqual(cancelled.get(), 1)
+
+        // Critical / background / sleep clears volatile cache and stops background jobs.
+        governor.updateMemoryPressure(.normal)
+        cache.insert(4, forKey: "k4", costBytes: 300)
+        governor.setBackgrounded(true)
+        XCTAssertEqual(governor.currentBudget().cacheScaleFactor, 0.0)
+        XCTAssertEqual(governor.currentBudget().maxConcurrentBackgroundJobs, 0)
+        XCTAssertEqual(cache.metrics().count, 0)
+
+        governor.setBackgrounded(false)
+        governor.setAsleep(true)
+        XCTAssertEqual(governor.currentBudget().cacheScaleFactor, 0.0)
+        governor.setAsleep(false)
+        XCTAssertEqual(governor.currentBudget().cacheScaleFactor, 1.0)
+    }
+
+    func testInFlightCoalescerDeduplicatesConcurrentWork() async {
+        let coalescer = LeafspanInFlightCoalescer<String, Int>()
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var value = 0
+            func increment() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                value += 1
+                return value
+            }
+        }
+        let counter = Counter()
+
+        let results = await withTaskGroup(of: Int.self) { group in
+            for _ in 0..<5 {
+                group.addTask {
+                    await coalescer.run(key: "shared-doc-rev-1") {
+                        try? await Task.sleep(nanoseconds: 40_000_000)
+                        return counter.increment()
+                    }
+                }
+            }
+            var collected: [Int] = []
+            for await val in group {
+                collected.append(val)
+            }
+            return collected
+        }
+
+        XCTAssertEqual(counter.value, 1)
+        XCTAssertEqual(results, [1, 1, 1, 1, 1])
+    }
 }

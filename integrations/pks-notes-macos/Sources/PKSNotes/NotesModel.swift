@@ -292,9 +292,19 @@ final class NotesModel: ObservableObject {
             identity: expectedIdentity,
             revision: expectedRevision
         )
-        guard let cached = markdownSemanticSnapshotCache,
-              cached.key == key else { return nil }
-        return cached
+        if let cached = markdownSemanticSnapshotCache,
+           cached.key == key {
+            return cached
+        }
+        if let shared = SharedMarkdownSemanticSnapshotStore.shared.cached(
+            identity: expectedIdentity,
+            revision: expectedRevision,
+            source: draft
+        ) {
+            markdownSemanticSnapshotCache = shared
+            return shared
+        }
+        return nil
     }
 
     func markdownSemanticSnapshot(
@@ -327,7 +337,7 @@ final class NotesModel: ObservableObject {
             markdownSemanticTask?.cancel()
             let source = draft
             let created = Task.detached(priority: .userInitiated) {
-                MarkdownSemanticSnapshot.build(
+                await SharedMarkdownSemanticSnapshotStore.shared.snapshot(
                     identity: key.identity,
                     revision: key.revision,
                     source: source

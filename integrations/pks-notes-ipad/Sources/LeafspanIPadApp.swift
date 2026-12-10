@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct LeafspanIPadApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var workspace = IPadWorkspaceCoordinator()
     @StateObject private var platform = IPadPlatformServices()
     @StateObject private var foundation = IPadWorkspaceFoundationState()
@@ -21,7 +22,11 @@ struct LeafspanIPadApp: App {
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
                 .task {
+                    LeafspanResourceGovernor.shared.start()
                     await purchases.start()
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    LeafspanResourceGovernor.shared.setBackgrounded(newPhase == .background)
                 }
         }
         .commands {

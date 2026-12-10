@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import LeafspanShared
 import ImageIO
 import MarkdownUI
 import SwiftUI
@@ -83,6 +84,16 @@ private enum LocalAttachmentImageCache {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 24
         cache.totalCostLimit = 96 * 1024 * 1024
+        LeafspanResourceGovernor.shared.registerCache(id: "macos_local_attachment_image") { scale in
+            Task { @MainActor in
+                if scale <= 0 {
+                    LocalAttachmentImageCache.images.removeAllObjects()
+                } else {
+                    LocalAttachmentImageCache.images.totalCostLimit = max(1024 * 1024, Int(Double(96 * 1024 * 1024) * scale))
+                    LocalAttachmentImageCache.images.countLimit = max(4, Int(Double(24) * scale))
+                }
+            }
+        }
         return cache
     }()
 
