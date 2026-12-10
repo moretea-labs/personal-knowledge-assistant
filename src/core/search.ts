@@ -320,12 +320,15 @@ export class SearchEngine {
       lastRowId=Number(rows[rows.length-1]._rowid);
       for(const row of rows){
         totalScanned+=1;
+        const rawEmb=row.embedding_json;
         let parsed:number[];
-        try { parsed=JSON.parse(row.embedding_json); } catch { parsed=[]; }
+        try { parsed=JSON.parse(rawEmb); } catch { parsed=[]; }
         const vector=Float32Array.from(Array.isArray(parsed)?parsed:[]);
         vectorBytes+=vector.byteLength;
-        const norm=Math.sqrt(vector.reduce((sum,value)=>sum+value*value,0))||1;
-        const {embedding_json,_rowid,...data}=row;
+        let sumSq=0;
+        for(let i=0;i<vector.length;i++){const v=vector[i];sumSq+=v*v;}
+        const norm=Math.sqrt(sumSq)||1;
+        const {embedding_json:_unusedEmb,_rowid:_unusedRowid,...data}=row;
         if(cacheEligible){
           if(totalScanned>5000||vectorBytes>12*1024*1024){
             cacheEligible=false;
