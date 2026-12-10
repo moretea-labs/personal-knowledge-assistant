@@ -102,10 +102,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return
         }
         let result = await Task.detached(priority: .utility) {
-            let conflicts = LeafspanCloudConflictDetector.scan(workspaceRoot: root)
-            let datalessCount = conflicts.filter { $0.isDatalessPlaceholder }.count
-            return (conflicts.count, datalessCount)
+            let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
+            let datalessCount = conflicts.filter { $0.kind == .evictedPlaceholder }.count
+            return (conflicts, datalessCount)
         }.value
+        unresolvedCloudConflicts = result.0
         maintenanceStatus.deferredCount = result.1
         maintenanceStatus.lastIntegrityCheckAt = Date()
         maintenanceStatus.lastIntegrityStatus = .healthy

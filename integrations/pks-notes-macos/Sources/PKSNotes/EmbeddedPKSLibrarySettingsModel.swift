@@ -244,7 +244,8 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                     purgeDerivedIndexScope: false,
                     clearRebuildableCaches: false,
                     pruneScopedPreferences: true
-                )
+                ),
+                defaults: userDefaults
             )
             await registry.clearPendingPurge(id: source.id)
             sources = await registry.sources()
@@ -385,10 +386,11 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 maintenanceStatus.lastErrorSummary = nil
                 await refreshStorageInventory()
             }
-            statusIsError = false
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "索引重建完成"
-                : "Index rebuild completed."
+            if !statusIsError {
+                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                    ? "索引重建完成"
+                    : "Index rebuild completed."
+            }
         } catch {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)

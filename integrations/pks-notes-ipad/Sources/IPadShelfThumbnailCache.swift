@@ -140,6 +140,10 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    func clearMemoryCaches() {
+        handleMemoryWarning()
+    }
+
     var cacheDirectoryURL: URL? {
         diskCacheDirectory
     }

@@ -750,7 +750,12 @@ enum WorkspaceFiles {
     }
 
     static func storeAttachment(
-        _ data: Data, for note: URL, in root: URL, stem: String, fileExtension: String
+        _ data: Data,
+        for note: URL,
+        in root: URL,
+        stem: String,
+        fileExtension: String,
+        deduplicateSameScopeContent: Bool = false
     ) -> String? {
         LeafspanAttachmentImporter.storeAttachment(
             data,
@@ -759,7 +764,7 @@ enum WorkspaceFiles {
             stem: stem,
             fileExtension: fileExtension,
             allowedExtensions: ["png", "pdf"],
-            deduplicateSameScopeContent: true
+            deduplicateSameScopeContent: deduplicateSameScopeContent
         )?.relativePath
     }
 

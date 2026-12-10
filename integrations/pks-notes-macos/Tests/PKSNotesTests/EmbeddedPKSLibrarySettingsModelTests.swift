@@ -1,3 +1,4 @@
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -254,6 +255,7 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: assets.appendingPathComponent("orphan.png").path))
     }
 
+    @MainActor
     func testMaintenanceEntryDiagnosticsAndIntegrityCheck() async throws {
         let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("Leafspan-Settings-DL12-\(UUID().uuidString)", isDirectory: true)
@@ -299,6 +301,52 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         let report = try XCTUnwrap(model.diagnosticsReport)
         XCTAssertFalse(report.uploadsContent)
         XCTAssertFalse(report.includesDocumentBodies)
+    }
+
+    @MainActor
+    func testRebuildIndexPreservesErrorStatusAndRemovePrunesInjectedDefaults() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Settings-DL12-Regression-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "# Note".write(
+            to: root.appendingPathComponent("Note.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let suite = "Leafspan-Library-Settings-Regression-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(
+            registry: registry,
+            core: core,
+            userDefaults: defaults
+        )
+        let added = await model.add(folder: root, excludingWorkspace: nil)
+        XCTAssertTrue(added)
+
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let workspaceID = LeafspanWorkspaceIdentity.computeID(for: canonicalRoot)
+        let scopedKey = "leafspan.session.\(workspaceID).testState"
+        defaults.set("cached", forKey: scopedKey)
+
+        try FileManager.default.removeItem(at: root)
+        await model.rebuildIndex()
+        XCTAssertTrue(model.statusIsError)
+        XCTAssertNotEqual(model.statusMessage, "索引重建完成")
+        XCTAssertNotEqual(model.statusMessage, "Index rebuild completed.")
+
+        let source = try XCTUnwrap(model.sources.first)
+        await model.remove(source)
+        XCTAssertNil(defaults.object(forKey: scopedKey))
     }
     #endif
 }

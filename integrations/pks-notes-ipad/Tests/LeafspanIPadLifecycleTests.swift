@@ -292,4 +292,32 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             XCTAssertEqual(bounds.height, expectedSize.height, accuracy: 0.5)
         }
     }
+
+    func testVerifyWorkspaceIntegrityDetectsConflictsAndDatalessPlaceholders() async throws {
+        try "# Live Note".write(
+            to: tempWorkspace.appendingPathComponent("Live.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Conflict Copy".write(
+            to: tempWorkspace.appendingPathComponent("Live (Conflict 2026-12-10).md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data().write(to: tempWorkspace.appendingPathComponent(".Evicted.md.icloud"))
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        await coordinator.verifyWorkspaceIntegrity()
+        XCTAssertEqual(coordinator.maintenanceStatus.lastIntegrityStatus, .healthy)
+        XCTAssertEqual(coordinator.maintenanceStatus.deferredCount, 1)
+        let hasEvicted = coordinator.unresolvedCloudConflicts.contains(where: { $0.kind == .evictedPlaceholder })
+        let hasConflictCopy = coordinator.unresolvedCloudConflicts.contains(where: { $0.kind == .conflictCopy })
+        XCTAssertTrue(hasEvicted)
+        XCTAssertTrue(hasConflictCopy)
+        XCTAssertNotNil(coordinator.maintenanceStatus.lastIntegrityCheckAt)
+        XCTAssertNotNil(coordinator.storageInventory)
+    }
 }
