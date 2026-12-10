@@ -2199,6 +2199,15 @@ private struct GlobalSearchPalette: View {
     }
 }
 
+private struct AttachmentPreviewItem: Identifiable, Equatable {
+    let url: URL
+    let title: String
+    let subtitle: String
+    let byteSize: UInt64
+
+    var id: String { url.path }
+}
+
 struct GlobalSearchSettingsView: View {
     @AppStorage(GlobalSearchPreferences.enabledKey) private var enabled = false
     @AppStorage(GlobalSearchPreferences.indexedFoldersEnabledKey) private var indexedFoldersEnabled = false
@@ -2207,6 +2216,7 @@ struct GlobalSearchSettingsView: View {
     @ObservedObject private var controller = GlobalSearchController.shared
     @StateObject private var librarySettings = EmbeddedPKSLibrarySettingsModel()
     @State private var showingProUpsell = false
+    @State private var previewAttachment: AttachmentPreviewItem?
     @State private var recording = false
     @State private var recordingMonitor: Any?
     @State private var recordingHint: String?
@@ -2307,25 +2317,81 @@ struct GlobalSearchSettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                if let audit = librarySettings.lastAttachmentAuditReport, !audit.orphanedAttachments.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(audit.orphanedAttachments.prefix(5), id: \.url) { item in
+                if !librarySettings.orphanedAttachmentEntries.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(librarySettings.orphanedAttachmentEntries.prefix(5)) { entry in
+                            let item = entry.attachment
                             let itemSize = ByteCountFormatter.string(
                                 fromByteCount: Int64(min(item.byteSize, UInt64(Int64.max))),
                                 countStyle: .file
                             )
-                            Text("• \(item.relativePath) (\(itemSize))")
+                            HStack(spacing: 6) {
+                                Text("• \(item.relativePath) (\(itemSize))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                Button(chinese ? "预览" : "Preview") {
+                                    previewAttachment = AttachmentPreviewItem(
+                                        url: item.url,
+                                        title: item.url.lastPathComponent,
+                                        subtitle: item.relativePath,
+                                        byteSize: item.byteSize
+                                    )
+                                }
+                                .buttonStyle(.borderless)
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                Button(chinese ? "移入回收站" : "Move to Trash") {
+                                    Task { await librarySettings.moveOrphanedAttachmentToTrash(entry) }
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                            }
                         }
-                        if audit.orphanedAttachments.count > 5 {
+                        if librarySettings.orphanedAttachmentEntries.count > 5 {
                             Text(chinese
-                                 ? "另有 \(audit.orphanedAttachments.count - 5) 个未显示…"
-                                 : "and \(audit.orphanedAttachments.count - 5) more…")
+                                 ? "另有 \(librarySettings.orphanedAttachmentEntries.count - 5) 个未显示…"
+                                 : "and \(librarySettings.orphanedAttachmentEntries.count - 5) more…")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !librarySettings.trashedAttachmentEntries.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(chinese ? "附件回收站（可恢复）" : "Attachment Recycle Bin (Recoverable)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(librarySettings.trashedAttachmentEntries.prefix(5)) { entry in
+                            let rec = entry.trashed.record
+                            let itemSize = ByteCountFormatter.string(
+                                fromByteCount: Int64(min(rec.byteSize, UInt64(Int64.max))),
+                                countStyle: .file
+                            )
+                            HStack(spacing: 6) {
+                                Text("• \(rec.originalRelativePath) (\(itemSize))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                Button(chinese ? "预览" : "Preview") {
+                                    previewAttachment = AttachmentPreviewItem(
+                                        url: entry.trashed.trashedFileURL,
+                                        title: rec.fileName,
+                                        subtitle: rec.originalRelativePath,
+                                        byteSize: rec.byteSize
+                                    )
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                                Button(chinese ? "恢复" : "Restore") {
+                                    Task { await librarySettings.restoreTrashedAttachment(entry) }
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                            }
                         }
                     }
                 }
@@ -2382,6 +2448,9 @@ struct GlobalSearchSettingsView: View {
         .sheet(isPresented: $showingProUpsell) {
             ProSettingsView()
                 .environmentObject(purchases)
+        }
+        .sheet(item: $previewAttachment) { item in
+            AttachmentPreviewSheet(item: item, chinese: chinese)
         }
     }
 
@@ -2479,5 +2548,70 @@ private enum GlobalSearchIconCache {
         let cost = max(1024, Int(image.size.width * image.size.height * 4))
         cache.setObject(image, forKey: nsKey, cost: cost)
         return image
+    }
+}
+
+private struct AttachmentPreviewSheet: View {
+    let item: AttachmentPreviewItem
+    let chinese: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.headline)
+                    Text(item.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer()
+                Text(ByteCountFormatter.string(
+                    fromByteCount: Int64(min(item.byteSize, UInt64(Int64.max))),
+                    countStyle: .file
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            if let image = NSImage(contentsOf: item.url) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 460, maxHeight: 320)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                        .resizable()
+                        .frame(width: 40, height: 40)
+                    Text(item.url.path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            HStack {
+                Button(chinese ? "在 Finder 中显示" : "Reveal in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                }
+                Spacer()
+                Button(chinese ? "关闭" : "Close") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 420)
     }
 }

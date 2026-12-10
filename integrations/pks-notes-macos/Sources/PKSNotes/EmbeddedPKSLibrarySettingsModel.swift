@@ -2,6 +2,20 @@ import Foundation
 import Combine
 import LeafspanShared
 
+struct LeafspanOrphanedAttachmentEntry: Identifiable, Equatable, Sendable {
+    let workspaceRoot: URL
+    let attachment: LeafspanOrphanedAttachment
+
+    var id: URL { attachment.url }
+}
+
+struct LeafspanTrashedAttachmentEntry: Identifiable, Equatable, Sendable {
+    let workspaceRoot: URL
+    let trashed: LeafspanTrashedAttachment
+
+    var id: String { trashed.id }
+}
+
 @MainActor
 final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var sources: [EmbeddedPKSLibrarySource] = []
@@ -13,6 +27,8 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var lastExpiredPurgeResult: EmbeddedPKSExpiredIndexPurgeResult?
     @Published private(set) var indexDatabaseBytes: UInt64 = 0
     @Published private(set) var lastAttachmentAuditReport: LeafspanAttachmentAuditReport?
+    @Published private(set) var orphanedAttachmentEntries: [LeafspanOrphanedAttachmentEntry] = []
+    @Published private(set) var trashedAttachmentEntries: [LeafspanTrashedAttachmentEntry] = []
     @Published private(set) var isAuditingAttachments = false
 
     static let expiredPurgeCooldown: TimeInterval = 24 * 60 * 60
@@ -39,6 +55,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
 
     func reload() async {
         sources = await registry.sources()
+        await loadTrashedAttachments()
     }
 
     @discardableResult
@@ -270,24 +287,46 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         statusIsError = false
         defer { isAuditingAttachments = false }
 
-        let aggregated = await Task.detached(priority: .utility) {
+        let (aggregated, orphanEntries, trashedEntries) = await Task.detached(priority: .utility) {
             var totalNotes = 0
+            var totalSidecars = 0
             var totalAttachments = 0
             var orphans: [LeafspanOrphanedAttachment] = []
+            var entries: [LeafspanOrphanedAttachmentEntry] = []
+            var trashed: [LeafspanTrashedAttachmentEntry] = []
+            var allEdges: [LeafspanAttachmentReferenceEdge] = []
+            var allNodes: [LeafspanAttachmentNodeSummary] = []
+
             for root in uniqueRoots {
                 let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
                 totalNotes += report.scannedNotes
+                totalSidecars += report.scannedSidecars
                 totalAttachments += report.scannedAttachments
                 orphans.append(contentsOf: report.orphanedAttachments)
+                entries.append(contentsOf: report.orphanedAttachments.map {
+                    LeafspanOrphanedAttachmentEntry(workspaceRoot: root, attachment: $0)
+                })
+                allEdges.append(contentsOf: report.referenceGraph.edges)
+                allNodes.append(contentsOf: report.referenceGraph.attachmentNodes)
+                let rootTrashed = LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root)
+                trashed.append(contentsOf: rootTrashed.map {
+                    LeafspanTrashedAttachmentEntry(workspaceRoot: root, trashed: $0)
+                })
             }
-            return LeafspanAttachmentAuditReport(
+
+            let report = LeafspanAttachmentAuditReport(
                 scannedNotes: totalNotes,
+                scannedSidecars: totalSidecars,
                 scannedAttachments: totalAttachments,
-                orphanedAttachments: orphans
+                orphanedAttachments: orphans,
+                referenceGraph: LeafspanAttachmentReferenceGraph(edges: allEdges, attachmentNodes: allNodes)
             )
+            return (report, entries, trashed)
         }.value
 
         lastAttachmentAuditReport = aggregated
+        orphanedAttachmentEntries = orphanEntries
+        trashedAttachmentEntries = trashedEntries
         statusIsError = false
         if aggregated.orphanedAttachments.isEmpty {
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
@@ -301,6 +340,66 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             statusMessage = AppLanguage.current.resolved == .simplifiedChinese
                 ? "在 \(aggregated.scannedNotes) 篇笔记中发现 \(aggregated.orphanedAttachments.count) 个孤立附件（约 \(sizeText)，仅只读巡检）。"
                 : "Found \(aggregated.orphanedAttachments.count) orphaned attachments (\(sizeText)) across \(aggregated.scannedNotes) notes (read-only audit)."
+        }
+    }
+
+    func loadTrashedAttachments() async {
+        let currentSources = await registry.sources()
+        var seenRoots: Set<String> = []
+        var uniqueRoots: [URL] = []
+        for source in currentSources {
+            let rootURL = URL(fileURLWithPath: source.lastKnownPath).standardizedFileURL
+            if seenRoots.insert(rootURL.path).inserted {
+                uniqueRoots.append(rootURL)
+            }
+        }
+        let loaded = await Task.detached(priority: .utility) {
+            uniqueRoots.flatMap { root in
+                LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).map {
+                    LeafspanTrashedAttachmentEntry(workspaceRoot: root, trashed: $0)
+                }
+            }
+        }.value
+        trashedAttachmentEntries = loaded
+    }
+
+    /// Explicitly authorized by user action: moves one orphaned attachment into the reversible workspace recycle bin.
+    func moveOrphanedAttachmentToTrash(_ entry: LeafspanOrphanedAttachmentEntry) async {
+        do {
+            _ = try await Task.detached(priority: .userInitiated) {
+                try LeafspanAttachmentTrashManager.moveToTrash(
+                    orphaned: entry.attachment,
+                    workspaceRoot: entry.workspaceRoot
+                )
+            }.value
+            await auditOrphanedAttachments()
+            statusIsError = false
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "已将 \(entry.attachment.relativePath) 移入附件回收站，可随时恢复。"
+                : "Moved \(entry.attachment.relativePath) to the attachment recycle bin (recoverable)."
+        } catch {
+            statusIsError = true
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    /// Restores a previously trashed attachment back to its original relative path inside the workspace.
+    func restoreTrashedAttachment(_ entry: LeafspanTrashedAttachmentEntry) async {
+        do {
+            let result = try await Task.detached(priority: .userInitiated) {
+                try LeafspanAttachmentTrashManager.restore(
+                    entry.trashed.id,
+                    workspaceRoot: entry.workspaceRoot
+                )
+            }.value
+            await auditOrphanedAttachments()
+            statusIsError = false
+            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
+                ? "已从回收站恢复附件：\(result.restoredRelativePath)"
+                : "Restored attachment from recycle bin: \(result.restoredRelativePath)"
+        } catch {
+            statusIsError = true
+            statusMessage = error.localizedDescription
         }
     }
 

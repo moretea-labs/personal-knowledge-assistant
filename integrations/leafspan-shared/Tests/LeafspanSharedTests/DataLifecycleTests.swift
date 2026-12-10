@@ -296,4 +296,139 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(counter.value, 1)
         XCTAssertEqual(results, [1, 1, 1, 1, 1])
     }
+
+    func testAttachmentReferenceGraphTracksRelativeCrossFolderEmbedsAndSidecars() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-RefGraph-\(UUID().uuidString)", isDirectory: true)
+        let folderA = root.appendingPathComponent("folderA", isDirectory: true)
+        let folderB = root.appendingPathComponent("folderB", isDirectory: true)
+        let folderAAtt = folderA.appendingPathComponent("attachments", isDirectory: true)
+        let folderBAtt = folderB.appendingPathComponent("attachments", isDirectory: true)
+        let rootAtt = root.appendingPathComponent("attachments", isDirectory: true)
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try fm.createDirectory(at: folderAAtt, withIntermediateDirectories: true)
+        try fm.createDirectory(at: folderBAtt, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootAtt, withIntermediateDirectories: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try Data([1, 2]).write(to: rootAtt.appendingPathComponent("shared.png"))
+        try Data([3, 4]).write(to: rootAtt.appendingPathComponent("ref.png"))
+        try Data([5, 6]).write(to: rootAtt.appendingPathComponent("html.png"))
+        try Data([7, 8]).write(to: rootAtt.appendingPathComponent("annotated.pdf"))
+        try Data([9, 10]).write(to: folderAAtt.appendingPathComponent("scoped.png"))
+        try Data([11, 12]).write(to: folderBAtt.appendingPathComponent("scoped.png"))
+        // Top-level canonical PDF should not be treated as an orphaned attachment.
+        try Data([13, 14]).write(to: root.appendingPathComponent("Book.pdf"))
+
+        let noteAContent = """
+        # Note A
+        ![Shared](../attachments/shared.png "Shared Title")
+        ![[folderA/attachments/scoped.png]]
+        """
+        try noteAContent.write(to: folderA.appendingPathComponent("A.md"), atomically: true, encoding: .utf8)
+
+        let rootNoteContent = """
+        # Root
+        <img src="attachments/html.png" />
+        ![Ref][diag]
+        [diag]: attachments/ref.png
+        ![Missing](attachments/missing.png)
+        """
+        try rootNoteContent.write(to: root.appendingPathComponent("Index.md"), atomically: true, encoding: .utf8)
+
+        let sidecarJSON = """
+        {
+          "version": 1,
+          "annotations": {
+            "attachments/annotated.pdf": []
+          }
+        }
+        """
+        try sidecarJSON.write(to: sidecarDir.appendingPathComponent("pdf-annotations.json"), atomically: true, encoding: .utf8)
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedNotes, 2)
+        XCTAssertEqual(report.scannedSidecars, 1)
+        XCTAssertEqual(report.scannedAttachments, 6)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["folderB/attachments/scoped.png"])
+        XCTAssertEqual(report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/shared.png"), ["folderA/A.md"])
+        XCTAssertEqual(report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/annotated.pdf"), [".leafspan/pdf-annotations.json"])
+        XCTAssertTrue(report.referenceGraph.edges.contains { $0.rawTarget.contains("shared.png") && $0.isCrossFolder })
+        XCTAssertEqual(report.referenceGraph.brokenReferences.map(\.rawTarget), ["attachments/missing.png"])
+    }
+
+    func testAttachmentTrashMovePreviewAndRestorePreservesBytesAndDisambiguatesCollisions() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachTrash-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x42])
+        let orphanURL = attDir.appendingPathComponent("unused.png")
+        try payload.write(to: orphanURL)
+
+        let initialAudit = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(initialAudit.orphanedAttachments.count, 1)
+        let orphan = try XCTUnwrap(initialAudit.orphanedAttachments.first)
+
+        let trashed = try LeafspanAttachmentTrashManager.moveToTrash(orphaned: orphan, workspaceRoot: root)
+        XCTAssertFalse(fm.fileExists(atPath: orphanURL.path))
+        XCTAssertTrue(fm.fileExists(atPath: trashed.trashedFileURL.path))
+        XCTAssertEqual(try Data(contentsOf: trashed.trashedFileURL), payload)
+
+        let duringTrashAudit = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(duringTrashAudit.scannedAttachments, 0)
+        XCTAssertEqual(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).count, 1)
+
+        let restored1 = try LeafspanAttachmentTrashManager.restore(trashed.id, workspaceRoot: root)
+        XCTAssertFalse(restored1.disambiguated)
+        XCTAssertEqual(restored1.restoredRelativePath, "attachments/unused.png")
+        XCTAssertEqual(try Data(contentsOf: orphanURL), payload)
+        XCTAssertTrue(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).isEmpty)
+
+        // Move to trash again, then create a conflicting file at the original path before restoring.
+        let orphan2 = try XCTUnwrap(LeafspanAttachmentAuditor.audit(workspaceRoot: root).orphanedAttachments.first)
+        let trashed2 = try LeafspanAttachmentTrashManager.moveToTrash(orphaned: orphan2, workspaceRoot: root)
+        let conflictingData = Data([0x01, 0x02, 0x03])
+        try conflictingData.write(to: orphanURL)
+
+        let restored2 = try LeafspanAttachmentTrashManager.restore(trashed2.id, workspaceRoot: root)
+        XCTAssertTrue(restored2.disambiguated)
+        XCTAssertEqual(restored2.restoredRelativePath, "attachments/unused-restored-1.png")
+        XCTAssertEqual(try Data(contentsOf: restored2.restoredURL), payload)
+        XCTAssertEqual(try Data(contentsOf: orphanURL), conflictingData)
+    }
+
+    func testAttachmentImporterDeduplicatesSameScopeContentAndDisambiguatesDifferentContent() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachImport-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Note.md")
+        try "# Note\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let pngA = Data([0x89, 0x50, 0x4E, 0x47, 0xAA, 0xBB])
+        let pngB = Data([0x89, 0x50, 0x4E, 0x47, 0xCC, 0xDD])
+
+        let first = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            pngA, for: noteURL, in: root, stem: "image", fileExtension: "png"
+        ))
+        XCTAssertFalse(first.deduplicated)
+        XCTAssertEqual(first.relativePath, "attachments/image.png")
+
+        let duplicate = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            pngA, for: noteURL, in: root, stem: "pasted-image", fileExtension: "png"
+        ))
+        XCTAssertTrue(duplicate.deduplicated)
+        XCTAssertEqual(duplicate.relativePath, "attachments/image.png")
+
+        let different = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            pngB, for: noteURL, in: root, stem: "image", fileExtension: "png"
+        ))
+        XCTAssertFalse(different.deduplicated)
+        XCTAssertEqual(different.relativePath, "attachments/image-2.png")
+    }
 }

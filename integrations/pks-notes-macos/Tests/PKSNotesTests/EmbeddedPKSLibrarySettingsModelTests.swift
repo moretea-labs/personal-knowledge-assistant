@@ -238,6 +238,20 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertEqual(report.scannedAttachments, 2)
         XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["Assets/orphan.png"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: assets.appendingPathComponent("orphan.png").path))
+
+        let orphanEntry = try XCTUnwrap(model.orphanedAttachmentEntries.first)
+        await model.moveOrphanedAttachmentToTrash(orphanEntry)
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertTrue(model.orphanedAttachmentEntries.isEmpty)
+        XCTAssertEqual(model.trashedAttachmentEntries.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: assets.appendingPathComponent("orphan.png").path))
+
+        let trashedEntry = try XCTUnwrap(model.trashedAttachmentEntries.first)
+        await model.restoreTrashedAttachment(trashedEntry)
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertTrue(model.trashedAttachmentEntries.isEmpty)
+        XCTAssertEqual(model.orphanedAttachmentEntries.map(\.attachment.relativePath), ["Assets/orphan.png"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: assets.appendingPathComponent("orphan.png").path))
     }
     #endif
 }

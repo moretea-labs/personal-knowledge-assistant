@@ -752,47 +752,15 @@ enum WorkspaceFiles {
     static func storeAttachment(
         _ data: Data, for note: URL, in root: URL, stem: String, fileExtension: String
     ) -> String? {
-        let ext = fileExtension.lowercased()
-        guard contains(note, in: root),
-              ["md", "markdown"].contains(note.pathExtension.lowercased()),
-              ["png", "pdf"].contains(ext), !data.isEmpty,
-              stem.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
-            return nil
-        }
-        let folder = note.deletingLastPathComponent()
-            .appendingPathComponent("attachments", isDirectory: true)
-
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard contains(folder, in: root) else { return nil }
-            for index in 1...10_000 {
-                let suffix = index == 1 ? "" : "-\(index)"
-                let filename = stem + suffix + "." + ext
-                let destination = folder.appendingPathComponent(filename)
-                let descriptor = destination.path.withCString {
-                    Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
-                }
-                if descriptor < 0 {
-                    if errno == EEXIST { continue }
-                    return nil
-                }
-                let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                do {
-                    try handle.write(contentsOf: data)
-                    try handle.close()
-                    return "attachments/" + filename
-                } catch {
-                    try? handle.close()
-                    if (try? Data(contentsOf: destination)) == data {
-                        try? FileManager.default.removeItem(at: destination)
-                    }
-                    return nil
-                }
-            }
-        } catch {
-            return nil
-        }
-        return nil
+        LeafspanAttachmentImporter.storeAttachment(
+            data,
+            for: note,
+            in: root,
+            stem: stem,
+            fileExtension: fileExtension,
+            allowedExtensions: ["png", "pdf"],
+            deduplicateSameScopeContent: true
+        )?.relativePath
     }
 
     static func isDataless(_ url: URL) -> Bool {
