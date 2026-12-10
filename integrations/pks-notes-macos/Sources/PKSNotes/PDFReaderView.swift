@@ -1172,8 +1172,8 @@ struct NativePDFPreview: View {
                         },
                         onJumpToCitedNote: onJumpToCitedNote
                     )
-                    .colorInvert(enabled: colorScheme == .dark && pdfDarkFilterEnabled)
-                    .opacity(colorScheme == .dark && pdfDarkFilterEnabled ? 0.90 : 1.0)
+                    .colorInvert(enabled: pdfDarkFilterEnabled)
+                    .opacity(pdfDarkFilterEnabled ? 0.90 : 1.0)
                     .accessibilityIdentifier("pks-pdf-canvas")
                     .overlay(alignment: .bottom) {
                         if (controller.hasSelectedText || showingQuickNotePopover), let root {
