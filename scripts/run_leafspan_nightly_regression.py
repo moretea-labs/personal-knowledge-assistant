@@ -6,8 +6,10 @@ Modeled after Avela's nightly regression runner:
   for overnight unattended runs) or on the current working tree (`--source-mode current`).
 - Routes Xcode / SwiftPM builds and tests through Forge's `resource_coordinator.py` when
   present so heavy macOS/Simulator builds never contend with daytime/agent tasks.
-- Runs iPad unit (`LeafspanIPadTests`) and UI (`LeafspanIPadUITests`) acceptance tests
-  inside an ephemeral cloned iPad Simulator that is torn down and deleted cleanly.
+- Runs static governance (loop-contract, localization, app-icon, xcodegen), shared kernel,
+  macOS full tests, macOS interaction-loop smoke (`macos-ui-smoke`), iPad unit + perf
+  (`LeafspanIPadTests`), iPad closed-loop UI (`LeafspanIPadUITests`), and performance
+  budget verification (`perf-benchmarks`) inside an ephemeral cloned iPad Simulator.
 - Enforces PID lock, free disk guard, retains the latest N runs, and emits `summary.json`,
   `report.md`, and an optional macOS morning notification.
 """
@@ -35,8 +37,18 @@ ALL_STAGES = (
     "static-governance",
     "shared-kernel",
     "macos-tests",
+    "macos-ui-smoke",
     "ipad-unit-tests",
     "ipad-ui-tests",
+    "perf-benchmarks",
+)
+
+MACOS_UI_SMOKE_FILTER = (
+    "WorkspaceChromeTests|DocumentJourneyTests|PDFCitationDropFlowTests|"
+    "PDFSourceAnchorControllerTests|PDFOutlineAccessibilityTests|"
+    "MindMapDragTargetSafetyTests|MindMapFunctionalShortcutsTests|"
+    "SecondaryPaneLinkNavigationTests|VaultSwitchDirtyNoteSafetyTests|"
+    "RelationshipGraphJourneyTests|LeafnoteExportTests"
 )
 
 XCTEST_SUMMARY_RE = re.compile(
@@ -44,6 +56,12 @@ XCTEST_SUMMARY_RE = re.compile(
 )
 XCODEBUILD_SUMMARY_RE = re.compile(
     r"Executed\s+(\d+)\s+tests?,\s+with\s+(\d+)\s+failures?"
+)
+LEAFSPAN_PERF_RE = re.compile(
+    r"\[LeafspanPerf\]\s+metric=([A-Za-z0-9_.-]+)\s+ms=([0-9]+(?:\.[0-9]+)?)\s+budget_ms=([0-9]+(?:\.[0-9]+)?)"
+)
+MINDMAP_PERF_P95_RE = re.compile(
+    r"\[MindMapPerf\][^\n]*?culling\s+(?:P50\s+[0-9.]+\s+ms\s+/\s+)?P95\s+([0-9]+(?:\.[0-9]+)?)\s+ms"
 )
 
 
@@ -120,6 +138,51 @@ def parse_xctest_counts(log_text: str) -> tuple[int | None, int | None, int | No
     return None, None, None
 
 
+def parse_perf_metrics_from_logs(
+    log_texts: list[str],
+    contract_budgets: dict[str, float],
+) -> list[dict[str, Any]]:
+    measured: dict[str, tuple[float, float]] = {}
+    mindmap_p95_samples: list[float] = []
+    for text in log_texts:
+        for metric_name, ms_s, budget_s in LEAFSPAN_PERF_RE.findall(text):
+            ms_val = float(ms_s)
+            budget_val = contract_budgets.get(metric_name, float(budget_s))
+            prev = measured.get(metric_name)
+            if prev is None or ms_val > prev[0]:
+                measured[metric_name] = (ms_val, budget_val)
+        for p95_s in MINDMAP_PERF_P95_RE.findall(text):
+            mindmap_p95_samples.append(float(p95_s))
+
+    if mindmap_p95_samples:
+        worst_p95 = max(mindmap_p95_samples)
+        budget_val = contract_budgets.get("mindmap_culling_p95", 5.0)
+        measured["mindmap_culling_p95"] = (worst_p95, budget_val)
+
+    results: list[dict[str, Any]] = []
+    for metric_name in sorted(measured):
+        ms_val, budget_val = measured[metric_name]
+        results.append({
+            "metric": metric_name,
+            "measured_ms": round(ms_val, 3),
+            "budget_ms": round(budget_val, 3),
+            "status": "passed" if ms_val <= budget_val else "failed",
+        })
+    return results
+
+
+def load_contract_perf_budgets(work_dir: Path) -> dict[str, float]:
+    contract_path = work_dir / "docs/LEAFSPAN-LOOP-CONTRACT.json"
+    if not contract_path.is_file():
+        return {}
+    data = json.loads(contract_path.read_text(encoding="utf-8"))
+    budgets: dict[str, float] = {}
+    for loop in data.get("loops", []):
+        for key, value in (loop.get("perf_budget_ms") or {}).items():
+            budgets[str(key)] = float(value)
+    return budgets
+
+
 def prune_old_runs(output_root: Path, retain: int) -> list[str]:
     if retain <= 0 or not output_root.exists():
         return []
@@ -168,6 +231,23 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         lines.append(
             f"| `{stage['name']}` | **{stage['status'].upper()}** | {stage['duration_sec']} | {exec_str} | {note} |"
         )
+
+    perf_metrics: list[dict[str, Any]] = []
+    for stage in summary.get("stages", []):
+        if stage.get("name") == "perf-benchmarks":
+            perf_metrics.extend(stage.get("details", {}).get("metrics", []))
+    if perf_metrics:
+        lines.extend([
+            "",
+            "## Performance Benchmarks",
+            "",
+            "| Metric | Measured (ms) | Budget (ms) | Status |",
+            "|---|---:|---:|---|",
+        ])
+        for item in perf_metrics:
+            lines.append(
+                f"| `{item['metric']}` | {item['measured_ms']:.3f} | {item['budget_ms']:.3f} | **{item['status'].upper()}** |"
+            )
 
     failed_steps = []
     for stage in summary.get("stages", []):
@@ -334,6 +414,8 @@ def run_static_governance(work_dir: Path, run_dir: Path, env: dict[str, str]) ->
     stage_dir.mkdir(parents=True, exist_ok=True)
     checks: list[tuple[str, list[str], Path, int]] = [
         ("nightly-script-unittests", ["python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"], work_dir, 120),
+        ("loop-contract", ["python3", "scripts/check_leafspan_loop_contract.py", "--repo-root", str(work_dir)], work_dir, 120),
+        ("macos-app-icon", ["python3", "integrations/pks-notes-macos/scripts/verify-app-icon.py"], work_dir, 120),
         ("ipad-localization", ["python3", "scripts/check_ipad_localization.py", "--ipad-dir", str(work_dir / "integrations/pks-notes-ipad")], work_dir, 120),
         ("macos-localization", ["python3", "integrations/pks-notes-macos/scripts/verify-localization.py"], work_dir, 120),
         ("ipad-xcodegen", ["xcodegen", "generate"], work_dir / "integrations/pks-notes-ipad", 120),
@@ -369,6 +451,7 @@ def run_swiftpm_stage(
     coordinator: Path | None,
     env: dict[str, str],
     timeout: int,
+    test_filter: str | None = None,
 ) -> StepRecord:
     stage_start = time.monotonic()
     log_path = run_dir / f"{name}.log"
@@ -386,12 +469,27 @@ def run_swiftpm_stage(
                 error=f"{prebuild_target} build timed out" if b_timeout else f"{prebuild_target} build failed (exit={b_code})",
             )
 
-    test_cmd = wrap_coordinator(["swift", "test"], coordinator, kind="portable-test")
+    raw_cmd = ["swift", "test"]
+    if test_filter:
+        raw_cmd.extend(["--filter", test_filter])
+    test_cmd = wrap_coordinator(raw_cmd, coordinator, kind="portable-test")
     code, _, timed_out = run_logged(test_cmd, package_dir, log_path, env=env, timeout=timeout)
     text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
     executed, skipped, failed = parse_xctest_counts(text)
-    passed = (code == 0) and (failed in (None, 0))
-    err = f"timeout ({timeout}s)" if timed_out else (f"exit={code}" if code != 0 else (f"{failed} test failure(s)" if failed else None))
+    passed = (code == 0) and (failed in (None, 0)) and ((executed or 0) > 0)
+    err = (
+        f"timeout ({timeout}s)"
+        if timed_out
+        else (
+            f"exit={code}"
+            if code != 0
+            else (
+                f"{failed} test failure(s)"
+                if failed
+                else ("0 tests executed" if (executed or 0) <= 0 else None)
+            )
+        )
+    )
     return StepRecord(
         name=name,
         status="passed" if passed else "failed",
@@ -402,6 +500,79 @@ def run_swiftpm_stage(
         failed_count=failed,
         log_path=str(log_path),
         error=err,
+    )
+
+
+def run_perf_benchmarks_stage(
+    work_dir: Path,
+    run_dir: Path,
+    prior_records: list[StepRecord],
+    coordinator: Path | None,
+    env: dict[str, str],
+    timeout: int,
+) -> StepRecord:
+    stage_start = time.monotonic()
+    budgets = load_contract_perf_budgets(work_dir)
+    log_texts: list[str] = []
+    for rec in prior_records:
+        if rec.name in ("macos-tests", "ipad-unit-tests") and rec.log_path:
+            p = Path(rec.log_path)
+            if p.is_file():
+                log_texts.append(p.read_text(encoding="utf-8", errors="replace"))
+
+    if not any(rec.name == "macos-tests" for rec in prior_records):
+        standalone_log = run_dir / "perf-benchmarks-macos.log"
+        cmd = wrap_coordinator(
+            ["swift", "test", "--filter", "MindMapViewportPerformanceTests"],
+            coordinator,
+            kind="portable-test",
+        )
+        code, _, _ = run_logged(cmd, work_dir / "integrations/pks-notes-macos", standalone_log, env=env, timeout=timeout)
+        if standalone_log.is_file():
+            log_texts.append(standalone_log.read_text(encoding="utf-8", errors="replace"))
+        if code != 0:
+            return StepRecord(
+                name="perf-benchmarks",
+                status="failed",
+                duration_sec=time.monotonic() - stage_start,
+                exit_code=code,
+                log_path=str(standalone_log),
+                error=f"MindMapViewportPerformanceTests failed (exit={code})",
+            )
+
+    metrics = parse_perf_metrics_from_logs(log_texts, budgets)
+    violations = [m for m in metrics if m["status"] != "passed"]
+    report_path = run_dir / "perf-benchmarks.json"
+    report_path.write_text(
+        json.dumps({"metrics": metrics, "budgets": budgets}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    if not metrics:
+        return StepRecord(
+            name="perf-benchmarks",
+            status="failed",
+            duration_sec=time.monotonic() - stage_start,
+            exit_code=1,
+            log_path=str(report_path),
+            error="no performance metrics captured from test logs",
+            details={"metrics": [], "failed_items": ["no-metrics"]},
+        )
+
+    passed = len(violations) == 0
+    return StepRecord(
+        name="perf-benchmarks",
+        status="passed" if passed else "failed",
+        duration_sec=time.monotonic() - stage_start,
+        exit_code=0 if passed else 1,
+        executed_count=len(metrics),
+        failed_count=len(violations),
+        log_path=str(report_path),
+        error=f"{len(violations)} perf budget violation(s)" if violations else None,
+        details={
+            "metrics": metrics,
+            "failed_items": [v["metric"] for v in violations],
+        },
     )
 
 
@@ -537,7 +708,9 @@ def clone_ephemeral_simulator(base_udid: str, clone_name: str) -> str:
     if proc.returncode != 0:
         raise RuntimeError(f"simctl clone failed: {proc.stderr.strip()}")
     ephemeral_udid = proc.stdout.strip()
-    subprocess.run(["xcrun", "simctl", "bootstatus", ephemeral_udid, "-b"], capture_output=True)
+    # Leave the cloned simulator Shutdown during build-for-testing so iOS first-boot
+    # PosterExtension daemons do not spike host load and starve resource_coordinator.py;
+    # xcodebuild test-without-building boots the target destination inside its coordinator slot.
     return ephemeral_udid
 
 
@@ -549,7 +722,7 @@ def cleanup_ephemeral_simulator(udid: str | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run Leafspan unattended nightly full regression (Shared + macOS + iPad).")
+    parser = argparse.ArgumentParser(description="Run Leafspan unattended nightly full regression (Shared + macOS + iPad + Perf).")
     parser.add_argument("--stages", default="all", help=f"Comma-separated stages or 'all' ({', '.join(ALL_STAGES)})")
     parser.add_argument("--source-mode", choices=("clean-head", "current"), default="clean-head")
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
@@ -614,8 +787,14 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError(f"git worktree add failed: {wt_proc.stderr.strip()}")
             work_dir = temp_worktree
 
-        if needs_ipad and primary_sim is not None:
-            ephemeral_sim_udid = clone_ephemeral_simulator(primary_sim["udid"], f"Leafspan-Nightly-{run_id}")
+        def ensure_ephemeral_sim() -> str:
+            nonlocal ephemeral_sim_udid
+            if ephemeral_sim_udid is None:
+                assert primary_sim is not None
+                ephemeral_sim_udid = clone_ephemeral_simulator(
+                    primary_sim["udid"], f"Leafspan-Nightly-{run_id}"
+                )
+            return ephemeral_sim_udid
 
         base_env = os.environ.copy()
         if coordinator:
@@ -649,15 +828,28 @@ def main(argv: list[str] | None = None) -> int:
                         timeout=args.timeout_swift,
                     )
                 )
+            elif stage == "macos-ui-smoke":
+                stage_records.append(
+                    run_swiftpm_stage(
+                        name="macos-ui-smoke",
+                        package_dir=work_dir / "integrations/pks-notes-macos",
+                        prebuild_target=None,
+                        run_dir=run_dir,
+                        coordinator=coordinator,
+                        env=base_env,
+                        timeout=args.timeout_swift,
+                        test_filter=MACOS_UI_SMOKE_FILTER,
+                    )
+                )
             elif stage == "ipad-unit-tests":
-                assert ephemeral_sim_udid is not None
+                sim_udid = ensure_ephemeral_sim()
                 rec = run_ipad_test_stage(
                     name="ipad-unit-tests",
                     only_testing="LeafspanIPadTests",
                     work_dir=work_dir,
                     run_dir=run_dir,
                     derived_data=ipad_derived,
-                    ephemeral_sim_udid=ephemeral_sim_udid,
+                    ephemeral_sim_udid=sim_udid,
                     coordinator=coordinator,
                     env=base_env,
                     timeout=args.timeout_ipad,
@@ -667,14 +859,14 @@ def main(argv: list[str] | None = None) -> int:
                     ipad_tests_built = True
                 stage_records.append(rec)
             elif stage == "ipad-ui-tests":
-                assert ephemeral_sim_udid is not None
+                sim_udid = ensure_ephemeral_sim()
                 rec = run_ipad_test_stage(
                     name="ipad-ui-tests",
                     only_testing="LeafspanIPadUITests",
                     work_dir=work_dir,
                     run_dir=run_dir,
                     derived_data=ipad_derived,
-                    ephemeral_sim_udid=ephemeral_sim_udid,
+                    ephemeral_sim_udid=sim_udid,
                     coordinator=coordinator,
                     env=base_env,
                     timeout=args.timeout_ipad,
@@ -683,6 +875,17 @@ def main(argv: list[str] | None = None) -> int:
                 if rec.status == "passed":
                     ipad_tests_built = True
                 stage_records.append(rec)
+            elif stage == "perf-benchmarks":
+                stage_records.append(
+                    run_perf_benchmarks_stage(
+                        work_dir=work_dir,
+                        run_dir=run_dir,
+                        prior_records=stage_records,
+                        coordinator=coordinator,
+                        env=base_env,
+                        timeout=args.timeout_swift,
+                    )
+                )
 
         all_passed = all(rec.status == "passed" for rec in stage_records)
         verdict = "PASSED" if all_passed else "FAILED"

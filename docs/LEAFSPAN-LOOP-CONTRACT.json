@@ -1,0 +1,320 @@
+{
+  "schema_version": 1,
+  "description": "Machine-checkable interaction & feature loop contract for Leafspan (Shared Kernel + macOS + iPad). Every critical workflow binds source files, regression tests, and UI accessibility anchors so bug fixes and performance work cannot silently break closed loops.",
+  "loops": [
+    {
+      "id": "shared.diagram-crud-and-export",
+      "platform": "shared",
+      "title": "Shared Excalidraw Flowchart CRUD, Layout & Mermaid Export",
+      "loop_steps": ["create", "update", "layout", "connect_reverse", "duplicate_page", "delete", "export"],
+      "source_files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/CanvasDiagramCore.swift",
+        "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift",
+        "integrations/leafspan-shared/Sources/LeafspanShared/InkModel.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/leafspan-shared/Tests/LeafspanSharedTests/InkAndHandwrittenTests.swift",
+          "symbols": []
+        }
+      ],
+      "required_accessibility_ids": []
+    },
+    {
+      "id": "shared.workspace-path-cascade",
+      "platform": "shared",
+      "title": "Shared Workspace Path Rebasing, Rename Safety & Backlink Scanning",
+      "loop_steps": ["create", "rename", "move", "delete", "cross_surface_sync"],
+      "source_files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/WorkspacePathUtilities.swift",
+        "integrations/leafspan-shared/Sources/LeafspanShared/SafeFileIO.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/leafspan-shared/Tests/LeafspanSharedTests/DataLifecycleTests.swift",
+          "symbols": []
+        }
+      ],
+      "required_accessibility_ids": []
+    },
+    {
+      "id": "macos.pdf-markdown-mindmap-anchor-loop",
+      "platform": "macos",
+      "title": "macOS PDF -> Markdown -> Mind Map -> PDF Source Anchor Loop",
+      "loop_steps": ["create", "drag_cite", "link_resolve", "anchor_jump", "persist_flush"],
+      "source_files": [
+        "integrations/pks-notes-macos/AGENTS.md"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/PDFCitationDropFlowTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/PDFSourceAnchorControllerTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/MindMapCitationReparentPersistenceTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/WorkspaceLinkRelocationTests.swift",
+          "symbols": []
+        }
+      ],
+      "required_accessibility_ids": []
+    },
+    {
+      "id": "macos.workspace-chrome-and-journey",
+      "platform": "macos",
+      "title": "macOS 3-Zone Chrome, Vault Switch Safety & Secondary Pane Navigation",
+      "loop_steps": ["open", "switch_vault", "edit", "persist_flush", "restore_session"],
+      "source_files": [
+        "integrations/pks-notes-macos/AGENTS.md"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/WorkspaceChromeTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/DocumentJourneyTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/VaultSwitchDirtyNoteSafetyTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/SecondaryPaneLinkNavigationTests.swift",
+          "symbols": []
+        }
+      ],
+      "required_accessibility_ids": [],
+      "source_invariants": [
+        {
+          "file": "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift",
+          "must_contain": [
+            "var isInKeyWindow: Bool",
+            "guard isActive, controller.isInKeyWindow,"
+          ],
+          "must_not_contain": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Sources/PKSNotes/Session/SecondaryWorkspacePaneView.swift",
+          "must_contain": [
+            "PDFDocumentLoading.load(standardized)",
+            "coordinator.loadTask?.cancel()"
+          ],
+          "must_not_contain": [
+            "PDFDocument(url: standardized)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "macos.mindmap-viewport-performance",
+      "platform": "macos",
+      "title": "macOS Mind Map Large-Graph Viewport Culling & Shortcuts",
+      "loop_steps": ["layout", "pan_zoom_cull", "drag_safety", "shortcuts"],
+      "source_files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/MindMapGeometry.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/MindMapViewportPerformanceTests.swift",
+          "symbols": [
+            "test607NodeEightLevelViewportCullingMatchesLinearOracleAndReportsLatency",
+            "testLargeConnectorSpatialIndexMatchesLinearOracleAcrossPanZoomAndStyles"
+          ]
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/MindMapDragTargetSafetyTests.swift",
+          "symbols": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/MindMapFunctionalShortcutsTests.swift",
+          "symbols": []
+        }
+      ],
+      "required_accessibility_ids": [],
+      "source_invariants": [
+        {
+          "file": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift",
+          "must_contain": [
+            "object: presentationIdentity",
+            "targetIdentity == presentationIdentity"
+          ],
+          "must_not_contain": [
+            "post(name: .pksMindMapFit, object: nil)"
+          ]
+        }
+      ],
+      "perf_budget_ms": {
+        "mindmap_culling_p95": 5.0
+      }
+    },
+    {
+      "id": "ipad.workspace-crud-cascade",
+      "platform": "ipad",
+      "title": "iPad Workspace CRUD, Folder Cascade & Foundation State Sync",
+      "loop_steps": ["create", "read", "rename", "duplicate", "delete", "cross_surface_sync"],
+      "source_files": [
+        "docs/LEAFSPAN-IPAD-FEATURE-CHECKLIST.md"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-ipad/Tests/LeafspanIPadLifecycleTests.swift",
+          "symbols": [
+            "testWorkspaceFullCRUDCascadeAndFoundationMigration",
+            "testBacklinksDetectWikiAndEncodedMarkdownLinks"
+          ]
+        },
+        {
+          "file": "integrations/pks-notes-ipad/UITests/LeafspanIPadUITests.swift",
+          "symbols": [
+            "testLibrarySearchAndCreateTextNoteJourney",
+            "testFolderAndHandwrittenAndMindMapCreationLoop"
+          ]
+        }
+      ],
+      "required_accessibility_ids": [
+        "leafspan.library.searchField",
+        "leafspan.library.newMenu",
+        "leafspan.library.newTextNote",
+        "leafspan.library.newHandwrittenNote",
+        "leafspan.library.newMindMap",
+        "leafspan.library.newFolder",
+        "leafspan.prompt.textField",
+        "leafspan.prompt.confirm",
+        "leafspan.host.backToLibrary"
+      ],
+      "source_invariants": [
+        {
+          "file": "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift",
+          "must_contain": [
+            "withTaskCancellationHandler",
+            "worker.cancel()"
+          ],
+          "must_not_contain": []
+        }
+      ]
+    },
+    {
+      "id": "ipad.pdf-annotations-and-rotation",
+      "platform": "ipad",
+      "title": "iPad PDF Reading, Highlight/Sticky/Ink Persistence & Orientation Stability",
+      "loop_steps": ["open", "annotate", "ink_toggle", "rotate_layout", "persist_flush"],
+      "source_files": [
+        "docs/LEAFSPAN-IPAD-FEATURE-CHECKLIST.md"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-ipad/Tests/LeafspanIPadLifecycleTests.swift",
+          "symbols": [
+            "testPDFAnnotationLifecycleAndDiskRoundTrip"
+          ]
+        },
+        {
+          "file": "integrations/pks-notes-ipad/UITests/LeafspanIPadUITests.swift",
+          "symbols": [
+            "testPDFAndHandwrittenCanvasJourneys",
+            "testPDFStudyNoteAndDeviceOrientationRotationLoop"
+          ]
+        }
+      ],
+      "required_accessibility_ids": [
+        "leafspan.pdf.search",
+        "leafspan.pdf.highlight",
+        "leafspan.pdf.ink",
+        "leafspan.pdf.studyNote"
+      ],
+      "source_invariants": [
+        {
+          "file": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+          "must_contain": [
+            "generationByPath",
+            "IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)",
+            "flushPendingPagePersistIfNeeded()",
+            "withTaskCancellationHandler"
+          ],
+          "must_not_contain": []
+        }
+      ]
+    },
+    {
+      "id": "ipad.handwritten-flowchart-undo-persistence",
+      "platform": "ipad",
+      "title": "iPad Handwritten Canvas, Flowchart Undo/Redo, Multi-Page & Disk Round-Trip",
+      "loop_steps": ["create", "edit", "undo_redo", "add_page", "persist_flush", "reopen"],
+      "source_files": [
+        "docs/LEAFSPAN-IPAD-FEATURE-CHECKLIST.md"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-ipad/Tests/LeafspanIPadLifecycleTests.swift",
+          "symbols": [
+            "testPencilKitPreviewRendererAndCGContextSketchDiagram",
+            "testStreamingCGContextMultiPagePDFExportRoundTrip"
+          ]
+        },
+        {
+          "file": "integrations/pks-notes-ipad/UITests/LeafspanIPadUITests.swift",
+          "symbols": [
+            "testHandwrittenMultiPageUndoRedoAndPersistenceLoop"
+          ]
+        }
+      ],
+      "required_accessibility_ids": [
+        "leafspan.handwritten.shapes",
+        "leafspan.handwritten.undo",
+        "leafspan.handwritten.redo",
+        "leafspan.handwritten.addPage",
+        "leafspan.handwritten.pages"
+      ],
+      "source_invariants": [
+        {
+          "file": "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift",
+          "must_contain": [
+            "case .pageClear:",
+            "pendingProgrammaticInkCallbacks",
+            "CGContext(tempURL as CFURL",
+            "autoreleasepool",
+            "maxPixelDimension: CGFloat = 2400",
+            "ocrTask?.cancel()"
+          ],
+          "must_not_contain": [
+            "isPerformingUndoRedo",
+            "var renderedImages:"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ipad.performance-guardrails",
+      "platform": "ipad",
+      "title": "iPad Workspace Scan, PDF Render & Complex Flowchart Performance Guardrails",
+      "loop_steps": ["scan_large_vault", "render_diagram", "pdf_roundtrip"],
+      "source_files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/PerfSignpost.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-ipad/Tests/LeafspanIPadPerformanceTests.swift",
+          "symbols": [
+            "testLargeWorkspaceScanPerformanceBudget",
+            "testComplexSketchDiagramRenderPerformanceBudget",
+            "testMultiPagePDFAnnotationRoundTripPerformanceBudget"
+          ]
+        }
+      ],
+      "required_accessibility_ids": [],
+      "perf_budget_ms": {
+        "ipad_workspace_scan_300_docs": 1500.0,
+        "ipad_sketch_render_40_nodes": 500.0,
+        "ipad_pdf_roundtrip_10_pages": 1500.0
+      }
+    }
+  ]
+}

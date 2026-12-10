@@ -1394,7 +1394,12 @@ struct MindMapCanvas: View {
                         didInitializeViewport = focusOnRoot(viewport: viewport.size)
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .pksMindMapFit)) { _ in
+                .onReceive(NotificationCenter.default.publisher(for: .pksMindMapFit)) { notification in
+                    if let targetIdentity = notification.object as? String {
+                        guard targetIdentity == presentationIdentity else { return }
+                    } else {
+                        guard canvasFocused, isDocumentCurrent() else { return }
+                    }
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                         _ = fitToContent(viewport: viewport.size)
                     }
@@ -2692,7 +2697,7 @@ struct MindMapCanvas: View {
                 requestCanvasFocus()
                 return true
             case .fit:
-                NotificationCenter.default.post(name: .pksMindMapFit, object: nil)
+                NotificationCenter.default.post(name: .pksMindMapFit, object: presentationIdentity)
                 return true
             default:
                 return false
@@ -2797,7 +2802,7 @@ struct MindMapCanvas: View {
                 nodeID: selectedID, source: source, revision: revision
             )
         case .fit:
-            NotificationCenter.default.post(name: .pksMindMapFit, object: nil)
+            NotificationCenter.default.post(name: .pksMindMapFit, object: presentationIdentity)
         case .zoomIn: zoomAboutCenter(to: clampedZoom(liveViewportZoom * 1.15))
         case .zoomOut: zoomAboutCenter(to: clampedZoom(liveViewportZoom / 1.15))
         case .clearSelection: selectedID = nil

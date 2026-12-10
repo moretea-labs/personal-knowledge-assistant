@@ -342,7 +342,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         textView.setSelectedRange(range)
         textView.scrollRangeToVisible(range)
         if let layoutManager = textView.layoutManager,
-           let textContainer = textView.textContainer {
+           textView.textContainer != nil {
             let glyphIndex = layoutManager.glyphIndexForCharacter(at: min(clamped, max(0, textLength - 1)))
             let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
             let origin = textView.textContainerOrigin

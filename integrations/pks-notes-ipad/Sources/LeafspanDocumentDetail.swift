@@ -170,6 +170,7 @@ private struct MarkdownFilePreview: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
+    @StateObject private var commandTarget = IPadDocumentCommandTarget()
     @State private var markdownUndoStack: [String] = []
     @State private var markdownRedoStack: [String] = []
     @State private var mindMapSelectionRequest: Int?
@@ -418,6 +419,7 @@ private struct MarkdownFilePreview: View {
             }
             undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
             mindMapUndoTarget.apply = nil
+            commandTarget.clear()
         }
         .onChange(of: scenePhase) { _, phase in
             if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
@@ -927,12 +929,13 @@ private struct MarkdownFilePreview: View {
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {
-        .init(
-            canSave: document.isDirty && !loadFailed,
-            save: save,
-            toggleEditing: toggleEditingMode,
-            toggleSplit: toggleSplitMode,
-            toggleMindMap: toggleMindMapMode
+        commandTarget.save = save
+        commandTarget.toggleEditing = toggleEditingMode
+        commandTarget.toggleSplit = toggleSplitMode
+        commandTarget.toggleMindMap = toggleMindMapMode
+        return IPadDocumentCommandActions(
+            target: commandTarget,
+            canSave: document.isDirty && !loadFailed
         )
     }
 
@@ -2130,6 +2133,7 @@ private struct PDFFilePreview: View {
             pagePersistTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
+                pagePersistTask = nil
                 onPageChange?(newPage)
             }
         }
@@ -2139,11 +2143,13 @@ private struct PDFFilePreview: View {
         .onDisappear {
             pdfSearchTask?.cancel()
             pdfStatusTask?.cancel()
+            flushPendingPagePersistIfNeeded()
             flushPendingPDFSaveIfNeeded()
             onStudyModeChange?(false)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
+                flushPendingPagePersistIfNeeded()
                 flushPendingPDFSaveIfNeeded()
             }
         }
@@ -2922,7 +2928,7 @@ private struct PDFFilePreview: View {
         pdfSearchTask = Task {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let hits: [IPadPDFSearchHit] = await Task.detached(priority: .userInitiated) {
+            let worker = Task.detached(priority: .userInitiated) { () -> [IPadPDFSearchHit] in
                 let rawMatches = doc.findString(trimmed, withOptions: .caseInsensitive)
                 guard !Task.isCancelled else { return [] }
                 var collected: [IPadPDFSearchHit] = []
@@ -2945,7 +2951,12 @@ private struct PDFFilePreview: View {
                     ))
                 }
                 return collected
-            }.value
+            }
+            let hits = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard !Task.isCancelled else { return }
             pdfSearchHits = hits
         }
@@ -3577,6 +3588,13 @@ private struct PDFFilePreview: View {
         }
     }
 
+    private func flushPendingPagePersistIfNeeded() {
+        guard let pending = pagePersistTask else { return }
+        pending.cancel()
+        pagePersistTask = nil
+        onPageChange?(currentPage)
+    }
+
     private func flushPendingPDFSaveIfNeeded() {
         guard hasPendingPDFSave, let doc = document else { return }
         pdfSaveTask?.cancel()
@@ -3606,6 +3624,7 @@ private struct PDFFilePreview: View {
             hasPendingPDFSave = false
             let ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
             if ok {
+                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
             } else {
                 hasPendingPDFSave = true
@@ -3671,6 +3690,7 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
     }()
     private let lock = NSLock()
     private var keysByPath: [String: Set<NSString>] = [:]
+    private var generationByPath: [String: UInt64] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
 
     private init() {
@@ -3694,7 +3714,12 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
         let path = url.standardizedFileURL.path
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        let key = "\(path)#\(Int64(mtime.rounded()))" as NSString
+        let mtimeMs = Int64((mtime * 1000).rounded())
+        let fileSize = values?.fileSize ?? 0
+        lock.lock()
+        let generation = generationByPath[path] ?? 0
+        lock.unlock()
+        let key = "\(path)#\(mtimeMs)#\(fileSize)#g\(generation)" as NSString
         if let cached = cache.object(forKey: key) {
             return cached
         }
@@ -3712,6 +3737,7 @@ private final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
     func invalidate(url: URL) {
         let path = url.standardizedFileURL.path
         lock.lock()
+        generationByPath[path, default: 0] &+= 1
         let keys = keysByPath.removeValue(forKey: path) ?? []
         lock.unlock()
         for key in keys {

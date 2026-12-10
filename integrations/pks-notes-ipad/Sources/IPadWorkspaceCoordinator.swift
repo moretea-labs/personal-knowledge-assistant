@@ -164,14 +164,19 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
-            let shallowOutcome: Result<WorkspaceSummary, Error> = await Task.detached(priority: .userInitiated) {
+            let shallowWorker = Task.detached(priority: .userInitiated) { () -> Result<WorkspaceSummary, Error> in
                 do {
                     let topLevel = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: false)
                     return .success(Self.summarize(topLevel))
                 } catch {
                     return .failure(error)
                 }
-            }.value
+            }
+            let shallowOutcome = await withTaskCancellationHandler {
+                await shallowWorker.value
+            } onCancel: {
+                shallowWorker.cancel()
+            }
 
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
 
@@ -207,14 +212,19 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
 
             // Phase 2: Full recursive tree scan in background.
-            let fullOutcome: Result<WorkspaceSummary, Error> = await Task.detached(priority: .utility) {
+            let fullWorker = Task.detached(priority: .utility) { () -> Result<WorkspaceSummary, Error> in
                 do {
                     let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: true)
                     return .success(Self.summarize(scanned))
                 } catch {
                     return .failure(error)
                 }
-            }.value
+            }
+            let fullOutcome = await withTaskCancellationHandler {
+                await fullWorker.value
+            } onCancel: {
+                fullWorker.cancel()
+            }
 
             guard !Task.isCancelled, self.root == currentRoot else { return }
 
@@ -244,11 +254,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 self.indexTask = Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(900))
                     guard !Task.isCancelled else { return }
-                    let builtEntries = await Task.detached(priority: .background) {
+                    let indexWorker = Task.detached(priority: .background) {
                         LeafspanWorkspaceSearchCache.shared.prune(underRoot: currentRootPath, keepingPaths: validPaths)
                         IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
                         return LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
-                    }.value
+                    }
+                    let builtEntries = await withTaskCancellationHandler {
+                        await indexWorker.value
+                    } onCancel: {
+                        indexWorker.cancel()
+                    }
                     guard let self, !Task.isCancelled, self.root == currentRoot else { return }
                     self.searchEntries = builtEntries
                     if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -452,21 +467,41 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         let entries = searchEntries
+        let fallbackDocuments = entries.isEmpty ? documents : []
         isSearching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
 
-            let result = await Task.detached(priority: .userInitiated) {
-                LeafspanWorkspaceSearch.search(
-                    entries: entries,
+            let worker = Task.detached(priority: .userInitiated) { () -> ([LeafspanSearchEntry]?, LeafspanWorkspaceSearch.Result) in
+                let builtEntries: [LeafspanSearchEntry]?
+                let effectiveEntries: [LeafspanSearchEntry]
+                if entries.isEmpty && !fallbackDocuments.isEmpty {
+                    let generated = LeafspanSearchEntry.entries(from: fallbackDocuments)
+                    builtEntries = generated
+                    effectiveEntries = generated
+                } else {
+                    builtEntries = nil
+                    effectiveEntries = entries
+                }
+                let result = LeafspanWorkspaceSearch.search(
+                    entries: effectiveEntries,
                     root: root,
                     query: trimmed,
                     cache: LeafspanWorkspaceSearchCache.shared
                 )
-            }.value
+                return (builtEntries, result)
+            }
+            let (builtEntries, result) = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
 
             guard !Task.isCancelled, searchQuery == query else { return }
+            if let builtEntries, self.searchEntries.isEmpty {
+                self.searchEntries = builtEntries
+            }
             searchResult = result
             isSearching = false
         }

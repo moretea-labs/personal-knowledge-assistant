@@ -91,12 +91,40 @@ struct IPadActivityView: UIViewControllerRepresentable {
     ) {}
 }
 
-struct IPadDocumentCommandActions {
+final class IPadDocumentCommandTarget: ObservableObject {
+    var save: () -> Void = {}
+    var toggleEditing: () -> Void = {}
+    var toggleSplit: () -> Void = {}
+    var toggleMindMap: () -> Void = {}
+
+    func clear() {
+        save = {}
+        toggleEditing = {}
+        toggleSplit = {}
+        toggleMindMap = {}
+    }
+}
+
+struct IPadDocumentCommandActions: Equatable {
+    let target: IPadDocumentCommandTarget
     let canSave: Bool
-    let save: () -> Void
-    let toggleEditing: () -> Void
-    let toggleSplit: () -> Void
-    let toggleMindMap: () -> Void
+
+    init(
+        target: IPadDocumentCommandTarget,
+        canSave: Bool
+    ) {
+        self.target = target
+        self.canSave = canSave
+    }
+
+    func save() { target.save() }
+    func toggleEditing() { target.toggleEditing() }
+    func toggleSplit() { target.toggleSplit() }
+    func toggleMindMap() { target.toggleMindMap() }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.target === rhs.target && lhs.canSave == rhs.canSave
+    }
 }
 
 private struct IPadDocumentCommandActionsKey: FocusedValueKey {

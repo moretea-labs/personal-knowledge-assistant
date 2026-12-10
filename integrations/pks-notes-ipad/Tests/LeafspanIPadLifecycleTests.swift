@@ -236,4 +236,60 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         }
         XCTAssertEqual(LeafspanProAccess.productID, "com.moretea.pks.notes.pro")
     }
+
+    func testStreamingCGContextMultiPagePDFExportRoundTrip() throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-streaming-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let pageSizes: [CGSize] = [
+            CGSize(width: 600, height: 800),
+            CGSize(width: 800, height: 600),
+            CGSize(width: 600, height: 800)
+        ]
+
+        let pdfContext = try XCTUnwrap(CGContext(tempURL as CFURL, mediaBox: nil, nil))
+        for (idx, size) in pageSizes.enumerated() {
+            let pageID = LeafspanInkPageID(rawValue: "page-\(idx + 1)")
+            let canvasSize = LeafspanInkCanvasSize(width: Double(size.width), height: Double(size.height))
+            let starter = LeafspanHandwrittenStarterTemplate.starterDiagram(
+                for: .flowchart,
+                pageID: pageID,
+                canvasSize: canvasSize
+            )
+            let pageRect = CGRect(origin: .zero, size: size)
+            autoreleasepool {
+                var mediaBox = pageRect
+                let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
+                pdfContext.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
+                pdfContext.saveGState()
+                pdfContext.translateBy(x: 0, y: size.height)
+                pdfContext.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(pdfContext)
+                UIColor.white.setFill()
+                pdfContext.fill(pageRect)
+                LeafspanSketchCGContextRenderer.drawDiagram(
+                    nodes: starter.nodes,
+                    connectors: starter.connectors,
+                    in: pdfContext,
+                    scale: 1.0,
+                    originOffset: .zero,
+                    compactThumbnail: false
+                )
+                UIGraphicsPopContext()
+                pdfContext.restoreGState()
+                pdfContext.endPDFPage()
+            }
+        }
+        pdfContext.closePDF()
+
+        let reopened = try XCTUnwrap(PDFDocument(url: tempURL))
+        XCTAssertEqual(reopened.pageCount, pageSizes.count)
+        for (idx, expectedSize) in pageSizes.enumerated() {
+            let page = try XCTUnwrap(reopened.page(at: idx))
+            let bounds = page.bounds(for: .mediaBox)
+            XCTAssertEqual(bounds.width, expectedSize.width, accuracy: 0.5)
+            XCTAssertEqual(bounds.height, expectedSize.height, accuracy: 0.5)
+        }
+    }
 }

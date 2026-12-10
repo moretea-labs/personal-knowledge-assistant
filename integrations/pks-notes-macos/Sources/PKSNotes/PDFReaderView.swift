@@ -298,6 +298,11 @@ final class PDFReaderController: ObservableObject {
     private var pendingScaleSyncTask: Task<Void, Never>?
 
     private weak var pdfView: PDFView?
+
+    var isInKeyWindow: Bool {
+        guard let window = pdfView?.window else { return false }
+        return window === NSApp.keyWindow
+    }
     private var document: PDFDocument?
     private var documentURL: URL?
     private var requestedPage: Int?
@@ -1190,7 +1195,7 @@ struct NativePDFPreview: View {
             pageText = String(controller.currentPageIndex + 1)
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.findCurrentFile)) { _ in
-            guard isActive, MarkdownNativeCommand.activeTextView() == nil else { return }
+            guard isActive, controller.isInKeyWindow, MarkdownNativeCommand.activeTextView() == nil else { return }
             if readerToolbarWidth < 860 {
                 showingCompactSearch = true
             }

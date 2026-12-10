@@ -769,7 +769,16 @@ struct NotesWindow: View {
             model.chooseWorkspace()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.renameNote)) { _ in
-            guard controlActiveState == .key, model.externalBody == nil else { return }
+            guard controlActiveState == .key else { return }
+            if secondaryPane != nil && activePane == .secondary {
+                if let url = secondaryPane?.fileURL,
+                   let root = model.root,
+                   WorkspaceFiles.contains(url, in: root) {
+                    beginRename(url)
+                }
+                return
+            }
+            guard model.externalBody == nil else { return }
             if model.isAnonymousDraft {
                 beginDocumentTitleEditing()
             } else if let selected = model.selected {
@@ -1149,6 +1158,13 @@ struct NotesWindow: View {
             ?? model.previewSource?.localFileURL
     }
 
+    private var focusedDocumentFileURL: URL? {
+        if secondaryPane != nil && activePane == .secondary {
+            return secondaryPane?.fileURL
+        }
+        return activeDocumentFileURL
+    }
+
     private var activePDFFileURL: URL? {
         if let transient = model.transientExternalURL,
            transient.pathExtension.lowercased() == "pdf" {
@@ -1424,13 +1440,13 @@ struct NotesWindow: View {
     }
 
     private func copyCurrentFileName() {
-        guard let value = activeDocumentFileURL?.lastPathComponent else { return }
+        guard let value = focusedDocumentFileURL?.lastPathComponent else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
     }
 
     private func copyCurrentAbsolutePath() {
-        guard let url = activeDocumentFileURL else { return }
+        guard let url = focusedDocumentFileURL else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(
             WorkspacePathPresentation.canonicalAbsolutePath(for: url),
@@ -1853,8 +1869,14 @@ struct NotesWindow: View {
     }
 
     private func revealCurrentFile(_ requestedFile: URL? = nil) {
-        if requestedFile == nil, model.isTransientExternalDocument { return }
-        guard let file = requestedFile ?? currentWorkspaceFile,
+        if requestedFile == nil && activePane == .primary && model.isTransientExternalDocument { return }
+        let fallbackFile: URL? = {
+            if secondaryPane != nil && activePane == .secondary {
+                return secondaryPane?.fileURL
+            }
+            return currentWorkspaceFile
+        }()
+        guard let file = requestedFile ?? fallbackFile,
               let root = model.root,
               WorkspaceFiles.contains(file, in: root) else { return }
         let target = file.standardizedFileURL
@@ -6066,15 +6088,43 @@ struct NotesWindow: View {
     }
 
     private func insertPDFCitationAtCursor() {
-        guard let pdf = model.previewPDF, let root = model.root,
-              model.selected != nil, model.externalBody == nil, !model.loadingNote,
-              !showingMindMap, mode == .edit,
-              loadedPDFURL?.standardizedFileURL == pdf.standardizedFileURL else {
+        guard let root = model.root,
+              let textView = MarkdownNativeCommand.activeTextView() else {
             model.message = language.text("Open the study note in Edit mode first.")
             return
         }
-        guard let textView = MarkdownNativeCommand.activeTextView(),
-              textView.string == model.draft,
+
+        let primaryEditReady = model.selected != nil
+            && model.externalBody == nil
+            && !model.loadingNote
+            && !showingMindMap
+            && mode == .edit
+            && textView.string == model.draft
+        let secondaryEditReady: Bool = {
+            guard let session = secondarySession,
+                  session.readingMode == .edit,
+                  textView.string == session.draft else { return false }
+            return true
+        }()
+        guard primaryEditReady || secondaryEditReady else {
+            model.message = language.text("Open the study note in Edit mode first.")
+            return
+        }
+
+        let candidatePDF: URL? = {
+            let primaryPDF = (model.previewPDF != nil && loadedPDFURL?.standardizedFileURL == model.previewPDF?.standardizedFileURL)
+                ? model.previewPDF
+                : nil
+            let secondaryPDF: URL? = {
+                if case let .pdf(url) = secondaryPane { return url }
+                return nil
+            }()
+            if secondaryPane != nil && activePane == .secondary {
+                return secondaryPDF ?? primaryPDF
+            }
+            return primaryPDF ?? secondaryPDF
+        }()
+        guard let pdf = candidatePDF,
               let citation = pdfReaderController.selectedCitationForDrag(pdf: pdf, root: root) else {
             model.message = language.text("Select PDF text and place the note cursor without selecting text.")
             return
@@ -6086,8 +6136,14 @@ struct NotesWindow: View {
     }
 
     private func handlePaste() {
-        guard model.selected != nil,
-              model.externalBody == nil,
+        let secondaryTargetNote: URL? = {
+            guard secondaryPane != nil && activePane == .secondary,
+                  let session = secondarySession,
+                  session.readingMode == .edit else { return nil }
+            return session.fileURL
+        }()
+        let canPasteToPrimary = model.selected != nil && model.externalBody == nil
+        guard (secondaryTargetNote != nil || canPasteToPrimary),
               let textView = MarkdownNativeCommand.activeTextView() else {
             NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
             return
@@ -6101,7 +6157,7 @@ struct NotesWindow: View {
             NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
             return
         }
-        insertClipboardImage(into: textView)
+        insertClipboardImage(into: textView, targetNote: secondaryTargetNote)
     }
 
     private func pasteImageFromClipboard() {
@@ -6146,11 +6202,11 @@ struct NotesWindow: View {
         }
     }
 
-    private func insertClipboardImage(into textView: NSTextView) {
+    private func insertClipboardImage(into textView: NSTextView, targetNote: URL? = nil) {
         // Image insertion is also a Markdown mutation; leave active IME composition intact.
         guard !textView.hasMarkedText() else { return }
         Task { @MainActor in
-            guard let markdown = await model.importClipboardImageAsync() else {
+            guard let markdown = await model.importClipboardImageAsync(for: targetNote) else {
                 model.message = language.text("Could not save the pasted image inside this notes workspace.")
                 return
             }

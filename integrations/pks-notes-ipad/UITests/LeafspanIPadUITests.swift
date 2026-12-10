@@ -93,6 +93,19 @@ final class LeafspanIPadUITests: XCTestCase {
         return app.buttons["leafspan.library.row.\(filename)"]
     }
 
+    private func submitPrompt(_ app: XCUIApplication, text: String) {
+        let promptField = app.textFields["leafspan.prompt.textField"]
+        XCTAssertTrue(promptField.waitForExistence(timeout: 4))
+        promptField.tap()
+        promptField.typeText(text)
+        let confirm = app.buttons["leafspan.prompt.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        if confirm.waitForExistence(timeout: 0.8) && confirm.isHittable {
+            confirm.tap()
+        }
+    }
+
     @MainActor
     func testLibrarySearchAndCreateTextNoteJourney() {
         let app = launchApp()
@@ -189,5 +202,125 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["leafspan.host.backToLibrary"].exists)
         app.buttons["leafspan.host.backToLibrary"].tap()
         XCTAssertTrue(libraryItem(app, filename: "Architecture Sketch.leafnote").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testFolderAndHandwrittenAndMindMapCreationLoop() {
+        let app = launchApp()
+        XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 10))
+
+        // 1. Create Folder
+        let newMenu = app.buttons["leafspan.library.newMenu"]
+        XCTAssertTrue(newMenu.waitForExistence(timeout: 5))
+        newMenu.tap()
+        let newFolder = app.buttons["leafspan.library.newFolder"]
+        XCTAssertTrue(newFolder.waitForExistence(timeout: 4))
+        newFolder.tap()
+        submitPrompt(app, text: "Loop Folder")
+        XCTAssertTrue(libraryItem(app, filename: "Loop Folder").waitForExistence(timeout: 8))
+
+        // 2. Create Mind Map -> opens Document Studio -> returns to Library
+        newMenu.tap()
+        let newMindMap = app.buttons["leafspan.library.newMindMap"]
+        XCTAssertTrue(newMindMap.waitForExistence(timeout: 4))
+        newMindMap.tap()
+        if app.textFields["leafspan.prompt.textField"].waitForExistence(timeout: 3) {
+            submitPrompt(app, text: "Loop Map")
+        }
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Creating Mind Map should open Document Studio")
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
+
+        // 3. Create Handwritten Note -> opens Document Studio -> returns to Library
+        newMenu.tap()
+        let newHandwritten = app.buttons["leafspan.library.newHandwrittenNote"]
+        XCTAssertTrue(newHandwritten.waitForExistence(timeout: 4))
+        newHandwritten.tap()
+        if app.textFields["leafspan.prompt.textField"].waitForExistence(timeout: 3) {
+            submitPrompt(app, text: "Loop Sketch")
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Creating Handwritten Note should open Document Studio")
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testHandwrittenMultiPageUndoRedoAndPersistenceLoop() {
+        let app = launchApp()
+        let handCard = libraryItem(app, filename: "Architecture Sketch.leafnote")
+        XCTAssertTrue(handCard.waitForExistence(timeout: 10))
+        handCard.tap()
+
+        let shapesMenu = app.buttons["leafspan.handwritten.shapes"]
+        let undoButton = app.buttons["leafspan.handwritten.undo"]
+        let redoButton = app.buttons["leafspan.handwritten.redo"]
+        let addPageButton = app.buttons["leafspan.handwritten.addPage"]
+        let pagesButton = app.buttons["leafspan.handwritten.pages"]
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+
+        XCTAssertTrue(shapesMenu.waitForExistence(timeout: 8))
+        XCTAssertTrue(undoButton.exists)
+        XCTAssertTrue(redoButton.exists)
+        XCTAssertTrue(pagesButton.exists)
+
+        // Add shape -> Undo -> Redo round-trip
+        shapesMenu.tap()
+        let decisionItem = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Decision", "判断")).firstMatch
+        if decisionItem.waitForExistence(timeout: 4) {
+            decisionItem.tap()
+            XCTAssertTrue(undoButton.isEnabled, "Adding shape should enable Undo")
+            undoButton.tap()
+            XCTAssertTrue(redoButton.isEnabled, "Undo should enable Redo")
+            redoButton.tap()
+        }
+
+        // Add page, persist on back-to-library, and reopen cleanly
+        XCTAssertTrue(addPageButton.waitForExistence(timeout: 4))
+        addPageButton.tap()
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+
+        XCTAssertTrue(handCard.waitForExistence(timeout: 8))
+        handCard.tap()
+        XCTAssertTrue(shapesMenu.waitForExistence(timeout: 8), "Reopening persisted handwritten note should succeed cleanly")
+        XCTAssertTrue(pagesButton.exists)
+    }
+
+    @MainActor
+    func testPDFStudyNoteAndDeviceOrientationRotationLoop() {
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        let pdfHighlight = app.buttons["leafspan.pdf.highlight"]
+        let pdfInk = app.buttons["leafspan.pdf.ink"]
+        let pdfStudyNote = app.buttons["leafspan.pdf.studyNote"]
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+        XCTAssertTrue(pdfHighlight.exists)
+        XCTAssertTrue(pdfInk.exists)
+        XCTAssertTrue(pdfStudyNote.exists)
+
+        // Toggle Ink mode across landscape/portrait rotation and confirm chrome stays interactive
+        pdfInk.tap()
+        let originalOrientation = XCUIDevice.shared.orientation
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(pdfInk.exists)
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(pdfStudyNote.exists)
+
+        if originalOrientation != .unknown {
+            XCUIDevice.shared.orientation = originalOrientation
+        }
+
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
 }

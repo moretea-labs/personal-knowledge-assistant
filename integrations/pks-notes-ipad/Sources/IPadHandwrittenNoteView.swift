@@ -66,6 +66,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var strokeWidthTier = 1
     @State private var saveTask: Task<Void, Never>?
     @State private var pageLoadTask: Task<Void, Never>?
+    @State private var ocrTask: Task<Void, Never>?
     /// The ink layer whose payload is currently in `inkState`. Set only after
     /// `replaceDrawingPayload` succeeded for that page and cleared while a page is
     /// loading, so ink is never saved to a layer looked up by a (possibly stale) index.
@@ -101,12 +102,19 @@ struct IPadHandwrittenNoteView: View {
         let nodes: [LeafspanCanvasNode]
         let connectors: [LeafspanCanvasConnector]
     }
-    private enum EditHistorySource { case ink, diagram }
+    private struct PageClearSnapshot {
+        let inkPayload: Data
+        let diagram: DiagramSnapshot
+    }
+    private enum EditHistorySource { case ink, diagram, pageClear }
     @State private var diagramUndoStack: [DiagramSnapshot] = []
     @State private var diagramRedoStack: [DiagramSnapshot] = []
+    @State private var pageClearUndoStack: [PageClearSnapshot] = []
+    @State private var pageClearRedoStack: [PageClearSnapshot] = []
     @State private var editUndoOrder: [EditHistorySource] = []
     @State private var editRedoOrder: [EditHistorySource] = []
-    @State private var isPerformingUndoRedo = false
+    @State private var pendingProgrammaticInkCallbacks = 0
+    @State private var programmaticInkResetTask: Task<Void, Never>?
 
     private var store: LeafspanInkPackageStore {
         LeafspanInkPackageStore(rootURL: url)
@@ -403,16 +411,15 @@ struct IPadHandwrittenNoteView: View {
             }
             saveTask?.cancel()
             pageLoadTask?.cancel()
+            ocrTask?.cancel()
+            ocrTask = nil
             // Save the ink only to the layer it was loaded from, never to
             // `layerForPage(at: oldIndex)` of a descriptor that may already have changed.
             flushCurrentPageSync()
             loadedLayer = nil
             selectedNodeID = nil
             connectingFromNodeID = nil
-            diagramUndoStack.removeAll()
-            diagramRedoStack.removeAll()
-            editUndoOrder.removeAll()
-            editRedoOrder.removeAll()
+            resetEditHistory()
             pageLoadTask = Task {
                 await loadPagePayload(at: newIndex)
             }
@@ -420,6 +427,10 @@ struct IPadHandwrittenNoteView: View {
         .onDisappear {
             saveTask?.cancel()
             pageLoadTask?.cancel()
+            ocrTask?.cancel()
+            ocrTask = nil
+            programmaticInkResetTask?.cancel()
+            programmaticInkResetTask = nil
             flushCurrentPageSync()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -1245,12 +1256,35 @@ struct IPadHandwrittenNoteView: View {
         )
     }
 
+    private func resetEditHistory() {
+        diagramUndoStack.removeAll()
+        diagramRedoStack.removeAll()
+        pageClearUndoStack.removeAll()
+        pageClearRedoStack.removeAll()
+        editUndoOrder.removeAll()
+        editRedoOrder.removeAll()
+        pendingProgrammaticInkCallbacks = 0
+        programmaticInkResetTask?.cancel()
+        programmaticInkResetTask = nil
+    }
+
+    private func beginProgrammaticInkUndoRedo() {
+        pendingProgrammaticInkCallbacks += 1
+        programmaticInkResetTask?.cancel()
+        programmaticInkResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            pendingProgrammaticInkCallbacks = 0
+            programmaticInkResetTask = nil
+        }
+    }
+
     private var canUndoAny: Bool {
-        inkState.canUndo || !diagramUndoStack.isEmpty
+        inkState.canUndo || !diagramUndoStack.isEmpty || !pageClearUndoStack.isEmpty
     }
 
     private var canRedoAny: Bool {
-        inkState.canRedo || !diagramRedoStack.isEmpty
+        inkState.canRedo || !diagramRedoStack.isEmpty || !pageClearRedoStack.isEmpty
     }
 
     private func pushDiagramUndoSnapshot(from current: LeafspanInkDocumentDescriptor) {
@@ -1259,6 +1293,7 @@ struct IPadHandwrittenNoteView: View {
             diagramUndoStack.removeFirst(diagramUndoStack.count - 40)
         }
         diagramRedoStack.removeAll()
+        pageClearRedoStack.removeAll()
         editUndoOrder.append(.diagram)
         if editUndoOrder.count > 80 {
             editUndoOrder.removeFirst(editUndoOrder.count - 80)
@@ -1267,77 +1302,158 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func performUnifiedUndo() {
-        isPerformingUndoRedo = true
         if let last = editUndoOrder.last {
             editUndoOrder.removeLast()
-            if last == .diagram, let snap = diagramUndoStack.popLast(), var current = descriptor {
-                diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
-                editRedoOrder.append(.diagram)
-                current.nodes = snap.nodes
-                current.connectors = snap.connectors
-                descriptor = current
-                selectedNodeID = nil
-                connectingFromNodeID = nil
-                persistDescriptor(current)
-                isPerformingUndoRedo = false
-                return
-            } else if last == .ink, inkState.canUndo {
-                editRedoOrder.append(.ink)
-                inkState.undo()
-                DispatchQueue.main.async { self.isPerformingUndoRedo = false }
-                return
+            switch last {
+            case .pageClear:
+                if let snap = pageClearUndoStack.popLast(), var current = descriptor {
+                    let currentInk = inkState.drawingPayload
+                    pageClearRedoStack.append(
+                        PageClearSnapshot(
+                            inkPayload: currentInk,
+                            diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
+                        )
+                    )
+                    editRedoOrder.append(.pageClear)
+                    inkState.replaceDrawingPayload(snap.inkPayload)
+                    scheduleSave(payload: snap.inkPayload)
+                    current.nodes = snap.diagram.nodes
+                    current.connectors = snap.diagram.connectors
+                    descriptor = current
+                    selectedNodeID = nil
+                    connectingFromNodeID = nil
+                    persistDescriptor(current)
+                    return
+                }
+            case .diagram:
+                if let snap = diagramUndoStack.popLast(), var current = descriptor {
+                    diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+                    editRedoOrder.append(.diagram)
+                    current.nodes = snap.nodes
+                    current.connectors = snap.connectors
+                    descriptor = current
+                    selectedNodeID = nil
+                    connectingFromNodeID = nil
+                    persistDescriptor(current)
+                    return
+                }
+            case .ink:
+                if inkState.canUndo {
+                    editRedoOrder.append(.ink)
+                    beginProgrammaticInkUndoRedo()
+                    inkState.undo()
+                    return
+                }
             }
         }
-        if inkState.canUndo {
+        if let snap = pageClearUndoStack.popLast(), var current = descriptor {
+            let currentInk = inkState.drawingPayload
+            pageClearRedoStack.append(
+                PageClearSnapshot(
+                    inkPayload: currentInk,
+                    diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
+                )
+            )
+            editRedoOrder.append(.pageClear)
+            inkState.replaceDrawingPayload(snap.inkPayload)
+            scheduleSave(payload: snap.inkPayload)
+            current.nodes = snap.diagram.nodes
+            current.connectors = snap.diagram.connectors
+            descriptor = current
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            persistDescriptor(current)
+        } else if inkState.canUndo {
+            editRedoOrder.append(.ink)
+            beginProgrammaticInkUndoRedo()
             inkState.undo()
-            DispatchQueue.main.async { self.isPerformingUndoRedo = false }
         } else if let snap = diagramUndoStack.popLast(), var current = descriptor {
             diagramRedoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+            editRedoOrder.append(.diagram)
             current.nodes = snap.nodes
             current.connectors = snap.connectors
             descriptor = current
             selectedNodeID = nil
+            connectingFromNodeID = nil
             persistDescriptor(current)
-            isPerformingUndoRedo = false
-        } else {
-            isPerformingUndoRedo = false
         }
     }
 
     private func performUnifiedRedo() {
-        isPerformingUndoRedo = true
         if let last = editRedoOrder.last {
             editRedoOrder.removeLast()
-            if last == .diagram, let snap = diagramRedoStack.popLast(), var current = descriptor {
-                diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
-                editUndoOrder.append(.diagram)
-                current.nodes = snap.nodes
-                current.connectors = snap.connectors
-                descriptor = current
-                selectedNodeID = nil
-                persistDescriptor(current)
-                isPerformingUndoRedo = false
-                return
-            } else if last == .ink, inkState.canRedo {
-                editUndoOrder.append(.ink)
-                inkState.redo()
-                DispatchQueue.main.async { self.isPerformingUndoRedo = false }
-                return
+            switch last {
+            case .pageClear:
+                if let snap = pageClearRedoStack.popLast(), var current = descriptor {
+                    let currentInk = inkState.drawingPayload
+                    pageClearUndoStack.append(
+                        PageClearSnapshot(
+                            inkPayload: currentInk,
+                            diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
+                        )
+                    )
+                    editUndoOrder.append(.pageClear)
+                    inkState.replaceDrawingPayload(snap.inkPayload)
+                    scheduleSave(payload: snap.inkPayload)
+                    current.nodes = snap.diagram.nodes
+                    current.connectors = snap.diagram.connectors
+                    descriptor = current
+                    selectedNodeID = nil
+                    connectingFromNodeID = nil
+                    persistDescriptor(current)
+                    return
+                }
+            case .diagram:
+                if let snap = diagramRedoStack.popLast(), var current = descriptor {
+                    diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+                    editUndoOrder.append(.diagram)
+                    current.nodes = snap.nodes
+                    current.connectors = snap.connectors
+                    descriptor = current
+                    selectedNodeID = nil
+                    connectingFromNodeID = nil
+                    persistDescriptor(current)
+                    return
+                }
+            case .ink:
+                if inkState.canRedo {
+                    editUndoOrder.append(.ink)
+                    beginProgrammaticInkUndoRedo()
+                    inkState.redo()
+                    return
+                }
             }
         }
-        if inkState.canRedo {
+        if let snap = pageClearRedoStack.popLast(), var current = descriptor {
+            let currentInk = inkState.drawingPayload
+            pageClearUndoStack.append(
+                PageClearSnapshot(
+                    inkPayload: currentInk,
+                    diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
+                )
+            )
+            editUndoOrder.append(.pageClear)
+            inkState.replaceDrawingPayload(snap.inkPayload)
+            scheduleSave(payload: snap.inkPayload)
+            current.nodes = snap.diagram.nodes
+            current.connectors = snap.diagram.connectors
+            descriptor = current
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            persistDescriptor(current)
+        } else if inkState.canRedo {
+            editUndoOrder.append(.ink)
+            beginProgrammaticInkUndoRedo()
             inkState.redo()
-            DispatchQueue.main.async { self.isPerformingUndoRedo = false }
         } else if let snap = diagramRedoStack.popLast(), var current = descriptor {
             diagramUndoStack.append(DiagramSnapshot(nodes: current.nodes, connectors: current.connectors))
+            editUndoOrder.append(.diagram)
             current.nodes = snap.nodes
             current.connectors = snap.connectors
             descriptor = current
             selectedNodeID = nil
+            connectingFromNodeID = nil
             persistDescriptor(current)
-            isPerformingUndoRedo = false
-        } else {
-            isPerformingUndoRedo = false
         }
     }
 
@@ -1950,18 +2066,22 @@ struct IPadHandwrittenNoteView: View {
            let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
             paperTemplate = savedTemplate
         }
-        diagramUndoStack.removeAll()
-        diagramRedoStack.removeAll()
-        editUndoOrder.removeAll()
-        editRedoOrder.removeAll()
+        resetEditHistory()
         inkState.onDrawingChange = { payload in
-            if !isPerformingUndoRedo {
+            if pendingProgrammaticInkCallbacks > 0 {
+                pendingProgrammaticInkCallbacks -= 1
+                if pendingProgrammaticInkCallbacks == 0 {
+                    programmaticInkResetTask?.cancel()
+                    programmaticInkResetTask = nil
+                }
+            } else {
                 editUndoOrder.append(.ink)
                 if editUndoOrder.count > 80 {
                     editUndoOrder.removeFirst(editUndoOrder.count - 80)
                 }
                 editRedoOrder.removeAll()
                 diagramRedoStack.removeAll()
+                pageClearRedoStack.removeAll()
             }
             scheduleSave(payload: payload)
         }
@@ -2035,10 +2155,7 @@ struct IPadHandwrittenNoteView: View {
             loadedLayer = nil
             selectedNodeID = nil
             connectingFromNodeID = nil
-            diagramUndoStack.removeAll()
-            diagramRedoStack.removeAll()
-            editUndoOrder.removeAll()
-            editRedoOrder.removeAll()
+            resetEditHistory()
             pageLoadTask = Task {
                 await loadPagePayload(at: index)
             }
@@ -2126,49 +2243,68 @@ struct IPadHandwrittenNoteView: View {
         guard bounds.width > 2, bounds.height > 2 else { return }
         showTransientStatus(String(localized: "Recognizing handwriting…"))
 
-        Task.detached(priority: .userInitiated) {
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 2.0
-            let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
-            let snapshot = renderer.image { ctx in
-                UIColor.white.setFill()
-                ctx.fill(CGRect(origin: .zero, size: bounds.size))
-                let inkImg = drawing.image(from: bounds, scale: 2.0)
-                inkImg.draw(in: CGRect(origin: .zero, size: bounds.size))
-            }
-            guard let cgImage = snapshot.cgImage else { return }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-            request.usesLanguageCorrection = true
+        ocrTask?.cancel()
+        ocrTask = Task { @MainActor in
+            let worker = Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
+                let maxPixelDimension: CGFloat = 2400
+                let longestEdge = max(bounds.width, bounds.height)
+                let renderScale = max(0.25, min(2.0, maxPixelDimension / max(longestEdge, 1)))
+                let cgImage: CGImage? = autoreleasepool {
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = renderScale
+                    let renderer = UIGraphicsImageRenderer(size: bounds.size, format: format)
+                    let snapshot = renderer.image { ctx in
+                        UIColor.white.setFill()
+                        ctx.fill(CGRect(origin: .zero, size: bounds.size))
+                        let inkImg = drawing.image(from: bounds, scale: renderScale)
+                        inkImg.draw(in: CGRect(origin: .zero, size: bounds.size))
+                    }
+                    return snapshot.cgImage
+                }
+                guard !Task.isCancelled else { return .failure(CancellationError()) }
+                guard let cgImage else { return .success("") }
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+                request.usesLanguageCorrection = true
 
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            do {
-                try handler.perform([request])
-                let lines = (request.results ?? [])
-                    .compactMap { $0.topCandidates(1).first?.string }
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                let recognized = lines.joined(separator: "\n")
-                await MainActor.run {
-                    guard !recognized.isEmpty else {
-                        showTransientStatus(String(localized: "No handwriting text detected"))
-                        return
-                    }
-                    if var updated = descriptor {
-                        updated.recognizedTextByPage[page.id.rawValue] = recognized
-                        descriptor = updated
-                        persistDescriptor(updated)
-                    }
-                    recognizedTextPageID = page.id.rawValue
-                    recognizedTextDraft = recognized
-                    showsRecognizedTextSheet = true
-                    showTransientStatus(String(localized: "Recognized & indexed handwriting"))
+                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                do {
+                    try handler.perform([request])
+                    guard !Task.isCancelled else { return .failure(CancellationError()) }
+                    let lines = (request.results ?? [])
+                        .compactMap { $0.topCandidates(1).first?.string }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    return .success(lines.joined(separator: "\n"))
+                } catch {
+                    return .failure(error)
                 }
-            } catch {
-                await MainActor.run {
-                    showTransientStatus(String(localized: "Handwriting recognition failed"))
+            }
+            let outcome = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, currentPageID == page.id else { return }
+            switch outcome {
+            case .success(let recognized):
+                guard !recognized.isEmpty else {
+                    showTransientStatus(String(localized: "No handwriting text detected"))
+                    return
                 }
+                if var updated = descriptor {
+                    updated.recognizedTextByPage[page.id.rawValue] = recognized
+                    descriptor = updated
+                    persistDescriptor(updated)
+                }
+                recognizedTextPageID = page.id.rawValue
+                recognizedTextDraft = recognized
+                showsRecognizedTextSheet = true
+                showTransientStatus(String(localized: "Recognized & indexed handwriting"))
+            case .failure(let error):
+                if error is CancellationError { return }
+                showTransientStatus(String(localized: "Handwriting recognition failed"))
             }
         }
     }
@@ -2396,13 +2532,35 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func clearCurrentPage() {
+        let currentInk = inkState.drawingPayload
+        let hasInk = !currentInk.isEmpty
+        let hasDiagram = descriptor.map { current in
+            current.nodes.contains(where: { $0.pageID == currentPageID })
+                || current.connectors.contains(where: { $0.pageID == currentPageID })
+        } ?? false
+
+        if (hasInk || hasDiagram), let current = descriptor {
+            pageClearUndoStack.append(
+                PageClearSnapshot(
+                    inkPayload: currentInk,
+                    diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
+                )
+            )
+            if pageClearUndoStack.count > 20 {
+                pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20)
+            }
+            pageClearRedoStack.removeAll()
+            diagramRedoStack.removeAll()
+            editRedoOrder.removeAll()
+            editUndoOrder.append(.pageClear)
+            if editUndoOrder.count > 80 {
+                editUndoOrder.removeFirst(editUndoOrder.count - 80)
+            }
+        }
+
         inkState.replaceDrawingPayload(Data())
         scheduleSave(payload: Data())
         if var current = descriptor {
-            if current.nodes.contains(where: { $0.pageID == currentPageID })
-                || current.connectors.contains(where: { $0.pageID == currentPageID }) {
-                pushDiagramUndoSnapshot(from: current)
-            }
             current.nodes.removeAll { $0.pageID == currentPageID }
             current.connectors.removeAll { $0.pageID == currentPageID }
             descriptor = current
@@ -2467,10 +2625,7 @@ struct IPadHandwrittenNoteView: View {
         descriptor = current
         selectedNodeID = nil
         connectingFromNodeID = nil
-        diagramUndoStack.removeAll()
-        diagramRedoStack.removeAll()
-        editUndoOrder.removeAll()
-        editRedoOrder.removeAll()
+        resetEditHistory()
 
         let packageStore = store
         let snapshot = current
@@ -2503,8 +2658,15 @@ struct IPadHandwrittenNoteView: View {
         let currentPayload = inkState.drawingPayload
         let currentIdx = currentPageIndex
         let packageStore = store
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).pdf")
+        try? FileManager.default.removeItem(at: tempURL)
 
-        var renderedImages: [(CGSize, UIImage)] = []
+        guard let pdfContext = CGContext(tempURL as CFURL, mediaBox: nil, nil) else {
+            statusMessage = String(localized: "Could not create PDF export file.")
+            return
+        }
+
         for (idx, page) in descriptor.pages.enumerated() {
             let payload: Data
             if idx == currentIdx {
@@ -2518,35 +2680,43 @@ struct IPadHandwrittenNoteView: View {
                 width: page.coordinateSpace.canvasSize.width,
                 height: page.coordinateSpace.canvasSize.height
             )
+            let pageRect = CGRect(origin: .zero, size: size)
             let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
             let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
-            let composite = await renderCompositePageImage(
-                page: page,
-                payload: payload,
-                nodes: pageNodes,
-                connectors: pageConnectors
-            )
-            renderedImages.append((size, composite))
-        }
 
-        let pdfData = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 1024, height: 1366)).pdfData { ctx in
-            for (size, image) in renderedImages {
-                let pageRect = CGRect(origin: .zero, size: size)
-                ctx.beginPage(withBounds: pageRect, pageInfo: [:])
+            autoreleasepool {
+                var mediaBox = pageRect
+                let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
+                pdfContext.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
+                pdfContext.saveGState()
+                pdfContext.translateBy(x: 0, y: size.height)
+                pdfContext.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(pdfContext)
                 UIColor.white.setFill()
-                ctx.fill(pageRect)
-                image.draw(in: pageRect)
+                pdfContext.fill(pageRect)
+                if !payload.isEmpty, let drawing = try? PKDrawing(data: payload) {
+                    let inkScale: CGFloat = size.width > 2000 ? 1.0 : 2.0
+                    let inkImage = drawing.image(from: pageRect, scale: inkScale)
+                    inkImage.draw(in: pageRect)
+                }
+                if !pageNodes.isEmpty || !pageConnectors.isEmpty {
+                    LeafspanSketchCGContextRenderer.drawDiagram(
+                        nodes: pageNodes,
+                        connectors: pageConnectors,
+                        in: pdfContext,
+                        scale: 1.0,
+                        originOffset: .zero,
+                        compactThumbnail: false
+                    )
+                }
+                UIGraphicsPopContext()
+                pdfContext.restoreGState()
+                pdfContext.endPDFPage()
             }
         }
 
-        do {
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).pdf")
-            try pdfData.write(to: tempURL, options: .atomic)
-            platform.share(url: tempURL)
-        } catch {
-            statusMessage = error.localizedDescription
-        }
+        pdfContext.closePDF()
+        platform.share(url: tempURL)
     }
 
 

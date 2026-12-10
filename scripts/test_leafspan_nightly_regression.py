@@ -6,15 +6,18 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_leafspan_loop_contract as loop_contract
 import run_leafspan_nightly_regression as nightly
 
 
 class LeafspanNightlyRegressionTests(unittest.TestCase):
     def test_parse_stages_defaults_dedups_and_rejects_unknown(self) -> None:
         self.assertEqual(nightly.parse_stages("all"), list(nightly.ALL_STAGES))
+        self.assertIn("macos-ui-smoke", nightly.ALL_STAGES)
+        self.assertIn("perf-benchmarks", nightly.ALL_STAGES)
         self.assertEqual(
-            nightly.parse_stages("static-governance, macos-tests, static-governance"),
-            ["static-governance", "macos-tests"],
+            nightly.parse_stages("static-governance, macos-tests, macos-ui-smoke, static-governance"),
+            ["static-governance", "macos-tests", "macos-ui-smoke"],
         )
         with self.assertRaises(ValueError):
             nightly.parse_stages("shared-kernel,nonexistent-stage")
@@ -32,6 +35,25 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
         """
         self.assertEqual(nightly.parse_xctest_counts(xcode_log), (4, 0, 0))
 
+    def test_parse_perf_metrics_from_logs_enforces_budgets(self) -> None:
+        logs = [
+            "[MindMapPerf] 607 nodes / 8 levels; layout 1.20 ms; viewport culling P50 0.100 ms / P95 0.420 ms; max visible nodes 12",
+            "[MindMapPerf] 3,073 nodes / 3072 connectors / classic; layout 4.10 ms; culling P95 1.850 ms; path preparation P95 0.900 ms",
+            "[LeafspanPerf] metric=ipad_workspace_scan_300_docs ms=412.500 budget_ms=1500.000",
+            "[LeafspanPerf] metric=ipad_sketch_render_40_nodes ms=610.000 budget_ms=500.000",
+        ]
+        budgets = {
+            "mindmap_culling_p95": 5.0,
+            "ipad_workspace_scan_300_docs": 1500.0,
+            "ipad_sketch_render_40_nodes": 500.0,
+        }
+        metrics = nightly.parse_perf_metrics_from_logs(logs, budgets)
+        by_name = {m["metric"]: m for m in metrics}
+        self.assertEqual(by_name["mindmap_culling_p95"]["measured_ms"], 1.85)
+        self.assertEqual(by_name["mindmap_culling_p95"]["status"], "passed")
+        self.assertEqual(by_name["ipad_workspace_scan_300_docs"]["status"], "passed")
+        self.assertEqual(by_name["ipad_sketch_render_40_nodes"]["status"], "failed")
+
     def test_prune_old_runs_keeps_latest_n(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -45,6 +67,14 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             self.assertTrue((root / "20261203-030000").is_dir())
             self.assertTrue((root / "DerivedData").is_dir())
 
+    def test_loop_contract_passes_against_repo(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        ok, errors, summary = loop_contract.validate_contract(
+            repo_root, repo_root / "docs/LEAFSPAN-LOOP-CONTRACT.json"
+        )
+        self.assertTrue(ok, f"Loop contract failed: {errors}")
+        self.assertEqual(summary["platforms"], ["ipad", "macos", "shared"])
+
     def test_render_markdown_report_and_dry_run_cli(self) -> None:
         summary = {
             "run_id": "20261207-033000",
@@ -57,22 +87,54 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             "primary_simulator": {"name": "Leafspan iPad Preview", "udid": "C8392CCA"},
             "verdict": "PASSED",
             "stages": [
-                {"name": "shared-kernel", "status": "passed", "duration_sec": 5.2, "executed_count": 29}
+                {"name": "shared-kernel", "status": "passed", "duration_sec": 5.2, "executed_count": 29},
+                {
+                    "name": "perf-benchmarks",
+                    "status": "passed",
+                    "duration_sec": 0.4,
+                    "executed_count": 1,
+                    "details": {
+                        "metrics": [
+                            {"metric": "mindmap_culling_p95", "measured_ms": 1.42, "budget_ms": 5.0, "status": "passed"}
+                        ]
+                    },
+                },
             ],
         }
         md = nightly.render_markdown_report(summary)
         self.assertIn("Leafspan Nightly Full Regression Report (PASS)", md)
         self.assertIn("`shared-kernel`", md)
+        self.assertIn("## Performance Benchmarks", md)
+        self.assertIn("`mindmap_culling_p95`", md)
 
         proc = subprocess.run(
-            ["python3", str(Path(__file__).resolve().parent / "run_leafspan_nightly_regression.py"), "--stages", "static-governance,shared-kernel", "--dry-run"],
+            [
+                "python3",
+                str(Path(__file__).resolve().parent / "run_leafspan_nightly_regression.py"),
+                "--stages",
+                "static-governance,shared-kernel,macos-ui-smoke,perf-benchmarks",
+                "--dry-run",
+            ],
             capture_output=True,
             text=True,
             check=True,
         )
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["dry_run"])
-        self.assertEqual(payload["stages"], ["static-governance", "shared-kernel"])
+        self.assertEqual(
+            payload["stages"],
+            ["static-governance", "shared-kernel", "macos-ui-smoke", "perf-benchmarks"],
+        )
+
+
+    def test_ephemeral_simulator_is_created_lazily_only_for_ipad_stages(self) -> None:
+        script = (Path(__file__).resolve().parent / "run_leafspan_nightly_regression.py").read_text(encoding="utf-8")
+        self.assertIn("def ensure_ephemeral_sim() -> str:", script)
+        self.assertNotIn(
+            'if needs_ipad and primary_sim is not None:\n            ephemeral_sim_udid = clone_ephemeral_simulator',
+            script,
+        )
+        self.assertNotIn('["xcrun", "simctl", "bootstatus", ephemeral_udid, "-b"]', script)
 
 
 if __name__ == "__main__":

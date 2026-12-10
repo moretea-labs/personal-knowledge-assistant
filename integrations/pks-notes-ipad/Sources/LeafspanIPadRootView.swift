@@ -291,14 +291,20 @@ struct LeafspanIPadRootView: View {
                     activeTextPrompt = nil
                     switch prompt {
                     case .newNote(let parentURL):
-                        if let created = workspace.createNewNote(title: value, inDirectory: parentURL) {
-                            foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                        Task { @MainActor in
+                            await Task.yield()
+                            if let created = workspace.createNewNote(title: value, inDirectory: parentURL) {
+                                foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                            }
                         }
                     case .newFolder(let parentURL):
                         _ = workspace.createNewFolder(name: value, inDirectory: parentURL)
                     case .newMindMap(let parentURL):
-                        if let created = workspace.createNewMindMap(title: value, inDirectory: parentURL) {
-                            foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
+                        Task { @MainActor in
+                            await Task.yield()
+                            if let created = workspace.createNewMindMap(title: value, inDirectory: parentURL) {
+                                foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
+                            }
                         }
                     case .rename(let doc):
                         workspace.renameDocument(doc, to: value)
@@ -310,7 +316,7 @@ struct LeafspanIPadRootView: View {
                 }
             )
             .environmentObject(appearance)
-            .presentationDetents([.height(220), .medium])
+            .presentationDetents([.medium])
         }
         .sheet(isPresented: $isCreatingHandwritten) {
             IPadNewHandwrittenSheet(
@@ -533,6 +539,11 @@ private struct IPadNewHandwrittenSheet: View {
             Form {
                 Section {
                     TextField(String(localized: "Handwritten Note Title"), text: $title)
+                        .accessibilityIdentifier("leafspan.prompt.textField")
+                        .submitLabel(.done)
+                        .onSubmit {
+                            onCreate(title, canvasMode, paperPreset, orientation, starterTemplate)
+                        }
                 }
 
                 Section(String(localized: "Canvas Mode")) {
@@ -583,6 +594,7 @@ private struct IPadNewHandwrittenSheet: View {
                         onCreate(title, canvasMode, paperPreset, orientation, starterTemplate)
                     }
                     .fontWeight(.semibold)
+                    .accessibilityIdentifier("leafspan.prompt.confirm")
                 }
             }
         }

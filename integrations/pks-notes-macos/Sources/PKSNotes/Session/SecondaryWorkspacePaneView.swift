@@ -80,6 +80,7 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
     final class Coordinator {
         var loadedURL: URL?
         weak var controller: PDFReaderController?
+        var loadTask: Task<Void, Never>?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -107,6 +108,8 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: PDFView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        coordinator.loadTask = nil
         let controller = coordinator.controller
         Task { @MainActor in
             controller?.detach(view: nsView)
@@ -117,22 +120,26 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
         let standardized = url.standardizedFileURL
         guard coordinator.loadedURL != standardized else { return }
         coordinator.loadedURL = standardized
-        if let document = PDFDocument(url: standardized) {
-            if let controller {
-                Task { @MainActor in
-                    controller.attach(
+        coordinator.loadTask?.cancel()
+        view.document = nil
+        coordinator.loadTask = Task { @MainActor in
+            let result = await PDFDocumentLoading.load(standardized)
+            guard !Task.isCancelled, coordinator.loadedURL == standardized else { return }
+            if case .success(let document) = result {
+                if let activeController = coordinator.controller {
+                    activeController.attach(
                         view: view,
                         document: document,
                         url: standardized,
                         requestedPage: nil,
                         requestedAnchor: nil
                     )
+                } else {
+                    view.document = document
                 }
             } else {
-                view.document = document
+                view.document = nil
             }
-        } else {
-            view.document = nil
         }
     }
 }

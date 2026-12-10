@@ -4648,10 +4648,13 @@ final class NotesModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    func importClipboardImageAsync() async -> String? {
-        guard let root, let selected else { return nil }
+    func importClipboardImageAsync(for targetNote: URL? = nil) async -> String? {
+        guard let root else { return nil }
+        let resolvedNote = (targetNote ?? selected)?.standardizedFileURL
+        guard let expectedNote = resolvedNote else { return nil }
         let expectedRoot = root.standardizedFileURL
-        let expectedNote = selected.standardizedFileURL
+        guard WorkspaceFiles.contains(expectedNote, in: expectedRoot) else { return nil }
+        let requireSelectedMatch = (targetNote == nil)
         let pasteboard = NSPasteboard.general
         let sourceData: Data?
         if let png = pasteboard.data(forType: .png) {
@@ -4675,7 +4678,8 @@ final class NotesModel: ObservableObject {
             stored,
             expectedRoot: expectedRoot,
             expectedNote: expectedNote,
-            altText: "Pasted image"
+            altText: "Pasted image",
+            requireSelectedMatch: requireSelectedMatch
         )
     }
 
@@ -4710,11 +4714,12 @@ final class NotesModel: ObservableObject {
         _ stored: StoredWorkspaceImageAttachment?,
         expectedRoot: URL,
         expectedNote: URL,
-        altText: String
+        altText: String,
+        requireSelectedMatch: Bool = true
     ) async -> String? {
         guard let stored else { return nil }
         guard root?.standardizedFileURL == expectedRoot,
-              selected?.standardizedFileURL == expectedNote else {
+              (!requireSelectedMatch || selected?.standardizedFileURL == expectedNote) else {
             let orphan = stored.fileURL
             await Task.detached(priority: .utility) {
                 try? FileManager.default.removeItem(at: orphan)

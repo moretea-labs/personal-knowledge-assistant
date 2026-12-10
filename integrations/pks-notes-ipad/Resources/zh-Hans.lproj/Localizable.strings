@@ -433,3 +433,5 @@
 "Zoom In" = "放大字号";
 "Zoom Out" = "缩小字号";
 "Actual Size" = "默认字号";
+"Could not create PDF export file." = "无法创建 PDF 导出文件。";
+"Edit Mind Map" = "编辑思维导图";
