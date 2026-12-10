@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum LeafspanSafeWriteOutcome: Equatable, Sendable {
@@ -10,20 +11,34 @@ public enum LeafspanSafeFileWriter: Sendable {
         _ text: String,
         to url: URL,
         expectedModifiedAt: Date?,
+        expectedSHA256: String? = nil,
         now: Date = Date(),
         fileManager: FileManager = .default
     ) throws -> LeafspanSafeWriteOutcome {
         let target = url.standardizedFileURL
-        if let expected = expectedModifiedAt,
-           fileManager.fileExists(atPath: target.path),
-           let attrs = try? fileManager.attributesOfItem(atPath: target.path),
-           let diskModified = attrs[.modificationDate] as? Date,
-           abs(diskModified.timeIntervalSince(expected)) > 1.0 {
-            let diskText = try? String(contentsOf: target, encoding: .utf8)
-            if diskText != text {
-                let conflictURL = uniqueConflictURL(for: target, now: now, fileManager: fileManager)
-                try Data(text.utf8).write(to: conflictURL, options: [.atomic])
-                return .conflictSaved(conflictURL: conflictURL, modifiedAt: diskModified)
+
+        if fileManager.fileExists(atPath: target.path) {
+            let diskModified = (try? fileManager.attributesOfItem(atPath: target.path)[.modificationDate]) as? Date
+            let hasUnresolvedCloudVersions = !(NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []).isEmpty
+
+            var hasExternalMutation = hasUnresolvedCloudVersions
+            if !hasExternalMutation, let expected = expectedModifiedAt, let diskModified,
+               abs(diskModified.timeIntervalSince(expected)) > 1.0 {
+                hasExternalMutation = true
+            }
+            if !hasExternalMutation, let expectedSHA256,
+               let diskData = try? Data(contentsOf: target),
+               sha256Hex(diskData) != expectedSHA256 {
+                hasExternalMutation = true
+            }
+
+            if hasExternalMutation {
+                let diskText = try? String(contentsOf: target, encoding: .utf8)
+                if diskText != text || hasUnresolvedCloudVersions {
+                    let conflictURL = uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                    try Data(text.utf8).write(to: conflictURL, options: [.atomic])
+                    return .conflictSaved(conflictURL: conflictURL, modifiedAt: diskModified)
+                }
             }
         }
 
@@ -36,7 +51,11 @@ public enum LeafspanSafeFileWriter: Sendable {
         return .written(modifiedAt: updatedModified)
     }
 
-    private static func uniqueConflictURL(for url: URL, now: Date, fileManager: FileManager) -> URL {
+    public static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func uniqueConflictURL(for url: URL, now: Date, fileManager: FileManager = .default) -> URL {
         let dir = url.deletingLastPathComponent()
         let ext = url.pathExtension
         let stem = url.deletingPathExtension().lastPathComponent

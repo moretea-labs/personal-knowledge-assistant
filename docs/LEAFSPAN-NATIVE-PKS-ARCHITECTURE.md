@@ -210,3 +210,14 @@ The architecture is implemented, but the following are still separate acceptance
 ## Source-of-truth principle
 
 Runtime claims require executable evidence. Source compilation, release build, signed package, clean-machine launch, sandbox behavior, and live-daemon rollout are distinct acceptance levels and must not be reported as interchangeable.
+
+## Multi-Device Consistency & Mac/iPad Parity (DL-11)
+
+- **Shared File & Workspace Identity (`LeafspanShared/MultiDeviceConsistency.swift`)**: `LeafspanWorkspaceIdentity` computes a deterministic workspace ID from the canonical symlink-resolved root, and `LeafspanFileIdentityResolver` tracks files via `fileResourceIdentifierKey`, `documentIdentifierKey`, modification timestamp, and optional SHA-256 so renames/moves inside a workspace can be matched without cross-workspace collisions.
+- **External File Provider / iCloud Conflict Detection & Non-LWW Protection**: `LeafspanSafeFileWriter` and `LeafspanCloudConflictDetector` check `NSFileVersion.unresolvedConflictVersionsOfItem(at:)`, `ubiquitousItemHasUnresolvedConflictsKey`, `expectedModifiedAt`, and `expectedSHA256` before writing. Conflicting local edits are saved as `Conflict` copies rather than silently overwriting external or synced edits (last-writer-wins is forbidden). Explicit resolution strategies (`keepCurrentAndPreserveConflictCopies`, `keepConflictCopyAndArchiveCurrent`, `keepBoth`) preserve both versions.
+- **Offline Recovery & Permission Reauthorization**: `LeafspanOfflineWriteJournal` persists deferred writes under `<workspace>/.leafspan/offline-pending.json` and replays them through `LeafspanSafeFileWriter` upon recovery, emitting conflict copies if the remote file changed while offline. `LeafspanWorkspaceAccessEvaluator` surfaces stale/revoked security-scoped bookmarks for explicit user reauthorization on both macOS (`NotesModel`) and iPadOS (`IPadWorkspaceCoordinator`).
+- **Workspace Isolation & Mac/iPad Feature Parity Boundary (`LeafspanPlatformParityContract`)**:
+  - **Shared**: Markdown/PDF/MindMap/Ink formats, `LeafspanFileIdentity`, `LeafspanSafeFileWriter`, `LeafspanCloudConflictDetector`, `LeafspanOfflineWriteJournal`, and workspace-scoped preference/cache keys (`LeafspanWorkspaceIsolationGuard`).
+  - **macOS-only**: Embedded PKS Rust FTS/semantic index, global Spotlight/hotkey launcher, multi-window workspace tabs, `NSOpenPanel` vault registry.
+  - **iPadOS-only**: Apple PencilKit handwritten studio, `UIDocumentPickerViewController` workspace bookmark, `scenePhase` background flush.
+  - **No Unauthorized Cloud Accounts**: `allowsUnauthorizedCloudAccounts == false`; Leafspan only operates on user-granted local directories and system File Provider / iCloud Drive folders.

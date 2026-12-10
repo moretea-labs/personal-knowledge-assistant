@@ -431,4 +431,174 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertFalse(different.deduplicated)
         XCTAssertEqual(different.relativePath, "attachments/image-2.png")
     }
+
+    func testFileIdentityResolvesAndTracksRenamedFileInsideWorkspaceAndRejectsOutside() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-Identity-\(UUID().uuidString)", isDirectory: true)
+        let outsideRoot = fm.temporaryDirectory.appendingPathComponent("Leafspan-Outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: outsideRoot)
+        }
+
+        let originalURL = root.appendingPathComponent("Draft.md")
+        try "Hello identity".write(to: originalURL, atomically: true, encoding: .utf8)
+
+        let identity = try LeafspanFileIdentityResolver.resolve(
+            url: originalURL,
+            workspaceRoot: root,
+            includeContentHash: true
+        )
+        XCTAssertEqual(identity.relativePath, "Draft.md")
+        XCTAssertNotNil(identity.contentSHA256)
+        XCTAssertNotNil(identity.fileResourceIdentifierHex)
+
+        let subfolder = root.appendingPathComponent("Archive", isDirectory: true)
+        try fm.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        let movedURL = subfolder.appendingPathComponent("Renamed.md")
+        try fm.moveItem(at: originalURL, to: movedURL)
+
+        let matched = LeafspanFileIdentityResolver.matchRenamedOrMoved(identity: identity, in: root)
+        XCTAssertEqual(
+            matched?.standardizedFileURL.resolvingSymlinksInPath().path,
+            movedURL.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+
+        let outsideFile = outsideRoot.appendingPathComponent("Secret.md")
+        try "Outside".write(to: outsideFile, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(
+            try LeafspanFileIdentityResolver.resolve(url: outsideFile, workspaceRoot: root)
+        ) { error in
+            guard case LeafspanWorkspaceIsolationError.outsideWorkspace = error else {
+                return XCTFail("Expected outsideWorkspace error, got \(error)")
+            }
+        }
+    }
+
+    func testOfflineWriteJournalReplaysSafelyWithoutLastWriterWinsOverwrite() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-Offline-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteA = root.appendingPathComponent("NoteA.md")
+        let noteB = root.appendingPathComponent("NoteB.md")
+        let initialA = "Initial A"
+        let initialB = "Initial B"
+        try initialA.write(to: noteA, atomically: true, encoding: .utf8)
+        try initialB.write(to: noteB, atomically: true, encoding: .utf8)
+
+        let idA = try LeafspanFileIdentityResolver.resolve(url: noteA, workspaceRoot: root, includeContentHash: true)
+        let idB = try LeafspanFileIdentityResolver.resolve(url: noteB, workspaceRoot: root, includeContentHash: true)
+
+        let journal = LeafspanOfflineWriteJournal(workspaceRoot: root)
+        try journal.enqueue(
+            relativePath: "NoteA.md",
+            content: "Offline Edit A",
+            expectedModifiedAt: idA.modifiedAt,
+            expectedSHA256: idA.contentSHA256,
+            reason: "offline"
+        )
+        try journal.enqueue(
+            relativePath: "NoteB.md",
+            content: "Offline Edit B",
+            expectedModifiedAt: idB.modifiedAt,
+            expectedSHA256: idB.contentSHA256,
+            reason: "offline"
+        )
+
+        // Another device syncs a conflicting edit to NoteA while this device was offline.
+        try "Remote Synced A".write(to: noteA, atomically: true, encoding: .utf8)
+
+        let results = try journal.replayAll()
+        XCTAssertEqual(results.count, 2)
+
+        // NoteA must NOT be silently overwritten (no last-writer-wins).
+        XCTAssertEqual(try String(contentsOf: noteA, encoding: .utf8), "Remote Synced A")
+        if case .conflictSaved(let path, let conflictURL) = results[0] {
+            XCTAssertEqual(path, "NoteA.md")
+            XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "Offline Edit A")
+        } else {
+            XCTFail("Expected conflictSaved for NoteA.md, got \(results[0])")
+        }
+
+        // NoteB had no remote conflict, so offline edit applies cleanly.
+        XCTAssertEqual(results[1], .applied(relativePath: "NoteB.md"))
+        XCTAssertEqual(try String(contentsOf: noteB, encoding: .utf8), "Offline Edit B")
+        XCTAssertTrue(journal.pendingEntries().isEmpty)
+
+        // Conflict copy is visible to workspace conflict scanner.
+        let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
+        XCTAssertEqual(conflicts.count, 1)
+        XCTAssertEqual(conflicts.first?.kind, .conflictCopy)
+    }
+
+    func testWorkspaceIsolationAndAccessEvaluatorAndParityContract() throws {
+        let fm = FileManager.default
+        let ws1 = fm.temporaryDirectory.appendingPathComponent("Leafspan-WS1-\(UUID().uuidString)", isDirectory: true)
+        let ws2 = fm.temporaryDirectory.appendingPathComponent("Leafspan-WS2-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: ws1, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ws2, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: ws1)
+            try? fm.removeItem(at: ws2)
+        }
+
+        let id1 = LeafspanWorkspaceIdentity.computeID(for: ws1)
+        let id2 = LeafspanWorkspaceIdentity.computeID(for: ws2)
+        XCTAssertNotEqual(id1, id2)
+
+        let key1 = LeafspanWorkspaceIsolationGuard.scopedPreferenceKey(
+            prefix: "leafspan.study.",
+            workspaceRoot: ws1,
+            itemKey: "notes/todo.md"
+        )
+        let key2 = LeafspanWorkspaceIsolationGuard.scopedPreferenceKey(
+            prefix: "leafspan.study.",
+            workspaceRoot: ws2,
+            itemKey: "notes/todo.md"
+        )
+        XCTAssertNotEqual(key1, key2)
+        XCTAssertFalse(LeafspanWorkspaceIsolationGuard.contains(ws2.appendingPathComponent("notes/todo.md"), in: ws1))
+
+        XCTAssertEqual(
+            LeafspanWorkspaceAccessEvaluator.evaluate(
+                resolvedURL: ws1,
+                bookmarkIsStale: true,
+                securityScopeGranted: true,
+                lastKnownPath: ws1.path
+            ),
+            .accessible(resolvedURL: LeafspanWorkspaceIdentity.canonicalRoot(ws1), needsBookmarkRefresh: true)
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceAccessEvaluator.evaluate(
+                resolvedURL: nil,
+                bookmarkIsStale: true,
+                securityScopeGranted: false,
+                lastKnownPath: ws1.path
+            ),
+            .permissionRevokedNeedsReauthorization(
+                lastKnownPath: ws1.path,
+                reason: "Security-scoped bookmark could not be resolved."
+            )
+        )
+        let missing = fm.temporaryDirectory.appendingPathComponent("Leafspan-Missing-\(UUID().uuidString)", isDirectory: true)
+        XCTAssertEqual(
+            LeafspanWorkspaceAccessEvaluator.evaluate(
+                resolvedURL: missing,
+                bookmarkIsStale: false,
+                securityScopeGranted: true,
+                lastKnownPath: missing.path
+            ),
+            .missingDirectory(lastKnownPath: LeafspanWorkspaceIdentity.canonicalRoot(missing).path)
+        )
+
+        let parity = LeafspanPlatformParityContract.current()
+        XCTAssertFalse(parity.allowsUnauthorizedCloudAccounts)
+        XCTAssertTrue(parity.sharedCapabilities.contains("offline_write_journal_and_non_lww_replay"))
+        XCTAssertTrue(parity.macOSOnlyCapabilities.contains("embedded_pks_rust_fts_semantic_index"))
+        XCTAssertTrue(parity.iPadOSOnlyCapabilities.contains("apple_pencil_kit_handwritten_studio"))
+    }
 }

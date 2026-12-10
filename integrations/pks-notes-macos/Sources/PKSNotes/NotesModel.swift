@@ -605,13 +605,45 @@ final class NotesModel: ObservableObject {
         let preferences = UserDefaults.standard
         if let bookmark = preferences.data(forKey: "PKSNotesWorkspaceBookmark") {
             var stale = false
-            if let url = try? URL(resolvingBookmarkData: bookmark,
-                                  options: [.withSecurityScope],
-                                  relativeTo: nil,
-                                  bookmarkDataIsStale: &stale), !stale {
-                if url.startAccessingSecurityScopedResource() { securityScopedFolder = url }
-                openWorkspace(url)
+            let resolvedURL = try? URL(
+                resolvingBookmarkData: bookmark,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale
+            )
+            let scoped = resolvedURL?.startAccessingSecurityScopedResource() ?? false
+            let status = LeafspanWorkspaceAccessEvaluator.evaluate(
+                resolvedURL: resolvedURL,
+                bookmarkIsStale: stale,
+                securityScopeGranted: scoped,
+                lastKnownPath: preferences.string(forKey: "PKSNotesWorkspace") ?? ""
+            )
+            switch status {
+            case .accessible(let url, let needsRefresh):
+                if scoped { securityScopedFolder = resolvedURL ?? url }
+                if !needsRefresh {
+                    openWorkspace(url)
+                    return
+                }
+                if let refreshed = securityScopedBookmark(for: resolvedURL ?? url) {
+                    preferences.set(refreshed, forKey: "PKSNotesWorkspaceBookmark")
+                    openWorkspace(url)
+                    return
+                }
+                if scoped { (resolvedURL ?? url).stopAccessingSecurityScopedResource() }
+                securityScopedFolder = nil
+                message = AppLanguage.current.text("Workspace access expired or was revoked. Choose the folder again to reauthorize.")
                 return
+            case .permissionRevokedNeedsReauthorization:
+                if scoped { resolvedURL?.stopAccessingSecurityScopedResource() }
+                message = AppLanguage.current.text("Workspace access expired or was revoked. Choose the folder again to reauthorize.")
+                return
+            case .offlineOrEvicted:
+                if scoped { resolvedURL?.stopAccessingSecurityScopedResource() }
+                message = AppLanguage.current.text("Workspace folder is currently unavailable offline in iCloud Drive.")
+                return
+            case .missingDirectory:
+                if scoped { resolvedURL?.stopAccessingSecurityScopedResource() }
             }
         }
         if let configured = preferences.string(forKey: "PKSNotesWorkspace") {
@@ -2857,6 +2889,9 @@ final class NotesModel: ObservableObject {
         let outcome = await Task.detached(priority: .utility) { () -> AsyncAutoSaveOutcome in
             guard WorkspaceFiles.contains(note, in: root) else { return .conflict }
             do {
+                if LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: note) {
+                    return .conflict
+                }
                 guard let actualStamp = WorkspaceFiles.fileStamp(note) else { return .conflict }
                 if actualStamp != expectedStamp {
                     guard let diskContent = try? String(contentsOf: note, encoding: .utf8),
@@ -2954,6 +2989,10 @@ final class NotesModel: ObservableObject {
         do {
             // POSIX ctime/inode/size/mtime together detect ordinary writes and atomic
             // replacement without rereading the whole Markdown file on every autosave.
+            if LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: selected) {
+                message = AppLanguage.current.text("The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.")
+                return
+            }
             guard let actualStamp = WorkspaceFiles.fileStamp(selected) else {
                 message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
                 return

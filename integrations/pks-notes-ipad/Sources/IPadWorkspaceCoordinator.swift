@@ -16,6 +16,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
     @Published private(set) var recentPaths: [String] = UserDefaults.standard.stringArray(forKey: "leafspan.ipad.recentDocuments") ?? []
     @Published var errorMessage: String?
+    @Published private(set) var reauthorizationRequiredPath: String?
+    @Published private(set) var unresolvedCloudConflicts: [LeafspanCloudConflictItem] = []
 
     @Published private(set) var isLoadingWorkspace = false
     @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
@@ -65,6 +67,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if let restored {
                 self.activateWorkspace(restored.url, persistBookmark: restored.isStale)
             } else {
+                if let lastPath = UserDefaults.standard.string(forKey: "leafspan.ipad.workspace.lastPath") {
+                    self.reauthorizationRequiredPath = lastPath
+                    self.errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
+                }
                 self.isLoadingWorkspace = false
             }
         }
@@ -257,15 +263,18 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     let indexWorker = Task.detached(priority: .background) {
                         LeafspanWorkspaceSearchCache.shared.prune(underRoot: currentRootPath, keepingPaths: validPaths)
                         IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
-                        return LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
+                        let entries = LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
+                        let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: currentRoot)
+                        return (entries, conflicts)
                     }
-                    let builtEntries = await withTaskCancellationHandler {
+                    let (builtEntries, detectedConflicts) = await withTaskCancellationHandler {
                         await indexWorker.value
                     } onCancel: {
                         indexWorker.cancel()
                     }
                     guard let self, !Task.isCancelled, self.root == currentRoot else { return }
                     self.searchEntries = builtEntries
+                    self.unresolvedCloudConflicts = detectedConflicts
                     if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.updateSearch(self.searchQuery)
                     }
@@ -1089,14 +1098,41 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         releaseAccess()
 
         let didStart = access.beginAccess(to: url)
-        if !didStart && !FileManager.default.isReadableFile(atPath: url.path) {
+        let accessStatus = LeafspanWorkspaceAccessEvaluator.evaluate(
+            resolvedURL: url,
+            bookmarkIsStale: persistBookmark,
+            securityScopeGranted: didStart,
+            lastKnownPath: url.path
+        )
+        switch accessStatus {
+        case .accessible:
+            reauthorizationRequiredPath = nil
+        case .permissionRevokedNeedsReauthorization(let lastKnownPath, _):
+            if didStart { access.endAccess(to: url) }
             IPadWorkspaceBookmarkStore.clear()
+            reauthorizationRequiredPath = lastKnownPath
+            errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
+            root = nil
+            isLoadingWorkspace = false
+            return
+        case .offlineOrEvicted(_, let detail):
+            if didStart { access.endAccess(to: url) }
+            errorMessage = detail
+            root = nil
+            isLoadingWorkspace = false
+            return
+        case .missingDirectory(let lastKnownPath):
+            if didStart { access.endAccess(to: url) }
+            IPadWorkspaceBookmarkStore.clear()
+            reauthorizationRequiredPath = lastKnownPath
+            errorMessage = String(localized: "Workspace folder could not be found. Choose it again.")
             root = nil
             isLoadingWorkspace = false
             return
         }
         accessingURL = didStart ? url : nil
         root = url
+        UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "leafspan.ipad.workspace.lastPath")
         openTabs = []
         selectedDocument = nil
         searchQuery = ""

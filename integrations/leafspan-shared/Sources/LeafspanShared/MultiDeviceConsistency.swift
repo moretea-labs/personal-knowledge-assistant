@@ -1,0 +1,600 @@
+import CryptoKit
+import Foundation
+
+public enum LeafspanWorkspaceIsolationError: LocalizedError, Equatable, Sendable {
+    case outsideWorkspace(path: String, workspaceRoot: String)
+    case missingSourceFile(path: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .outsideWorkspace(let path, let workspaceRoot):
+            return "Path \(path) is outside workspace \(workspaceRoot)."
+        case .missingSourceFile(let path):
+            return "Source file does not exist at \(path)."
+        }
+    }
+}
+
+public enum LeafspanWorkspaceIdentity: Sendable {
+    public static func canonicalRoot(_ url: URL) -> URL {
+        url.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    public static func computeID(for rootURL: URL) -> String {
+        let canonical = canonicalRoot(rootURL).path
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+        return digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func relativePath(of url: URL, under rootURL: URL) -> String? {
+        let root = canonicalRoot(rootURL)
+        let target = url.standardizedFileURL.resolvingSymlinksInPath()
+        let rootPath = root.path
+        let targetPath = target.path
+        if targetPath == rootPath {
+            return ""
+        }
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard targetPath.hasPrefix(prefix) else {
+            return nil
+        }
+        return String(targetPath.dropFirst(prefix.count))
+    }
+}
+
+public struct LeafspanFileIdentity: Codable, Equatable, Hashable, Sendable {
+    public let workspaceID: String
+    public let relativePath: String
+    public let fileResourceIdentifierHex: String?
+    public let documentIdentifier: Int?
+    public let modifiedAt: Date?
+    public let fileSize: Int64?
+    public let contentSHA256: String?
+
+    public init(
+        workspaceID: String,
+        relativePath: String,
+        fileResourceIdentifierHex: String?,
+        documentIdentifier: Int?,
+        modifiedAt: Date?,
+        fileSize: Int64?,
+        contentSHA256: String?
+    ) {
+        self.workspaceID = workspaceID
+        self.relativePath = relativePath
+        self.fileResourceIdentifierHex = fileResourceIdentifierHex
+        self.documentIdentifier = documentIdentifier
+        self.modifiedAt = modifiedAt
+        self.fileSize = fileSize
+        self.contentSHA256 = contentSHA256
+    }
+
+    public func matchesPhysicalIdentity(of other: LeafspanFileIdentity) -> Bool {
+        guard workspaceID == other.workspaceID else { return false }
+        if let lhsID = fileResourceIdentifierHex, let rhsID = other.fileResourceIdentifierHex, lhsID == rhsID {
+            return true
+        }
+        if let lhsDoc = documentIdentifier, let rhsDoc = other.documentIdentifier, lhsDoc == rhsDoc {
+            return true
+        }
+        return relativePath == other.relativePath
+    }
+}
+
+public enum LeafspanFileIdentityResolver: Sendable {
+    public static func resolve(
+        url: URL,
+        workspaceRoot: URL,
+        includeContentHash: Bool = false,
+        fileManager: FileManager = .default
+    ) throws -> LeafspanFileIdentity {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        guard let relativePath = LeafspanWorkspaceIdentity.relativePath(of: url, under: canonicalRoot),
+              !relativePath.isEmpty else {
+            throw LeafspanWorkspaceIsolationError.outsideWorkspace(
+                path: url.standardizedFileURL.path,
+                workspaceRoot: canonicalRoot.path
+            )
+        }
+        let resolvedURL = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard fileManager.fileExists(atPath: resolvedURL.path) else {
+            throw LeafspanWorkspaceIsolationError.missingSourceFile(path: resolvedURL.path)
+        }
+
+        let keys: Set<URLResourceKey> = [
+            .fileResourceIdentifierKey,
+            .documentIdentifierKey,
+            .contentModificationDateKey,
+            .fileSizeKey
+        ]
+        let values = try? resolvedURL.resourceValues(forKeys: keys)
+        let resourceIDHex = (values?.fileResourceIdentifier as? NSData).map { data in
+            Data(referencing: data).map { String(format: "%02x", $0) }.joined()
+        }
+        let docID = values?.documentIdentifier
+        let modifiedAt = values?.contentModificationDate
+        let fileSize = values?.fileSize.map { Int64($0) }
+
+        let sha256: String?
+        if includeContentHash, let data = try? Data(contentsOf: resolvedURL) {
+            sha256 = LeafspanSafeFileWriter.sha256Hex(data)
+        } else {
+            sha256 = nil
+        }
+
+        return LeafspanFileIdentity(
+            workspaceID: LeafspanWorkspaceIdentity.computeID(for: canonicalRoot),
+            relativePath: relativePath,
+            fileResourceIdentifierHex: resourceIDHex,
+            documentIdentifier: docID,
+            modifiedAt: modifiedAt,
+            fileSize: fileSize,
+            contentSHA256: sha256
+        )
+    }
+
+    public static func matchRenamedOrMoved(
+        identity: LeafspanFileIdentity,
+        in workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        guard LeafspanWorkspaceIdentity.computeID(for: canonicalRoot) == identity.workspaceID else {
+            return nil
+        }
+        let direct = canonicalRoot.appendingPathComponent(identity.relativePath)
+        if fileManager.fileExists(atPath: direct.path),
+           let directIdentity = try? resolve(url: direct, workspaceRoot: canonicalRoot, fileManager: fileManager),
+           identity.matchesPhysicalIdentity(of: directIdentity) {
+            return direct
+        }
+
+        guard let enumerator = fileManager.enumerator(
+            at: canonicalRoot,
+            includingPropertiesForKeys: [.fileResourceIdentifierKey, .documentIdentifierKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+
+        for case let candidate as URL in enumerator {
+            guard let candidateIdentity = try? resolve(
+                url: candidate,
+                workspaceRoot: canonicalRoot,
+                fileManager: fileManager
+            ) else {
+                continue
+            }
+            if let lhs = identity.fileResourceIdentifierHex,
+               let rhs = candidateIdentity.fileResourceIdentifierHex,
+               lhs == rhs {
+                return candidate
+            }
+            if let lhsDoc = identity.documentIdentifier,
+               let rhsDoc = candidateIdentity.documentIdentifier,
+               lhsDoc == rhsDoc {
+                return candidate
+            }
+        }
+        return nil
+    }
+}
+
+public enum LeafspanCloudConflictKind: String, Codable, Equatable, Sendable {
+    case unresolvedFileProviderVersions
+    case evictedPlaceholder
+    case conflictCopy
+}
+
+public struct LeafspanCloudConflictItem: Equatable, Sendable {
+    public let url: URL
+    public let relativePath: String
+    public let kind: LeafspanCloudConflictKind
+    public let unresolvedVersionCount: Int
+    public let conflictCopyURLs: [URL]
+
+    public init(
+        url: URL,
+        relativePath: String,
+        kind: LeafspanCloudConflictKind,
+        unresolvedVersionCount: Int,
+        conflictCopyURLs: [URL]
+    ) {
+        self.url = url
+        self.relativePath = relativePath
+        self.kind = kind
+        self.unresolvedVersionCount = unresolvedVersionCount
+        self.conflictCopyURLs = conflictCopyURLs
+    }
+}
+
+public enum LeafspanCloudConflictResolutionStrategy: Equatable, Sendable {
+    case keepCurrentAndPreserveConflictCopies
+    case keepConflictCopyAndArchiveCurrent(conflictCopyURL: URL)
+    case keepBoth
+}
+
+public enum LeafspanCloudConflictDetector: Sendable {
+    public static func hasUnresolvedCloudConflicts(at url: URL) -> Bool {
+        let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+        if !versions.isEmpty {
+            return true
+        }
+        let values = try? url.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey])
+        return values?.ubiquitousItemHasUnresolvedConflicts == true
+    }
+
+    public static func isEvictedCloudPlaceholder(at url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+        return values?.ubiquitousItemDownloadingStatus == .notDownloaded
+    }
+
+    public static func isConflictCopyFilename(_ filename: String) -> Bool {
+        filename.contains(" (Conflict ")
+    }
+
+    public static func inspectFile(at url: URL, workspaceRoot: URL) -> LeafspanCloudConflictItem? {
+        guard let relativePath = LeafspanWorkspaceIdentity.relativePath(of: url, under: workspaceRoot),
+              !relativePath.isEmpty else {
+            return nil
+        }
+        let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+        let hasUnresolvedFlag = (try? url.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey]))?.ubiquitousItemHasUnresolvedConflicts == true
+        if !versions.isEmpty || hasUnresolvedFlag {
+            return LeafspanCloudConflictItem(
+                url: url,
+                relativePath: relativePath,
+                kind: .unresolvedFileProviderVersions,
+                unresolvedVersionCount: max(versions.count, hasUnresolvedFlag ? 1 : 0),
+                conflictCopyURLs: []
+            )
+        }
+        if isEvictedCloudPlaceholder(at: url) {
+            return LeafspanCloudConflictItem(
+                url: url,
+                relativePath: relativePath,
+                kind: .evictedPlaceholder,
+                unresolvedVersionCount: 0,
+                conflictCopyURLs: []
+            )
+        }
+        if isConflictCopyFilename(url.lastPathComponent) {
+            return LeafspanCloudConflictItem(
+                url: url,
+                relativePath: relativePath,
+                kind: .conflictCopy,
+                unresolvedVersionCount: 0,
+                conflictCopyURLs: [url]
+            )
+        }
+        return nil
+    }
+
+    public static func scanWorkspaceConflicts(
+        root: URL,
+        fileManager: FileManager = .default
+    ) -> [LeafspanCloudConflictItem] {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(root)
+        guard let enumerator = fileManager.enumerator(
+            at: canonicalRoot,
+            includingPropertiesForKeys: [
+                .isRegularFileKey,
+                .ubiquitousItemHasUnresolvedConflictsKey,
+                .ubiquitousItemDownloadingStatusKey
+            ],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        var results: [LeafspanCloudConflictItem] = []
+        for case let url as URL in enumerator {
+            if let item = inspectFile(at: url, workspaceRoot: canonicalRoot) {
+                results.append(item)
+            }
+        }
+        return results.sorted { $0.relativePath < $1.relativePath }
+    }
+
+    /// Resolves a conflict explicitly without silent last-writer-wins deletion.
+    /// Returns the URL of the archived/preserved copy when one is created.
+    @discardableResult
+    public static func resolveConflict(
+        at url: URL,
+        strategy: LeafspanCloudConflictResolutionStrategy,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> URL? {
+        let target = url.standardizedFileURL
+        var archivedURL: URL?
+
+        switch strategy {
+        case .keepCurrentAndPreserveConflictCopies:
+            let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
+            for version in versions {
+                let copyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                if let data = try? Data(contentsOf: version.url) {
+                    try data.write(to: copyURL, options: [.atomic])
+                    archivedURL = archivedURL ?? copyURL
+                }
+                version.isResolved = true
+            }
+        case .keepConflictCopyAndArchiveCurrent(let conflictCopyURL):
+            if fileManager.fileExists(atPath: target.path) {
+                let backupURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                let currentData = try Data(contentsOf: target)
+                try currentData.write(to: backupURL, options: [.atomic])
+                archivedURL = backupURL
+            }
+            let replacementData = try Data(contentsOf: conflictCopyURL)
+            try replacementData.write(to: target, options: [.atomic])
+            let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
+            for version in versions {
+                version.isResolved = true
+            }
+        case .keepBoth:
+            let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
+            for version in versions {
+                let copyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                if let data = try? Data(contentsOf: version.url) {
+                    try data.write(to: copyURL, options: [.atomic])
+                    archivedURL = archivedURL ?? copyURL
+                }
+                version.isResolved = true
+            }
+        }
+
+        return archivedURL
+    }
+}
+
+public struct LeafspanOfflineWriteEntry: Codable, Equatable, Sendable {
+    public let id: String
+    public let workspaceID: String
+    public let relativePath: String
+    public let content: String
+    public let expectedModifiedAt: Date?
+    public let expectedSHA256: String?
+    public let createdAt: Date
+    public let reason: String
+
+    public init(
+        id: String = UUID().uuidString,
+        workspaceID: String,
+        relativePath: String,
+        content: String,
+        expectedModifiedAt: Date?,
+        expectedSHA256: String?,
+        createdAt: Date = Date(),
+        reason: String
+    ) {
+        self.id = id
+        self.workspaceID = workspaceID
+        self.relativePath = relativePath
+        self.content = content
+        self.expectedModifiedAt = expectedModifiedAt
+        self.expectedSHA256 = expectedSHA256
+        self.createdAt = createdAt
+        self.reason = reason
+    }
+}
+
+public enum LeafspanOfflineReplayStatus: Equatable, Sendable {
+    case applied(relativePath: String)
+    case conflictSaved(relativePath: String, conflictURL: URL)
+    case deferred(relativePath: String, errorDescription: String)
+}
+
+public struct LeafspanOfflineWriteJournal: Sendable {
+    public let workspaceRoot: URL
+    public let workspaceID: String
+    public let journalURL: URL
+
+    public init(workspaceRoot: URL, journalURL: URL? = nil) {
+        let canonical = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        self.workspaceRoot = canonical
+        self.workspaceID = LeafspanWorkspaceIdentity.computeID(for: canonical)
+        self.journalURL = journalURL ?? canonical
+            .appendingPathComponent(".leafspan", isDirectory: true)
+            .appendingPathComponent("offline-pending.json", isDirectory: false)
+    }
+
+    public func pendingEntries(fileManager: FileManager = .default) -> [LeafspanOfflineWriteEntry] {
+        guard fileManager.fileExists(atPath: journalURL.path),
+              let data = try? Data(contentsOf: journalURL),
+              let decoded = try? JSONDecoder().decode([LeafspanOfflineWriteEntry].self, from: data) else {
+            return []
+        }
+        return decoded.filter { $0.workspaceID == workspaceID }
+    }
+
+    public func enqueue(
+        relativePath: String,
+        content: String,
+        expectedModifiedAt: Date?,
+        expectedSHA256: String?,
+        reason: String,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws {
+        var entries = pendingEntries(fileManager: fileManager)
+        entries.removeAll { $0.relativePath == relativePath }
+        entries.append(
+            LeafspanOfflineWriteEntry(
+                workspaceID: workspaceID,
+                relativePath: relativePath,
+                content: content,
+                expectedModifiedAt: expectedModifiedAt,
+                expectedSHA256: expectedSHA256,
+                createdAt: now,
+                reason: reason
+            )
+        )
+        try persist(entries, fileManager: fileManager)
+    }
+
+    public func replayAll(
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> [LeafspanOfflineReplayStatus] {
+        let entries = pendingEntries(fileManager: fileManager)
+        guard !entries.isEmpty else { return [] }
+
+        var remaining: [LeafspanOfflineWriteEntry] = []
+        var results: [LeafspanOfflineReplayStatus] = []
+
+        for entry in entries {
+            let target = workspaceRoot.appendingPathComponent(entry.relativePath)
+            guard LeafspanWorkspaceIsolationGuard.contains(target, in: workspaceRoot) else {
+                results.append(.deferred(
+                    relativePath: entry.relativePath,
+                    errorDescription: "Target path escaped workspace boundary."
+                ))
+                continue
+            }
+
+            if LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: target) {
+                remaining.append(entry)
+                results.append(.deferred(
+                    relativePath: entry.relativePath,
+                    errorDescription: "Cloud placeholder is not materialized locally."
+                ))
+                continue
+            }
+
+            do {
+                let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+                    entry.content,
+                    to: target,
+                    expectedModifiedAt: entry.expectedModifiedAt,
+                    expectedSHA256: entry.expectedSHA256,
+                    now: now,
+                    fileManager: fileManager
+                )
+                switch outcome {
+                case .written:
+                    results.append(.applied(relativePath: entry.relativePath))
+                case .conflictSaved(let conflictURL, _):
+                    results.append(.conflictSaved(relativePath: entry.relativePath, conflictURL: conflictURL))
+                }
+            } catch {
+                remaining.append(entry)
+                results.append(.deferred(
+                    relativePath: entry.relativePath,
+                    errorDescription: error.localizedDescription
+                ))
+            }
+        }
+
+        try persist(remaining, fileManager: fileManager)
+        return results
+    }
+
+    private func persist(_ entries: [LeafspanOfflineWriteEntry], fileManager: FileManager) throws {
+        if entries.isEmpty {
+            if fileManager.fileExists(atPath: journalURL.path) {
+                try fileManager.removeItem(at: journalURL)
+            }
+            return
+        }
+        let parent = journalURL.deletingLastPathComponent()
+        if !fileManager.fileExists(atPath: parent.path) {
+            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(entries)
+        try data.write(to: journalURL, options: [.atomic])
+    }
+}
+
+public enum LeafspanWorkspaceAccessStatus: Equatable, Sendable {
+    case accessible(resolvedURL: URL, needsBookmarkRefresh: Bool)
+    case permissionRevokedNeedsReauthorization(lastKnownPath: String, reason: String)
+    case offlineOrEvicted(url: URL, detail: String)
+    case missingDirectory(lastKnownPath: String)
+}
+
+public enum LeafspanWorkspaceAccessEvaluator: Sendable {
+    public static func evaluate(
+        resolvedURL: URL?,
+        bookmarkIsStale: Bool,
+        securityScopeGranted: Bool,
+        lastKnownPath: String,
+        fileManager: FileManager = .default
+    ) -> LeafspanWorkspaceAccessStatus {
+        guard let url = resolvedURL else {
+            return .permissionRevokedNeedsReauthorization(
+                lastKnownPath: lastKnownPath,
+                reason: "Security-scoped bookmark could not be resolved."
+            )
+        }
+        let canonical = LeafspanWorkspaceIdentity.canonicalRoot(url)
+        var isDirectory: ObjCBool = false
+        let exists = fileManager.fileExists(atPath: canonical.path, isDirectory: &isDirectory)
+        if !exists {
+            if LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: canonical) {
+                return .offlineOrEvicted(url: canonical, detail: "Workspace is evicted in File Provider.")
+            }
+            return .missingDirectory(lastKnownPath: canonical.path)
+        }
+        guard isDirectory.boolValue else {
+            return .missingDirectory(lastKnownPath: canonical.path)
+        }
+        if !securityScopeGranted && !fileManager.isReadableFile(atPath: canonical.path) {
+            return .permissionRevokedNeedsReauthorization(
+                lastKnownPath: canonical.path,
+                reason: "Sandbox access was revoked or expired."
+            )
+        }
+        return .accessible(resolvedURL: canonical, needsBookmarkRefresh: bookmarkIsStale)
+    }
+}
+
+public enum LeafspanWorkspaceIsolationGuard: Sendable {
+    public static func contains(_ url: URL, in workspaceRoot: URL) -> Bool {
+        LeafspanWorkspaceIdentity.relativePath(of: url, under: workspaceRoot) != nil
+    }
+
+    public static func scopedPreferenceKey(
+        prefix: String,
+        workspaceRoot: URL,
+        itemKey: String
+    ) -> String {
+        let workspaceID = LeafspanWorkspaceIdentity.computeID(for: workspaceRoot)
+        return "\(prefix)\(workspaceID).\(itemKey)"
+    }
+}
+
+public struct LeafspanPlatformParityContract: Codable, Equatable, Sendable {
+    public let sharedCapabilities: [String]
+    public let macOSOnlyCapabilities: [String]
+    public let iPadOSOnlyCapabilities: [String]
+    public let allowsUnauthorizedCloudAccounts: Bool
+
+    public static func current() -> LeafspanPlatformParityContract {
+        LeafspanPlatformParityContract(
+            sharedCapabilities: [
+                "markdown_read_edit_safe_atomic_write",
+                "pdf_reading_and_annotations",
+                "mindmap_and_ink_package_formats",
+                "stable_file_identity_and_conflict_copy_protection",
+                "file_provider_icloud_conflict_detection",
+                "offline_write_journal_and_non_lww_replay",
+                "workspace_isolation_and_bookmark_reauth"
+            ],
+            macOSOnlyCapabilities: [
+                "embedded_pks_rust_fts_semantic_index",
+                "global_spotlight_and_hotkey_launcher",
+                "multi_window_workspace_tabs",
+                "ns_open_panel_vault_registry"
+            ],
+            iPadOSOnlyCapabilities: [
+                "apple_pencil_kit_handwritten_studio",
+                "ui_document_picker_workspace_bookmark",
+                "scene_phase_background_flush"
+            ],
+            allowsUnauthorizedCloudAccounts: false
+        )
+    }
+}
