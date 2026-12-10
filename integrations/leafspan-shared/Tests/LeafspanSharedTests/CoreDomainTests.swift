@@ -251,4 +251,34 @@ final class CoreDomainTests: XCTestCase {
         XCTAssertEqual(updated.map(\.item.name), ["One", "Three"])
         XCTAssertEqual(updated.first(where: { $0.item.name == "One" })?.foldedName, initial.first(where: { $0.item.name == "One" })?.foldedName)
     }
+
+    func testOutlinkScannerExtractsWikilinksRelativeLinksAndWebLinks() {
+        let root = URL(fileURLWithPath: "/tmp/vault")
+        let source = LeafspanDocument(url: root.appendingPathComponent("Index.md"), kind: .markdown)
+        let targetNote = LeafspanDocument(url: root.appendingPathComponent("Notes/Alpha.md"), kind: .markdown)
+        let targetPDF = LeafspanDocument(url: root.appendingPathComponent("Papers/Paper.pdf"), kind: .pdf)
+        let targetSketch = LeafspanDocument(url: root.appendingPathComponent("Sketch.leafnote"), kind: .handwritten)
+
+        let markdown = """
+        # Index
+        See [[Alpha|Alpha Alias]] and [[Alpha#Section 2]] and ![[Sketch.leafnote#page-1]].
+        Also read [Paper p.4](Papers/Paper.pdf#page=4) and [Apple Docs](https://developer.apple.com/documentation).
+        Self link [[Index]] should be ignored.
+        Bare link: https://example.com/guide.
+        """
+
+        let result = LeafspanOutlinkScanner.extract(
+            from: markdown,
+            source: source,
+            candidates: [source, targetNote, targetPDF, targetSketch],
+            workspaceRoot: root
+        )
+
+        XCTAssertEqual(result.documents.map(\.url.lastPathComponent), ["Alpha.md", "Sketch.leafnote", "Paper.pdf"])
+        XCTAssertEqual(result.webLinks.map(\.url.absoluteString), [
+            "https://developer.apple.com/documentation",
+            "https://example.com/guide",
+        ])
+        XCTAssertEqual(result.webLinks.first?.label, "Apple Docs")
+    }
 }
