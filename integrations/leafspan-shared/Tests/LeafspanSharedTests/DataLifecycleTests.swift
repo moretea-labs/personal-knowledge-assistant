@@ -113,6 +113,33 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: conflict, encoding: .utf8), "# V2 Local")
     }
 
+
+    func testSafeFileWriterPreservesExistingFileOnPermissionDeniedFault() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-SafeWriteFault-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            try? fm.removeItem(at: root)
+        }
+
+        let noteURL = root.appendingPathComponent("Protected.md")
+        try "# Original Safe Body".write(to: noteURL, atomically: true, encoding: .utf8)
+        var state = try LeafspanMarkdownFileIO.load(from: noteURL)
+
+        // Lock parent directory read-only (0o555) to simulate EACCES / unwritable volume during atomic write.
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+
+        state.updateDraft("# Attempted Edit Under Fault")
+        XCTAssertThrowsError(try LeafspanMarkdownFileIO.save(state))
+        XCTAssertTrue(state.isDirty, "In-memory dirty state must remain intact after a failed save")
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# Original Safe Body")
+
+        // Ensure no stray temp files were left behind in the directory.
+        let entries = try fm.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(entries, ["Protected.md"])
+    }
+
     func testWorkspaceInteractionInspectorStateMachineScopesToFocusedPane() {
         var state = LeafspanWorkspaceInteractionState(
             layout: .split,

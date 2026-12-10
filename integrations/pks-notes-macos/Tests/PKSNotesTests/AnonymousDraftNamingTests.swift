@@ -92,6 +92,62 @@ final class AnonymousDraftNamingTests: XCTestCase {
         XCTAssertTrue(AnonymousDraftStore.normalizedDisplayName("../outside") == nil)
     }
 
+
+    func testUnsavedDraftSurvivesSimulatedCrashAndReadOnlyStoreFaultPreservesLastSavedBody() async throws {
+        let defaults = UserDefaults.standard
+        let keys = [
+            "PKSNotesWorkspace",
+            "PKSNotesWorkspaceBookmark",
+            "PKSNotesLastOpenedMarkdown",
+            "LeafspanActiveAnonymousDraftID",
+            "LeafspanAnonymousDraftFolders",
+            "LeafspanAnonymousDraftWorkspaces"
+        ]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        keys.forEach { defaults.removeObject(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Crash-\(UUID().uuidString)", isDirectory: true)
+        let draftDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Crash-Store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: draftDirectory.path)
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: draftDirectory)
+        }
+
+        let store = AnonymousDraftStore(directory: draftDirectory)
+        let crashedModel = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(crashedModel.openWorkspace(root))
+        XCTAssertTrue(crashedModel.beginAnonymousDraft())
+        let id = try XCTUnwrap(crashedModel.anonymousDraftID)
+        XCTAssertTrue(crashedModel.renameAnonymousDraft(id, to: "Crash Recovery Note"))
+
+        let autosavedBody = "# Crash Recovery\n\nUnsaved work must survive abrupt termination."
+        crashedModel.draft = autosavedBody
+        try await waitUntil { (try? store.load(id)) == autosavedBody }
+
+        // Simulate abrupt crash: do NOT call confirmLeavingNote(); open a brand-new model on the same store.
+        let recoveredModel = NotesModel(anonymousDraftStore: store)
+        XCTAssertTrue(recoveredModel.openWorkspace(root))
+        XCTAssertEqual(store.summaries().map(\.id), [id])
+        XCTAssertTrue(recoveredModel.openAnonymousDraft(id))
+        XCTAssertEqual(recoveredModel.draft, autosavedBody)
+        XCTAssertEqual(recoveredModel.displayTitle, "Crash Recovery Note")
+
+        // Fault injection: make draft store read-only (0o555) and verify failed write never corrupts last saved draft.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: draftDirectory.path)
+        XCTAssertThrowsError(try store.save("# Unwritable Update", id: id))
+        XCTAssertEqual(try store.load(id), autosavedBody)
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         _ condition: @escaping @MainActor () -> Bool

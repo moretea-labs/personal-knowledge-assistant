@@ -218,7 +218,7 @@ macOS App 内嵌了完全独立于 Host 服务的 Rust 知识库引擎（`native
 
 iPad App 没有内嵌 Rust PKS Core，也不运行独立 Host 服务。它是一个纯粹的 Markdown/PDF/手写笔记阅览和编辑器，workspace 搜索完全在内存中完成（`LeafspanWorkspaceSearch`，基于文件名 + 拼音索引），没有 SQLite 数据库。
 
-### 5-A. 缩略图磁盘缓存
+### 5-A. 缩略图与摘要缓存
 
 | 属性 | 详情 |
 |------|------|
@@ -226,19 +226,28 @@ iPad App 没有内嵌 Rust PKS Core，也不运行独立 Host 服务。它是一
 | **内容** | PDF 首页、`.leafnote` 手写包、图片文件的 JPEG 缩略图（约 240×290 px，压缩率 0.78），文件名格式：`{fnv1a_hex(path)}_{mtime_unix}.jpg` |
 | **Owner** | iPad App，`IPadShelfThumbnailCache`（`integrations/pks-notes-ipad/Sources/IPadShelfThumbnailCache.swift`） |
 | **可重建** | **是**——完全从源文件重新渲染 |
-| **清理机制** | 文件移动/删除时 `invalidate(url:)` 删除对应前缀文件；**磁盘文件超过 450 个时触发 LRU 裁剪（保留最近 300 个）**；内存缓存上限 180 条 / 40 MB |
+| **清理机制** | 文件移动/删除时 `invalidate(url:)` 删除对应前缀文件；**磁盘文件超过 450 个时触发 LRU 裁剪（保留最近 300 个）**；内存缩略图缓存上限 `countLimit = 180` / `totalCostLimit = 40 MB`，摘要缓存上限 `countLimit = 300`；监听 `UIApplication.didReceiveMemoryWarningNotification` 自动释放内存缓存（`eb663ec`） |
 
-### 5-B. UserDefaults（iPad App）
+### 5-B. 临时导出文件（Temporary Directory）
+
+| 属性 | 详情 |
+|------|------|
+| **路径** | `FileManager.default.temporaryDirectory`（iPad App 沙盒 `tmp/`） |
+| **内容** | 图表/公式/手写笔记分享与导出时生成的临时文件（`RichBlockViews.swift`、`IPadHandwrittenNoteView.swift`） |
+| **Owner** | iPad App 视图导出路径 |
+| **可重建** | **是**——一次性分享/导出产物，不承载持久化状态 |
+| **清理机制** | iOS 沙盒 `tmp/` 由系统在低存储或重启时自动回收；仅存放瞬时导出副本 |
+
+### 5-C. UserDefaults（iPad App，2026-12-10 源码快照核验）
 
 | Key | 类型 | 内容 | Owner | 清理机制 |
 |-----|------|------|-------|---------|
-| （workspace bookmark key，由 `IPadWorkspaceBookmarkStore` 读写，具体 key 名未在源码中找到字面量——通过 `IPadWorkspaceBookmarkStore.restore()` 访问） | `Data` | 当前 workspace 的 security-scoped bookmark | `IPadWorkspaceCoordinator` | 切换 workspace 时覆盖 |
-| `leafspan.ipad.recentDocuments` | `[String]`（文件绝对路径数组） | 最近打开的文档路径（上限约 16 条） | `IPadWorkspaceCoordinator` | 文件移动/删除时自动迁移/剔除 |
-| `leafspan.ipad.session-context.<base64(workspacePath)>` | `Data`（JSON encoded `PersistedWorkspaceContext`） | 每个 workspace 的 Primary/Companion 文档和 session 状态（presentation mode、PDF 页码） | `IPadWorkspaceFoundationState` | workspace 切换时重建；文件移动/删除时自动迁移；**旧 workspace 的 key 不清理（key 以 workspace 路径的 base64 为后缀，workspace 被遗弃后 key 永久留存）** |
-| `leafspan.ipad.study-note.<pdfAbsolutePath>` | `String`（note 绝对路径） | PDF 文件与学习笔记的关联 | `IPadWorkspaceCoordinator` | 文件移动/删除时自动迁移；**PDF 文件被彻底删除后 key 不清理** |
-| （favorites key，通过 `persistFavorites()` / `favoriteLocators` 写入，具体 key 名未在源码中找到字面量） | `Data` | 收藏夹中的 workspace 相对路径集合 | `IPadWorkspaceCoordinator` | 文件移动/删除时自动迁移；无过期清理 |
-
-> **说明**：iPad 侧部分 UserDefaults key 名以间接引用（方法/变量）出现，未在源码中找到字面量常量。上表中注明的 key 名来自代码中可见的字符串；`IPadWorkspaceBookmarkStore` 和 `favoriteLocators` 的 key 名需要进一步读取对应文件（源码中未在可读范围内找到）。
+| `leafspan.ipad.workspace.bookmark` | `Data` | 当前 workspace 的 security-scoped bookmark | `IPadWorkspaceBookmarkStore`（`IPadWorkspaceCoordinator.swift:1135`） | 切换 workspace 时覆盖；bookmark 失效时自动 `removeObject` |
+| `leafspan.ipad.recentDocuments` | `[String]`（文件绝对路径数组） | 最近打开的文档路径（上限 16 条） | `IPadWorkspaceCoordinator` | 文件移动/删除时自动迁移/剔除 |
+| `leafspan.ipad.session-context.<base64(workspacePath)>` | `Data`（JSON encoded `PersistedWorkspaceContext`） | 每个 workspace 的 Primary/Companion 文档和 session 状态（presentation mode、PDF 页码） | `IPadWorkspaceFoundationState` | workspace 切换时重建；文件移动/删除时自动迁移；旧遗弃 workspace 的 key 仍需跨 workspace 清理（P1） |
+| `leafspan.ipad.study-note.<pdfAbsolutePath>` | `String`（note 绝对路径） | PDF 文件与学习笔记的关联 | `IPadWorkspaceCoordinator` / `LeafspanDocumentDetail` | 文件移动/删除时自动迁移，且已在 `9b77c4c` 补齐当前 workspace 内已删除 PDF 对应 stale key 的自动清理 |
+| `leafspan.ipad.favorites.<standardizedRootPath>` | `[String]`（排序后的 workspace 相对 locator 数组） | 收藏夹中的 workspace 相对路径集合 | `IPadWorkspaceCoordinator`（`IPadWorkspaceCoordinator.swift:887`） | 文件移动/删除时自动迁移/剔除 |
+| `leafspan.ipad.paperTemplate.<standardizedNotePath>` | `String` | 单篇 `.leafnote` 手写笔记的纸张模板偏好 | `IPadHandwrittenNoteView`（`IPadHandwrittenNoteView.swift:123`） | 覆盖写入；旧已删除笔记的偏好 key 体积极小（几十字节），后续可随笔记删除联动清理 |
 
 ---
 

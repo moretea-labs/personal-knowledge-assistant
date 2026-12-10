@@ -218,6 +218,12 @@ Host 服务的 Rust 搜索引擎（`native/pks-core/src/lib.rs`）在进程内�
 
 **清理时保留内容**：即使清理历史行，`uri`、`actor`、`action`、`timestamp` 字段的诊断价值高于 `before_json`/`after_json` 的存储成本——DL-07 应优先考虑只清理 `before_json`/`after_json` 而保留行本身（通过 `UPDATE mutations SET before_json=NULL, after_json=NULL WHERE ...`），而不是物理删除行。
 
+**已落地 Host Undo 契约（`6d8ff3e` — `Indexer.pruneHistoryTables(retentionDays = 30)`）**：
+- **活跃可撤销行绝对保护**：每个 `uri` 最新一条未撤销记录（`undone_at IS NULL` 且 `rowid IN (SELECT MAX(rowid) FROM mutations WHERE undone_at IS NULL GROUP BY uri)`）永远不清空 `before_json`/`after_json`，保证 `KnowledgeWriter.undo(mutationId)` 契约不被破坏。
+- **过期历史载荷裁剪**：仅对超过保留窗口（默认 `30` 天）且已撤销（`undone_at IS NOT NULL`）或已被同 `uri` 后续未撤销 mutation 覆盖的历史行执行 `UPDATE mutations SET before_json = NULL, after_json = NULL`，保留 `uri`/`actor`/`action`/`timestamp` 审计元数据行本身。
+- **`corrections` 历史版本清理**：同一 `(target_id, field)` 仅保留最新 `MAX(rowid)` 记录，清理历史覆盖版本。
+- **Authority 边界**：上述策略仅适用于独立 Host PKS 服务的 `mutations`/`corrections` 表，不套用于 Leafspan 匿名草稿或用户本地文档。
+
 ### 6-B. `documents` 表中软删除行（`deleted_at IS NOT NULL`）（Host + Embedded）
 
 | 属性 | 详情 |
@@ -425,3 +431,18 @@ Embedded 侧同样通过 `throw EmbeddedPKSLibraryError.enumerationFailed` 阻�
 2. **清理 memory_profiles**：`DELETE FROM memory_profiles` ——随时可执行，下次查询自动重建
 3. **清理 iPad 缩略图**：`~/Library/Caches/LeafspanThumbnails/` 目录，`IPadShelfThumbnailCache` 已有自动 LRU 机制，可额外补充"清空全部"的用户操作
 4. **全量重建索引**：删除 `chunks`/`chunks_fts`/`entities`/`document_entities`/`structured_records`（非 user_correction）/`medical_observations`（非 verified）行，然后重新 `syncAll()`——不会丢失任何 Class A/B 数据
+
+---
+
+## 9. DL-02 自动化测试证据（不可访问根目录 / iCloud 占位符不触发破坏性清理）
+
+以下测试均已纳入仓库自动化回归，直接验证 GR-02（不可访问 ≠ 删除）：
+
+| 管道 | 测试文件 | 验证用例 |
+|------|---------|---------|
+| macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testIncompleteEnumerationDoesNotPurgePreviouslyIndexedDocuments` |
+| macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testUnreadableTextPreservesPreviouslyIndexedBodyAndAllowsRecovery` |
+| macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testDatalessPlaceholdersAreDeferredWithoutReadingOrPurgingExistingIndex` |
+| macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testDatalessRootDoesNotEnumerateOrFinalizeExistingIndex` |
+| macOS Embedded | `integrations/pks-notes-macos/Tests/PKSNotesTests/EmbeddedPKSLibraryTests.swift` | `testDatalessSubdirectoryAbortsRefreshWithoutPurgingIndexedChildren` |
+| Host TS Service | `tests/core.test.ts` | Cloud placeholder (`EAGAIN`/deferred) 保留记录不误删；离线根目录 (`ENOENT`) `scanFailed` 阻断软删除并保留诊断错误 |
