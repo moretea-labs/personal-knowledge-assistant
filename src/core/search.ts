@@ -225,10 +225,28 @@ export class SearchEngine {
           ? this.literalCache.rows : null;
         if(!extra){
           const predicate=hanPhrases.map(()=>'instr(c.text,?)>0').join(' AND ');
-          extra=this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
+          const maxScanChunks=60000;
+          const scanStmt=this.db.db.prepare(`SELECT c.rowid _rowid,d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
             FROM chunks c JOIN documents d ON d.id=c.document_id
-            WHERE ${predicate} AND ${w.sql} ORDER BY d.modified_at DESC LIMIT ?`)
-            .all(...hanPhrases,...w.args,limit) as any[];
+            WHERE c.rowid>? AND ${predicate} AND ${w.sql} LIMIT ?`);
+          const batchSize=4000;
+          let lastRowId=0;
+          let scannedRows=0;
+          const collected:any[]=[];
+          while(collected.length<limit&&scannedRows<maxScanChunks){
+            const batchLimit=Math.min(batchSize,maxScanChunks-scannedRows);
+            const batch=scanStmt.all(lastRowId,...hanPhrases,...w.args,batchLimit) as any[];
+            if(!batch.length)break;
+            lastRowId=Number(batch[batch.length-1]._rowid);
+            scannedRows+=batch.length;
+            for(const r of batch){
+              if(collected.length>=limit)break;
+              const {_rowid,...clean}=r;
+              collected.push(clean);
+            }
+            if(batch.length<batchLimit)break;
+          }
+          extra=collected;
           this.literalCache={key:literalKey,revision:literalRevision,rows:extra};
         }
         for(const r of extra){
