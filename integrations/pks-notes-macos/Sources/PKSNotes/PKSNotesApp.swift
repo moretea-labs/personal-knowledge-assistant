@@ -48,31 +48,24 @@ private struct LeafspanUndoRedoCommands: Commands {
     @FocusedValue(\.leafspanUndoManager) private var focusedUndoManager
     let language: AppLanguage
 
-    private var activeUndoManager: UndoManager? {
-        focusedUndoManager ?? NSApp.keyWindow?.undoManager ?? NSApp.mainWindow?.undoManager
-    }
-
     var body: some Commands {
-        CommandGroup(replacing: .undoRedo) {
-            Button(language.text("Undo")) {
-                if let activeUndoManager {
-                    activeUndoManager.undo()
-                } else {
-                    _ = NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+        // Preserve AppKit's responder-chain routing and menu validation for
+        // TextEditor, inline titles and search fields. A window's manager is
+        // not necessarily the focused editor's manager.
+        if let focusedUndoManager {
+            CommandGroup(replacing: .undoRedo) {
+                Button(language.text("Undo")) {
+                    focusedUndoManager.undo()
                 }
-            }
-            .keyboardShortcut("z", modifiers: .command)
-            .disabled(activeUndoManager.map { !$0.canUndo } ?? false)
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!focusedUndoManager.canUndo)
 
-            Button(language.text("Redo")) {
-                if let activeUndoManager {
-                    activeUndoManager.redo()
-                } else {
-                    _ = NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+                Button(language.text("Redo")) {
+                    focusedUndoManager.redo()
                 }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!focusedUndoManager.canRedo)
             }
-            .keyboardShortcut("z", modifiers: [.command, .shift])
-            .disabled(activeUndoManager.map { !$0.canRedo } ?? false)
         }
     }
 }
