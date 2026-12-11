@@ -1078,3 +1078,37 @@ test('DL-14: Chinese word segmentation and semantic recall beyond 5000 chunks wi
     x.svc.db.close();
   }
 });
+
+test('unchanged sync does not write SQLite or bump PRAGMA data_version on concurrent readers', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const x = await setup();
+  const notePath = join(x.docs, 'stable-note.md');
+  await writeFile(notePath, '# Stable Note\n肌酐 100 μmol/L\n');
+  await x.svc.sync();
+
+  const reader = new DatabaseSync(join(x.svc.cfg.dataDir, 'knowledge.db'));
+  try {
+    const readVersion = () => Number((reader.prepare('PRAGMA data_version').get() as any).data_version);
+    const initialVersion = readVersion();
+    const initialHealth = x.svc.db.db.prepare('SELECT generated_at FROM memory_profiles WHERE domain=?').get('health') as any;
+    const initialSource = x.svc.db.db.prepare('SELECT updated_at FROM sources WHERE id=?').get('docs') as any;
+    const initialSyncState = x.svc.db.db.prepare('SELECT last_scan_at FROM sync_state WHERE source_id=?').get('docs') as any;
+
+    const idleScan = await x.svc.sync();
+    assert.equal(idleScan.indexed, 0);
+    assert.equal(idleScan.skipped, 1);
+    assert.equal(readVersion(), initialVersion, 'Unchanged sync must not bump PRAGMA data_version on concurrent readers');
+    assert.equal((x.svc.db.db.prepare('SELECT generated_at FROM memory_profiles WHERE domain=?').get('health') as any)?.generated_at, initialHealth.generated_at);
+    assert.equal((x.svc.db.db.prepare('SELECT updated_at FROM sources WHERE id=?').get('docs') as any)?.updated_at, initialSource.updated_at);
+    assert.equal((x.svc.db.db.prepare('SELECT last_scan_at FROM sync_state WHERE source_id=?').get('docs') as any)?.last_scan_at, initialSyncState.last_scan_at);
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await writeFile(notePath, '# Stable Note\n肌酐 108 μmol/L\nupdated line\n');
+    const changedScan = await x.svc.sync();
+    assert.equal(changedScan.indexed, 1);
+    assert.ok(readVersion() > initialVersion, 'Real document change must bump PRAGMA data_version');
+  } finally {
+    reader.close();
+    x.svc.db.close();
+  }
+});

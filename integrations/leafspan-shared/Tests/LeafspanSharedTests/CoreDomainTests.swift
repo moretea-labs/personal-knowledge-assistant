@@ -303,4 +303,74 @@ final class CoreDomainTests: XCTestCase {
         try store.delete(id: starter.id)
         XCTAssertTrue(store.installed().isEmpty)
     }
+
+    func testCommunityThemeStoreRejectsTraversalSymlinksOversizeAndUnknownKeys() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-theme-sec-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let themesDir = tempDir.appendingPathComponent("Themes", isDirectory: true)
+        try FileManager.default.createDirectory(at: themesDir, withIntermediateDirectories: true)
+
+        let store = LeafspanCommunityThemeStore(directoryURL: themesDir)
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        let encoded = try JSONEncoder().encode(starter)
+
+        // Path traversal must not read or delete files outside Themes/
+        let outsideFile = tempDir.appendingPathComponent("escape.leafspan-theme")
+        try encoded.write(to: outsideFile, options: .atomic)
+        XCTAssertNil(store.load(id: "../escape"))
+        XCTAssertThrowsError(try store.delete(id: "../escape")) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidIdentifier)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outsideFile.path))
+
+        // Unknown top-level keys and oversized payloads must be rejected
+        var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        payload["assets"] = ["../../evil"]
+        let unknownKeyData = try JSONSerialization.data(withJSONObject: payload)
+        XCTAssertThrowsError(try LeafspanCommunityThemeStore.decode(unknownKeyData)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidJSON)
+        }
+        XCTAssertThrowsError(try LeafspanCommunityThemeStore.decode(Data())) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidJSON)
+        }
+        XCTAssertThrowsError(try LeafspanCommunityThemeStore.decode(Data(repeating: 65, count: LeafspanCommunityThemeStore.maxBytes + 1))) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .fileTooLarge)
+        }
+
+        // Symlink, directory, unsupported extension, and oversized files must be rejected before decoding
+        let symlink = tempDir.appendingPathComponent("linked.leafspan-theme")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: outsideFile)
+        XCTAssertThrowsError(try store.importFile(symlink)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+
+        let directory = tempDir.appendingPathComponent("folder.leafspan-theme", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try store.importFile(directory)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+
+        let wrongExt = tempDir.appendingPathComponent("theme.txt")
+        try encoded.write(to: wrongExt, options: .atomic)
+        XCTAssertThrowsError(try store.importFile(wrongExt)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+
+        let oversizeFile = tempDir.appendingPathComponent("huge.leafspan-theme")
+        try Data(repeating: 65, count: LeafspanCommunityThemeStore.maxBytes + 1).write(to: oversizeFile, options: .atomic)
+        XCTAssertThrowsError(try store.importFile(oversizeFile)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .fileTooLarge)
+        }
+
+        // .json import is supported, while installed() ignores filename/id mismatches
+        let jsonImport = tempDir.appendingPathComponent("custom.json")
+        try encoded.write(to: jsonImport, options: .atomic)
+        let imported = try store.importFile(jsonImport)
+        XCTAssertEqual(imported.id, starter.id)
+
+        let mismatched = themesDir.appendingPathComponent("wrong-stem.leafspan-theme")
+        try encoded.write(to: mismatched, options: .atomic)
+        XCTAssertEqual(store.installed().map(\.id), [starter.id])
+    }
 }

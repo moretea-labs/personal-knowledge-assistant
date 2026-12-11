@@ -45,7 +45,7 @@ extension FocusedValues {
 /// Mind-map history is separate from the native Markdown editor manager.
 /// Route Edit commands to the map only while its canvas owns keyboard focus.
 private struct LeafspanUndoRedoCommands: Commands {
-    @FocusedSceneValue(\.leafspanUndoManager) private var focusedUndoManager
+    @FocusedValue(\.leafspanUndoManager) private var focusedUndoManager
     let language: AppLanguage
 
     private var activeUndoManager: UndoManager? {
@@ -7212,24 +7212,32 @@ struct NotesWindow: View {
                 }
             }
             guard secondarySession === existingSession else { return }
-            let loaded: Result<String, Error> = await Task.detached(priority: .userInitiated) {
+            let loaded: Result<(content: String, lineEnding: LeafspanLineEnding), Error> = await Task.detached(priority: .userInitiated) {
                 do {
                     try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(targetURL, timeout: .seconds(30))
                     let raw = try String(contentsOf: targetURL, encoding: .utf8)
-                    return .success(WorkspaceFiles.editorText(raw))
+                    return .success((
+                        WorkspaceFiles.editorText(raw),
+                        LeafspanLineEnding.detect(in: raw)
+                    ))
                 } catch {
                     return .failure(error)
                 }
             }.value
             switch loaded {
-            case .success(let content):
+            case .success(let opened):
                 if let primary = currentPrimaryURL, primary.standardizedFileURL == targetURL {
                     return
                 }
                 if mode == .split {
                     switchReadingMode(to: .read)
                 }
-                let session = DocumentSession(fileURL: targetURL, draft: content, readingMode: .read)
+                let session = DocumentSession(
+                    fileURL: targetURL,
+                    draft: opened.content,
+                    lineEnding: opened.lineEnding,
+                    readingMode: .read
+                )
                 secondaryPane = .markdown(session)
                 activePane = .secondary
                 if model.selected != nil {
@@ -7238,7 +7246,7 @@ struct NotesWindow: View {
                 workbenchState.openSecondary(.markdown(session.id))
                 syncSplitScrollEnabled()
                 if let fragment,
-                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: content) {
+                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: opened.content) {
                     secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
                 }
             case .failure(let error):
@@ -7294,6 +7302,7 @@ struct NotesWindow: View {
             let swappedSecondary = DocumentSession(
                 fileURL: oldPrimaryURL,
                 draft: model.draft,
+                lineEnding: model.savedLineEnding,
                 readingMode: mode == .edit ? .edit : .read
             )
             secondaryPane = .markdown(swappedSecondary)

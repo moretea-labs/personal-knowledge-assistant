@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -41,6 +42,12 @@ def validate_contract(repo_root: Path, contract_path: Path) -> tuple[bool, list[
 
     ipad_sources = collect_source_text(repo_root / "integrations/pks-notes-ipad/Sources")
     macos_sources = collect_source_text(repo_root / "integrations/pks-notes-macos/Sources")
+    shared_sources = collect_source_text(repo_root / "integrations/leafspan-shared/Sources")
+    platform_sources = {
+        "ipad": ipad_sources,
+        "macos": macos_sources,
+        "shared": shared_sources,
+    }
 
     seen_ids: set[str] = set()
     platforms_covered: set[str] = set()
@@ -59,6 +66,12 @@ def validate_contract(repo_root: Path, contract_path: Path) -> tuple[bool, list[
             errors.append(f"[{loop_id}] Invalid platform: {platform!r}")
         else:
             platforms_covered.add(platform)
+
+        loop_steps = loop.get("loop_steps")
+        if not isinstance(loop_steps, list) or not loop_steps or any(
+            not isinstance(step, str) or not step.strip() for step in loop_steps
+        ):
+            errors.append(f"[{loop_id}] loop_steps must be a non-empty list of non-empty strings.")
 
         for rel_src in loop.get("source_files", []):
             if not (repo_root / rel_src).is_file():
@@ -81,7 +94,7 @@ def validate_contract(repo_root: Path, contract_path: Path) -> tuple[bool, list[
                 if not pattern.search(content):
                     errors.append(f"[{loop_id}] Missing test symbol '{sym}' in {rel_test}")
 
-        source_blob = ipad_sources if platform == "ipad" else macos_sources
+        source_blob = platform_sources.get(platform, macos_sources)
         for a11y_id in loop.get("required_accessibility_ids", []):
             checked_a11y += 1
             if f'"{a11y_id}"' not in source_blob:
@@ -89,18 +102,44 @@ def validate_contract(repo_root: Path, contract_path: Path) -> tuple[bool, list[
                     f"[{loop_id}] Missing accessibilityIdentifier '{a11y_id}' in {platform} Sources/"
                 )
 
+        perf_budgets = loop.get("perf_budget_ms")
+        if perf_budgets is not None:
+            if not isinstance(perf_budgets, dict) or not perf_budgets:
+                errors.append(f"[{loop_id}] perf_budget_ms must be a non-empty object when present.")
+            else:
+                for metric_name, budget_val in perf_budgets.items():
+                    if not isinstance(metric_name, str) or not metric_name.strip():
+                        errors.append(f"[{loop_id}] Invalid perf_budget_ms metric name: {metric_name!r}")
+                    elif (
+                        isinstance(budget_val, bool)
+                        or not isinstance(budget_val, (int, float))
+                        or not math.isfinite(budget_val)
+                        or budget_val <= 0
+                    ):
+                        errors.append(
+                            f"[{loop_id}] Invalid perf_budget_ms for '{metric_name}': {budget_val!r} (must be > 0)"
+                        )
+
         for inv in loop.get("source_invariants", []):
             rel_file = inv.get("file", "")
             inv_path = repo_root / rel_file
             if not inv_path.is_file():
                 errors.append(f"[{loop_id}] Missing invariant target file: {rel_file}")
                 continue
+            must_contain = inv.get("must_contain", [])
+            must_not_contain = inv.get("must_not_contain", [])
+            if not isinstance(must_contain, list) or not isinstance(must_not_contain, list):
+                errors.append(f"[{loop_id}] Invariant lists in {rel_file} must be arrays.")
+                continue
+            if not must_contain and not must_not_contain:
+                errors.append(f"[{loop_id}] Invariant in {rel_file} must declare must_contain or must_not_contain.")
+                continue
             inv_content = inv_path.read_text(encoding="utf-8", errors="replace")
-            for needle in inv.get("must_contain", []):
+            for needle in must_contain:
                 checked_invariants += 1
                 if needle not in inv_content:
                     errors.append(f"[{loop_id}] Invariant violated in {rel_file}: missing {needle!r}")
-            for forbidden in inv.get("must_not_contain", []):
+            for forbidden in must_not_contain:
                 checked_invariants += 1
                 if forbidden in inv_content:
                     errors.append(f"[{loop_id}] Invariant violated in {rel_file}: forbidden {forbidden!r} present")

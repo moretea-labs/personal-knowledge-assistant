@@ -535,8 +535,13 @@ struct SecondaryNotePaneView: View {
             catch { return }
             guard !Task.isCancelled, session.isDirty, let url = session.fileURL else { return }
             let snapshot = session.draft
+            let lineEnding = session.lineEnding
             let revision = session.revision
-            let writeError = await DocumentSessionPersistence.writeSnapshot(snapshot, to: url)
+            let writeError = await DocumentSessionPersistence.writeSnapshot(
+                snapshot,
+                lineEnding: lineEnding,
+                to: url
+            )
             guard !Task.isCancelled else { return }
             if let writeError {
                 saveError = writeError

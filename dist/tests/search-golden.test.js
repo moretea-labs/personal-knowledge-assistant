@@ -53,3 +53,47 @@ test('PKS search contract golden corpus v1', async () => {
         service.db.close();
     }
 });
+test('Han literal substring fallback enforces rowid batch scan cap and handles rowid gaps', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pks-han-bound-'));
+    const docs = join(root, 'docs');
+    const managed = join(root, 'managed');
+    await mkdir(docs, { recursive: true });
+    await mkdir(managed, { recursive: true });
+    const cfg = {
+        dataDir: join(root, 'data'), managedStore: managed, port: 0, host: '127.0.0.1',
+        sourceRoots: [
+            { id: 'docs', type: 'local', name: 'Docs', root: docs },
+            { id: 'managed', type: 'managed', name: 'Managed', root: managed }
+        ],
+        semantic: { provider: 'hash', dimensions: 128 }
+    };
+    const service = await new PKSService(cfg).open();
+    const { SearchEngine } = await import('../src/core/search.js');
+    const origBatch = SearchEngine.literalBatchRows;
+    const origCap = SearchEngine.maxLiteralScanChunks;
+    try {
+        for (let i = 0; i < 30; i += 1) {
+            await writeFile(join(docs, `filler-${String(i).padStart(2, '0')}.md`), `# Filler ${i}\n普通英文占位内容 alpha beta ${i}\n`, 'utf8');
+        }
+        await writeFile(join(docs, 'target-late.md'), '# Late Note\n深度学习框架中的量子纠缠检索测试文档\n', 'utf8');
+        await service.sync();
+        SearchEngine.literalBatchRows = 5;
+        SearchEngine.maxLiteralScanChunks = 15;
+        const capped = await service.search('量子纠缠', { mode: 'fts', limit: 10 });
+        assert.equal(capped.length, 0, 'scan cap of 15 chunks must not reach chunk 31');
+        SearchEngine.maxLiteralScanChunks = 100;
+        const found = await service.search('量子纠缠', { mode: 'fts', limit: 10 });
+        assert.equal(found.length, 1, 'higher scan cap must find the Han literal match across batches');
+        assert.ok(found[0].uri.endsWith('target-late.md'));
+        assert.ok(found[0].reasons.includes('literal_substring'));
+        service.db.db.prepare('DELETE FROM chunks WHERE rowid <= 10').run();
+        const afterGaps = await service.search('量子纠缠', { mode: 'fts', limit: 10 });
+        assert.equal(afterGaps.length, 1, 'rowid-bounded windowing must traverse rowid gaps cleanly');
+        assert.ok(afterGaps[0].uri.endsWith('target-late.md'));
+    }
+    finally {
+        SearchEngine.literalBatchRows = origBatch;
+        SearchEngine.maxLiteralScanChunks = origCap;
+        service.db.close();
+    }
+});

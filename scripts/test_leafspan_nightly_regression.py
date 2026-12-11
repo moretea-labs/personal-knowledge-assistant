@@ -136,6 +136,44 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
         )
         self.assertNotIn('["xcrun", "simctl", "bootstatus", ephemeral_udid, "-b"]', script)
 
+    def test_perf_benchmarks_stage_fails_when_expected_metric_is_missing(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            macos_log = run_dir / "macos-tests.log"
+            macos_log.write_text("error: SwiftCompile failed\n", encoding="utf-8")
+            ipad_log = run_dir / "ipad-unit-tests.log"
+            ipad_log.write_text(
+                "\n".join([
+                    "[LeafspanPerf] metric=ipad_workspace_scan_300_docs ms=24.740 budget_ms=1500.000",
+                    "[LeafspanPerf] metric=ipad_sketch_render_40_nodes ms=111.006 budget_ms=500.000",
+                    "[LeafspanPerf] metric=ipad_pdf_roundtrip_10_pages ms=7.413 budget_ms=1500.000",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            prior = [
+                nightly.StepRecord(name="macos-tests", status="failed", duration_sec=10.0, exit_code=1, log_path=str(macos_log)),
+                nightly.StepRecord(name="ipad-unit-tests", status="passed", duration_sec=10.0, exit_code=0, log_path=str(ipad_log)),
+            ]
+            rec = nightly.run_perf_benchmarks_stage(repo_root, run_dir, prior, coordinator=None, env={}, timeout=30)
+            self.assertEqual(rec.status, "failed")
+            self.assertEqual(rec.failed_count, 1)
+            self.assertIn("mindmap_culling_p95", rec.details["failed_items"])
+            self.assertIn("missing perf metric", rec.error or "")
+
+            md = nightly.render_markdown_report({
+                "run_id": "20261211-000000",
+                "started_at": "2026-12-11T00:00:00Z",
+                "duration_sec": 1.0,
+                "branch": "main",
+                "tested_sha": "1234567890ab",
+                "source_mode": "current",
+                "main_checkout_dirty_count": 0,
+                "verdict": "FAILED",
+                "stages": [rec.to_dict()],
+            })
+            self.assertIn("| `mindmap_culling_p95` | n/a | 5.000 | **MISSING** |", md)
+
 
 if __name__ == "__main__":
     unittest.main()

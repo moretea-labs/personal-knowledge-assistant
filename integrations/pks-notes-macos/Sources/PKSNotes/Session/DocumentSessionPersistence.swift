@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 /// Serialized persistence boundary for a secondary Markdown document session.
 ///
@@ -30,8 +31,9 @@ enum DocumentSessionPersistence {
             }
 
             let snapshot = session.draft
+            let lineEnding = session.lineEnding
             let revision = session.revision
-            if let error = await writeSnapshot(snapshot, to: url) {
+            if let error = await writeSnapshot(snapshot, lineEnding: lineEnding, to: url) {
                 return .failed(error)
             }
 
@@ -46,10 +48,15 @@ enum DocumentSessionPersistence {
         return .saved
     }
 
-    static func writeSnapshot(_ snapshot: String, to url: URL) async -> String? {
-        await Task.detached(priority: .utility) {
+    static func writeSnapshot(
+        _ snapshot: String,
+        lineEnding: LeafspanLineEnding = .lf,
+        to url: URL
+    ) async -> String? {
+        let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
+        return await Task.detached(priority: .utility) {
             do {
-                try snapshot.write(to: url, atomically: true, encoding: .utf8)
+                try diskText.write(to: url, atomically: true, encoding: .utf8)
                 return nil
             } catch {
                 return error.localizedDescription

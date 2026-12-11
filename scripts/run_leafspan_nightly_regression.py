@@ -183,6 +183,19 @@ def load_contract_perf_budgets(work_dir: Path) -> dict[str, float]:
     return budgets
 
 
+def load_contract_perf_budgets_by_platform(work_dir: Path) -> dict[str, dict[str, float]]:
+    contract_path = work_dir / "docs/LEAFSPAN-LOOP-CONTRACT.json"
+    if not contract_path.is_file():
+        return {}
+    data = json.loads(contract_path.read_text(encoding="utf-8"))
+    by_platform: dict[str, dict[str, float]] = {}
+    for loop in data.get("loops", []):
+        platform = str(loop.get("platform") or "")
+        for key, value in (loop.get("perf_budget_ms") or {}).items():
+            by_platform.setdefault(platform, {})[str(key)] = float(value)
+    return by_platform
+
+
 def prune_old_runs(output_root: Path, retain: int) -> list[str]:
     if retain <= 0 or not output_root.exists():
         return []
@@ -245,8 +258,9 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
             "|---|---:|---:|---|",
         ])
         for item in perf_metrics:
+            measured_str = f"{item['measured_ms']:.3f}" if item.get("measured_ms") is not None else "n/a"
             lines.append(
-                f"| `{item['metric']}` | {item['measured_ms']:.3f} | {item['budget_ms']:.3f} | **{item['status'].upper()}** |"
+                f"| `{item['metric']}` | {measured_str} | {item['budget_ms']:.3f} | **{item['status'].upper()}** |"
             )
 
     failed_steps = []
@@ -541,7 +555,25 @@ def run_perf_benchmarks_stage(
             )
 
     metrics = parse_perf_metrics_from_logs(log_texts, budgets)
+    measured_names = {m["metric"] for m in metrics}
+    budgets_by_platform = load_contract_perf_budgets_by_platform(work_dir)
+    expected_budgets: dict[str, float] = dict(budgets_by_platform.get("macos", {}))
+    if any(rec.name == "ipad-unit-tests" for rec in prior_records):
+        expected_budgets.update(budgets_by_platform.get("ipad", {}))
+    if any(rec.name == "shared-kernel" for rec in prior_records):
+        expected_budgets.update(budgets_by_platform.get("shared", {}))
+    for metric_name in sorted(expected_budgets):
+        if metric_name not in measured_names:
+            metrics.append({
+                "metric": metric_name,
+                "measured_ms": None,
+                "budget_ms": round(expected_budgets[metric_name], 3),
+                "status": "missing",
+            })
+
     violations = [m for m in metrics if m["status"] != "passed"]
+    missing_count = sum(1 for m in violations if m["status"] == "missing")
+    budget_fail_count = len(violations) - missing_count
     report_path = run_dir / "perf-benchmarks.json"
     report_path.write_text(
         json.dumps({"metrics": metrics, "budgets": budgets}, ensure_ascii=False, indent=2) + "\n",
@@ -560,6 +592,11 @@ def run_perf_benchmarks_stage(
         )
 
     passed = len(violations) == 0
+    error_parts: list[str] = []
+    if budget_fail_count:
+        error_parts.append(f"{budget_fail_count} perf budget violation(s)")
+    if missing_count:
+        error_parts.append(f"{missing_count} missing perf metric(s)")
     return StepRecord(
         name="perf-benchmarks",
         status="passed" if passed else "failed",
@@ -568,7 +605,7 @@ def run_perf_benchmarks_stage(
         executed_count=len(metrics),
         failed_count=len(violations),
         log_path=str(report_path),
-        error=f"{len(violations)} perf budget violation(s)" if violations else None,
+        error="; ".join(error_parts) if error_parts else None,
         details={
             "metrics": metrics,
             "failed_items": [v["metric"] for v in violations],

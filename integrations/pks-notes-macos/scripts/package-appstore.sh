@@ -83,6 +83,19 @@ cp "$release_bin/PKSNotes" "$app/Contents/MacOS/PKSNotes"
 cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$info" "$app/Contents/Info.plist"
 cp "$profile" "$app/Contents/embedded.provisionprofile"
+for bundle in "$release_bin/"*.bundle; do
+  [[ -d "$bundle" ]] || continue
+  [[ "$(basename "$bundle")" == *Tests.bundle ]] && continue
+  cp -R "$bundle" "$app/Contents/Resources/"
+done
+# Bundle.module traps if its SwiftPM resource bundle is absent after packaging.
+rich_assets="$app/Contents/Resources/LeafspanShared_LeafspanShared.bundle/Contents/Resources/RichRender"
+for asset in mermaid.min.js katex.min.js katex.min.css; do
+  test -s "$rich_assets/$asset" || {
+    echo "Packaged Leafspan rich-render resource is missing: $asset" >&2
+    exit 11
+  }
+done
 chmod 755 "$app/Contents/MacOS/PKSNotes"
 
 # Downloaded profiles and copied resources can carry Finder/browser provenance.

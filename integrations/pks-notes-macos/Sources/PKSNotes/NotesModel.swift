@@ -198,9 +198,11 @@ final class NotesModel: ObservableObject {
     private struct CachedNote: Sendable {
         let content: String
         let stamp: WorkspaceFileStamp
+        let lineEnding: LeafspanLineEnding
     }
 
     private var savedFileStamp: WorkspaceFileStamp?
+    private(set) var savedLineEnding: LeafspanLineEnding = .lf
     private let anonymousDraftStore: AnonymousDraftStore
     private let vaultRegistry: VaultRegistry
     private static let activeAnonymousDraftDefaultsKey = "LeafspanActiveAnonymousDraftID"
@@ -1226,16 +1228,17 @@ final class NotesModel: ObservableObject {
         externalNoteTask = Task.detached(priority: .utility) { [weak self] in
             guard let loaded = try? await WorkspaceFiles.readUTF8ForOpening(selected),
                   !Task.isCancelled else { return }
+            let lineEnding = LeafspanLineEnding.detect(in: loaded.content)
             let editorContent = WorkspaceFiles.editorText(loaded.content)
             await self?.applyExternalNote(
-                editorContent, stamp: loaded.stamp,
+                editorContent, stamp: loaded.stamp, lineEnding: lineEnding,
                 note: selected, root: root, expectedRevision: expectedRevision
             )
         }
     }
 
     private func applyExternalNote(
-        _ text: String, stamp: WorkspaceFileStamp, note: URL,
+        _ text: String, stamp: WorkspaceFileStamp, lineEnding: LeafspanLineEnding, note: URL,
         root expectedRoot: URL, expectedRevision: UInt64
     ) {
         guard root == expectedRoot, selected == note, !loadingNote,
@@ -1244,7 +1247,8 @@ final class NotesModel: ObservableObject {
         baseline = text
         draft = text
         savedFileStamp = stamp
-        cacheNote(note, content: text, stamp: stamp)
+        savedLineEnding = lineEnding
+        cacheNote(note, content: text, stamp: stamp, lineEnding: lineEnding)
         activeMatch = nil
         externalNoteTask = nil
     }
@@ -1855,8 +1859,9 @@ final class NotesModel: ObservableObject {
         relatedError = nil
         baseline = content
         savedFileStamp = stamp
+        savedLineEnding = .lf
         draft = content
-        cacheNote(target, content: content, stamp: stamp)
+        cacheNote(target, content: content, stamp: stamp, lineEnding: .lf)
         NoteNavigationStore.recordLastOpened(target, in: root)
         UserDefaults.standard.set(target.path, forKey: "PKSNotesLastOpenedMarkdown")
         refreshSavedDrafts()
@@ -2538,13 +2543,16 @@ final class NotesModel: ObservableObject {
                 }
                 let content: String
                 let resolvedStamp: WorkspaceFileStamp
+                let resolvedLineEnding: LeafspanLineEnding
                 if let cached, cached.stamp == initialStamp {
                     content = cached.content
                     resolvedStamp = initialStamp
+                    resolvedLineEnding = cached.lineEnding
                 } else {
                     let loaded = try await WorkspaceFiles.readUTF8ForOpening(url)
                     content = loaded.content
                     resolvedStamp = loaded.stamp
+                    resolvedLineEnding = LeafspanLineEnding.detect(in: loaded.content)
                 }
                 guard !Task.isCancelled else { return }
                 // NSTextView canonicalizes line endings. Normalize on this detached
@@ -2556,6 +2564,7 @@ final class NotesModel: ObservableObject {
                     identity: identity,
                     content: editorContent,
                     stamp: resolvedStamp,
+                    lineEnding: resolvedLineEnding,
                     preservePDFPreview: preservePDFPreview,
                     historyIndex: historyIndex
                 )
@@ -2569,7 +2578,8 @@ final class NotesModel: ObservableObject {
     }
 
     private func finishOpeningNote(_ url: URL, identity: UUID, content: String,
-                                   stamp: WorkspaceFileStamp, preservePDFPreview: Bool = false,
+                                   stamp: WorkspaceFileStamp, lineEnding: LeafspanLineEnding = .lf,
+                                   preservePDFPreview: Bool = false,
                                    historyIndex: Int? = nil) {
         guard requestedNote == url, loadIdentity == identity else { return }
         recordNavigation(url, historyIndex: historyIndex)
@@ -2583,7 +2593,8 @@ final class NotesModel: ObservableObject {
         baseline = content
         draft = content
         savedFileStamp = stamp
-        cacheNote(url, content: content, stamp: stamp)
+        savedLineEnding = lineEnding
+        cacheNote(url, content: content, stamp: stamp, lineEnding: lineEnding)
         externalBody = nil
         externalTitle = nil
         previewSource = nil
@@ -2610,9 +2621,9 @@ final class NotesModel: ObservableObject {
         message = nil
     }
 
-    private func cacheNote(_ url: URL, content: String, stamp: WorkspaceFileStamp) {
+    private func cacheNote(_ url: URL, content: String, stamp: WorkspaceFileStamp, lineEnding: LeafspanLineEnding) {
         let key = url.path
-        noteCache[key] = CachedNote(content: content, stamp: stamp)
+        noteCache[key] = CachedNote(content: content, stamp: stamp, lineEnding: lineEnding)
         noteCacheOrder.removeAll { $0 == key }
         noteCacheOrder.append(key)
         while noteCacheOrder.count > 10 {
@@ -2886,6 +2897,7 @@ final class NotesModel: ObservableObject {
         let snapshot = draft
         let expectedBaseline = baseline
         let expectedStamp = savedFileStamp
+        let lineEnding = savedLineEnding
         let outcome = await Task.detached(priority: .utility) { () -> AsyncAutoSaveOutcome in
             guard WorkspaceFiles.contains(note, in: root) else { return .conflict }
             do {
@@ -2899,7 +2911,8 @@ final class NotesModel: ObservableObject {
                         return .conflict
                     }
                 }
-                try snapshot.write(to: note, atomically: true, encoding: .utf8)
+                let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
+                try diskText.write(to: note, atomically: true, encoding: .utf8)
                 guard let updatedStamp = WorkspaceFiles.fileStamp(note) else {
                     throw CocoaError(.fileReadUnknown)
                 }
@@ -2914,7 +2927,7 @@ final class NotesModel: ObservableObject {
         case .saved(let updatedStamp):
             baseline = snapshot
             savedFileStamp = updatedStamp
-            cacheNote(note, content: snapshot, stamp: updatedStamp)
+            cacheNote(note, content: snapshot, stamp: updatedStamp, lineEnding: lineEnding)
             if draftRevision == expectedRevision, autoSavePending {
                 autoSavePending = false
             }
@@ -3007,15 +3020,16 @@ final class NotesModel: ObservableObject {
                     return
                 }
                 savedFileStamp = actualStamp
-                cacheNote(selected, content: baseline, stamp: actualStamp)
+                cacheNote(selected, content: baseline, stamp: actualStamp, lineEnding: savedLineEnding)
             }
-            try draft.write(to: selected, atomically: true, encoding: .utf8)
+            let diskText = LeafspanLineEnding.apply(savedLineEnding, to: draft)
+            try diskText.write(to: selected, atomically: true, encoding: .utf8)
             baseline = draft
             guard let updatedStamp = WorkspaceFiles.fileStamp(selected) else {
                 throw CocoaError(.fileReadUnknown)
             }
             savedFileStamp = updatedStamp
-            cacheNote(selected, content: draft, stamp: updatedStamp)
+            cacheNote(selected, content: draft, stamp: updatedStamp, lineEnding: savedLineEnding)
             // Successful saves are silent. Existing notices are user-dismissed;
             // localized presentation text is never used as save-state authority.
         } catch {
@@ -3032,7 +3046,8 @@ final class NotesModel: ObservableObject {
         let folder = parent == root || WorkspaceFiles.contains(parent, in: root) ? parent : root
         let title = selected.deletingPathExtension().lastPathComponent + " (Recovered)"
         guard let name = WorkspaceFiles.nextAvailableNoteName(basedOn: title, in: folder),
-              let created = newNote(named: name, in: folder, initialContent: draft,
+              let created = newNote(named: name, in: folder,
+                                    initialContent: LeafspanLineEnding.apply(savedLineEnding, to: draft),
                                     activateAfterCreation: false) else { return nil }
         message = AppLanguage.current.text("Draft saved as a separate note") + ": " + created.lastPathComponent
         return created

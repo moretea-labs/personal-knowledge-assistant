@@ -82,6 +82,7 @@ struct SemanticCandidate {
     heading_path: Option<String>,
     index_status: Option<String>,
     vector: Vec<f32>,
+    norm: f64,
 }
 
 #[derive(Debug)]
@@ -130,14 +131,17 @@ struct CatalogRow {
     document_type: Option<String>,
     modified_at: Option<String>,
     index_status: Option<String>,
-    tags_json: Option<String>,
+    title_key: String,
+    path_key: String,
+    is_pdf: bool,
+    aliases: Vec<String>,
+    tags: Vec<String>,
 }
 
 #[derive(Debug)]
 struct CatalogCache {
     revision: (i64, i64),
     rows: Vec<CatalogRow>,
-    aliases: std::collections::HashMap<String, Vec<String>>,
 }
 
 pub struct PksHandle {
@@ -219,16 +223,12 @@ impl PksHandle {
         }
 
         let catalog_revision = self.semantic_revision()?;
-        let cached = {
-            let cache = self.catalog_cache.borrow();
-            cache
-                .as_ref()
-                .filter(|cache| cache.revision == catalog_revision)
-                .map(|cache| (cache.rows.clone(), cache.aliases.clone()))
-        };
-        let (catalog_rows, aliases) = if let Some(cached) = cached {
-            cached
-        } else {
+        let cache_hit = self
+            .catalog_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.revision == catalog_revision);
+        if !cache_hit {
             let mut aliases = std::collections::HashMap::<String, Vec<String>>::new();
             let mut alias_stmt = self.db.prepare("SELECT target_id,new_value FROM corrections WHERE field='search_aliases' ORDER BY rowid DESC")?;
             for row in alias_stmt
@@ -248,124 +248,164 @@ impl PksHandle {
 
             let mut stmt = self.db.prepare("SELECT id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json FROM documents WHERE deleted_at IS NULL ORDER BY title COLLATE NOCASE")?;
             let rows = stmt.query_map([], |r| {
-                Ok(CatalogRow {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    uri: r.get(2)?,
-                    source_id: r.get(3)?,
-                    source_type: r.get(4)?,
-                    document_type: r.get(5)?,
-                    modified_at: r.get(6)?,
-                    index_status: r.get(7)?,
-                    tags_json: r.get(8)?,
-                })
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                ))
             })?;
             let mut catalog_rows = Vec::new();
             for row in rows {
-                catalog_rows.push(row?);
+                let (
+                    id,
+                    title,
+                    uri,
+                    source_id,
+                    source_type,
+                    document_type,
+                    modified_at,
+                    index_status,
+                    tags_json,
+                ) = row?;
+                let title_key = normalize(&title);
+                let path_key = normalize(&uri);
+                let is_pdf = uri.len() >= 4
+                    && uri.as_bytes()[uri.len() - 4..].eq_ignore_ascii_case(b".pdf");
+                let row_aliases = aliases.remove(&id).unwrap_or_default();
+                let tags = tags_json
+                    .as_deref()
+                    .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|value| normalize(&value))
+                    .collect::<Vec<_>>();
+                catalog_rows.push(CatalogRow {
+                    id,
+                    title,
+                    uri,
+                    source_id,
+                    source_type,
+                    document_type,
+                    modified_at,
+                    index_status,
+                    title_key,
+                    path_key,
+                    is_pdf,
+                    aliases: row_aliases,
+                    tags,
+                });
             }
             *self.catalog_cache.borrow_mut() = Some(CatalogCache {
                 revision: catalog_revision,
-                rows: catalog_rows.clone(),
-                aliases: aliases.clone(),
+                rows: catalog_rows,
             });
-            (catalog_rows, aliases)
-        };
-        let mut out = Vec::new();
+        }
+        let cache = self.catalog_cache.borrow();
+        let catalog_rows = &cache
+            .as_ref()
+            .expect("catalog cache populated")
+            .rows;
+        let mut out: Vec<SearchResult> = Vec::with_capacity(limit.min(32));
         for row in catalog_rows {
-            let CatalogRow {
-                id,
-                title,
-                uri,
-                source_id,
-                source_type,
-                document_type,
-                modified_at,
-                index_status,
-                tags_json,
-            } = row;
             if !matches_filters(
                 req,
-                &source_id,
-                document_type.as_deref(),
-                modified_at.as_deref(),
+                &row.source_id,
+                row.document_type.as_deref(),
+                row.modified_at.as_deref(),
             ) {
                 continue;
             }
-            if pdf_only && !uri.to_lowercase().ends_with(".pdf") {
+            if pdf_only && !row.is_pdf {
                 continue;
             }
 
-            let title_key = normalize(&title);
-            let path_key = normalize(&uri);
-            let names = aliases.get(&id).cloned().unwrap_or_default();
-            let tags = tags_json
-                .as_deref()
-                .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
-                .unwrap_or_default()
-                .into_iter()
-                .map(|value| normalize(&value))
-                .collect::<Vec<_>>();
-            let exact_alias = names.iter().any(|value| value == &needle);
-            let title_exact =
-                title_key == needle || title_key.strip_suffix("pdf") == Some(needle.as_str());
-            let alias_contains = names.iter().any(|value| value.contains(&needle));
-            let (score, reason) = if exact_alias {
+            let exact_alias = row.aliases.iter().any(|value| value == &needle);
+            let title_exact = row.title_key == needle
+                || row.title_key.strip_suffix("pdf") == Some(needle.as_str());
+            let alias_contains = row.aliases.iter().any(|value| value.contains(&needle));
+            let (score, reason): (f64, &str) = if exact_alias {
                 (1.0, "verified_alias")
             } else if title_exact {
                 (0.99, "metadata")
-            } else if title_key.starts_with(&needle) {
+            } else if row.title_key.starts_with(&needle) {
                 (0.975, "metadata")
-            } else if title_key.contains(&needle) {
+            } else if row.title_key.contains(&needle) {
                 (0.96, "metadata")
             } else if alias_contains {
                 (0.95, "verified_alias")
-            } else if path_key.contains(&needle) {
+            } else if row.path_key.contains(&needle) {
                 (0.88, "metadata")
-            } else if tags.iter().any(|value| value.contains(&needle)) {
+            } else if row.tags.iter().any(|value| value.contains(&needle)) {
                 (0.72, "metadata")
             } else {
                 continue;
             };
 
-            let snippet = match index_status.as_deref() {
+            if out.len() >= limit {
+                let worst = out.last().unwrap();
+                match score.total_cmp(&worst.score) {
+                    std::cmp::Ordering::Less => continue,
+                    std::cmp::Ordering::Equal if row.title.as_str() >= worst.title.as_str() => {
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+
+            let idx = out.partition_point(|existing| match existing.score.total_cmp(&score) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Equal => existing.title.as_str() < row.title.as_str(),
+                std::cmp::Ordering::Less => false,
+            });
+            if idx >= limit {
+                continue;
+            }
+
+            let snippet = match row.index_status.as_deref() {
                 Some("deferred") => {
                     "Cloud placeholder: filename/path known; PDF text not locally accessible."
                         .to_string()
                 }
-                Some("metadata_only") if uri.to_lowercase().ends_with(".pdf") => {
+                Some("metadata_only") if row.is_pdf => {
                     "PDF metadata only: no extractable native text.".to_string()
                 }
                 Some("metadata_only") => "File name only: content is not indexed.".to_string(),
-                _ => uri.clone(),
+                _ => row.uri.clone(),
             };
-            let reason = if reason == "metadata" && index_status.as_deref() == Some("deferred") {
+            let reason = if reason == "metadata" && row.index_status.as_deref() == Some("deferred")
+            {
                 "metadata_deferred"
             } else {
                 reason
             };
-            out.push(SearchResult {
-                document_id: id,
-                chunk_id: None,
-                title,
-                uri,
-                source_type,
-                document_type,
-                modified_at,
-                snippet,
-                score,
-                reasons: vec![reason.into()],
-                page: None,
-                heading_path: None,
-                index_status,
-            });
+            out.insert(
+                idx,
+                SearchResult {
+                    document_id: row.id.clone(),
+                    chunk_id: None,
+                    title: row.title.clone(),
+                    uri: row.uri.clone(),
+                    source_type: row.source_type.clone(),
+                    document_type: row.document_type.clone(),
+                    modified_at: row.modified_at.clone(),
+                    snippet,
+                    score,
+                    reasons: vec![reason.into()],
+                    page: None,
+                    heading_path: None,
+                    index_status: row.index_status.clone(),
+                },
+            );
+            if out.len() > limit {
+                out.pop();
+            }
         }
-        out.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.title.cmp(&b.title))
-        });
-        out.truncate(limit);
         Ok(out)
     }
 
@@ -417,16 +457,12 @@ impl PksHandle {
         if found.len() < limit && !phrases.is_empty() {
             let literal_key = format!("{}\x1f{}", phrases.join("\x1e"), candidate_limit);
             let literal_revision = self.semantic_revision()?;
-            let cached = {
-                let cache = self.literal_cache.borrow();
-                cache
-                    .as_ref()
-                    .filter(|cache| cache.key == literal_key && cache.revision == literal_revision)
-                    .map(|cache| cache.candidates.clone())
-            };
-            let candidates = if let Some(candidates) = cached {
-                candidates
-            } else {
+            let cache_hit = self
+                .literal_cache
+                .borrow()
+                .as_ref()
+                .is_some_and(|cache| cache.key == literal_key && cache.revision == literal_revision);
+            if !cache_hit {
                 let predicate = vec!["instr(c.text,?)>0"; phrases.len()].join(" AND ");
                 let sql = format!(
                     "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status FROM chunks c JOIN documents d ON d.id=c.document_id WHERE {predicate} AND d.deleted_at IS NULL ORDER BY d.modified_at DESC LIMIT ?"
@@ -450,17 +486,17 @@ impl PksHandle {
                 *self.literal_cache.borrow_mut() = Some(LiteralCache {
                     revision: literal_revision,
                     key: literal_key,
-                    candidates: candidates.clone(),
+                    candidates,
                 });
-                candidates
-            };
-            for candidate in candidates {
+            }
+            let cache = self.literal_cache.borrow();
+            for candidate in &cache.as_ref().expect("literal cache populated").candidates {
                 add_fts_evidence(
                     req,
                     &candidate.source_id,
                     &terms,
                     minimum,
-                    candidate.hit,
+                    candidate.hit.clone(),
                     &candidate.text,
                     "literal_substring",
                     &mut seen,
@@ -543,70 +579,6 @@ impl PksHandle {
         Ok((total_changes, data_version))
     }
 
-    fn load_semantic_candidates(
-        &self,
-        dimensions: i64,
-    ) -> rusqlite::Result<Vec<SemanticCandidate>> {
-        let provider = format!("hash-ngram-v1-{dimensions}");
-        let mut stmt = self.db.prepare("SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status,c.embedding_json FROM chunks c JOIN documents d ON d.id=c.document_id WHERE c.embedding_json IS NOT NULL AND c.embedding_provider=?1 AND c.embedding_dim=?2 AND d.deleted_at IS NULL ORDER BY d.modified_at DESC LIMIT 5000")?;
-        let rows = stmt.query_map(params![provider, dimensions], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, Option<String>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-                r.get::<_, String>(8)?,
-                r.get::<_, Option<i64>>(9)?,
-                r.get::<_, Option<String>>(10)?,
-                r.get::<_, Option<String>>(11)?,
-                r.get::<_, String>(12)?,
-            ))
-        })?;
-
-        let mut candidates = Vec::new();
-        for row in rows {
-            let (
-                document_id,
-                chunk_id,
-                title,
-                uri,
-                source_type,
-                source_id,
-                document_type,
-                modified_at,
-                text,
-                page,
-                heading_path,
-                index_status,
-                encoded,
-            ) = row?;
-            let vector: Vec<f32> = match serde_json::from_str(&encoded) {
-                Ok(vector) => vector,
-                Err(_) => continue,
-            };
-            candidates.push(SemanticCandidate {
-                document_id,
-                chunk_id,
-                title,
-                uri,
-                source_type,
-                source_id,
-                document_type,
-                modified_at,
-                text,
-                page,
-                heading_path,
-                index_status,
-                vector,
-            });
-        }
-        Ok(candidates)
-    }
-
     fn rank_semantic_candidates(
         &self,
         req: &SearchRequest,
@@ -614,7 +586,8 @@ impl PksHandle {
         query_vector: &[f64],
         candidates: &[SemanticCandidate],
     ) -> Vec<SearchResult> {
-        let mut ranked = Vec::new();
+        let q_norm = vector_norm_f64(query_vector);
+        let mut ranked: Vec<SearchResult> = Vec::with_capacity(limit.min(32));
         for candidate in candidates {
             if req.exclude_uri.as_deref() == Some(candidate.uri.as_str())
                 || !matches_filters(
@@ -626,28 +599,41 @@ impl PksHandle {
             {
                 continue;
             }
-            let score = cosine(query_vector, &candidate.vector);
-            if score <= 0.12 {
+            let similarity =
+                cosine_with_norms(query_vector, q_norm, &candidate.vector, candidate.norm);
+            if similarity <= 0.12 {
                 continue;
             }
-            ranked.push(SearchResult {
-                document_id: candidate.document_id.clone(),
-                chunk_id: Some(candidate.chunk_id.clone()),
-                title: candidate.title.clone(),
-                uri: candidate.uri.clone(),
-                source_type: candidate.source_type.clone(),
-                document_type: candidate.document_type.clone(),
-                modified_at: candidate.modified_at.clone(),
-                snippet: make_snippet(&candidate.text, &req.query),
-                score: score * 0.82,
-                reasons: vec!["semantic_hash".into()],
-                page: candidate.page,
-                heading_path: candidate.heading_path.clone(),
-                index_status: candidate.index_status.clone(),
-            });
+            let weighted = similarity * 0.82;
+            if ranked.len() >= limit && weighted <= ranked.last().unwrap().score {
+                continue;
+            }
+            let idx = ranked.partition_point(|existing| existing.score >= weighted);
+            if idx >= limit {
+                continue;
+            }
+            ranked.insert(
+                idx,
+                SearchResult {
+                    document_id: candidate.document_id.clone(),
+                    chunk_id: Some(candidate.chunk_id.clone()),
+                    title: candidate.title.clone(),
+                    uri: candidate.uri.clone(),
+                    source_type: candidate.source_type.clone(),
+                    document_type: candidate.document_type.clone(),
+                    modified_at: candidate.modified_at.clone(),
+                    snippet: make_snippet(&candidate.text, &req.query),
+                    score: weighted,
+                    reasons: vec!["semantic_hash".into()],
+                    page: candidate.page,
+                    heading_path: candidate.heading_path.clone(),
+                    index_status: candidate.index_status.clone(),
+                },
+            );
+            if ranked.len() > limit {
+                ranked.pop();
+            }
         }
-        ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
-        ranked.truncate(limit);
         ranked
     }
 
@@ -675,6 +661,7 @@ impl PksHandle {
             return Ok(Vec::new());
         };
         let query_vector = hash_embedding(&req.query, dimensions as usize);
+        let q_norm = vector_norm_f64(&query_vector);
         let provider = format!("hash-ngram-v1-{dimensions}");
         let batch_size: i64 = 1000;
         let mut last_rowid: i64 = 0;
@@ -734,6 +721,7 @@ impl PksHandle {
                     Err(_) => continue,
                 };
                 vector_bytes += vector.len() * std::mem::size_of::<f32>();
+                let norm = vector_norm_f32(&vector);
                 let candidate = SemanticCandidate {
                     document_id,
                     chunk_id,
@@ -748,6 +736,7 @@ impl PksHandle {
                     heading_path,
                     index_status,
                     vector,
+                    norm,
                 };
                 if cache_eligible {
                     if total_scanned > 5000 || vector_bytes > SEMANTIC_CACHE_VECTOR_BUDGET_BYTES {
@@ -760,32 +749,42 @@ impl PksHandle {
                 if req.exclude_uri.as_deref() != Some(candidate.uri.as_str())
                     && matches_filters(
                         req,
-                        &candidate.source_type,
+                        &candidate.source_id,
                         candidate.document_type.as_deref(),
                         candidate.modified_at.as_deref(),
                     )
                 {
-                    let similarity = cosine(&query_vector, &candidate.vector);
+                    let similarity = cosine_with_norms(
+                        &query_vector,
+                        q_norm,
+                        &candidate.vector,
+                        candidate.norm,
+                    );
                     if similarity > 0.12 {
-                        let hit = SearchResult {
-                            document_id: candidate.document_id,
-                            chunk_id: Some(candidate.chunk_id),
-                            title: candidate.title,
-                            uri: candidate.uri,
-                            source_type: candidate.source_type,
-                            document_type: candidate.document_type,
-                            modified_at: candidate.modified_at,
-                            index_status: candidate.index_status,
-                            snippet: make_snippet(&candidate.text, &req.query),
-                            score: similarity * 0.82,
-                            reasons: vec!["semantic_hash".into()],
-                            page: candidate.page,
-                            heading_path: candidate.heading_path,
-                        };
-                        top_k.push(hit);
-                        top_k.sort_by(|a, b| b.score.total_cmp(&a.score));
-                        if top_k.len() > limit {
-                            top_k.truncate(limit);
+                        let weighted = similarity * 0.82;
+                        if top_k.len() < limit || weighted > top_k.last().unwrap().score {
+                            let idx = top_k.partition_point(|existing| existing.score >= weighted);
+                            if idx < limit {
+                                let hit = SearchResult {
+                                    document_id: candidate.document_id,
+                                    chunk_id: Some(candidate.chunk_id),
+                                    title: candidate.title,
+                                    uri: candidate.uri,
+                                    source_type: candidate.source_type,
+                                    document_type: candidate.document_type,
+                                    modified_at: candidate.modified_at,
+                                    index_status: candidate.index_status,
+                                    snippet: make_snippet(&candidate.text, &req.query),
+                                    score: weighted,
+                                    reasons: vec!["semantic_hash".into()],
+                                    page: candidate.page,
+                                    heading_path: candidate.heading_path,
+                                };
+                                top_k.insert(idx, hit);
+                                if top_k.len() > limit {
+                                    top_k.pop();
+                                }
+                            }
                         }
                     }
                 }
@@ -1114,6 +1113,28 @@ pub fn hash_embedding(text: &str, dimensions: usize) -> Vec<f64> {
     let norm = vector.iter().map(|v| v * v).sum::<f64>().sqrt().max(1.0);
     vector.iter_mut().for_each(|v| *v /= norm);
     vector
+}
+fn vector_norm_f64(v: &[f64]) -> f64 {
+    v.iter().map(|&x| x * x).sum::<f64>().sqrt()
+}
+fn vector_norm_f32(v: &[f32]) -> f64 {
+    v.iter()
+        .map(|&x| {
+            let d = x as f64;
+            d * d
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+fn cosine_with_norms(a: &[f64], a_norm: f64, b: &[f32], b_norm: f64) -> f64 {
+    if a.len() != b.len() {
+        return cosine(a, b);
+    }
+    let mut dot = 0.0f64;
+    for (&av, &bv) in a.iter().zip(b.iter()) {
+        dot += av * (bv as f64);
+    }
+    dot / ((a_norm * b_norm).max(1.0))
 }
 fn cosine(a: &[f64], b: &[f32]) -> f64 {
     let n = a.len().min(b.len());
@@ -1621,5 +1642,100 @@ mod tests {
             ..docs
         };
         assert!(handle.search(&all).unwrap().results.len() <= 50);
+    }
+
+    #[test]
+    fn semantic_source_filter_matches_source_id_on_cold_and_warm_paths() {
+        let handle = db();
+        let vector = hash_embedding("Night piano practice", 128);
+        handle
+            .db
+            .execute(
+                "UPDATE chunks SET embedding_json=?1,embedding_provider='hash-ngram-v1-128',embedding_dim=128 WHERE id='c1'",
+                params![serde_json::to_string(&vector).unwrap()],
+            )
+            .unwrap();
+
+        let by_source_id = SearchRequest {
+            contract_version: Some(1),
+            query: "Night piano practice".into(),
+            mode: Some("semantic".into()),
+            source: Some("docs".into()),
+            document_type: None,
+            date_from: None,
+            date_to: None,
+            limit: Some(5),
+            exclude_uri: None,
+        };
+        // Cold (streaming) semantic scan must filter by source_id, not source_type.
+        let cold = handle.search(&by_source_id).unwrap();
+        assert_eq!(cold.results.len(), 1);
+        assert_eq!(cold.results[0].document_id, "d1");
+
+        // Warm (cached) semantic scan must match the cold path.
+        let warm = handle.search(&by_source_id).unwrap();
+        assert_eq!(warm.results.len(), 1);
+        assert_eq!(warm.results[0].document_id, "d1");
+
+        // Filtering by source_type ("local") when source_id is "docs" must return empty on cold & warm paths.
+        handle.semantic_cache.borrow_mut().take();
+        let by_source_type = SearchRequest {
+            source: Some("local".into()),
+            ..by_source_id.clone()
+        };
+        assert!(handle.search(&by_source_type).unwrap().results.is_empty());
+        assert!(handle.search(&by_source_type).unwrap().results.is_empty());
+    }
+
+    #[test]
+    fn catalog_cache_reuses_and_invalidates_on_document_and_alias_changes() {
+        let handle = db();
+        let req = SearchRequest {
+            contract_version: Some(1),
+            query: "Night Piano".into(),
+            mode: Some("metadata".into()),
+            source: None,
+            document_type: None,
+            date_from: None,
+            date_to: None,
+            limit: Some(5),
+            exclude_uri: None,
+        };
+        let first = handle.search(&req).unwrap();
+        assert_eq!(first.results[0].document_id, "d1");
+        let (first_ptr, first_rev) = {
+            let cache = handle.catalog_cache.borrow();
+            let cache = cache.as_ref().expect("catalog cache should be populated");
+            (cache.rows.as_ptr(), cache.revision)
+        };
+
+        let second = handle.search(&req).unwrap();
+        assert_eq!(second.results[0].document_id, "d1");
+        let second_ptr = handle
+            .catalog_cache
+            .borrow()
+            .as_ref()
+            .expect("catalog cache should be reused")
+            .rows
+            .as_ptr();
+        assert_eq!(first_ptr, second_ptr);
+
+        handle
+            .db
+            .execute(
+                "INSERT INTO corrections VALUES('d2','search_aliases','[\"Night Piano\"]')",
+                [],
+            )
+            .unwrap();
+        let after_alias = handle.search(&req).unwrap();
+        assert_eq!(after_alias.results[0].document_id, "d2");
+        assert_eq!(after_alias.results[0].reasons, vec!["verified_alias"]);
+        let new_rev = handle
+            .catalog_cache
+            .borrow()
+            .as_ref()
+            .expect("catalog cache should be rebuilt")
+            .revision;
+        assert_ne!(first_rev, new_rev);
     }
 }

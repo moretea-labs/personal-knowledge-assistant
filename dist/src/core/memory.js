@@ -25,8 +25,13 @@ export class MemoryBuilder {
             const n = this.db.db.prepare('SELECT COUNT(*) n FROM documents WHERE deleted_at IS NULL').get().n;
             profile = { domain: 'general', documents: n };
         }
+        const profileJson = JSON.stringify(profile), evidenceJson = JSON.stringify(evidence);
+        const existing = this.db.db.prepare('SELECT profile_json,evidence_json,generated_at FROM memory_profiles WHERE domain=?').get(domain);
+        if (existing && existing.profile_json === profileJson && existing.evidence_json === evidenceJson) {
+            return { profile, evidence, generatedAt: existing.generated_at };
+        }
         const now = new Date().toISOString();
-        this.db.db.prepare(`INSERT INTO memory_profiles(domain,profile_json,evidence_json,generated_at) VALUES(?,?,?,?) ON CONFLICT(domain) DO UPDATE SET profile_json=excluded.profile_json,evidence_json=excluded.evidence_json,generated_at=excluded.generated_at`).run(domain, JSON.stringify(profile), JSON.stringify(evidence), now);
+        this.db.db.prepare(`INSERT INTO memory_profiles(domain,profile_json,evidence_json,generated_at) VALUES(?,?,?,?) ON CONFLICT(domain) DO UPDATE SET profile_json=excluded.profile_json,evidence_json=excluded.evidence_json,generated_at=excluded.generated_at`).run(domain, profileJson, evidenceJson, now);
         return { profile, evidence, generatedAt: now };
     }
     get(domain) { const r = this.db.db.prepare('SELECT * FROM memory_profiles WHERE domain=?').get(domain); return r ? { profile: JSON.parse(r.profile_json), evidence: JSON.parse(r.evidence_json), generatedAt: r.generated_at } : this.build(domain); }

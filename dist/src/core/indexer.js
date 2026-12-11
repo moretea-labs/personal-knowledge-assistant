@@ -121,20 +121,26 @@ export class Indexer {
     // The tombstone and its derived rows are one atomic state transition.
     // A scan must not delete documents indexed by another writer after it began.
     async finalizeMissingDocuments(sourceId, seen, scanStartedAt) {
+        const precheck = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL AND (last_indexed_at IS NULL OR last_indexed_at<=?)').all(sourceId, scanStartedAt);
+        if (!precheck.some((row) => !seen.has(row.uri)))
+            return 0;
         await this.db.beginWrite();
         try {
             const rows = this.db.db.prepare('SELECT id,uri FROM documents WHERE source_id=? AND deleted_at IS NULL AND (last_indexed_at IS NULL OR last_indexed_at<=?)').all(sourceId, scanStartedAt);
             const mark = this.db.db.prepare("UPDATE documents SET deleted_at=?,index_status='deleted' WHERE id=?");
             const purgeFTS = this.db.db.prepare('DELETE FROM chunks_fts WHERE document_id=?');
             const purgeChunks = this.db.db.prepare('DELETE FROM chunks WHERE document_id=?');
+            let deleted = 0;
             for (const row of rows) {
                 if (!seen.has(row.uri)) {
                     mark.run(new Date().toISOString(), row.id);
                     purgeFTS.run(row.id);
                     purgeChunks.run(row.id);
+                    deleted++;
                 }
             }
             this.db.db.exec('COMMIT');
+            return deleted;
         }
         catch (error) {
             this.db.db.exec('ROLLBACK');
@@ -143,7 +149,10 @@ export class Indexer {
     }
     async syncRoot(sourceId, sourceType, name, root, excludeRoots = []) {
         const now = new Date().toISOString();
-        this.db.db.prepare(`INSERT INTO sources(id,type,name,root_uri,enabled,created_at,updated_at) VALUES(?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET type=excluded.type,name=excluded.name,root_uri=excluded.root_uri,updated_at=excluded.updated_at`).run(sourceId, sourceType, name, root, now, now);
+        const existingSource = this.db.db.prepare('SELECT type,name,root_uri,enabled FROM sources WHERE id=?').get(sourceId);
+        if (!existingSource || existingSource.type !== sourceType || existingSource.name !== name || existingSource.root_uri !== root || Number(existingSource.enabled) !== 1) {
+            this.db.db.prepare(`INSERT INTO sources(id,type,name,root_uri,enabled,created_at,updated_at) VALUES(?,?,?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET type=excluded.type,name=excluded.name,root_uri=excluded.root_uri,enabled=1,updated_at=excluded.updated_at`).run(sourceId, sourceType, name, root, now, now);
+        }
         const stats = { scanned: 0, indexed: 0, skipped: 0, errors: [] };
         const seen = new Set();
         let scanFailed = false;
@@ -194,10 +203,13 @@ export class Indexer {
                 }
             }
         }
-        if (!scanFailed) {
-            await this.finalizeMissingDocuments(sourceId, seen, now);
+        const deleted = !scanFailed ? await this.finalizeMissingDocuments(sourceId, seen, now) : 0;
+        const nextStatsJson = JSON.stringify(stats);
+        const nextLastError = scanFailed ? JSON.stringify(stats.errors[0]) : null;
+        const existingSync = this.db.db.prepare('SELECT stats_json,last_error FROM sync_state WHERE source_id=?').get(sourceId);
+        if (!existingSync || stats.indexed > 0 || deleted > 0 || scanFailed || existingSync.last_error !== nextLastError) {
+            this.db.db.prepare(`INSERT INTO sync_state(source_id,last_scan_at,stats_json,last_error) VALUES(?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET last_scan_at=excluded.last_scan_at,stats_json=excluded.stats_json,last_error=excluded.last_error`).run(sourceId, now, nextStatsJson, nextLastError);
         }
-        this.db.db.prepare(`INSERT INTO sync_state(source_id,last_scan_at,stats_json,last_error) VALUES(?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET last_scan_at=excluded.last_scan_at,stats_json=excluded.stats_json,last_error=excluded.last_error`).run(sourceId, now, JSON.stringify(stats), scanFailed ? JSON.stringify(stats.errors[0]) : null);
         return stats;
     }
     async indexMetadataOnlyFile(sourceId, sourceType, path, modifiedAt, createdAt, size) {

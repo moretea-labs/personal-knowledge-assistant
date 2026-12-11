@@ -13,6 +13,8 @@ export class SearchEngine {
     // every time (including "warm" repeats). Same revision-invalidation discipline
     // as semanticCache/catalogCache: SQLite remains canonical.
     literalCache = null;
+    static maxLiteralScanChunks = 60000;
+    static literalBatchRows = 4000;
     constructor(db, embeddings) {
         this.db = db;
         this.embeddings = embeddings;
@@ -252,7 +254,7 @@ export class SearchEngine {
             const hanPhrases = extractHanPhrases(literal);
             if (ranked.length < limit && hanPhrases.length > 0) {
                 const seen = new Set(rows.map(r => r.chunk_id));
-                const literalKey = JSON.stringify([hanPhrases, w.sql, w.args, limit]);
+                const literalKey = JSON.stringify([hanPhrases, w.sql, w.args, limit, SearchEngine.maxLiteralScanChunks, SearchEngine.literalBatchRows]);
                 const literalLocalRevision = this.db.db.prepare('SELECT total_changes() n').get().n;
                 const literalExternalRevision = this.db.db.prepare('PRAGMA data_version').get().data_version;
                 const literalRevision = literalLocalRevision + ':' + literalExternalRevision;
@@ -260,10 +262,38 @@ export class SearchEngine {
                     ? this.literalCache.rows : null;
                 if (!extra) {
                     const predicate = hanPhrases.map(() => 'instr(c.text,?)>0').join(' AND ');
-                    extra = this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
+                    const maxScanChunks = Math.max(1, SearchEngine.maxLiteralScanChunks);
+                    const batchSize = Math.max(1, SearchEngine.literalBatchRows);
+                    const windowStmt = this.db.db.prepare(`SELECT MAX(rowid) end_rowid, COUNT(*) cnt
+            FROM (SELECT rowid FROM chunks WHERE rowid>? ORDER BY rowid ASC LIMIT ?)`);
+                    const scanStmt = this.db.db.prepare(`SELECT d.id document_id,c.id chunk_id,d.title,d.uri,d.source_type,d.document_type,d.modified_at,c.text,c.page,c.heading_path
             FROM chunks c JOIN documents d ON d.id=c.document_id
-            WHERE ${predicate} AND ${w.sql} ORDER BY d.modified_at DESC LIMIT ?`)
-                        .all(...hanPhrases, ...w.args, limit);
+            WHERE c.rowid>? AND c.rowid<=? AND ${predicate} AND ${w.sql}
+            ORDER BY d.modified_at DESC LIMIT ?`);
+                    let lastRowId = 0;
+                    let scannedRows = 0;
+                    const collected = [];
+                    while (collected.length < limit && scannedRows < maxScanChunks) {
+                        const batchLimit = Math.min(batchSize, maxScanChunks - scannedRows);
+                        const win = windowStmt.get(lastRowId, batchLimit);
+                        const cnt = Number(win?.cnt || 0);
+                        if (!cnt || win?.end_rowid == null)
+                            break;
+                        const endRowId = Number(win.end_rowid);
+                        const remaining = limit - collected.length;
+                        const batch = scanStmt.all(lastRowId, endRowId, ...hanPhrases, ...w.args, remaining);
+                        for (const r of batch) {
+                            if (collected.length >= limit)
+                                break;
+                            collected.push(r);
+                        }
+                        lastRowId = endRowId;
+                        scannedRows += cnt;
+                        if (cnt < batchLimit)
+                            break;
+                    }
+                    collected.sort((a, b) => String(b.modified_at || '').localeCompare(String(a.modified_at || '')));
+                    extra = collected;
                     this.literalCache = { key: literalKey, revision: literalRevision, rows: extra };
                 }
                 for (const r of extra) {
@@ -298,11 +328,12 @@ export class SearchEngine {
         const externalRevision = this.db.db.prepare('PRAGMA data_version').get().data_version;
         const revision = localRevision + ':' + externalRevision;
         const qNorm = Math.sqrt(q.reduce((sum, value) => sum + value * value, 0)) || 1;
+        const qFloat32 = Float32Array.from(q);
         const scoreRow = (r, vector, norm) => {
-            const n = Math.min(q.length, vector.length);
+            const n = Math.min(qFloat32.length, vector.length);
             let dot = 0;
             for (let i = 0; i < n; i++)
-                dot += q[i] * vector[i];
+                dot += qFloat32[i] * vector[i];
             return dot / (qNorm * norm);
         };
         const cached = this.semanticCache?.key === key && this.semanticCache.revision === revision
@@ -334,17 +365,23 @@ export class SearchEngine {
             lastRowId = Number(rows[rows.length - 1]._rowid);
             for (const row of rows) {
                 totalScanned += 1;
+                const rawEmb = row.embedding_json;
                 let parsed;
                 try {
-                    parsed = JSON.parse(row.embedding_json);
+                    parsed = JSON.parse(rawEmb);
                 }
                 catch {
                     parsed = [];
                 }
                 const vector = Float32Array.from(Array.isArray(parsed) ? parsed : []);
                 vectorBytes += vector.byteLength;
-                const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0)) || 1;
-                const { embedding_json, _rowid, ...data } = row;
+                let sumSq = 0;
+                for (let i = 0; i < vector.length; i++) {
+                    const v = vector[i];
+                    sumSq += v * v;
+                }
+                const norm = Math.sqrt(sumSq) || 1;
+                const { embedding_json: _unusedEmb, _rowid: _unusedRowid, ...data } = row;
                 if (cacheEligible) {
                     if (totalScanned > 5000 || vectorBytes > 12 * 1024 * 1024) {
                         cacheEligible = false;
@@ -358,8 +395,11 @@ export class SearchEngine {
                 if (s <= 0.12)
                     continue;
                 if (topK.length < limit || s > topK[topK.length - 1].s) {
-                    topK.push({ r: data, s });
-                    topK.sort((a, b) => b.s - a.s);
+                    const entry = { r: data, s };
+                    let idx = topK.findIndex(item => item.s < s);
+                    if (idx === -1)
+                        idx = topK.length;
+                    topK.splice(idx, 0, entry);
                     if (topK.length > limit)
                         topK.pop();
                 }
