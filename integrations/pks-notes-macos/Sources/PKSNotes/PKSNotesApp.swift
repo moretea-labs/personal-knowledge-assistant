@@ -31,40 +31,29 @@ private struct LeafspanPrimaryNoteCommand: View {
     }
 }
 
-struct LeafspanUndoManagerFocusKey: FocusedValueKey {
-    typealias Value = UndoManager
-}
-
-extension FocusedValues {
-    var leafspanUndoManager: UndoManager? {
-        get { self[LeafspanUndoManagerFocusKey.self] }
-        set { self[LeafspanUndoManagerFocusKey.self] = newValue }
-    }
-}
-
 /// Mind-map history is separate from the native Markdown editor manager.
 /// Route Edit commands to the map only while its canvas owns keyboard focus.
 private struct LeafspanUndoRedoCommands: Commands {
-    @FocusedValue(\.leafspanUndoManager) private var focusedUndoManager
+    @FocusedObject private var focusedUndoTarget: MindMapUndoTarget?
     let language: AppLanguage
 
     var body: some Commands {
         // Preserve AppKit's responder-chain routing and menu validation for
         // TextEditor, inline titles and search fields. A window's manager is
         // not necessarily the focused editor's manager.
-        if let focusedUndoManager {
+        if let focusedUndoTarget {
             CommandGroup(replacing: .undoRedo) {
                 Button(language.text("Undo")) {
-                    focusedUndoManager.undo()
+                    focusedUndoTarget.undo()
                 }
                 .keyboardShortcut("z", modifiers: .command)
-                .disabled(!focusedUndoManager.canUndo)
+                .disabled(!focusedUndoTarget.canUndo)
 
                 Button(language.text("Redo")) {
-                    focusedUndoManager.redo()
+                    focusedUndoTarget.redo()
                 }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(!focusedUndoManager.canRedo)
+                .disabled(!focusedUndoTarget.canRedo)
             }
         }
     }
@@ -681,8 +670,7 @@ struct NotesWindow: View {
             ]
         }
         .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
-        .toolbarBackground(theme.chromeToolbarSurface(for: colorScheme), for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar { workspaceToolbar }
         .sheet(isPresented: $showingProUpsell) {
             ProSettingsView()
@@ -1495,9 +1483,7 @@ struct NotesWindow: View {
         size: CGFloat = NotesGeometry.symbolSize,
         target: CGFloat = NotesGeometry.toolbarTarget
     ) -> some View {
-        Image(systemName: name)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: size, weight: .medium))
+        LeafspanIcon(systemName: name, size: size, strokeWidth: 1.5)
             .frame(width: target, height: target)
             .contentShape(Rectangle())
     }
@@ -1733,9 +1719,7 @@ struct NotesWindow: View {
             searchFieldFocused = false
         }
         if sidebarTab == .search {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
-                sidebarTab = .notes
-            }
+            sidebarTab = .notes
         }
     }
 
@@ -3212,12 +3196,10 @@ struct NotesWindow: View {
                     // Clean 2-mode capsule switcher: never mix "Search existing" & "Create new" forms at once
                     HStack(spacing: 4) {
                         Button {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                pdfCaptureCreatesNewNote = false
-                            }
+                            pdfCaptureCreatesNewNote = false
                         } label: {
                             Text(isChinese ? "加入已有笔记" : "Existing Note")
-                                .font(.system(size: 12, weight: !pdfCaptureCreatesNewNote ? .semibold : .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(!pdfCaptureCreatesNewNote ? .primary : .secondary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 26)
@@ -3231,12 +3213,10 @@ struct NotesWindow: View {
                         .buttonStyle(.plain)
 
                         Button {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                pdfCaptureCreatesNewNote = true
-                            }
+                            pdfCaptureCreatesNewNote = true
                         } label: {
                             Text(isChinese ? "新建笔记" : "New Note")
-                                .font(.system(size: 12, weight: pdfCaptureCreatesNewNote ? .semibold : .medium))
+                                .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(pdfCaptureCreatesNewNote ? .primary : .secondary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 26)
@@ -3661,7 +3641,6 @@ struct NotesWindow: View {
                 )
         )
         .background(Color(nsColor: .windowBackgroundColor))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: matches.isEmpty)
         .onChange(of: quickOpenQuery) { _, _ in
             quickOpenIndex = 0
         }
@@ -3823,7 +3802,7 @@ struct NotesWindow: View {
                     sidebarCategoryVisibleLimit = 60
                 } label: {
                     Text(category.label(language))
-                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(active ? Color.accentColor : Color.secondary)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
@@ -3889,7 +3868,6 @@ struct NotesWindow: View {
                                             .font(.system(size: 10, weight: .semibold))
                                             .foregroundStyle(.secondary)
                                             .rotationEffect(.degrees(expandedFolderPaths.contains(row.item.id) ? 90 : 0))
-                                            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: expandedFolderPaths.contains(row.item.id))
                                             .frame(width: NotesGeometry.disclosureWidth,
                                                    height: NotesGeometry.treeRowHeight)
                                             .contentShape(Rectangle())
@@ -3921,23 +3899,21 @@ struct NotesWindow: View {
                                 } else {
                                     Group {
                                         if row.item.isFolder {
-                                            Image(systemName: row.item.iconName)
-                                                .font(.system(
-                                                    size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
-                                                    weight: .regular
-                                                ))
-                                                .symbolRenderingMode(.monochrome)
-                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.85))
+                                            LeafspanIcon(
+                                                systemName: row.item.iconName,
+                                                size: NotesGeometry.treeSymbolSize,
+                                                strokeWidth: 1.45
+                                            )
+                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
                                         } else {
-                                            Image(systemName: row.item.iconName)
-                                                .font(.system(
-                                                    size: NotesGeometry.treeSymbolOpticalSize(row.item.iconName),
-                                                    weight: .regular
-                                                ))
-                                                .symbolRenderingMode(.monochrome)
-                                                .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.85))
-                                                .draggable(row.item.url)
-                                                }
+                                            LeafspanIcon(
+                                                systemName: row.item.iconName,
+                                                size: NotesGeometry.treeSymbolSize,
+                                                strokeWidth: 1.45
+                                            )
+                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
+                                            .draggable(row.item.url)
+                                        }
                                     }
                                     .frame(width: NotesGeometry.treeIconWidth,
                                            height: NotesGeometry.treeRowHeight)
@@ -4299,8 +4275,11 @@ struct NotesWindow: View {
                 showingWorkspaceSwitcher.toggle()
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: model.root == nil ? "folder.badge.plus" : "folder")
-                        .font(.system(size: 13, weight: .medium))
+                    LeafspanIcon(
+                        systemName: model.root == nil ? "folder.badge.plus" : "folder",
+                        size: 15,
+                        strokeWidth: 1.45
+                    )
                         .foregroundStyle(isHovered ? Color.primary : Color.secondary)
                     Text(NotesGeometry.workspaceTitle(model.root, language: language))
                         .font(.system(size: 15, weight: .semibold))
@@ -4308,8 +4287,7 @@ struct NotesWindow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .foregroundStyle(.primary)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
+                    LeafspanIcon(.chevronDown, size: 12, strokeWidth: 1.5)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -4337,6 +4315,11 @@ struct NotesWindow: View {
                 onRefresh: { model.refresh() }
             )
             .environment(\.notesLanguage, language)
+            .presentationBackground(
+                colorScheme == .dark
+                    ? Color(nsColor: .windowBackgroundColor)
+                    : Color.white
+            )
         }
         .help("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
         .accessibilityLabel("\(language.text("Workspace")): \(NotesGeometry.workspaceTitle(model.root, language: language))")
@@ -4580,11 +4563,6 @@ struct NotesWindow: View {
                         .accessibilityLabel(language.text("Mind Map"))
                         .accessibilityValue(language.text(showingMindMap ? "On" : "Off"))
                         .accessibilityIdentifier("pks-mind-map-toggle")
-
-                        Rectangle()
-                            .fill(Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.10))
-                            .frame(width: 0.5, height: 15)
-                            .padding(.horizontal, 2)
                     }
                     .frame(height: 34)
                 }
@@ -4682,14 +4660,7 @@ struct NotesWindow: View {
                         }
                     } label: {
                         LeafspanHoverContainer { isHovered in
-                            Image(systemName: "rectangle.split.2x1")
-                                .font(.system(
-                                    size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(
-                                        for: "rectangle.split.2x1",
-                                        base: NotesGeometry.symbolSize
-                                    ),
-                                    weight: .regular
-                                ))
+                            LeafspanIcon(.columns2, size: NotesGeometry.symbolSize, strokeWidth: 1.5)
                                 .modifier(LeafspanChromeIconLabel(
                                     hovered: isHovered,
                                     active: isAnySplitActive,
@@ -4918,9 +4889,10 @@ struct NotesWindow: View {
     }
 
     private func toggleOutline() {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-            showingOutline.toggle()
-            if showingOutline { showingBacklinks = false }
+        showingOutline.toggle()
+        if showingOutline {
+            showingBacklinks = false
+            showingPDFAnnotations = false
         }
     }
 
@@ -4962,11 +4934,12 @@ struct NotesWindow: View {
             indexRevision: showingBacklinks ? model.globalFileIndexRevision : 0,
             enabled: showingBacklinks && model.previewPDF == nil && model.selected != nil
         )) {
-            guard showingBacklinks, model.previewPDF == nil, model.externalBody == nil,
+            guard model.previewPDF == nil, model.externalBody == nil,
                   let sourceNote = model.selected else {
                 if !outgoingLinkPresentations.isEmpty { outgoingLinkPresentations = [] }
                 return
             }
+            guard showingBacklinks else { return }
             let identity = sourceNote.path
             let input = model.draft
             let revision = model.draftRevision
@@ -5018,12 +4991,12 @@ struct NotesWindow: View {
             indexRevision: showingBacklinks ? model.globalFileIndexRevision : 0,
             enabled: showingBacklinks && secondarySession != nil
         )) {
-            guard showingBacklinks,
-                  let session = secondarySession,
+            guard let session = secondarySession,
                   let sourceNote = session.fileURL else {
                 if !secondaryOutgoingLinkPresentations.isEmpty { secondaryOutgoingLinkPresentations = [] }
                 return
             }
+            guard showingBacklinks else { return }
             let raw = session.draft
             let revision = session.revision
             let sessionID = session.id
@@ -5070,8 +5043,7 @@ struct NotesWindow: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 268, ideal: 312, max: 420)
-                .toolbarBackground(theme.chromeToolbarSurface(for: colorScheme), for: .windowToolbar)
-                .toolbarBackground(.visible, for: .windowToolbar)
+                .toolbarBackground(.hidden, for: .windowToolbar)
         } detail: {
             GeometryReader { geometry in
                 let auxiliaryMinimumMainWidth = currentSurface.auxiliaryMinimumMainWidth
@@ -5097,23 +5069,24 @@ struct NotesWindow: View {
                             )
                             .strokeBorder(
                                 colorScheme == .dark
-                                    ? Color.white.opacity(0.09)
-                                    : Color.black.opacity(0.07),
+                                    ? Color.white.opacity(0.06)
+                                    : Color.black.opacity(0.038),
                                 lineWidth: 0.5
                             )
                             .allowsHitTesting(false)
                         }
                         .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
-                            radius: colorScheme == .dark ? 8 : 7,
+                            color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.032),
+                            radius: colorScheme == .dark ? 8 : 6,
                             x: 0,
-                            y: colorScheme == .dark ? 2 : 1.5
+                            y: colorScheme == .dark ? 2 : 1
                         )
 
                     if model.externalBody == nil
                         && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
                         auxiliaryListPanel
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
+                            .background(theme.canvas)
                             .clipShape(RoundedRectangle(
                                 cornerRadius: NotesGeometry.workspacePanelRadius,
                                 style: .continuous
@@ -5125,18 +5098,19 @@ struct NotesWindow: View {
                                 )
                                 .strokeBorder(
                                     colorScheme == .dark
-                                        ? Color.white.opacity(0.09)
-                                        : Color.black.opacity(0.07),
+                                        ? Color.white.opacity(0.06)
+                                        : Color.black.opacity(0.038),
                                     lineWidth: 0.5
                                 )
                                 .allowsHitTesting(false)
                             }
                             .shadow(
-                                color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045),
-                                radius: colorScheme == .dark ? 8 : 7,
+                                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.032),
+                                radius: colorScheme == .dark ? 8 : 6,
                                 x: 0,
-                                y: colorScheme == .dark ? 2 : 1.5
+                                y: colorScheme == .dark ? 2 : 1
                             )
+                            .transition(.identity)
                     }
                 }
                 .padding(NotesGeometry.workspacePanelInset)
@@ -5207,7 +5181,7 @@ struct NotesWindow: View {
             )
 
             Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+                .fill(NotesGeometry.chromeHairline(for: colorScheme))
                 .frame(width: 0.5)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -5250,8 +5224,7 @@ struct NotesWindow: View {
                         }
                     } label: {
                         LeafspanHoverContainer { isHovered in
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .medium))
+                            LeafspanIcon(.plus, size: 15, strokeWidth: 1.55)
                                 .foregroundStyle(isHovered ? Color.primary : Color.secondary)
                                 .frame(width: 28, height: 28)
                                 .background(
@@ -5289,8 +5262,7 @@ struct NotesWindow: View {
 
                 SearchStateInvalidationHost(state: model.searchState) {
                     HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
+                LeafspanIcon(.search, size: 13.5, strokeWidth: 1.5)
                     .foregroundStyle(.secondary)
                     .frame(width: 16)
                 TextField(
@@ -5391,8 +5363,25 @@ struct NotesWindow: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                    if sidebarTab == .notes && !model.savedDrafts.isEmpty {
+                    Group {
+                    switch sidebarTab {
+                    case .search:
+                        VStack(alignment: .leading, spacing: 2) {
+                            SearchStateInvalidationHost(state: model.searchState) {
+                                searchResultRows
+                            }
+                        }
+                    case .recent:
+                        VStack(alignment: .leading, spacing: 2) {
+                            savedNoteRows(model.recentNotes, emptyMessage: language.text("No recent notes yet."))
+                        }
+                    case .favorites:
+                        VStack(alignment: .leading, spacing: 2) {
+                            savedNoteRows(model.favoriteNotes, emptyMessage: language.text("No favorite notes yet."))
+                        }
+                    case .notes:
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                    if !model.savedDrafts.isEmpty {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(language.text("Drafts"))
                                 .font(.system(size: 11, weight: .semibold))
@@ -5464,16 +5453,6 @@ struct NotesWindow: View {
                         }
                         .padding(.bottom, 8)
                     }
-                    switch sidebarTab {
-                    case .search:
-                        SearchStateInvalidationHost(state: model.searchState) {
-                            searchResultRows
-                        }
-                    case .recent:
-                        savedNoteRows(model.recentNotes, emptyMessage: language.text("No recent notes yet."))
-                    case .favorites:
-                        savedNoteRows(model.favoriteNotes, emptyMessage: language.text("No favorite notes yet."))
-                    case .notes:
                         Group {
                             sidebarCategoryFilterStrip
                                 .padding(.bottom, 6)
@@ -5527,14 +5506,15 @@ struct NotesWindow: View {
                                 }
                             }
                         }
+                        }
+                        .scrollTargetLayout()
                     }
                     }
-                    .scrollTargetLayout()
                     .padding(.leading, 10)
                     .padding(.trailing, 18)
                     .padding(.bottom, 16)
                 }
-                .trackTreeScroll(treeScrollTracking)
+                .trackTreeScroll(treeScrollTracking, isActive: sidebarTab == .notes)
                 .onDisappear {
                     guard let root = model.root, let path = treeScrollTracking.currentPath else { return }
                     NoteNavigationStore.setTreeScrollAnchor(URL(fileURLWithPath: path), in: root)
@@ -6289,8 +6269,7 @@ struct NotesWindow: View {
                         openFromSidebar(note)
                     } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: model.favoriteNotes.contains(note.standardizedFileURL) ? "star.fill" : "doc.text")
-                                .font(.system(size: 12))
+                            LeafspanIcon(systemName: model.favoriteNotes.contains(note.standardizedFileURL) ? "star" : "doc.text", size: 14)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 16)
                             VStack(alignment: .leading, spacing: 2) {
@@ -7356,10 +7335,8 @@ struct NotesWindow: View {
             showsToolbarPath: !embeddedInStudy,
             toggleSourcePane: toggleMindMapSourcePane,
             onToggleNodeDetails: {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                    showingOutline.toggle()
-                    if showingOutline { showingBacklinks = false }
-                }
+                showingOutline.toggle()
+                if showingOutline { showingBacklinks = false }
             },
             pathBreadcrumb: documentPathPresentation?.breadcrumb,
             pathFullPath: documentPathPresentation?.fullPath,
@@ -7524,14 +7501,12 @@ struct NotesWindow: View {
             annotationCount: pdfAnnotationStore.annotations(for: url, in: model.root).count,
             showingAnnotations: showingPDFAnnotations,
             onToggleAnnotations: {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    if showingPDFAnnotations {
-                        showingPDFAnnotations = false
-                    } else {
-                        showingOutline = false
-                        showingBacklinks = false
-                        showingPDFAnnotations = true
-                    }
+                if showingPDFAnnotations {
+                    showingPDFAnnotations = false
+                } else {
+                    showingOutline = false
+                    showingBacklinks = false
+                    showingPDFAnnotations = true
                 }
             },
             onReload: { model.reloadPreviewPDF() },
@@ -7689,7 +7664,7 @@ struct NotesWindow: View {
                                 setMindMapVisible(false)
                             } label: {
                                 Text(language.text("Note"))
-                                    .font(.system(size: 11, weight: showingMindMap ? .medium : .semibold))
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(showingMindMap ? .secondary : .primary)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -7706,7 +7681,7 @@ struct NotesWindow: View {
                                 setMindMapVisible(true)
                             } label: {
                                 Text(language.text("Mind Map"))
-                                    .font(.system(size: 11, weight: showingMindMap ? .semibold : .medium))
+                                    .font(.system(size: 11, weight: .medium))
                                     .foregroundStyle(showingMindMap ? .primary : .secondary)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -8226,7 +8201,10 @@ struct NotesWindow: View {
             return
         }
         showingBacklinks.toggle()
-        if showingBacklinks { showingOutline = false; model.loadRelationships() }
+        if showingBacklinks {
+            showingOutline = false
+            showingPDFAnnotations = false
+        }
     }
 
     private func setMindMapVisible(_ visible: Bool) {

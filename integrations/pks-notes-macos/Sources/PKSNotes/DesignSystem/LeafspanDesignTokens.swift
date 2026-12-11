@@ -195,17 +195,16 @@ struct LeafspanToolbarPillLabel: View {
     var body: some View {
         HStack(alignment: .center, spacing: 5) {
             if let systemImage {
-                Image(systemName: systemImage)
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(
-                        size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(for: systemImage),
-                        weight: .regular
-                    ))
-                    .frame(
-                        width: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
-                        height: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
-                        alignment: .center
-                    )
+                LeafspanIcon(
+                    systemName: systemImage,
+                    size: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
+                    strokeWidth: 1.45
+                )
+                .frame(
+                    width: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
+                    height: LeafspanRawTokens.HorizontalRhythm.iconBoxSize,
+                    alignment: .center
+                )
             }
             if let title {
                 Text(title)
@@ -214,8 +213,7 @@ struct LeafspanToolbarPillLabel: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             if showsChevron {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: LeafspanRawTokens.HorizontalRhythm.chevronSize, weight: .regular))
+                LeafspanIcon(.chevronDown, size: 11, strokeWidth: 1.5)
                     .opacity(0.6)
                     .padding(.leading, -1)
             }

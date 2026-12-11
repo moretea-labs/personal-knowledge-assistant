@@ -138,9 +138,9 @@ final class WorkspaceChromeTests: XCTestCase {
     }
 
     func testDocumentAndActionIconDimensionsUseStableDesignTokens() {
-        XCTAssertEqual(NotesGeometry.documentInset, 32)
-        XCTAssertEqual(NotesGeometry.symbolSize, 14)
-        XCTAssertEqual(NotesGeometry.railSymbolSize, 19.5)
+        XCTAssertEqual(NotesGeometry.documentInset, 24)
+        XCTAssertEqual(NotesGeometry.symbolSize, 15)
+        XCTAssertEqual(NotesGeometry.railSymbolSize, 15)
         XCTAssertEqual(NotesGeometry.toolbarTarget, 28)
     }
 

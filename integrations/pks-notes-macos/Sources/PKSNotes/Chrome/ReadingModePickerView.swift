@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Concentric elevated segmented control for Edit / Split / Read modes.
-/// Owns its own matchedGeometryEffect namespace and hover state locally.
+/// Owns its own hover state locally with always-mounted zero-flicker capsule backgrounds.
 struct ReadingModePickerView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
@@ -21,14 +21,15 @@ struct ReadingModePickerView: View {
                 Button {
                     onSelect(choice)
                 } label: {
-                    Image(systemName: choice.symbol)
-                        .symbolRenderingMode(.monochrome)
-                        .font(.system(size: LeafspanRawTokens.ModePicker.symbolSize, weight: .regular))
-                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    LeafspanIcon(systemName: choice.symbol, size: 15, strokeWidth: 1.5)
+                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.68))
                         .padding(.horizontal, LeafspanRawTokens.ModePicker.segmentHorizontalPadding)
                         .frame(maxWidth: .infinity, minHeight: LeafspanRawTokens.ModePicker.segmentHeight)
                         .background {
-                            if selected {
+                            ZStack {
+                                Capsule()
+                                    .fill(LeafspanSemanticTokens.modeHoverFill(for: colorScheme))
+                                    .opacity(!selected && hoveredReadingMode == choice ? 1 : 0)
                                 Capsule()
                                     .fill(
                                         LeafspanSemanticTokens.modeSelectionFill(for: colorScheme)
@@ -39,10 +40,9 @@ struct ReadingModePickerView: View {
                                         x: 0,
                                         y: 1
                                     )
-                            } else if hoveredReadingMode == choice {
-                                Capsule()
-                                    .fill(LeafspanSemanticTokens.modeHoverFill(for: colorScheme))
+                                    .opacity(selected ? 1 : 0)
                             }
+                            .allowsHitTesting(false)
                         }
                         .contentShape(Capsule())
                 }
@@ -80,5 +80,6 @@ struct ReadingModePickerView: View {
                 .allowsHitTesting(false)
         }
         // Keep selected-state changes layout-neutral inside the native toolbar.
+        .transaction { $0.animation = nil }
     }
 }

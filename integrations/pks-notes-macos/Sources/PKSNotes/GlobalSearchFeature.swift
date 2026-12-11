@@ -1558,7 +1558,7 @@ private struct GlobalSearchPalette: View {
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(isActive ? Color.primary : (disabled ? Color.secondary.opacity(0.45) : Color.secondary))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -1583,7 +1583,7 @@ private struct GlobalSearchPalette: View {
                             searchFocused = true
                         } label: {
                             Text(filter.title(chinese: chinese))
-                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 3.5)

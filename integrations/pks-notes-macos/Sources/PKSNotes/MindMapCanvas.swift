@@ -96,6 +96,38 @@ enum MindMapPendingCreation {
 
 final class MindMapUndoTarget: NSObject, ObservableObject {
     var apply: ((LeafspanMindMapEditTransaction) -> Bool)?
+    @Published private var historyRevision: UInt64 = 0
+    private weak var observedUndoManager: UndoManager?
+    private var historyObservers: [NSObjectProtocol] = []
+
+    var canUndo: Bool { observedUndoManager?.canUndo ?? false }
+    var canRedo: Bool { observedUndoManager?.canRedo ?? false }
+
+    func undo() { observedUndoManager?.undo() }
+    func redo() { observedUndoManager?.redo() }
+
+    func observeUndoManager(_ manager: UndoManager?) {
+        guard observedUndoManager !== manager else { return }
+        historyObservers.forEach(NotificationCenter.default.removeObserver)
+        historyObservers.removeAll()
+        observedUndoManager = manager
+        if let manager {
+            for name in [Notification.Name.NSUndoManagerDidUndoChange,
+                         Notification.Name.NSUndoManagerDidRedoChange,
+                         Notification.Name.NSUndoManagerDidCloseUndoGroup] {
+                historyObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: manager, queue: .main
+                ) { [weak self] _ in
+                    self?.historyRevision &+= 1
+                })
+            }
+        }
+        historyRevision &+= 1
+    }
+
+    deinit {
+        historyObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     func registerUndo(
         for transaction: LeafspanMindMapEditTransaction,
@@ -103,6 +135,7 @@ final class MindMapUndoTarget: NSObject, ObservableObject {
         actionName: String
     ) {
         guard let undoManager else { return }
+        observeUndoManager(undoManager)
         undoManager.registerUndo(withTarget: self) { [weak undoManager] target in
             guard let undoManager else { return }
             target.perform(
@@ -112,6 +145,7 @@ final class MindMapUndoTarget: NSObject, ObservableObject {
             )
         }
         undoManager.setActionName(actionName)
+        historyRevision &+= 1
     }
 
     private func perform(
@@ -741,12 +775,12 @@ struct MindMapCanvas: View {
         mindMapUndoManager
     }
 
-    private var focusedMindMapUndoManager: UndoManager? {
+    private var focusedMindMapUndoTarget: MindMapUndoTarget? {
         // Scene-level commands remain routed to the map while the Edit menu is
         // open, but only while the canvas owns keyboard focus. Inline titles and
         // the sibling Markdown editor keep their native text undo stack.
         guard canvasFocused, editingNodeID == nil else { return nil }
-        return mindMapUndoManager
+        return mindMapUndoTarget
     }
 
     private func replaceSource(
@@ -797,6 +831,7 @@ struct MindMapCanvas: View {
     }
 
     private func configureMindMapUndoTarget() {
+        mindMapUndoTarget.observeUndoManager(mindMapUndoManager)
         let sourceBinding = $source
         let selectionBinding = $selectedID
         let mutationPendingBinding = $projectionMutationPending
@@ -1483,7 +1518,7 @@ struct MindMapCanvas: View {
         .focused($canvasFocused)
         // Inline node titles use the native text editor undo stack. Expose the
         // map manager only outside an active rename so Cmd+Z edits the title first.
-        .focusedSceneValue(\.leafspanUndoManager, focusedMindMapUndoManager)
+        .focusedSceneObject(focusedMindMapUndoTarget)
         .onAppear {
             configureMindMapUndoTarget()
             restorePresentationIfNeeded()

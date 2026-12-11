@@ -27,7 +27,7 @@ struct MarkdownScrollOutline: View {
                     let minimumHeadingLevel = headings.map(\.level).min() ?? 1
                     ScrollViewReader { proxy in
                         ScrollView(.vertical) {
-                            LazyVStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 ForEach(headings) { heading in
                                     LeafspanHoverContainer { isRowHovered in
                                         Button {

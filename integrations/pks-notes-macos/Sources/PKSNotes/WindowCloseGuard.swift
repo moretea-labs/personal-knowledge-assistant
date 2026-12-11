@@ -156,6 +156,13 @@ struct WindowCloseGuard: NSViewRepresentable {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
+            window.toolbar?.showsBaselineSeparator = false
+            LeafspanSplitDividerSuppressor.installIfNeeded()
+            LeafspanSplitDividerSuppressor.apply(to: window)
+            DispatchQueue.main.async { [weak window] in
+                guard let window else { return }
+                LeafspanSplitDividerSuppressor.apply(to: window)
+            }
             if window.representedURL != representedURL {
                 window.representedURL = representedURL
             }
@@ -285,5 +292,110 @@ struct WindowCloseGuard: NSViewRepresentable {
             }
             return super.forwardingTarget(for: selector)
         }
+    }
+}
+
+private enum LeafspanSplitDividerSuppressor {
+    private static let installOnce: Void = {
+        swizzle(
+            NSSplitView.self,
+            original: #selector(getter: NSSplitView.dividerColor),
+            swizzled: #selector(getter: NSSplitView.leafspan_clearDividerColor)
+        )
+        swizzle(
+            NSSplitView.self,
+            original: #selector(NSSplitView.drawDivider(in:)),
+            swizzled: #selector(NSSplitView.leafspan_drawDivider(in:))
+        )
+        swizzle(
+            NSSplitView.self,
+            original: #selector(NSView.layout),
+            swizzled: #selector(NSSplitView.leafspan_splitViewLayout)
+        )
+    }()
+
+    private static func swizzle(_ cls: AnyClass, original: Selector, swizzled: Selector) {
+        guard let originalMethod = class_getInstanceMethod(cls, original),
+              let swizzledMethod = class_getInstanceMethod(cls, swizzled) else {
+            return
+        }
+        method_exchangeImplementations(originalMethod, swizzledMethod)
+    }
+
+    static func installIfNeeded() {
+        _ = installOnce
+    }
+
+    @MainActor
+    static func apply(to window: NSWindow) {
+        if let rootVC = window.contentViewController {
+            clearSplitViewControllers(in: rootVC)
+        }
+        if let rootView = window.contentView?.superview ?? window.contentView {
+            clearSplitViewDividers(in: rootView)
+        }
+    }
+
+    @MainActor
+    fileprivate static func hideSplitChrome(in splitView: NSSplitView) {
+        for subview in splitView.subviews {
+            let className = NSStringFromClass(type(of: subview))
+            let isSplitDividerOrShadow =
+                className.contains("SplitDivider")
+                || className.contains("SplitViewShadow")
+                || ((className.contains("Divider") || className.contains("Separator"))
+                    && (subview.bounds.width <= 2.5 || subview.bounds.height <= 2.5))
+            if isSplitDividerOrShadow {
+                if subview.alphaValue != 0 {
+                    subview.alphaValue = 0
+                }
+                if let layer = subview.layer {
+                    if layer.opacity != 0 {
+                        layer.opacity = 0
+                    }
+                    for sublayer in layer.sublayers ?? [] where sublayer.opacity != 0 {
+                        sublayer.opacity = 0
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private static func clearSplitViewControllers(in controller: NSViewController) {
+        if let splitVC = controller as? NSSplitViewController {
+            for item in splitVC.splitViewItems {
+                item.titlebarSeparatorStyle = .none
+            }
+        }
+        for child in controller.children {
+            clearSplitViewControllers(in: child)
+        }
+    }
+
+    @MainActor
+    private static func clearSplitViewDividers(in view: NSView) {
+        if let splitView = view as? NSSplitView {
+            hideSplitChrome(in: splitView)
+            splitView.needsDisplay = true
+        }
+        for subview in view.subviews {
+            clearSplitViewDividers(in: subview)
+        }
+    }
+}
+
+private extension NSSplitView {
+    @objc dynamic var leafspan_clearDividerColor: NSColor {
+        .clear
+    }
+
+    @objc dynamic func leafspan_drawDivider(in rect: NSRect) {
+        // Intentionally suppress native split-view divider line drawing.
+    }
+
+    @objc dynamic func leafspan_splitViewLayout() {
+        self.leafspan_splitViewLayout()
+        LeafspanSplitDividerSuppressor.hideSplitChrome(in: self)
     }
 }

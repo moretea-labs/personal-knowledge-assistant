@@ -117,29 +117,55 @@ final class NotesModel: ObservableObject {
     let relationshipState = WorkspaceRelationshipPresentationState()
     private(set) var backlinks: [NoteBacklink] {
         get { relationshipState.backlinks }
-        set { relationshipState.backlinks = newValue }
+        set {
+            if relationshipState.backlinks != newValue {
+                relationshipState.backlinks = newValue
+            }
+        }
     }
     private(set) var loadingBacklinks: Bool {
         get { relationshipState.loadingBacklinks }
-        set { relationshipState.loadingBacklinks = newValue }
+        set {
+            if relationshipState.loadingBacklinks != newValue {
+                relationshipState.loadingBacklinks = newValue
+            }
+        }
     }
     private(set) var backlinkSkippedCloudFiles: Int {
         get { relationshipState.backlinkSkippedCloudFiles }
-        set { relationshipState.backlinkSkippedCloudFiles = newValue }
+        set {
+            if relationshipState.backlinkSkippedCloudFiles != newValue {
+                relationshipState.backlinkSkippedCloudFiles = newValue
+            }
+        }
     }
     private(set) var relatedHits: [SearchHit] {
         get { relationshipState.relatedHits }
-        set { relationshipState.relatedHits = newValue }
+        set {
+            let oldKey = relationshipState.relatedHits.map { "\($0.id)|\($0.title)|\($0.snippet ?? "")" }
+            let newKey = newValue.map { "\($0.id)|\($0.title)|\($0.snippet ?? "")" }
+            if oldKey != newKey {
+                relationshipState.relatedHits = newValue
+            }
+        }
     }
     private(set) var loadingRelated: Bool {
         get { relationshipState.loadingRelated }
-        set { relationshipState.loadingRelated = newValue }
+        set {
+            if relationshipState.loadingRelated != newValue {
+                relationshipState.loadingRelated = newValue
+            }
+        }
     }
     @Published private(set) var recentNotes: [URL] = []
     @Published private(set) var favoriteNotes: [URL] = []
     private(set) var relatedError: String? {
         get { relationshipState.relatedError }
-        set { relationshipState.relatedError = newValue }
+        set {
+            if relationshipState.relatedError != newValue {
+                relationshipState.relatedError = newValue
+            }
+        }
     }
 
     let navigationHistory = DocumentNavigationHistory()
@@ -2705,12 +2731,13 @@ final class NotesModel: ObservableObject {
             loadingRelated = false
             return
         }
+        let keepExisting = (relationshipTargetURL == target)
         relationshipTargetURL = target
-        refreshBacklinks(for: target)
+        refreshBacklinks(for: target, keepExisting: keepExisting)
         let isMarkdown = ["md", "markdown"].contains(target.pathExtension.lowercased())
         if isMarkdown {
             let sourceText = draftText ?? (target == selected?.standardizedFileURL ? draft : "")
-            loadRelatedNotes(for: target, draftText: sourceText)
+            loadRelatedNotes(for: target, draftText: sourceText, keepExisting: keepExisting)
         } else {
             relatedTask?.cancel()
             relatedHits = []
@@ -2725,12 +2752,14 @@ final class NotesModel: ObservableObject {
         refreshBacklinks(for: target)
     }
 
-    private func loadRelatedNotes(for note: URL, draftText: String) {
+    private func loadRelatedNotes(for note: URL, draftText: String, keepExisting: Bool = false) {
         let standardized = note.standardizedFileURL
         relatedTask?.cancel()
-        relatedHits = []
-        relatedError = nil
-        loadingRelated = true
+        if !keepExisting {
+            relatedHits = []
+            relatedError = nil
+            loadingRelated = true
+        }
         // Filename-only similarity creates noisy matches. Use the current note's
         // canonical editor text as retrieval evidence; do not create an index.
         let title = standardized.deletingPathExtension().lastPathComponent
@@ -2780,17 +2809,22 @@ final class NotesModel: ObservableObject {
     private func refreshBacklinks(
         for note: URL,
         files suppliedFiles: [NoteItem]? = nil,
-        hydrateCloudLimit: Int = 0
+        hydrateCloudLimit: Int = 0,
+        keepExisting: Bool = false
     ) {
         guard let root else { return }
         backlinkTask?.cancel()
         if hydrateCloudLimit == 0 {
-            backlinks = []
-            backlinkSkippedCloudFiles = 0
+            if !keepExisting {
+                backlinks = []
+                backlinkSkippedCloudFiles = 0
+            }
             cloudBacklinkCursor = 0
         }
         let startCursor = cloudBacklinkCursor
-        loadingBacklinks = true
+        if !keepExisting || hydrateCloudLimit > 0 {
+            loadingBacklinks = true
+        }
         backlinkTask = Task { [weak self] in
             guard let self else { return }
             let snapshot: [NoteItem]

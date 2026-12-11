@@ -90,9 +90,11 @@ struct SidebarIconRailView: View {
         let size = inGlassPill
             ? LeafspanRawTokens.Control.railUtilityTarget
             : LeafspanRawTokens.Control.railNavigationTarget
-        return Image(systemName: symbol)
-            .symbolRenderingMode(.monochrome)
-            .font(.system(size: NotesGeometry.railSymbolOpticalSize(symbol), weight: .regular))
+        return LeafspanIcon(
+            systemName: symbol,
+            size: NotesGeometry.railSymbolSize,
+            strokeWidth: 1.5
+        )
             .foregroundStyle(NotesGeometry.railSymbolTint(selected: selected, hovered: hovered))
             .frame(width: size, height: size)
             .background(
@@ -109,7 +111,7 @@ struct SidebarIconRailView: View {
             onSelectTab(tab)
         } label: {
             railIcon(symbol, selected: selected, hovered: hoveredTab == tab)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+                .transaction { $0.animation = nil }
         }
         .buttonStyle(.plain)
         .onHover { hovering in

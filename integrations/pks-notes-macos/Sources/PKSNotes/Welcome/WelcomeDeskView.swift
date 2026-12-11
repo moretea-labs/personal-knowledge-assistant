@@ -38,7 +38,7 @@ struct WelcomeDeskView: View {
                         )
                 }
             }
-            .padding(.bottom, 20)
+            .padding(.bottom, 16)
 
             if model.root == nil {
                 Text(language.text("Open a notes folder"))
@@ -51,8 +51,7 @@ struct WelcomeDeskView: View {
                 HStack(spacing: 10) {
                     Button(action: onNewNote) {
                         HStack(spacing: 7) {
-                            Image(systemName: "square.and.pencil")
-                                .font(.system(size: 12, weight: .medium))
+                            LeafspanIcon(.squarePen, size: 14, strokeWidth: 1.5)
                                 .foregroundStyle(theme.brandAccent)
                             Text(language.text("New Note"))
                                 .font(.system(size: 12.5, weight: .medium))
@@ -80,8 +79,12 @@ struct WelcomeDeskView: View {
                     .pointingHandCursor()
 
                     Button(action: onNewMindMap) {
-                        Label(language.text("New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
-                            .font(.system(size: 12.5, weight: .medium))
+                        HStack(spacing: 7) {
+                            LeafspanIcon(.network, size: 14, strokeWidth: 1.5)
+                                .foregroundStyle(.secondary)
+                            Text(language.text("New Mind Map"))
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
                             .padding(.horizontal, 13)
                             .padding(.vertical, 7)
                             .background(
@@ -101,8 +104,7 @@ struct WelcomeDeskView: View {
 
                     Button(action: onQuickOpen) {
                         HStack(spacing: 7) {
-                            Image(systemName: "doc.text.magnifyingglass")
-                                .font(.system(size: 12, weight: .medium))
+                            LeafspanIcon(.fileSearch, size: 14, strokeWidth: 1.5)
                                 .foregroundStyle(.secondary)
                             Text(language.text("Quick Open…"))
                                 .font(.system(size: 12.5, weight: .medium))
@@ -129,8 +131,12 @@ struct WelcomeDeskView: View {
 
                     if let onCreateStarterGuide {
                         Button(action: onCreateStarterGuide) {
-                            Label(language.text("Create Starter Guide"), systemImage: "sparkles")
-                                .font(.system(size: 12.5, weight: .medium))
+                            HStack(spacing: 7) {
+                                LeafspanIcon(.sparkles, size: 14, strokeWidth: 1.5)
+                                    .foregroundStyle(.secondary)
+                                Text(language.text("Create Starter Guide"))
+                                    .font(.system(size: 12.5, weight: .medium))
+                            }
                                 .padding(.horizontal, 13)
                                 .padding(.vertical, 7)
                                 .background(
@@ -170,7 +176,7 @@ struct WelcomeDeskView: View {
         }
         .frame(maxWidth: 740, alignment: .leading)
         .padding(.horizontal, 44)
-        .padding(.top, 64)
+        .padding(.top, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -183,10 +189,14 @@ struct WelcomeDeskView: View {
 
             if model.recentNotes.isEmpty {
                 Button(action: onNewNote) {
-                    Label(language.text("New Note"), systemImage: "square.and.pencil")
-                        .font(.system(size: 13))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 12)
+                    HStack(spacing: 8) {
+                        LeafspanIcon(.squarePen, size: 14, strokeWidth: 1.45)
+                            .foregroundStyle(.secondary)
+                        Text(language.text("New Note"))
+                            .font(.system(size: 13))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
                 }
                 .buttonStyle(.plain)
             } else {
@@ -195,8 +205,7 @@ struct WelcomeDeskView: View {
                         onOpenFile(note)
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 13))
+                            LeafspanIcon(.fileText, size: 14, strokeWidth: 1.45)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
@@ -210,8 +219,7 @@ struct WelcomeDeskView: View {
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9, weight: .medium))
+                            LeafspanIcon(.arrowUpRight, size: 12, strokeWidth: 1.45)
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 8)

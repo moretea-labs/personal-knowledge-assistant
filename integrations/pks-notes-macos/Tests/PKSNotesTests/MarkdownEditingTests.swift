@@ -380,6 +380,8 @@ extension MarkdownEditingTests {
         var source = "# Plan\n- Before\n"
         var selectionID: Int? = 1
         let target = MindMapUndoTarget()
+        var historyUpdates = 0
+        let observation = target.objectWillChange.sink { historyUpdates += 1 }
         target.apply = { transaction in
             guard source == transaction.beforeSource else { return false }
             source = transaction.afterSource
@@ -403,15 +405,22 @@ extension MarkdownEditingTests {
             actionName: "Rename Mind Map Node"
         )
         XCTAssertTrue(undoManager.canUndo)
+        XCTAssertTrue(target.canUndo)
+        let updatesBeforeUndo = historyUpdates
 
-        undoManager.undo()
+        target.undo()
         XCTAssertEqual(source, transaction.beforeSource)
         XCTAssertEqual(selectionID, transaction.beforeSelectionID)
         XCTAssertTrue(undoManager.canRedo)
+        XCTAssertTrue(target.canRedo)
+        XCTAssertGreaterThan(historyUpdates, updatesBeforeUndo)
+        let updatesBeforeRedo = historyUpdates
 
-        undoManager.redo()
+        target.redo()
         XCTAssertEqual(source, transaction.afterSource)
         XCTAssertEqual(selectionID, transaction.afterSelectionID)
+        XCTAssertGreaterThan(historyUpdates, updatesBeforeRedo)
+        withExtendedLifetime(observation) {}
     }
 
     @MainActor

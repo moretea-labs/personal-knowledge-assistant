@@ -533,23 +533,16 @@ struct SecondaryNotePaneView: View {
         saveTask = Task { @MainActor in
             do { try await Task.sleep(for: .milliseconds(700)) }
             catch { return }
-            guard !Task.isCancelled, session.isDirty, let url = session.fileURL else { return }
-            let snapshot = session.draft
-            let lineEnding = session.lineEnding
-            let revision = session.revision
-            let writeError = await DocumentSessionPersistence.writeSnapshot(
-                snapshot,
-                lineEnding: lineEnding,
-                to: url
-            )
+            guard !Task.isCancelled, session.isDirty else { return }
+            let result = await DocumentSessionPersistence.flush(session)
             guard !Task.isCancelled else { return }
-            if let writeError {
-                saveError = writeError
-            } else {
-                if session.revision == revision {
-                    session.markSaved()
-                }
+            switch result {
+            case .saved:
                 saveError = nil
+            case .unavailable:
+                saveError = language.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
+            case .failed(let error):
+                saveError = error
             }
         }
     }

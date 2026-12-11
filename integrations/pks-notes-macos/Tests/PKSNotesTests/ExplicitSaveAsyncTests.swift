@@ -5,7 +5,7 @@ final class ExplicitSaveAsyncTests: XCTestCase {
     @MainActor
     func testExplicitAsyncSavePersistsDraftAndClearsDirtyState() async throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Leafspan-Async-Save-(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("Leafspan-Async-Save-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -29,7 +29,7 @@ final class ExplicitSaveAsyncTests: XCTestCase {
     @MainActor
     func testExplicitAsyncSavePreservesDraftOnExternalConflict() async throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Leafspan-Async-Conflict-(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("Leafspan-Async-Conflict-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 

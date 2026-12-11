@@ -9,12 +9,12 @@ enum NotesGeometry {
     static let treeIndent: CGFloat = 16
     static let treeRowHeight: CGFloat = 32
     static let sidebarInset: CGFloat = 14
-    static let symbolSize: CGFloat = 14
-    static let treeSymbolSize: CGFloat = 16
+    static let symbolSize: CGFloat = 15
+    static let treeSymbolSize: CGFloat = 15
     static let toolbarTarget: CGFloat = 28
-    static let railSymbolSize: CGFloat = 19.5
+    static let railSymbolSize: CGFloat = 15
     static let railSymbolIdleOpacity: Double = 0.72
-    static let railSymbolHoverOpacity: Double = 0.88
+    static let railSymbolHoverOpacity: Double = 0.92
 
     /// SF Symbols have different visual mass at the same point size. Apply
     /// small optical corrections without enclosing every glyph in a badge.
@@ -41,7 +41,7 @@ enum NotesGeometry {
         )
     }
 
-    static let documentInset: CGFloat = 32
+    static let documentInset: CGFloat = 24
 
     /// Keep the configured reading width as the comfort baseline, but let the
     /// document canvas grow with larger windows instead of leaving most of a
@@ -116,7 +116,7 @@ enum NotesGeometry {
 
     /// Single canonical 0.5pt hairline color for all split seams and toolbar borders.
     static func chromeHairline(for colorScheme: ColorScheme) -> Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.075)
+        Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.025)
     }
 
     static func studySplitThreshold(showingMindMap: Bool) -> CGFloat {
@@ -202,8 +202,7 @@ struct MarkdownToolbarCommandButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: NotesGeometry.markdownFormattingSymbolSize, weight: .medium))
+            LeafspanIcon(systemName: symbol, size: NotesGeometry.markdownFormattingSymbolSize - 1, strokeWidth: 1.5)
                 .modifier(LeafspanChromeIconLabel(
                     hovered: isHovered,
                     target: NotesGeometry.markdownFormattingToolbarTarget,
@@ -250,11 +249,7 @@ struct LeafspanHoverIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(
-                    size: LeafspanRawTokens.HorizontalRhythm.opticalSymbolSize(for: symbol, base: symbolSize),
-                    weight: .regular
-                ))
+            LeafspanIcon(systemName: symbol, size: symbolSize, strokeWidth: 1.5)
                 .modifier(LeafspanChromeIconLabel(
                     hovered: isHovered,
                     active: isActive,

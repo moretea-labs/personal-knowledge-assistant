@@ -132,8 +132,7 @@ struct DocumentHistoryControls: View {
     }
 
     private func historySymbol(_ symbol: String, hovered: Bool) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: LeafspanRawTokens.Control.compactSymbol, weight: .semibold))
+        LeafspanIcon(systemName: symbol, size: 14, strokeWidth: 1.55)
             .modifier(LeafspanChromeIconLabel(hovered: hovered))
     }
 }

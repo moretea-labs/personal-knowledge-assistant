@@ -64,13 +64,15 @@ struct LeafspanTransientPanelSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(
-                .regularMaterial,
+                colorScheme == .dark
+                    ? Color(nsColor: .windowBackgroundColor)
+                    : Color.white.opacity(0.98),
                 in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(
-                        Color.primary.opacity(colorScheme == .dark ? 0.13 : 0.075),
+                        Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06),
                         lineWidth: 0.5
                     )
                     .allowsHitTesting(false)

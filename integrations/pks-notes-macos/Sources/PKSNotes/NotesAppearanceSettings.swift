@@ -393,7 +393,7 @@ private struct ThemeSwatchCard: View {
                         .font(.system(size: 10.5, weight: .regular))
                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                     Text(title)
-                        .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer(minLength: 2)

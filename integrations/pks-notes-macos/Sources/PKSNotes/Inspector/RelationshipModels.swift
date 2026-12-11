@@ -107,8 +107,7 @@ struct RelationshipRowButton: View {
                 }
             } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 12, weight: .medium))
+                    LeafspanIcon(systemName: symbol, size: 14)
                         .foregroundStyle(isHovered ? .primary : .secondary)
                         .frame(width: 16)
                     VStack(alignment: .leading, spacing: 2) {
@@ -136,8 +135,7 @@ struct RelationshipRowButton: View {
 
             if isHovered, let secondaryActionSymbol, let onSecondaryAction {
                 Button(action: onSecondaryAction) {
-                    Image(systemName: secondaryActionSymbol)
-                        .font(.system(size: 11, weight: .medium))
+                    LeafspanIcon(systemName: secondaryActionSymbol, size: 12.5)
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
                         .background(

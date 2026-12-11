@@ -9,6 +9,7 @@ struct WorkspaceSwitcher: View {
     let onReveal: () -> Void
     let onRefresh: () -> Void
     @Environment(\.notesLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
@@ -23,12 +24,23 @@ struct WorkspaceSwitcher: View {
         VStack(spacing: 0) {
             if vaults.count > 1 || (vaults.count == 1 && vaults[0].path != currentPath) {
                 if vaults.count > 5 {
-                    TextField(language.text("Search workspaces…"), text: $query)
-                        .textFieldStyle(.plain)
-                        .accessibilityIdentifier("pks-workspace-search")
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 4)
+                    HStack(spacing: 7) {
+                        LeafspanIcon(.search, size: 13.5)
+                            .foregroundStyle(Color.primary.opacity(0.55))
+                        TextField(language.text("Search workspaces…"), text: $query)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .accessibilityIdentifier("pks-workspace-search")
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+                    .background(
+                        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
                 }
 
                 if matches.isEmpty {
@@ -39,25 +51,24 @@ struct WorkspaceSwitcher: View {
                         .frame(height: 40)
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 2) {
+                        VStack(spacing: 2) {
                             ForEach(matches) { vault in
                                 let current = vault.path == currentPath
                                 Button {
                                     if onOpen(vault) { dismiss() }
                                 } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: current ? "folder.fill" : "folder")
-                                            .font(.system(size: 13, weight: .medium))
-                                            .foregroundStyle(.secondary)
+                                        LeafspanIcon(.folder, size: 15)
+                                            .foregroundStyle(current ? Color.accentColor : Color.primary.opacity(0.65))
                                             .frame(width: 18)
                                         Text(vault.name)
-                                            .font(.system(size: 12.5, weight: current ? .semibold : .regular))
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(current ? .primary : Color.primary.opacity(0.88))
                                             .lineLimit(1)
                                             .truncationMode(.middle)
                                         Spacer(minLength: 8)
                                         if current {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 10, weight: .semibold))
+                                            LeafspanIcon(.check, size: 14)
                                                 .foregroundStyle(Color.accentColor)
                                         }
                                     }
@@ -78,19 +89,25 @@ struct WorkspaceSwitcher: View {
                     .scrollIndicators(.hidden)
                     .frame(height: min(220, CGFloat(matches.count) * 38 + 12))
                 }
-                Divider()
+                Rectangle()
+                    .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                    .frame(height: 0.5)
             }
 
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Button {
                     dismiss()
                     onAdd()
                 } label: {
-                    Label(language.text("Add Workspace…"), systemImage: "folder.badge.plus")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .frame(height: 30)
+                    HStack(spacing: 7) {
+                        LeafspanIcon(.folderPlus, size: 15)
+                            .foregroundStyle(Color.primary.opacity(0.72))
+                        Text(language.text("Add Workspace…"))
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .frame(height: 30)
                 }
                 .buttonStyle(WorkspaceChoiceStyle(selected: false))
                 .accessibilityIdentifier("pks-workspace-add")
@@ -99,8 +116,8 @@ struct WorkspaceSwitcher: View {
                     dismiss()
                     onManage()
                 } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 11.5, weight: .medium))
+                    LeafspanIcon(.slidersHorizontal, size: 15)
+                        .foregroundStyle(Color.primary.opacity(0.72))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(WorkspaceChoiceStyle(selected: false))
@@ -113,8 +130,8 @@ struct WorkspaceSwitcher: View {
                         dismiss()
                         onReveal()
                     } label: {
-                        Image(systemName: "arrow.up.forward.app")
-                            .font(.system(size: 11.5, weight: .medium))
+                        LeafspanIcon(.externalLink, size: 15)
+                            .foregroundStyle(Color.primary.opacity(0.72))
                             .frame(width: 28, height: 28)
                     }
                     .buttonStyle(WorkspaceChoiceStyle(selected: false))
@@ -126,8 +143,8 @@ struct WorkspaceSwitcher: View {
                         dismiss()
                         onRefresh()
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11.5, weight: .medium))
+                        LeafspanIcon(.rotateCw, size: 15)
+                            .foregroundStyle(Color.primary.opacity(0.72))
                             .frame(width: 28, height: 28)
                     }
                     .buttonStyle(WorkspaceChoiceStyle(selected: false))
@@ -139,8 +156,6 @@ struct WorkspaceSwitcher: View {
             .padding(7)
         }
         .frame(width: 286)
-        .leafspanTransientPanelSurface(cornerRadius: 13)
-        .padding(1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(language.text("Workspace"))
         .accessibilityIdentifier("pks-workspace-switcher")

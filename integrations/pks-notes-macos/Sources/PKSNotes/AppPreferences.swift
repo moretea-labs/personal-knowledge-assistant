@@ -684,6 +684,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Link target not available in this directory.": "当前目录中找不到链接目标。",
         "Link target not available or is ambiguous in this directory.": "当前目录中的链接目标不存在或不唯一。",
         "Links": "链接",
+        "Outline": "大纲",
         "Mind Map overview": "思维导图概览",
         "MindNode topics, notes and supported PDF attachments imported. Images and PDFs are copied into the new note; original layout, styling, tasks and cross-connections remain in the source.": "已导入 MindNode 主题、备注和支持的 PDF 附件。图片和 PDF 会复制到新笔记中；原始布局、样式、任务和交叉连接仍保留在源文件中。",
         "Note": "笔记",

@@ -54,7 +54,6 @@ struct InspectorPanelView: View {
     var onLoadMoreCloudBacklinks: (() -> Void)? = nil
 
     @State private var selectedAnnotationColorFilter: PDFHighlightColor?
-    @Namespace private var inspectorTabNamespace
 
     var body: some View {
         auxiliaryListPanel
@@ -149,7 +148,7 @@ struct InspectorPanelView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(selected ? theme.brandAccent : .secondary)
                 Text(title.isEmpty ? badge : title)
-                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(selected ? .primary : .secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -197,53 +196,23 @@ struct InspectorPanelView: View {
 
     private var relationshipsPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                if hasPrimaryInspectorContent {
-                    auxiliaryInspectorSwitcher
-                } else {
-                    Text(language.text("Relationships"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                }
-                Spacer()
-                if relationshipState.loadingBacklinks || relationshipState.loadingRelated {
-                    ProgressView().controlSize(.small)
-                }
-                LeafspanHoverIconButton(
-                    symbol: "xmark",
-                    size: 24,
-                    cornerRadius: 6,
-                    symbolSize: 11
-                ) {
-                    showingBacklinks = false
-                }
-                .accessibilityLabel(language.text("Close"))
-            }
-            .padding(.horizontal, 12)
-            .frame(height: NotesGeometry.secondaryToolbarHeight)
-            .background(theme.chromeToolbarSurface(for: colorScheme))
-
-            Rectangle()
-                .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                .frame(height: 0.5)
-
-            dualPaneSourceBar
-
             if inspectedIsEmptyPicker {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(language.text("Choose a file in this pane to view its outline and links."))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(16)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                Text(language.text("Choose a file in this pane to view its outline and links."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
             } else {
-            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 4)
-                    Label(inspectedDocumentTitle ?? model.title, systemImage: inspectedDocumentIcon)
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
+                    HStack(spacing: 7) {
+                        LeafspanIcon(systemName: inspectedDocumentIcon, size: 15)
+                            .foregroundStyle(Color.primary.opacity(0.72))
+                        Text(inspectedDocumentTitle ?? model.title)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
                 if inspectedIsMarkdown {
                     relationshipSectionTitle(language.text("Links from this note"))
                     if outgoingLinkPresentations.isEmpty {
@@ -424,44 +393,44 @@ struct InspectorPanelView: View {
                 }
             }
             .padding(.trailing, 10)
-            }
-            .scrollIndicators(.hidden)
+            .padding(.bottom, 16)
             .accessibilityIdentifier("pks-relationships-scroll")
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func inspectorTabPill(selected: Bool) -> some View {
+        Capsule()
+            .fill(
+                colorScheme == .dark
+                    ? Color.white.opacity(0.15)
+                    : Color.white.opacity(0.92)
+            )
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+                radius: 3,
+                x: 0,
+                y: 1
+            )
+            .opacity(selected ? 1 : 0)
+            .allowsHitTesting(false)
     }
 
     private var auxiliaryInspectorSwitcher: some View {
         HStack(spacing: 2) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                    showingOutline = true
-                    showingBacklinks = false
-                    showingPDFAnnotations = false
-                }
+                showingOutline = true
+                showingBacklinks = false
+                showingPDFAnnotations = false
             } label: {
                 Text(language.text(showingMindMap ? "Node Details" : "Outline"))
-                    .font(.system(size: 11.5, weight: showingOutline ? .semibold : .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(showingOutline ? .primary : .secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background {
-                        if showingOutline {
-                            Capsule()
-                                .fill(
-                                    colorScheme == .dark
-                                        ? Color.white.opacity(0.15)
-                                        : Color.white.opacity(0.92)
-                                )
-                                .shadow(
-                                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
-                                    radius: 3,
-                                    x: 0,
-                                    y: 1
-                                )
-                                .matchedGeometryEffect(id: "inspector-tab", in: inspectorTabNamespace)
-                        }
+                        inspectorTabPill(selected: showingOutline)
                     }
                     .contentShape(Capsule())
             }
@@ -472,35 +441,19 @@ struct InspectorPanelView: View {
                 let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count
                 let isChinese = language.resolved == .simplifiedChinese
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        showingPDFAnnotations = true
-                        showingOutline = false
-                        showingBacklinks = false
-                    }
+                    showingPDFAnnotations = true
+                    showingOutline = false
+                    showingBacklinks = false
                 } label: {
                     Text(count > 0
                          ? "\(isChinese ? "批注" : "Notes") (\(count))"
                          : (isChinese ? "批注" : "Notes"))
-                        .font(.system(size: 11.5, weight: showingPDFAnnotations ? .semibold : .medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(showingPDFAnnotations ? .primary : .secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background {
-                            if showingPDFAnnotations {
-                                Capsule()
-                                    .fill(
-                                        colorScheme == .dark
-                                            ? Color.white.opacity(0.15)
-                                            : Color.white.opacity(0.92)
-                                    )
-                                    .shadow(
-                                        color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
-                                        radius: 3,
-                                        x: 0,
-                                        y: 1
-                                    )
-                                    .matchedGeometryEffect(id: "inspector-tab", in: inspectorTabNamespace)
-                            }
+                            inspectorTabPill(selected: showingPDFAnnotations)
                         }
                         .contentShape(Capsule())
                 }
@@ -510,14 +463,11 @@ struct InspectorPanelView: View {
 
             Button {
                 if ProAccess.allows(.relationships, unlocked: purchases.unlocked) {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        showingOutline = false
-                        showingPDFAnnotations = false
-                        showingBacklinks = true
-                    }
-                    if let onRefreshRelationships {
-                        onRefreshRelationships()
-                    } else {
+                    let wasShowingBacklinks = showingBacklinks
+                    showingOutline = false
+                    showingPDFAnnotations = false
+                    showingBacklinks = true
+                    if !wasShowingBacklinks, onRefreshRelationships == nil {
                         model.loadRelationships()
                     }
                 } else {
@@ -525,183 +475,172 @@ struct InspectorPanelView: View {
                 }
             } label: {
                 Text(language.text("Links"))
-                    .font(.system(size: 11.5, weight: showingBacklinks ? .semibold : .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(showingBacklinks ? .primary : .secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background {
-                        if showingBacklinks {
-                            Capsule()
-                                .fill(
-                                    colorScheme == .dark
-                                        ? Color.white.opacity(0.15)
-                                        : Color.white.opacity(0.92)
-                                )
-                                .shadow(
-                                    color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
-                                    radius: 3,
-                                    x: 0,
-                                    y: 1
-                                )
-                                .matchedGeometryEffect(id: "inspector-tab", in: inspectorTabNamespace)
-                        }
+                        inspectorTabPill(selected: showingBacklinks)
                     }
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
         }
         .padding(2.5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(
+            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
+            in: Capsule()
+        )
         .overlay {
             Capsule()
                 .strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.08),
+                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.05),
                     lineWidth: 0.5
                 )
                 .allowsHitTesting(false)
         }
+        .transaction { $0.animation = nil }
+    }
+
+    private var primaryInspectorPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if inspectedIsEmptyPicker {
+                Text(language.text("Choose a file in this pane to view its outline and links."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if showingMindMap && inspectedPane == .primary {
+                mindMapInspectorDetailsContent
+            } else if inspectedPDFURL != nil {
+                pdfInspectorOutlineContent
+            } else if !inspectedIsMarkdown {
+                Text(language.text("No outline for this file type."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if outlineHeadings.isEmpty {
+                Text(language.text("No document outline"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                        ForEach(outlineHeadings) { heading in
+                            let indent = CGFloat(max(0, min(heading.level - 1, 4))) * 12
+                            LeafspanHoverContainer { isHovered in
+                                Button {
+                                    onJumpToOutlineHeading(heading)
+                                    if auxiliaryListPresentation == "sheet" { showingOutline = false }
+                                } label: {
+                                    Text(heading.title)
+                                        .font(.system(
+                                            size: heading.level == 1 ? 13 : 12.5,
+                                            weight: heading.level == 1 ? .semibold : (heading.level == 2 ? .medium : .regular)
+                                        ))
+                                        .foregroundStyle(heading.level <= 2 ? .primary : .secondary)
+                                        .lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.leading, 12 + indent)
+                                        .padding(.trailing, 12)
+                                        .padding(.vertical, heading.level == 1 ? 8 : 6)
+                                        .background(
+                                            isHovered
+                                                ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
+                                                : .clear,
+                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        )
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("pks-outline-heading-\(heading.id)")
+                            }
+                        }
+                    }
+                .padding(.leading, 10)
+                .padding(.trailing, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 18)
+                .accessibilityIdentifier("pks-outline-list")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private var auxiliaryListPanel: some View {
-        Group {
-            if showingOutline {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 8) {
-                        auxiliaryInspectorSwitcher
-                        Spacer()
-                        LeafspanHoverIconButton(
-                            symbol: "xmark",
-                            size: 24,
-                            cornerRadius: 6,
-                            symbolSize: 11
-                        ) {
-                            showingOutline = false
-                        }
-                        .accessibilityLabel(language.text("Close"))
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                        .frame(height: 0.5)
-
-                    dualPaneSourceBar
-
-                    if inspectedIsEmptyPicker {
-                        Text(language.text("Choose a file in this pane to view its outline and links."))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    } else if showingMindMap && inspectedPane == .primary {
-                        mindMapInspectorDetailsContent
-                    } else if inspectedPDFURL != nil {
-                        pdfInspectorOutlineContent
-                    } else if !inspectedIsMarkdown {
-                        Text(language.text("No outline for this file type."))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    } else if outlineHeadings.isEmpty {
-                        Text(language.text("No document outline"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    } else {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 2) {
-                                ForEach(outlineHeadings) { heading in
-                                    let indent = CGFloat(max(0, min(heading.level - 1, 4))) * 12
-                                    LeafspanHoverContainer { isHovered in
-                                        Button {
-                                            onJumpToOutlineHeading(heading)
-                                            if auxiliaryListPresentation == "sheet" { showingOutline = false }
-                                        } label: {
-                                            Text(heading.title)
-                                                .font(.system(
-                                                    size: heading.level == 1 ? 13 : 12.5,
-                                                    weight: heading.level == 1 ? .semibold : (heading.level == 2 ? .medium : .regular)
-                                                ))
-                                                .foregroundStyle(heading.level <= 2 ? .primary : .secondary)
-                                                .lineLimit(2)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.leading, 12 + indent)
-                                                .padding(.trailing, 12)
-                                                .padding(.vertical, heading.level == 1 ? 8 : 6)
-                                                .background(
-                                                    isHovered
-                                                        ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                                                        : .clear,
-                                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                )
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityIdentifier("pks-outline-heading-\(heading.id)")
-                                    }
-                                }
-                            }
-                            .padding(.leading, 10)
-                            .padding(.trailing, 18)
-                            .padding(.top, 6)
-                            .padding(.bottom, 18)
-                        }
-                        .scrollIndicators(.hidden)
-                        .accessibilityIdentifier("pks-outline-list")
-                    }
-                }
-            } else if showingPDFAnnotations, let pdf = inspectedPDFURL {
-                pdfAnnotationsPanel(pdf: pdf)
-            } else if showingBacklinks {
-                relationshipsPanel
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThinMaterial)
-        .background(theme.canvas.opacity(colorScheme == .dark ? 0.48 : 0.58))
-        .accessibilityIdentifier("pks-auxiliary-list-panel")
-    }
-
-    private func pdfAnnotationsPanel(pdf: URL) -> some View {
-        let isChinese = language.resolved == .simplifiedChinese
-        let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
-        let filtered = selectedAnnotationColorFilter == nil
-            ? allItems
-            : allItems.filter { $0.color == selectedAnnotationColorFilter }
-
+        let isRefreshingLinks = showingBacklinks
+            && (relationshipState.loadingBacklinks || relationshipState.loadingRelated)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                auxiliaryInspectorSwitcher
+                if showingBacklinks && !hasPrimaryInspectorContent {
+                    Text(language.text("Relationships"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                } else {
+                    auxiliaryInspectorSwitcher
+                }
                 Spacer()
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 16, height: 16)
+                    .opacity(isRefreshingLinks ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(!isRefreshingLinks)
                 LeafspanHoverIconButton(
                     symbol: "xmark",
                     size: 24,
                     cornerRadius: 6,
-                    symbolSize: 11
+                    symbolSize: 13
                 ) {
+                    showingOutline = false
+                    showingBacklinks = false
                     showingPDFAnnotations = false
                 }
                 .accessibilityLabel(language.text("Close"))
             }
             .padding(.horizontal, 12)
-            .frame(height: NotesGeometry.secondaryToolbarHeight)
-            .background(theme.chromeToolbarSurface(for: colorScheme))
-
-            Rectangle()
-                .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                .frame(height: 0.5)
+            .frame(height: NotesGeometry.auxiliaryPanelHeaderHeight)
 
             dualPaneSourceBar
 
-            HStack(spacing: 6) {
+            if showingPDFAnnotations, let pdf = inspectedPDFURL {
+                pdfAnnotationsFilterBar(pdf: pdf)
+            }
+
+            // Single persistent ScrollView: avoids both destroying/recreating NSScrollView
+            // and stacking overlapping NSScrollViews in a ZStack (which causes layer flush flicker).
+            ScrollView(.vertical) {
+                Group {
+                    if showingOutline {
+                        primaryInspectorPane
+                    } else if showingPDFAnnotations, let pdf = inspectedPDFURL {
+                        pdfAnnotationsListContent(pdf: pdf)
+                    } else {
+                        relationshipsPanel
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .transaction { $0.animation = nil }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.canvas)
+        .accessibilityIdentifier("pks-auxiliary-list-panel")
+    }
+
+    private func pdfAnnotationsFilterBar(pdf: URL) -> some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
+
+        return HStack(spacing: 6) {
                 Button {
                     selectedAnnotationColorFilter = nil
                 } label: {
                     Text(isChinese ? "全部" : "All")
-                        .font(.system(size: 11, weight: selectedAnnotationColorFilter == nil ? .semibold : .regular))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(selectedAnnotationColorFilter == nil ? .primary : .secondary)
                         .padding(.horizontal, 8)
                         .frame(height: 22)
@@ -741,8 +680,7 @@ struct InspectorPanelView: View {
                         onExportPDFAnnotations()
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "doc.badge.plus")
-                                .font(.system(size: 10.5, weight: .regular))
+                            LeafspanIcon(systemName: "doc.badge.plus", size: 12)
                             Text(isChinese ? "汇总为笔记" : "Export Note")
                                 .font(.system(size: 11, weight: .medium))
                         }
@@ -760,29 +698,37 @@ struct InspectorPanelView: View {
                     .accessibilityIdentifier("pks-pdf-export-annotations")
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
 
-            if filtered.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(allItems.isEmpty
-                         ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
-                         : (isChinese ? "该颜色下暂无批注" : "No highlights in this color"))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    if allItems.isEmpty {
-                        Text(isChinese
-                             ? "选中 PDF 文字后，在底部悬浮栏点颜色圆点即可原位高亮或添加批注。"
-                             : "Select text in the PDF and pick a highlight color in the floating bar.")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
+    @ViewBuilder
+    private func pdfAnnotationsListContent(pdf: URL) -> some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
+        let filtered = selectedAnnotationColorFilter == nil
+            ? allItems
+            : allItems.filter { $0.color == selectedAnnotationColorFilter }
+
+        if filtered.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(allItems.isEmpty
+                     ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
+                     : (isChinese ? "该颜色下暂无批注" : "No highlights in this color"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                if allItems.isEmpty {
+                    Text(isChinese
+                         ? "选中 PDF 文字后，在底部悬浮栏点颜色圆点即可原位高亮或添加批注。"
+                         : "Select text in the PDF and pick a highlight color in the floating bar.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
                         ForEach(filtered) { item in
                             LeafspanHoverContainer { isHovered in
                                 VStack(alignment: .leading, spacing: 6) {
@@ -813,8 +759,7 @@ struct InspectorPanelView: View {
                                                     Button {
                                                         pdfAnnotationStore.delete(id: item.id, for: pdf, in: model.root)
                                                     } label: {
-                                                        Image(systemName: "trash")
-                                                            .font(.system(size: 10.5, weight: .regular))
+                                                        LeafspanIcon(systemName: "trash", size: 12)
                                                             .foregroundStyle(.secondary)
                                                     }
                                                     .buttonStyle(.plain)
@@ -836,14 +781,11 @@ struct InspectorPanelView: View {
                             }
                         }
                     }
-                    .padding(.leading, 10)
-                    .padding(.trailing, 18)
-                    .padding(.top, 4)
-                    .padding(.bottom, 18)
-                }
-                .scrollIndicators(.hidden)
-                .accessibilityIdentifier("pks-pdf-annotations-list")
-            }
+            .padding(.leading, 10)
+            .padding(.trailing, 18)
+            .padding(.top, 4)
+            .padding(.bottom, 18)
+            .accessibilityIdentifier("pks-pdf-annotations-list")
         }
     }
 
@@ -856,8 +798,7 @@ struct InspectorPanelView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2) {
                     ForEach(pdfReaderController.outline) { entry in
                         let indent = CGFloat(max(0, min(entry.depth, 4))) * 12
                         LeafspanHoverContainer { isHovered in
@@ -895,13 +836,42 @@ struct InspectorPanelView: View {
                         }
                     }
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, 18)
-                .padding(.top, 6)
-                .padding(.bottom, 18)
-            }
-            .scrollIndicators(.hidden)
+            .padding(.leading, 10)
+            .padding(.trailing, 18)
+            .padding(.top, 6)
+            .padding(.bottom, 18)
             .accessibilityIdentifier("pks-pdf-inspector-outline-list")
+        }
+    }
+
+    @ViewBuilder
+    private func mindMapActionRow(
+        title: String,
+        symbol: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        LeafspanHoverContainer { isHovered in
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    LeafspanIcon(systemName: symbol, size: 15)
+                        .foregroundStyle(isHovered ? Color.primary : Color.secondary)
+                        .frame(width: 16, height: 16)
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(isHovered ? Color.primary : Color.primary.opacity(0.84))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    isHovered
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
+                        : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -912,125 +882,117 @@ struct InspectorPanelView: View {
         if let node = activeNode {
             let presentation = MindMapOutline.presentation(for: node.title)
             let notes = presentation.body
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(MindMapTitleEmphasis.display(presentation.title))
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
                         Text("\(language.text("Level")) \(node.depth + 1)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.tertiary)
                     }
-
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                        .frame(height: 0.5)
+                    .padding(.horizontal, 4)
 
                     if !notes.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(language.text("Notes"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                            Text(language.text("Notes").uppercased())
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                             Text(notes)
-                                .font(.system(size: 13))
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .padding(.horizontal, 4)
                     }
 
                     if !presentation.links.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(language.text("Linked Sources"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(language.text("Linked Sources").uppercased())
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 4)
+                                .padding(.bottom, 2)
                             ForEach(Array(presentation.links.enumerated()), id: \.offset) { _, link in
-                                Button {
-                                    _ = model.openKnowledgeLink(
-                                        link.target,
-                                        onUnresolved: { onBeginLinkRepair(link.target) }
-                                    )
-                                } label: {
-                                    Label(link.label, systemImage: "link")
-                                        .font(.system(size: 12.5))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .lineLimit(2)
+                                LeafspanHoverContainer { isHovered in
+                                    Button {
+                                        _ = model.openKnowledgeLink(
+                                            link.target,
+                                            onUnresolved: { onBeginLinkRepair(link.target) }
+                                        )
+                                    } label: {
+                                        HStack(spacing: 7) {
+                                            LeafspanIcon(systemName: "link", size: 14)
+                                                .foregroundStyle(isHovered ? theme.brandAccent : .secondary)
+                                                .frame(width: 16, height: 16)
+                                            Text(link.label)
+                                                .font(.system(size: 12.5))
+                                                .foregroundStyle(isHovered ? theme.brandAccent : .primary)
+                                                .lineLimit(2)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            isHovered
+                                                ? Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045)
+                                                : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        )
+                                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(link.target)
                                 }
-                                .buttonStyle(.link)
-                                .help(link.target)
                             }
                         }
                     }
 
                     if notes.isEmpty && presentation.links.isEmpty {
                         Text(language.text("No attached notes or links"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 4)
                     }
 
-                    Rectangle()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                        .frame(height: 0.5)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button {
+                    VStack(alignment: .leading, spacing: 2) {
+                        mindMapActionRow(
+                            title: language.text("Link Note"),
+                            symbol: "doc.text"
+                        ) {
                             onBeginMindMapLink(node.id, false)
-                        } label: {
-                            Label(language.text("Link Note"), systemImage: "doc.text")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                )
                         }
-                        .buttonStyle(.plain)
 
-                        Button {
+                        mindMapActionRow(
+                            title: language.text("Link Section"),
+                            symbol: "list.bullet.indent"
+                        ) {
                             onBeginMindMapLink(node.id, true)
-                        } label: {
-                            Label(language.text("Link Section"), systemImage: "text.badge.plus")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                )
                         }
-                        .buttonStyle(.plain)
 
-                        Button {
+                        mindMapActionRow(
+                            title: language.text("Show in Markdown"),
+                            symbol: "square.and.pencil"
+                        ) {
                             if model.isAnonymousDraft {
                                 model.message = language.text("Save the mind map before using note links or source navigation.")
                             } else {
                                 onRevealMarkdownLine(node.id)
                             }
-                        } label: {
-                            Label(language.text("Show in Markdown"), systemImage: "text.cursor")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(
-                                    Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
-                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                )
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.top, 2)
                 }
-                .padding(14)
-            }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .accessibilityIdentifier("pks-mind-map-inspector-details")
         } else {
             Text(language.text("Select a node to inspect its details."))
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
