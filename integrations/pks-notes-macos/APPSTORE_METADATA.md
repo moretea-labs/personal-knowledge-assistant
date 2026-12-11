@@ -16,7 +16,13 @@ This file is the submission-copy authority for the first macOS App Store release
 - First macOS version: `1.0`; source candidate build number `3` (not uploaded). Existing uploaded build `2` is older and not a verified candidate for the latest source.
 - Sign-in required: No
 
-## Current App Store Connect draft state (live recheck 2026-11-24)
+## Current App Store Connect draft state (live recheck 2026-12-11)
+
+- User-authorized configuration copied the real review contact from TempoVela's released `1.2` version on the same Apple team. Leafspan review detail `dfe0c57e-c386-403c-8d7f-5a6b79922b99` now has complete contact information, `demoAccountRequired=false`, and Leafspan-specific review notes. Private contact values remain in App Store Connect.
+- Copyright is `© 2026 Guilian Zhang`, matching TempoVela. Browser reload verified the saved contact, copyright, no-login setting and notes.
+- Official release preflight now reports only **no App Store build assigned to version 1.0** as its explicit blocker. It still does not certify all submission requirements. The Mac product page has **0/10 screenshots**; IAP `6831933705` is still `MISSING_METADATA`. No build upload, submission or publication occurred.
+
+### Historical preflight (2026-11-24)
 
 - App Info en-US localization is `Leafspan` with subtitle `Local Markdown & Mind Maps`; the Privacy Policy URL points to the current `main` branch.
 - macOS version `1.0` remains `PREPARE_FOR_SUBMISSION`. Its existing en-US version localization now matches the Leafspan description, keywords, promotional text, and Support URL in this file.
@@ -31,14 +37,12 @@ This file is the submission-copy authority for the first macOS App Store release
 
 ## Required external values before submission
 
-These values must be real, public, and verified before creating the final submission:
+These values must be real and verified before creating the final submission; only the support and privacy URLs must be public:
 
 - Support URL: `https://github.com/moretea-labs/personal-knowledge-assistant/blob/main/SUPPORT.md` — **VERIFIED public (HTTP 200, 2026-11-08)**
 - Privacy Policy URL: `https://github.com/moretea-labs/personal-knowledge-assistant/blob/main/PRIVACY.md` — **VERIFIED public (HTTP 200, 2026-11-08)**
-- App Review contact name: **REQUIRED**
-- App Review contact email: **REQUIRED**
-- App Review contact phone in international format: **REQUIRED**
-- Copyright owner/year: **REQUIRED**
+- App Review contact name/email/international phone: **CONFIGURED and read-back verified in ASC, 2026-12-11**
+- Copyright owner/year: `© 2026 Guilian Zhang` — **CONFIGURED and read-back verified, 2026-12-11**
 - Final App Store Connect SKU: `pks-notes-mac-2026` — **VERIFIED**
 
 Do not invent placeholders in App Store Connect.

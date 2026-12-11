@@ -9,6 +9,30 @@ private final class MarkdownUndoProbe: NSObject {
 }
 
 final class MarkdownEditingTests: XCTestCase {
+    @MainActor
+    func testConfiguredEditorRecordsNativeTypingUndoAndRedo() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
+            styleMask: [], backing: .buffered, defer: true
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 240))
+        window.contentView = textView
+        window.makeFirstResponder(textView)
+        NotesGeometry.configureMarkdownEditorTextView(textView)
+        XCTAssertTrue(textView.allowsUndo)
+        textView.string = "Original"
+        textView.insertText("a", replacementRange: NSRange(location: 8, length: 0))
+
+        let undo = try XCTUnwrap(textView.undoManager)
+        XCTAssertEqual(textView.string, "Originala")
+        XCTAssertTrue(undo.canUndo)
+        undo.undo()
+        XCTAssertEqual(textView.string, "Original")
+        XCTAssertTrue(undo.canRedo)
+        undo.redo()
+        XCTAssertEqual(textView.string, "Originala")
+    }
+
     func testEmphasisCommandsToggleLiveSelectionAndKeepCombinedStyles() {
         let source = "😀 重要"
         let selection = (source as NSString).range(of: "重要")

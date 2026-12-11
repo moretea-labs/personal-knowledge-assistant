@@ -217,5 +217,25 @@ echo '{{"documents":10,"chunks":20,"searchEngine":"native"}}'
         self.assertEqual(int(curl_counter.read_text(encoding="utf-8")), 2)
 
 
+class MacOSAppBundleScriptsTest(unittest.TestCase):
+    def test_app_install_and_appstore_scripts_syntax_and_rich_render_guard(self) -> None:
+        scripts = [
+            REPO_ROOT / "integrations" / "pks-notes-macos" / "scripts" / "install-macos.sh",
+            REPO_ROOT / "integrations" / "pks-notes-macos" / "scripts" / "package-appstore.sh",
+        ]
+        for script in scripts:
+            syntax = subprocess.run(
+                ["bash", "-n", str(script)],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(syntax.returncode, 0, f"{script}: {syntax.stderr}")
+            text = script.read_text(encoding="utf-8")
+            self.assertIn("LeafspanShared_LeafspanShared.bundle/Contents/Resources/RichRender", text)
+            for asset in ("mermaid.min.js", "katex.min.js", "katex.min.css"):
+                self.assertIn(asset, text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -70,6 +70,8 @@ enum NotesGeometry {
     static let selectionCorner: CGFloat = 9
 
     static func configureMarkdownEditorTextView(_ textView: NSTextView) {
+        // Both primary and secondary TextEditor hosts must record native edits.
+        textView.allowsUndo = true
         textView.textContainerInset = NSSize(width: 0, height: markdownSectionVerticalInset)
         textView.textContainer?.lineFragmentPadding = markdownLineFragmentPadding
         // Enable non-contiguous glyph layout so jumping/scrolling in long Markdown notes

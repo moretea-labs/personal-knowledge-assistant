@@ -55,6 +55,14 @@ for bundle in "$source_root/.build/release/"*.bundle; do
   [[ "$(basename "$bundle")" == *Tests.bundle ]] && continue
   cp -R "$bundle" "$staging/Contents/Resources/"
 done
+# Bundle.module traps if its SwiftPM resource bundle is absent after packaging.
+rich_assets="$staging/Contents/Resources/LeafspanShared_LeafspanShared.bundle/Contents/Resources/RichRender"
+for asset in mermaid.min.js katex.min.js katex.min.css; do
+  test -s "$rich_assets/$asset" || {
+    echo "Installed Leafspan rich-render resource is missing: $asset" >&2
+    exit 11
+  }
+done
 cp "$binary" "$staging/Contents/MacOS/PKSNotes"
 chmod 755 "$staging/Contents/MacOS/PKSNotes"
 cp "$source_root/Resources/Info.plist" "$staging/Contents/Info.plist"
