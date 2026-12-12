@@ -475,3 +475,7 @@
 "Create Starter Guide" = "创建上手指南";
 "Tags" = "标签";
 "Clear Tag Filter" = "清除标签筛选";
+"New from Template" = "从模板新建";
+"Create Starter Templates" = "创建示例模板";
+"Add Starter Templates" = "补充示例模板";
+"Created starter templates in Templates/" = "已在 Templates/ 创建示例模板";

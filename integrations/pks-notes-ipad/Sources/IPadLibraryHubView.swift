@@ -808,6 +808,36 @@ struct IPadLibraryHubView: View {
                     Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
                 }
                 .accessibilityIdentifier("leafspan.library.newTextNote")
+                Menu {
+                    if workspace.availableTemplates.isEmpty {
+                        Button {
+                            workspace.seedStarterTemplates()
+                            showShelfToast(String(localized: "Created starter templates in Templates/"))
+                        } label: {
+                            Label(String(localized: "Create Starter Templates"), systemImage: "doc.on.doc")
+                        }
+                    } else {
+                        ForEach(workspace.availableTemplates) { template in
+                            Button {
+                                if let doc = workspace.createNoteFromTemplate(template, inDirectory: currentFolder?.url) {
+                                    onOpenDocument(doc)
+                                }
+                            } label: {
+                                Label(template.name, systemImage: "doc.text")
+                            }
+                        }
+                        Divider()
+                        Button {
+                            workspace.seedStarterTemplates()
+                            showShelfToast(String(localized: "Created starter templates in Templates/"))
+                        } label: {
+                            Label(String(localized: "Add Starter Templates"), systemImage: "doc.on.doc")
+                        }
+                    }
+                } label: {
+                    Label(String(localized: "New from Template"), systemImage: "doc.on.doc")
+                }
+                .accessibilityIdentifier("leafspan.library.newFromTemplate")
                 Button { onCreateHandwritten(currentFolder?.url) } label: {
                     Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
                 }

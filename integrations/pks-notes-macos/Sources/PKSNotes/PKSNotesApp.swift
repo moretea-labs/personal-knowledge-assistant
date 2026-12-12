@@ -2814,6 +2814,63 @@ struct NotesWindow: View {
         }
     }
 
+    private var workspaceTemplates: [LeafspanNoteTemplate] {
+        guard let root = model.root else { return [] }
+        return LeafspanTemplateKit.discoverTemplates(in: root)
+    }
+
+    private func createNoteFromTemplateInWorkspace(_ template: LeafspanNoteTemplate) {
+        guard let root = model.root else {
+            model.chooseWorkspace()
+            return
+        }
+        let targetDir: URL
+        if let selected = model.selected {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: selected.path, isDirectory: &isDir), isDir.boolValue {
+                targetDir = selected
+            } else {
+                targetDir = selected.deletingLastPathComponent()
+            }
+        } else {
+            targetDir = root
+        }
+        do {
+            let createdURL = try LeafspanTemplateKit.createNote(
+                from: template,
+                in: targetDir,
+                workspaceRoot: root,
+                title: template.name
+            )
+            model.refresh()
+            sidebarTab = .notes
+            showingMindMap = false
+            setReadingMode(.edit)
+            model.openFile(createdURL)
+        } catch {
+            model.message = error.localizedDescription
+        }
+    }
+
+    private func seedStarterTemplatesInWorkspace() {
+        guard let root = model.root else {
+            model.chooseWorkspace()
+            return
+        }
+        let preferChinese = language.resolved == .simplifiedChinese
+        do {
+            _ = try LeafspanTemplateKit.seedStarterTemplates(in: root, preferChinese: preferChinese)
+            let folder = LeafspanTemplateKit.templatesDirectory(in: root)
+            expandedFolderPaths.insert(folder.standardizedFileURL.path)
+            model.refresh()
+            model.message = preferChinese
+                ? "已在 Templates/ 创建示例模板"
+                : "Created starter templates in Templates/"
+        } catch {
+            model.message = error.localizedDescription
+        }
+    }
+
     private func createStarterGuideInWorkspace() {
         guard let root = model.root else {
             model.chooseWorkspace()
@@ -5344,6 +5401,24 @@ struct NotesWindow: View {
                     Menu {
                         Button(language.text("New Note"), systemImage: "square.and.pencil") {
                             beginNewNote()
+                        }
+                        Menu(language.resolved == .simplifiedChinese ? "从模板新建" : "New from Template", systemImage: "doc.on.doc") {
+                            let templates = workspaceTemplates
+                            if templates.isEmpty {
+                                Button(language.resolved == .simplifiedChinese ? "创建示例模板 (Templates/)" : "Create Starter Templates (Templates/)") {
+                                    seedStarterTemplatesInWorkspace()
+                                }
+                            } else {
+                                ForEach(templates) { template in
+                                    Button(template.name) {
+                                        createNoteFromTemplateInWorkspace(template)
+                                    }
+                                }
+                                Divider()
+                                Button(language.resolved == .simplifiedChinese ? "补充示例模板" : "Add Starter Templates") {
+                                    seedStarterTemplatesInWorkspace()
+                                }
+                            }
                         }
                         Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
                             beginNewFolderInPreferredLocation()

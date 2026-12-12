@@ -38,6 +38,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var favoriteDocuments: [LeafspanDocument] = []
     @Published private(set) var libraryRevision: Int = 0
     @Published private(set) var tagIndex: LeafspanTagIndex = .empty
+    @Published private(set) var availableTemplates: [LeafspanNoteTemplate] = []
     private var documentsByPath: [String: LeafspanDocument] = [:]
     @Published private(set) var searchResult = LeafspanWorkspaceSearch.Result()
     @Published private(set) var isSearching = false
@@ -284,6 +285,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 self.favoriteDocuments = []
                 self.searchEntries = []
                 self.tagIndex = .empty
+                self.availableTemplates = []
                 self.searchResult = LeafspanWorkspaceSearch.Result()
                 self.libraryRevision &+= 1
                 self.errorMessage = error.localizedDescription
@@ -338,10 +340,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                         IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
                         let entries = LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
                         let builtTagIndex = LeafspanTagIndex.build(from: scanned, root: currentRoot)
+                        let discoveredTemplates = LeafspanTemplateKit.discoverTemplates(in: currentRoot)
                         let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: currentRoot)
-                        return (entries, builtTagIndex, conflicts)
+                        return (entries, builtTagIndex, discoveredTemplates, conflicts)
                     }
-                    let (builtEntries, builtTagIndex, detectedConflicts) = await withTaskCancellationHandler {
+                    let (builtEntries, builtTagIndex, discoveredTemplates, detectedConflicts) = await withTaskCancellationHandler {
                         await indexWorker.value
                     } onCancel: {
                         indexWorker.cancel()
@@ -351,6 +354,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     if self.tagIndex != builtTagIndex {
                         self.tagIndex = builtTagIndex
                         self.libraryRevision &+= 1
+                    }
+                    if self.availableTemplates != discoveredTemplates {
+                        self.availableTemplates = discoveredTemplates
                     }
                     self.unresolvedCloudConflicts = detectedConflicts
                     if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -413,10 +419,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         indexTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
-            let (builtEntries, builtTagIndex) = await Task.detached(priority: .background) {
+            let (builtEntries, builtTagIndex, discoveredTemplates) = await Task.detached(priority: .background) {
                 (
                     LeafspanSearchEntry.entries(from: snapshot, reusing: existingEntries),
-                    LeafspanTagIndex.build(from: snapshot, root: currentRoot)
+                    LeafspanTagIndex.build(from: snapshot, root: currentRoot),
+                    LeafspanTemplateKit.discoverTemplates(in: currentRoot)
                 )
             }.value
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
@@ -424,6 +431,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if self.tagIndex != builtTagIndex {
                 self.tagIndex = builtTagIndex
                 self.libraryRevision &+= 1
+            }
+            if self.availableTemplates != discoveredTemplates {
+                self.availableTemplates = discoveredTemplates
             }
             if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 self.updateSearch(self.searchQuery)
@@ -1158,6 +1168,44 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return nil
+        }
+    }
+
+    @discardableResult
+    func createNoteFromTemplate(
+        _ template: LeafspanNoteTemplate,
+        inDirectory customDir: URL? = nil,
+        title: String? = nil
+    ) -> LeafspanDocument? {
+        guard let root, let dir = customDir ?? creationDirectory() else { return nil }
+        let resolvedTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : template.name
+        do {
+            let createdURL = try LeafspanTemplateKit.createNote(
+                from: template,
+                in: dir,
+                workspaceRoot: root,
+                title: resolvedTitle
+            )
+            let doc = LeafspanDocument(url: createdURL, kind: .markdown, modifiedAt: Date())
+            applyLocalInsert(doc)
+            selectedDocument = doc
+            return doc
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func seedStarterTemplates() {
+        guard let root else { return }
+        do {
+            _ = try LeafspanTemplateKit.seedStarterTemplates(in: root)
+            availableTemplates = LeafspanTemplateKit.discoverTemplates(in: root)
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
