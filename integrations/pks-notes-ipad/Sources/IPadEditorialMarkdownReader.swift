@@ -33,7 +33,8 @@ struct IPadEditorialMarkdownReader: View {
         let stats: IPadReadingStats
 
         static func build(from markdown: String) -> PreparedContent {
-            let segments = LeafspanMarkdownRichBlockParser.segments(in: markdown)
+            let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(markdown)
+            let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
             var items: [FlatItem] = []
             items.reserveCapacity(max(16, segments.count * 4))
             for segment in segments {

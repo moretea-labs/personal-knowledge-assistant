@@ -632,7 +632,7 @@ final class LeafspanIPadUITests: XCTestCase {
             firstItem.tap()
             let backButton = app.buttons["leafspan.host.backToLibrary"]
             XCTAssertTrue(backButton.waitForExistence(timeout: 10))
-            Thread.sleep(forTimeInterval: 2.5)
+            Thread.sleep(forTimeInterval: 3.5)
             try saveShot("07_landscape_split_studio.png")
             return
         }
@@ -646,7 +646,7 @@ final class LeafspanIPadUITests: XCTestCase {
         // 2. Markdown Editorial Reader + Mermaid + KaTeX
         firstItem.tap()
         XCTAssertTrue(backButton.waitForExistence(timeout: 10))
-        Thread.sleep(forTimeInterval: 2.5)
+        Thread.sleep(forTimeInterval: 3.5)
         try saveShot("02_markdown_editorial_reader.png")
         backButton.tap()
 
