@@ -24,6 +24,7 @@ struct SidebarIconRailView: View {
                 railButton(.notes, symbol: "doc.text", title: language.text("Notes"))
                 railButton(.recent, symbol: "clock", title: language.text("Recent"))
                 railButton(.favorites, symbol: "star", title: language.text("Favorites"))
+                railButton(.tags, symbol: "number", title: language.resolved == .simplifiedChinese ? "标签" : "Tags")
             }
             .padding(.horizontal, 5)
             // Align the first 34pt navigation control with the adjacent 38pt header row (midline 19pt).

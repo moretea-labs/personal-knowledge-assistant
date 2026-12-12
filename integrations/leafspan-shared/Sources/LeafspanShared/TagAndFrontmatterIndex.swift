@@ -623,6 +623,66 @@ public struct LeafspanTagIndex: Equatable, Sendable {
         return build(fromContentsByPath: contentsByPath)
     }
 
+    /// Builds a derived index by enumerating local Markdown files directly under `root`.
+    /// Skips hidden files/folders and package bundles (`.leafnote`, `.mindnode`, `.app`, `.git`)
+    /// while enforcing symlink containment and dataless-file safety.
+    public static func build(
+        root: URL,
+        maxFiles: Int = 2000,
+        maxBytesPerFile: Int = 512 * 1024
+    ) -> LeafspanTagIndex {
+        let standardizedRoot = root.standardizedFileURL
+        let rootPath = standardizedRoot.path
+        let canonicalRootPath = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        let fm = FileManager.default
+        let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
+
+        guard let enumerator = fm.enumerator(
+            at: standardizedRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else {
+            return .empty
+        }
+
+        var contentsByPath: [String: String] = [:]
+        var inspected = 0
+
+        for case let url as URL in enumerator {
+            guard inspected < maxFiles else { break }
+            let ext = url.pathExtension.lowercased()
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isDirectory == true {
+                if skippedBundleExtensions.contains(ext) {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            guard ext == "md" || ext == "markdown" else { continue }
+            let standardized = url.standardizedFileURL
+            guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+                standardized,
+                inRootPath: rootPath,
+                canonicalRootPath: canonicalRootPath
+            ) else {
+                continue
+            }
+            guard stamp.size > 0,
+                  stamp.size <= Int64(maxBytesPerFile),
+                  !LeafspanSearchFileAccess.isDataless(standardized) else {
+                continue
+            }
+            inspected += 1
+            guard let data = try? Data(contentsOf: standardized, options: [.mappedIfSafe]),
+                  let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+                continue
+            }
+            contentsByPath[standardized.path] = text
+        }
+
+        return build(fromContentsByPath: contentsByPath)
+    }
+
     /// Pure in-memory builder from `[path: markdownContent]`.
     public static func build(fromContentsByPath contentsByPath: [String: String]) -> LeafspanTagIndex {
         var metadataByPath: [String: LeafspanDocumentMetadata] = [:]

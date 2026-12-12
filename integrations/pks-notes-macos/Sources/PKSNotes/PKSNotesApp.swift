@@ -5390,8 +5390,10 @@ struct NotesWindow: View {
                     if sidebarTab == .notes {
                         workspaceSelector
                     } else {
-                        Text(language.text(sidebarTab == .recent ? "Recent" :
-                                           sidebarTab == .favorites ? "Favorites" : "Search"))
+                        Text(sidebarTab == .tags
+                             ? (language.resolved == .simplifiedChinese ? "标签" : "Tags")
+                             : language.text(sidebarTab == .recent ? "Recent" :
+                                             sidebarTab == .favorites ? "Favorites" : "Search"))
                             .font(.system(size: 15, weight: .semibold))
                             .tracking(-0.25)
                             .lineLimit(1)
@@ -5598,6 +5600,19 @@ struct NotesWindow: View {
                         VStack(alignment: .leading, spacing: 2) {
                             savedNoteRows(model.favoriteNotes, emptyMessage: language.text("No favorite notes yet."))
                         }
+                    case .tags:
+                        SidebarTagsBrowserView(
+                            root: model.root,
+                            selectedURL: model.selected,
+                            theme: theme,
+                            onOpenFile: { note in
+                                searchFieldFocused = false
+                                openFromSidebar(note)
+                            },
+                            onPrefetchFile: { note in
+                                model.prefetchFile(note)
+                            }
+                        )
                     case .notes:
                         LazyVStack(alignment: .leading, spacing: 2) {
                     if !model.savedDrafts.isEmpty {

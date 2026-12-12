@@ -170,4 +170,30 @@ final class TagAndFrontmatterIndexTests: XCTestCase {
         XCTAssertEqual(fmHits.count, 1)
         XCTAssertEqual(fmHits.first?.title, "Guide")
     }
+
+    func testBuildFromRootDirectorySkipsHiddenAndBundles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("LeafspanTagRoot-\(UUID().uuidString)", isDirectory: true)
+        let sub = root.appendingPathComponent("Projects", isDirectory: true)
+        let hidden = root.appendingPathComponent(".hidden", isDirectory: true)
+        let bundle = root.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try fm.createDirectory(at: hidden, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let note = sub.appendingPathComponent("Roadmap.md")
+        try "---\nstatus: active\ntags: [release/v1]\n---\nBody #swift".write(to: note, atomically: true, encoding: .utf8)
+        try "#hidden-tag".write(to: hidden.appendingPathComponent("Ignore.md"), atomically: true, encoding: .utf8)
+        try "#bundle-tag".write(to: bundle.appendingPathComponent("Inner.md"), atomically: true, encoding: .utf8)
+
+        let index = LeafspanTagIndex.build(root: root)
+        XCTAssertEqual(index.documentsByPath.count, 1)
+        XCTAssertEqual(index.paths(matchingTag: "swift"), Set([note.standardizedFileURL.path]))
+        XCTAssertEqual(index.paths(matchingTag: "release"), Set([note.standardizedFileURL.path]))
+        XCTAssertTrue(index.paths(matchingTag: "hidden-tag").isEmpty)
+        XCTAssertTrue(index.paths(matchingTag: "bundle-tag").isEmpty)
+        let activeFilter = try XCTUnwrap(LeafspanFrontmatterFilter.parse("status:active"))
+        XCTAssertEqual(index.paths(matchingFrontmatter: activeFilter), Set([note.standardizedFileURL.path]))
+    }
 }

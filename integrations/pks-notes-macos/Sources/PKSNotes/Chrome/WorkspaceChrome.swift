@@ -170,6 +170,7 @@ enum SidebarTab: String, CaseIterable {
     case notes = "Notes"
     case recent = "Recent"
     case favorites = "Favorites"
+    case tags = "Tags"
     case search = "Search"
 }
 
