@@ -1,0 +1,173 @@
+import Foundation
+import XCTest
+@testable import LeafspanShared
+
+final class TagAndFrontmatterIndexTests: XCTestCase {
+    func testParsesYAMLFrontmatterScalarFlowAndBlockLists() {
+        let markdown = """
+        ---
+        title: "Distributed Systems Notes"
+        status: active # currently studying
+        date: 2026-12-12
+        tags: [study/distributed, "swift-6", #Leafspan]
+        aliases:
+          - Raft Notes
+          - Consensus
+        ---
+
+        # Heading Should Not Become Tag
+
+        Body mentions #reading/papers and #读书笔记.
+        """
+
+        let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown, path: "/ws/ds.md")
+
+        XCTAssertEqual(meta.frontmatter?.title, "Distributed Systems Notes")
+        XCTAssertEqual(meta.frontmatter?.status, "active")
+        XCTAssertEqual(meta.frontmatter?.date, "2026-12-12")
+        XCTAssertEqual(meta.frontmatter?.aliases, ["Raft Notes", "Consensus"])
+        XCTAssertEqual(meta.frontmatterTags, ["study/distributed", "swift-6", "Leafspan"])
+        XCTAssertEqual(meta.inlineTags, ["reading/papers", "读书笔记"])
+        XCTAssertEqual(meta.allTags, ["study/distributed", "swift-6", "Leafspan", "reading/papers", "读书笔记"])
+    }
+
+    func testParsesBlockSequenceTagsAndCommaSeparatedTags() {
+        let blockYAML = """
+        ---
+        tags:
+          - #work/q4
+          - planning
+        ---
+        Hello
+        """
+        let blockMeta = LeafspanTagAndFrontmatterParser.parse(markdown: blockYAML)
+        XCTAssertEqual(blockMeta.frontmatterTags, ["work/q4", "planning"])
+
+        let commaYAML = """
+        ---
+        tag: swift, ios, #macOS
+        ---
+        Hello
+        """
+        let commaMeta = LeafspanTagAndFrontmatterParser.parse(markdown: commaYAML)
+        XCTAssertEqual(commaMeta.frontmatterTags, ["swift", "ios", "macOS"])
+    }
+
+    func testExcludesCodeBlocksInlineCodeURLsHexColorsHeadingsAndIssueNumbers() {
+        let markdown = """
+        # Top Heading
+        ## Second Heading
+
+        Issue reference #48 and #123 should be ignored.
+        Hex colors #fff, #1a2b3c, #AABBCCDD should be ignored.
+        Inline code `#not-a-tag` and ``#also-not`` should be ignored.
+        Link [anchor](#section-anchor) and <https://example.com/page#frag> should be ignored.
+
+        ```swift
+        // #code-block-tag
+        let color = "#ff00aa"
+        ```
+
+        ~~~markdown
+        #tilde-fence-tag
+        ~~~
+
+        Real tags: #valid-tag, (#in-parens), （#中文标签） and #parent/child.
+        """
+
+        let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown)
+        XCTAssertEqual(meta.inlineTags, ["valid-tag", "in-parens", "中文标签", "parent/child"])
+    }
+
+    func testBuildsDerivedWorkspaceIndexWithHierarchicalTagCountsAndFilters() {
+        let contents: [String: String] = [
+            "/ws/a.md": """
+            ---
+            status: draft
+            author: Greyson
+            tags: [study/math]
+            ---
+            Notes on #calculus
+            """,
+            "/ws/b.md": """
+            ---
+            status: published
+            author: Greyson
+            ---
+            Notes on #study/physics and #study/math
+            """,
+            "/ws/c.md": """
+            ---
+            status: draft
+            ---
+            Purely #journal
+            """
+        ]
+
+        let index = LeafspanTagIndex.build(fromContentsByPath: contents)
+
+        // Hierarchical parent `study` should aggregate both a.md and b.md (count = 2, directCount = 0).
+        let studySummary = index.tags.first(where: { $0.id == "study" })
+        XCTAssertEqual(studySummary?.documentCount, 2)
+        XCTAssertEqual(studySummary?.directCount, 0)
+
+        let mathSummary = index.tags.first(where: { $0.id == "study/math" })
+        XCTAssertEqual(mathSummary?.documentCount, 2)
+        XCTAssertEqual(mathSummary?.directCount, 2)
+
+        XCTAssertEqual(index.paths(matchingTag: "#study"), Set(["/ws/a.md", "/ws/b.md"]))
+        XCTAssertEqual(index.paths(matchingTag: "study", includeChildren: false), Set())
+        XCTAssertEqual(index.paths(matchingTag: "study/physics"), Set(["/ws/b.md"]))
+
+        let draftFilter = LeafspanFrontmatterFilter.parse("status:draft")
+        XCTAssertNotNil(draftFilter)
+        XCTAssertEqual(index.paths(matchingFrontmatter: draftFilter!), Set(["/ws/a.md", "/ws/c.md"]))
+
+        let anyAuthorFilter = LeafspanFrontmatterFilter.parse("author:*")
+        XCTAssertNotNil(anyAuthorFilter)
+        XCTAssertEqual(index.paths(matchingFrontmatter: anyAuthorFilter!), Set(["/ws/a.md", "/ws/b.md"]))
+
+        // URL schemes should not parse as frontmatter filters.
+        XCTAssertNil(LeafspanFrontmatterFilter.parse("https://example.com"))
+    }
+
+    func testBuildFromDiskEnforcesSymlinkContainmentAndSearchHits() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("LeafspanTagIndex-\(UUID().uuidString)", isDirectory: true)
+        let outside = fm.temporaryDirectory.appendingPathComponent("LeafspanOutside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: outside)
+        }
+
+        let insideNote = root.appendingPathComponent("Guide.md")
+        try "---\nstatus: ready\n---\nWelcome #leafspan/v1".write(to: insideNote, atomically: true, encoding: .utf8)
+
+        let outsideNote = outside.appendingPathComponent("Secret.md")
+        try "Outside #secret".write(to: outsideNote, atomically: true, encoding: .utf8)
+
+        let symlinkNote = root.appendingPathComponent("Escape.md")
+        try fm.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideNote)
+
+        let docs = [
+            LeafspanDocument(url: insideNote, kind: .markdown),
+            LeafspanDocument(url: symlinkNote, kind: .markdown)
+        ]
+
+        let index = LeafspanTagIndex.build(from: docs, root: root)
+        XCTAssertEqual(index.documentsByPath.count, 1)
+        XCTAssertEqual(index.paths(matchingTag: "leafspan"), Set([insideNote.standardizedFileURL.path]))
+        XCTAssertTrue(index.paths(matchingTag: "secret").isEmpty)
+
+        let docsByPath = Dictionary(uniqueKeysWithValues: docs.map { ($0.id, $0) })
+        let tagHits = index.searchHits(forQuery: "#leafspan", documentsByPath: docsByPath)
+        XCTAssertEqual(tagHits.count, 1)
+        XCTAssertEqual(tagHits.first?.title, "Guide")
+
+        let fmHits = index.searchHits(forQuery: "status:ready", documentsByPath: docsByPath)
+        XCTAssertEqual(fmHits.count, 1)
+        XCTAssertEqual(fmHits.first?.title, "Guide")
+    }
+}

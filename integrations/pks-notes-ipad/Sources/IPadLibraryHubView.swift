@@ -70,6 +70,7 @@ struct IPadLibraryHubView: View {
     let onShowProPaywall: () -> Void
 
     @State private var selectedSection: IPadLibrarySection = .all
+    @State private var selectedTag: String? = nil
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
@@ -98,18 +99,20 @@ struct IPadLibraryHubView: View {
     private var isCompact: Bool { horizontalSizeClass == .compact }
 
     private var currentFolder: LeafspanDocument? {
-        guard selectedSection == .all else { return nil }
+        guard selectedSection == .all, selectedTag == nil else { return nil }
         return folderStack.last
     }
 
     private var listCacheKey: String {
         let folderKey = currentFolder?.id ?? ""
-        return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(folderKey)|\(sortOrderRaw)"
+        let tagKey = selectedTag ?? ""
+        return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(tagKey)|\(folderKey)|\(sortOrderRaw)"
     }
 
     private var navigationScopeKey: String {
         let folderKey = currentFolder?.id ?? ""
-        return "\(selectedSection.rawValue)|\(folderKey)|\(sortOrderRaw)|\(displayModeRaw)"
+        let tagKey = selectedTag ?? ""
+        return "\(selectedSection.rawValue)|\(tagKey)|\(folderKey)|\(sortOrderRaw)|\(displayModeRaw)"
     }
 
     private var visibleItems: ArraySlice<LeafspanDocument> {
@@ -164,6 +167,9 @@ struct IPadLibraryHubView: View {
     }
 
     private func baseItems(for section: IPadLibrarySection, folder: LeafspanDocument?) -> [LeafspanDocument] {
+        if let selectedTag {
+            return workspace.documents(matchingTag: selectedTag)
+        }
         if let folder {
             return workspace.document(at: folder.url)?.children ?? folder.children
         }
@@ -184,12 +190,30 @@ struct IPadLibraryHubView: View {
 
     private func selectSection(_ section: IPadLibrarySection) {
         if isSearchActive { workspace.updateSearch("") }
-        guard selectedSection != section || !folderStack.isEmpty else { return }
+        guard selectedSection != section || selectedTag != nil || !folderStack.isEmpty else { return }
+        selectedTag = nil
         selectedSection = section
         folderStack = []
         visibleLimit = initialBatchSize
         let base = baseItems(for: section, folder: nil)
         if section == .recent || sortOrder == .name {
+            cachedDisplayedItems = base
+        } else if base.count <= 80 {
+            cachedDisplayedItems = Self.sortDocuments(base, by: sortOrder, modificationDates: workspace.modificationDates)
+        }
+    }
+
+    private func selectTag(_ tag: String) {
+        if isSearchActive { workspace.updateSearch("") }
+        if selectedTag == tag {
+            selectedTag = nil
+        } else {
+            selectedTag = tag
+            folderStack = []
+        }
+        visibleLimit = initialBatchSize
+        let base = baseItemsForCurrentScope()
+        if sortOrder == .name {
             cachedDisplayedItems = base
         } else if base.count <= 80 {
             cachedDisplayedItems = Self.sortDocuments(base, by: sortOrder, modificationDates: workspace.modificationDates)
@@ -352,6 +376,9 @@ struct IPadLibraryHubView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     railSection(title: String(localized: "Library"), sections: IPadLibrarySection.primarySections)
                     railSection(title: String(localized: "Types"), sections: IPadLibrarySection.typeSections)
+                    if !workspace.tagIndex.tags.isEmpty {
+                        railTagsSection(tags: Array(workspace.tagIndex.tags.prefix(16)))
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 20)
@@ -452,7 +479,7 @@ struct IPadLibraryHubView: View {
                 .padding(.bottom, 2)
 
             ForEach(sections) { section in
-                let isSelected = selectedSection == section && !isSearchActive
+                let isSelected = selectedSection == section && selectedTag == nil && !isSearchActive
                 let count = countForSection(section)
                 Button {
                     selectSection(section)
@@ -476,6 +503,46 @@ struct IPadLibraryHubView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .frame(minHeight: 38, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func railTagsSection(tags: [LeafspanTagSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(String(localized: "Tags"))
+                .font(.caption2.weight(.semibold))
+                .textCase(.uppercase)
+                .tracking(0.6)
+                .foregroundStyle(appearance.theme.mutedInk)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
+
+            ForEach(tags) { summary in
+                let isSelected = selectedTag == summary.name && !isSearchActive
+                Button {
+                    selectTag(summary.name)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "number")
+                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
+                            .frame(width: 20, alignment: .center)
+                        Text(summary.name)
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(summary.documentCount)")
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 36, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : Color.clear))
                     .contentShape(Rectangle())
                 }
@@ -590,8 +657,25 @@ struct IPadLibraryHubView: View {
     private var shelfHeader: some View {
         HStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if !folderStack.isEmpty && selectedSection == .all && !isSearchActive {
+                if !folderStack.isEmpty && selectedSection == .all && selectedTag == nil && !isSearchActive {
                     breadcrumbBar
+                } else if let selectedTag, !isSearchActive {
+                    HStack(spacing: 8) {
+                        Text("#\(selectedTag)")
+                            .font(.system(size: 26, weight: .bold, design: appearance.fontStyle.fontDesign))
+                            .tracking(-0.3)
+                            .foregroundStyle(appearance.theme.ink)
+                            .lineLimit(1)
+                        Button {
+                            selectTag(selectedTag)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Clear Tag Filter"))
+                    }
                 } else {
                     Text(isSearchActive ? String(localized: "Search notes") : selectedSection.title)
                         .font(.system(size: 26, weight: .bold, design: appearance.fontStyle.fontDesign))

@@ -37,6 +37,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var recentDocuments: [LeafspanDocument] = []
     @Published private(set) var favoriteDocuments: [LeafspanDocument] = []
     @Published private(set) var libraryRevision: Int = 0
+    @Published private(set) var tagIndex: LeafspanTagIndex = .empty
     private var documentsByPath: [String: LeafspanDocument] = [:]
     @Published private(set) var searchResult = LeafspanWorkspaceSearch.Result()
     @Published private(set) var isSearching = false
@@ -282,6 +283,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 self.recentDocuments = []
                 self.favoriteDocuments = []
                 self.searchEntries = []
+                self.tagIndex = .empty
                 self.searchResult = LeafspanWorkspaceSearch.Result()
                 self.libraryRevision &+= 1
                 self.errorMessage = error.localizedDescription
@@ -335,16 +337,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                         LeafspanWorkspaceSearchCache.shared.prune(underRoot: currentRootPath, keepingPaths: validPaths)
                         IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
                         let entries = LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
+                        let builtTagIndex = LeafspanTagIndex.build(from: scanned, root: currentRoot)
                         let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: currentRoot)
-                        return (entries, conflicts)
+                        return (entries, builtTagIndex, conflicts)
                     }
-                    let (builtEntries, detectedConflicts) = await withTaskCancellationHandler {
+                    let (builtEntries, builtTagIndex, detectedConflicts) = await withTaskCancellationHandler {
                         await indexWorker.value
                     } onCancel: {
                         indexWorker.cancel()
                     }
                     guard let self, !Task.isCancelled, self.root == currentRoot else { return }
                     self.searchEntries = builtEntries
+                    if self.tagIndex != builtTagIndex {
+                        self.tagIndex = builtTagIndex
+                        self.libraryRevision &+= 1
+                    }
                     self.unresolvedCloudConflicts = detectedConflicts
                     if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.updateSearch(self.searchQuery)
@@ -406,11 +413,18 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         indexTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
-            let builtEntries = await Task.detached(priority: .background) {
-                LeafspanSearchEntry.entries(from: snapshot, reusing: existingEntries)
+            let (builtEntries, builtTagIndex) = await Task.detached(priority: .background) {
+                (
+                    LeafspanSearchEntry.entries(from: snapshot, reusing: existingEntries),
+                    LeafspanTagIndex.build(from: snapshot, root: currentRoot)
+                )
             }.value
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
             self.searchEntries = builtEntries
+            if self.tagIndex != builtTagIndex {
+                self.tagIndex = builtTagIndex
+                self.libraryRevision &+= 1
+            }
             if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 self.updateSearch(self.searchQuery)
             }
@@ -535,6 +549,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         return result
     }
 
+    func documents(matchingTag tag: String) -> [LeafspanDocument] {
+        let matchedPaths = tagIndex.paths(matchingTag: tag, includeChildren: true)
+        guard !matchedPaths.isEmpty else { return [] }
+        return markdownDocuments.filter { matchedPaths.contains($0.url.standardizedFileURL.path) }
+    }
+
+    func metadataSearchHits(for query: String) -> [LeafspanSearchHit] {
+        tagIndex.searchHits(forQuery: query, documentsByPath: documentsByPath)
+    }
+
     func updateSearch(_ query: String) {
         searchQuery = query
         searchTask?.cancel()
@@ -542,6 +566,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let root else {
             searchResult = LeafspanWorkspaceSearch.Result()
+            isSearching = false
+            return
+        }
+
+        let metaHits = metadataSearchHits(for: trimmed)
+        if !metaHits.isEmpty {
+            searchResult = LeafspanWorkspaceSearch.Result(hits: metaHits)
             isSearching = false
             return
         }

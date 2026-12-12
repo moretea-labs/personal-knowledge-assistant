@@ -274,6 +274,14 @@ struct IPadQuickOpenSheet: View {
             return
         }
 
+        // Phase 0: Instant #tag or frontmatter `key:value` matches from derived tag index.
+        let metadataHits = workspace.metadataSearchHits(for: cleaned)
+        if !metadataHits.isEmpty {
+            results = Array(metadataHits.prefix(40))
+            isSearching = false
+            return
+        }
+
         // Phase 1: Instant filename hits (<1ms, zero disk I/O, works even before background search index finishes).
         let instantDocs = workspace.flattenedOpenableDocuments
         let instantHits: [LeafspanSearchHit] = instantDocs.compactMap { doc in
