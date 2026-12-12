@@ -504,6 +504,10 @@ struct NotesWindow: View {
     @State private var loadedPDFLoadFailure: PDFDocumentLoadFailure?
     @State private var loadedPDFURL: URL?
     @State private var loadedPDFIsDownloading = false
+    @State private var searchRequestedPDFURL: URL?
+    @State private var searchRequestedPDFPage: Int?
+    @State private var searchRequestedPDFSequence: UInt64 = 0
+    @State private var searchPDFPageLookupTask: Task<Void, Never>?
     @State private var compactStudyShowsStudyPane = false
     @StateObject private var pdfReaderController = PDFReaderController()
     @StateObject private var pdfAnnotationStore = PDFAnnotationStore()
@@ -1726,6 +1730,38 @@ struct NotesWindow: View {
     private func openSearchResult(_ hit: SearchHit) {
         keyboardSearchResultID = nil
         searchFieldFocused = false
+        searchPDFPageLookupTask?.cancel()
+        searchPDFPageLookupTask = nil
+        if let file = hit.localFileURL, file.pathExtension.lowercased() == "pdf" {
+            let stdFile = file.standardizedFileURL
+            if let snippet = hit.snippet,
+               let page = LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: snippet) {
+                searchRequestedPDFURL = stdFile
+                searchRequestedPDFPage = page
+                searchRequestedPDFSequence &+= 1
+            } else {
+                let query = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+                searchRequestedPDFURL = stdFile
+                searchRequestedPDFPage = nil
+                if !query.isEmpty {
+                    searchPDFPageLookupTask = Task.detached(priority: .userInitiated) {
+                        let resolvedPage = LeafspanPDFSearchNavigator.findFirstMatchingPage(
+                            for: query,
+                            in: stdFile
+                        )
+                        guard !Task.isCancelled, let resolvedPage else { return }
+                        await MainActor.run {
+                            guard searchRequestedPDFURL?.standardizedFileURL == stdFile else { return }
+                            searchRequestedPDFPage = resolvedPage
+                            searchRequestedPDFSequence &+= 1
+                        }
+                    }
+                }
+            }
+        } else {
+            searchRequestedPDFURL = nil
+            searchRequestedPDFPage = nil
+        }
         model.openResult(hit)
     }
 
@@ -7383,11 +7419,17 @@ struct NotesWindow: View {
                 ? loadedPDFLoadFailure : nil,
             isDownloading: loadedPDFIsDownloading,
             controller: pdfReaderController,
-            requestedPage: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
-                ? nil : model.previewPDFPage,
+            requestedPage: {
+                if searchRequestedPDFURL?.standardizedFileURL == url.standardizedFileURL,
+                   let searchPage = searchRequestedPDFPage {
+                    return searchPage
+                }
+                return model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
+                    ? nil : model.previewPDFPage
+            }(),
             requestedAnchor: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
                 ? nil : model.previewPDFAnchor,
-            navigationSequence: model.previewPDFNavigationSequence,
+            navigationSequence: model.previewPDFNavigationSequence &+ searchRequestedPDFSequence,
             onAddPageToNote: { page, selectedText, anchor in
                 beginPDFCapture(
                     pdf: url,

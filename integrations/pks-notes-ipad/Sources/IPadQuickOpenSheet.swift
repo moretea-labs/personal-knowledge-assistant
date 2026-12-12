@@ -201,7 +201,7 @@ struct IPadQuickOpenSheet: View {
                     let resolvedDoc = workspace.document(withID: hit.uri)
                     HStack(spacing: 8) {
                         Button {
-                            workspace.openSearchHit(hit)
+                            openSearchHitWithPDFPage(hit)
                             dismiss()
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
@@ -307,20 +307,40 @@ struct IPadQuickOpenSheet: View {
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            let result = await Task.detached(priority: .userInitiated) {
-                LeafspanWorkspaceSearch.search(entries: entries, root: root, query: cleaned)
+            let mergedHits = await Task.detached(priority: .userInitiated) { () -> [LeafspanSearchHit] in
+                let result = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: cleaned)
+                let existingURIs = Set(result.hits.map(\.uri))
+                let pdfHits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                    entries: entries,
+                    root: root,
+                    query: cleaned,
+                    excludingURIs: existingURIs
+                )
+                return result.hits + pdfHits
             }.value
             guard !Task.isCancelled else { return }
-            if !result.hits.isEmpty || instantHits.isEmpty {
-                results = result.hits
+            if !mergedHits.isEmpty || instantHits.isEmpty {
+                results = mergedHits
             }
             isSearching = false
         }
     }
 
+    private func openSearchHitWithPDFPage(_ hit: LeafspanSearchHit) {
+        if let resolvedDoc = workspace.document(withID: hit.uri),
+           resolvedDoc.kind == .pdf,
+           let snippet = hit.snippet,
+           let page = LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: snippet) {
+            foundation.updateSession(document: resolvedDoc) { session in
+                session.viewport.page = max(1, page)
+            }
+        }
+        workspace.openSearchHit(hit)
+    }
+
     private func openTopMatch() {
         if let first = results.first {
-            workspace.openSearchHit(first)
+            openSearchHitWithPDFPage(first)
             dismiss()
         } else if trimmedQuery.isEmpty, let first = workspace.recentDocuments.first {
             workspace.selectedDocument = first
