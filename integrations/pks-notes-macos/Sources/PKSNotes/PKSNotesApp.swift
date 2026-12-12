@@ -206,6 +206,36 @@ struct PKSNotesApp: App {
                         || (model.hasActiveMarkdownDocument && model.externalBody == nil)
                     )
                 )
+                Divider()
+                Button(language.text("Export as PDF…")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.exportMarkdownPDF, object: nil)
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(
+                    !(
+                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                        || model.hasActiveMarkdownDocument
+                    )
+                )
+                Button(language.text("Export as HTML…")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.exportMarkdownHTML, object: nil)
+                }
+                .disabled(
+                    !(
+                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                        || model.hasActiveMarkdownDocument
+                    )
+                )
+                Button(language.text("Print…")) {
+                    NotificationCenter.default.post(name: NotesMenuEvent.printMarkdown, object: nil)
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(
+                    !(
+                        (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
+                        || model.hasActiveMarkdownDocument
+                    )
+                )
             }
             // PKS Notes edits plain Markdown. Remove AppKit rich-text formatting
             // equivalents (notably Cmd+B/Cmd+I) so one shortcut has one authority.
@@ -838,6 +868,18 @@ struct NotesWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.switchActivePane)) { _ in
             guard controlActiveState == .key, secondaryPane != nil else { return }
             activePane = (activePane == .primary) ? .secondary : .primary
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.exportMarkdownHTML)) { _ in
+            guard controlActiveState == .key else { return }
+            exportActiveMarkdown(format: .html)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.exportMarkdownPDF)) { _ in
+            guard controlActiveState == .key else { return }
+            exportActiveMarkdown(format: .pdf)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.printMarkdown)) { _ in
+            guard controlActiveState == .key else { return }
+            exportActiveMarkdown(format: .print)
         }
         .onChange(of: activePane) { _, _ in
             syncDualPaneCommandState()
@@ -1724,6 +1766,72 @@ struct NotesWindow: View {
         }
         if sidebarTab == .search {
             sidebarTab = .notes
+        }
+    }
+
+    private enum MarkdownExportFormat {
+        case html
+        case pdf
+        case print
+    }
+
+    private func exportActiveMarkdown(format: MarkdownExportFormat) {
+        let chinese = language.resolved == .simplifiedChinese
+        let markdown: String
+        let sourceURL: URL?
+        let title: String
+        if secondaryPane != nil && activePane == .secondary, let session = secondarySession {
+            markdown = session.draft
+            sourceURL = session.fileURL
+            title = session.fileURL?.deletingPathExtension().lastPathComponent
+                ?? (chinese ? "未命名笔记" : "Untitled Note")
+        } else if model.hasActiveMarkdownDocument {
+            markdown = model.externalBody ?? model.draft
+            sourceURL = model.selected
+            title = model.selected?.deletingPathExtension().lastPathComponent
+                ?? (chinese ? "未命名笔记" : "Untitled Note")
+        } else {
+            return
+        }
+        switch format {
+        case .html:
+            if let result = MarkdownDocumentExporter.shared.exportHTML(
+                markdown: markdown,
+                title: title,
+                sourceURL: sourceURL,
+                isChinese: chinese
+            ) {
+                switch result {
+                case .success(let url):
+                    model.message = chinese ? "已导出 HTML：\(url.lastPathComponent)" : "Exported HTML: \(url.lastPathComponent)"
+                case .failure(let error):
+                    model.message = chinese ? "导出 HTML 失败：\(error.localizedDescription)" : "HTML export failed: \(error.localizedDescription)"
+                }
+            }
+        case .pdf:
+            MarkdownDocumentExporter.shared.exportPDF(
+                markdown: markdown,
+                title: title,
+                sourceURL: sourceURL,
+                isChinese: chinese
+            ) { result in
+                switch result {
+                case .success(let url):
+                    model.message = chinese ? "已导出 PDF：\(url.lastPathComponent)" : "Exported PDF: \(url.lastPathComponent)"
+                case .failure(let error):
+                    model.message = chinese ? "导出 PDF 失败：\(error.localizedDescription)" : "PDF export failed: \(error.localizedDescription)"
+                }
+            }
+        case .print:
+            MarkdownDocumentExporter.shared.printMarkdown(
+                markdown: markdown,
+                title: title,
+                sourceURL: sourceURL
+            ) { result in
+                if case .failure(let error) = result {
+                    model.message = chinese ? "打印失败：\(error.localizedDescription)" : "Print failed: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
