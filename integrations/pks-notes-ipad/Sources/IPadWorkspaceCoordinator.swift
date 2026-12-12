@@ -24,6 +24,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     )
 
     @Published private(set) var isLoadingWorkspace = false
+    @Published private(set) var isRestoringWorkspace = false
     @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
     @Published private(set) var markdownDocuments: [LeafspanDocument] = []
     @Published private(set) var handwrittenDocuments: [LeafspanDocument] = []
@@ -119,20 +120,29 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard !didAttemptWorkspaceRestore else { return }
         didAttemptWorkspaceRestore = true
         guard root == nil else { return }
+        guard IPadWorkspaceBookmarkStore.hasSavedBookmark else {
+            if let lastPath = UserDefaults.standard.string(forKey: "leafspan.ipad.workspace.lastPath") {
+                reauthorizationRequiredPath = lastPath
+                errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
+            }
+            return
+        }
         isLoadingWorkspace = true
+        isRestoringWorkspace = true
         Task { [weak self] in
             let restored = await Task.detached(priority: .userInitiated) {
                 IPadWorkspaceBookmarkStore.restore()
             }.value
             guard let self, !Task.isCancelled, self.root == nil else { return }
             if let restored {
-                self.activateWorkspace(restored.url, persistBookmark: restored.isStale)
+                await self.activateWorkspaceAsync(restored.url, persistBookmark: restored.isStale)
             } else {
                 if let lastPath = UserDefaults.standard.string(forKey: "leafspan.ipad.workspace.lastPath") {
                     self.reauthorizationRequiredPath = lastPath
                     self.errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
                 }
                 self.isLoadingWorkspace = false
+                self.isRestoringWorkspace = false
             }
         }
     }
@@ -1163,11 +1173,83 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
 
+    private func activateWorkspaceAsync(
+        _ url: URL,
+        persistBookmark: Bool
+    ) async {
+        releaseAccess()
+
+        let didStart = access.beginAccess(to: url)
+        let accessStatus = await Task.detached(priority: .userInitiated) {
+            LeafspanWorkspaceAccessEvaluator.evaluate(
+                resolvedURL: url,
+                bookmarkIsStale: persistBookmark,
+                securityScopeGranted: didStart,
+                lastKnownPath: url.path
+            )
+        }.value
+
+        guard !Task.isCancelled else {
+            if didStart { access.endAccess(to: url) }
+            isRestoringWorkspace = false
+            return
+        }
+
+        switch accessStatus {
+        case .accessible:
+            reauthorizationRequiredPath = nil
+        case .permissionRevokedNeedsReauthorization(let lastKnownPath, _):
+            if didStart { access.endAccess(to: url) }
+            IPadWorkspaceBookmarkStore.clear()
+            reauthorizationRequiredPath = lastKnownPath
+            errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
+            root = nil
+            isLoadingWorkspace = false
+            isRestoringWorkspace = false
+            return
+        case .offlineOrEvicted(_, let detail):
+            if didStart { access.endAccess(to: url) }
+            errorMessage = detail
+            root = nil
+            isLoadingWorkspace = false
+            isRestoringWorkspace = false
+            return
+        case .missingDirectory(let lastKnownPath):
+            if didStart { access.endAccess(to: url) }
+            IPadWorkspaceBookmarkStore.clear()
+            reauthorizationRequiredPath = lastKnownPath
+            errorMessage = String(localized: "Workspace folder could not be found. Choose it again.")
+            root = nil
+            isLoadingWorkspace = false
+            isRestoringWorkspace = false
+            return
+        }
+
+        accessingURL = didStart ? url : nil
+        root = url
+        isRestoringWorkspace = false
+        UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "leafspan.ipad.workspace.lastPath")
+        openTabs = []
+        selectedDocument = nil
+        searchQuery = ""
+        searchResult = LeafspanWorkspaceSearch.Result()
+
+        if persistBookmark {
+            Task.detached(priority: .utility) {
+                try? IPadWorkspaceBookmarkStore.save(url)
+            }
+        }
+
+        loadFavorites()
+        refresh()
+    }
+
     private func activateWorkspace(
         _ url: URL,
         persistBookmark: Bool
     ) {
         releaseAccess()
+        isRestoringWorkspace = false
 
         let didStart = access.beginAccess(to: url)
         let accessStatus = LeafspanWorkspaceAccessEvaluator.evaluate(
@@ -1211,10 +1293,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         searchResult = LeafspanWorkspaceSearch.Result()
 
         if persistBookmark {
-            do {
-                try IPadWorkspaceBookmarkStore.save(url)
-            } catch {
-                errorMessage = error.localizedDescription
+            Task.detached(priority: .utility) {
+                try? IPadWorkspaceBookmarkStore.save(url)
             }
         }
 
@@ -1241,6 +1321,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
 private enum IPadWorkspaceBookmarkStore {
     private static let bookmarkKey = "leafspan.ipad.workspace.bookmark"
+
+    static var hasSavedBookmark: Bool {
+        UserDefaults.standard.data(forKey: bookmarkKey) != nil
+    }
 
     static func clear() {
         UserDefaults.standard.removeObject(forKey: bookmarkKey)

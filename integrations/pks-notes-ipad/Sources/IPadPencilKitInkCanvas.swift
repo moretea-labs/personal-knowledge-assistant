@@ -152,7 +152,12 @@ final class IPadInkHostState: ObservableObject {
 
     fileprivate func bindUndoManager(_ undoManager: UndoManager?) {
         self.undoManager = undoManager
-        refreshUndoAvailability()
+        let nextCanUndo = undoManager?.canUndo ?? false
+        let nextCanRedo = undoManager?.canRedo ?? false
+        guard canUndo != nextCanUndo || canRedo != nextCanRedo else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshUndoAvailability()
+        }
     }
 
     fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
@@ -160,8 +165,14 @@ final class IPadInkHostState: ObservableObject {
     }
 
     private func refreshUndoAvailability() {
-        canUndo = undoManager?.canUndo ?? false
-        canRedo = undoManager?.canRedo ?? false
+        let nextCanUndo = undoManager?.canUndo ?? false
+        let nextCanRedo = undoManager?.canRedo ?? false
+        if canUndo != nextCanUndo {
+            canUndo = nextCanUndo
+        }
+        if canRedo != nextCanRedo {
+            canRedo = nextCanRedo
+        }
     }
 }
 

@@ -41,6 +41,10 @@ struct LeafspanIPadApp: App {
                 .environmentObject(appearance)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
+                .task {
+                    LeafspanResourceGovernor.shared.start()
+                    await purchases.start()
+                }
         }
     }
 }

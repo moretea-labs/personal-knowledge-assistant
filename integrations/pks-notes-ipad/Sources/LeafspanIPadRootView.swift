@@ -59,6 +59,7 @@ struct LeafspanIPadRootView: View {
     @State private var showsAppearancePopover = false
     @State private var showingProPaywall = false
     @State private var deletingDocument: LeafspanDocument?
+    @State private var pendingInitialDocumentURL: URL?
 
         var body: some View {
             contentStack
@@ -77,7 +78,10 @@ struct LeafspanIPadRootView: View {
 
         private var contentStack: some View {
             ZStack {
-            if workspace.root == nil {
+            if workspace.root == nil && workspace.isRestoringWorkspace {
+                IPadWorkspaceRestoringView()
+                    .transition(.opacity)
+            } else if workspace.root == nil {
                 NavigationStack {
                     IPadWelcomeStudioView(
                         onOpenWorkspace: { platform.requestWorkspacePicker() }
@@ -179,10 +183,19 @@ struct LeafspanIPadRootView: View {
             if let root = workspace.root {
                 foundation.bindWorkspace(root: root, documents: newDocs)
             }
+            if let pendingURL = pendingInitialDocumentURL,
+               let matched = workspace.document(at: pendingURL) {
+                workspace.selectedDocument = matched
+                pendingInitialDocumentURL = nil
+            }
         }
         .onAppear {
             if let initialDocumentURL {
-                workspace.selectDocument(at: initialDocumentURL)
+                if let matched = workspace.document(at: initialDocumentURL) {
+                    workspace.selectedDocument = matched
+                } else {
+                    pendingInitialDocumentURL = initialDocumentURL
+                }
             }
         }
         .onChange(of: workspace.selectedDocument?.id) { _, _ in
@@ -447,6 +460,23 @@ private struct IPadTextPromptSheet: View {
                 }
             }
         }
+    }
+}
+
+private struct IPadWorkspaceRestoringView: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "leaf.fill")
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(appearance.theme.accent)
+            ProgressView()
+                .controlSize(.regular)
+                .tint(appearance.theme.accent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(appearance.theme.canvas.ignoresSafeArea())
     }
 }
 

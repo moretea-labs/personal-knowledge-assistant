@@ -397,7 +397,13 @@ final class IPadAppearanceStore: ObservableObject {
     private let communityStore = LeafspanCommunityThemeStore.applicationDefault
 
     init() {
-        installedCommunityThemes = communityStore.installed()
+        let store = communityStore
+        Task.detached(priority: .utility) { [weak self] in
+            let loaded = store.installed()
+            await MainActor.run {
+                self?.installedCommunityThemes = loaded
+            }
+        }
     }
 
     var colorSchemePreference: IPadColorSchemePreference {

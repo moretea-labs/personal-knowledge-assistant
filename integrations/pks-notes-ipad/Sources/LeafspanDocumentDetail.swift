@@ -4554,7 +4554,12 @@ private struct PDFKitReader: UIViewRepresentable {
             }
             let value = document.index(for: page) + 1
             if currentPage.wrappedValue != value {
-                currentPage.wrappedValue = value
+                let binding = currentPage
+                DispatchQueue.main.async {
+                    if binding.wrappedValue != value {
+                        binding.wrappedValue = value
+                    }
+                }
             }
         }
     }

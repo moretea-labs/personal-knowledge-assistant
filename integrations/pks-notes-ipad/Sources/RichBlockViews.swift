@@ -688,6 +688,92 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
     }
 }
 
+final class IPadRichAssetSchemeHandler: NSObject, WKURLSchemeHandler {
+    static let scheme = "leafspan-rich"
+    static let host = "local"
+
+    private let lock = NSLock()
+    private var currentHTML: Data = Data()
+    private var assetsDirectory: URL?
+
+    func update(html: String, assetsDirectory: URL?) {
+        lock.lock()
+        self.currentHTML = Data(html.utf8)
+        self.assetsDirectory = assetsDirectory
+        lock.unlock()
+    }
+
+    static func resolveAssetURL(for requestPath: String, in directory: URL) -> URL? {
+        let trimmed = requestPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty else { return nil }
+        let root = directory.standardizedFileURL.resolvingSymlinksInPath()
+        let candidate = root.appendingPathComponent(trimmed).standardizedFileURL.resolvingSymlinksInPath()
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard candidate.path.hasPrefix(rootPrefix) else { return nil }
+        return candidate
+    }
+
+    static func mimeType(for pathExtension: String) -> String {
+        switch pathExtension.lowercased() {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "js", "mjs": return "application/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "woff2": return "font/woff2"
+        case "woff": return "font/woff"
+        case "ttf": return "font/ttf"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        default: return "application/octet-stream"
+        }
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+
+        lock.lock()
+        let htmlData = currentHTML
+        let assetsDir = assetsDirectory
+        lock.unlock()
+
+        let path = url.path
+        if path.isEmpty || path == "/" || path == "/index.html" {
+            let response = URLResponse(
+                url: url,
+                mimeType: "text/html",
+                expectedContentLength: htmlData.count,
+                textEncodingName: "utf-8"
+            )
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(htmlData)
+            urlSchemeTask.didFinish()
+            return
+        }
+
+        guard let assetsDir,
+              let fileURL = Self.resolveAssetURL(for: path, in: assetsDir),
+              let data = try? Data(contentsOf: fileURL) else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+
+        let mime = Self.mimeType(for: fileURL.pathExtension)
+        let response = URLResponse(
+            url: url,
+            mimeType: mime,
+            expectedContentLength: data.count,
+            textEncodingName: mime.contains("charset=utf-8") ? "utf-8" : nil
+        )
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+}
+
 struct IPadRichWebBlockView: UIViewRepresentable {
     let kind: LeafspanRichBlockKind
     let source: String
@@ -699,6 +785,7 @@ struct IPadRichWebBlockView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler {
         var lastRenderKey = ""
         var onHeight: ((CGFloat) -> Void)?
+        let schemeHandler = IPadRichAssetSchemeHandler()
 
         func userContentController(
             _ userContentController: WKUserContentController,
@@ -732,9 +819,9 @@ struct IPadRichWebBlockView: UIViewRepresentable {
             context.coordinator,
             name: "leafspanHeight"
         )
-        configuration.preferences.setValue(
-            true,
-            forKey: "allowFileAccessFromFileURLs"
+        configuration.setURLSchemeHandler(
+            context.coordinator.schemeHandler,
+            forURLScheme: IPadRichAssetSchemeHandler.scheme
         )
 
         let webView = WKWebView(
@@ -790,9 +877,10 @@ struct IPadRichWebBlockView: UIViewRepresentable {
     ) {
         coordinator.lastRenderKey = renderKey
         guard let assets = LeafspanRichRenderAssets.directoryURL else {
-            controller.errorMessage = String(
-                localized: "Diagram Renderer Assets Missing"
-            )
+            let message = String(localized: "Diagram Renderer Assets Missing")
+            Task { @MainActor in
+                controller.errorMessage = message
+            }
             return
         }
         let html = LeafspanRichRenderHTML.document(
@@ -801,7 +889,10 @@ struct IPadRichWebBlockView: UIViewRepresentable {
             palette: palette,
             interactionMode: interactionMode
         )
-        webView.loadHTMLString(html, baseURL: assets)
+        coordinator.schemeHandler.update(html: html, assetsDirectory: assets)
+        if let entryURL = URL(string: "\(IPadRichAssetSchemeHandler.scheme)://\(IPadRichAssetSchemeHandler.host)/index.html") {
+            webView.load(URLRequest(url: entryURL))
+        }
     }
 }
 

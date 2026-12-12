@@ -320,4 +320,50 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNotNil(coordinator.maintenanceStatus.lastIntegrityCheckAt)
         XCTAssertNotNil(coordinator.storageInventory)
     }
+
+    func testRichAssetSchemeHandlerResolvesBundledAssetsAndRejectsTraversal() throws {
+        let assetsDir = try XCTUnwrap(
+            LeafspanRichRenderAssets.directoryURL,
+            "LeafspanShared RichRender bundle directory must be present on iPad"
+        )
+        let mermaidURL = try XCTUnwrap(
+            IPadRichAssetSchemeHandler.resolveAssetURL(for: "/mermaid.min.js", in: assetsDir)
+        )
+        let katexCSSURL = try XCTUnwrap(
+            IPadRichAssetSchemeHandler.resolveAssetURL(for: "/katex.min.css", in: assetsDir)
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mermaidURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: katexCSSURL.path))
+
+        XCTAssertNil(IPadRichAssetSchemeHandler.resolveAssetURL(for: "", in: assetsDir))
+        XCTAssertNil(IPadRichAssetSchemeHandler.resolveAssetURL(for: "/", in: assetsDir))
+        XCTAssertNil(IPadRichAssetSchemeHandler.resolveAssetURL(for: "/../Info.plist", in: assetsDir))
+        XCTAssertNil(IPadRichAssetSchemeHandler.resolveAssetURL(for: "/../../etc/passwd", in: assetsDir))
+
+        XCTAssertEqual(IPadRichAssetSchemeHandler.mimeType(for: "js"), "application/javascript; charset=utf-8")
+        XCTAssertEqual(IPadRichAssetSchemeHandler.mimeType(for: "css"), "text/css; charset=utf-8")
+        XCTAssertEqual(IPadRichAssetSchemeHandler.mimeType(for: "woff2"), "font/woff2")
+        XCTAssertEqual(IPadRichAssetSchemeHandler.mimeType(for: "svg"), "image/svg+xml")
+    }
+
+    func testReleaseBundleInfoPlistAndPrivacyManifestInvariants() throws {
+        let bundle = Bundle.main
+        let info = try XCTUnwrap(bundle.infoDictionary)
+
+        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.0")
+        let buildNumber = try XCTUnwrap(info["CFBundleVersion"] as? String)
+        XCTAssertFalse(buildNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        XCTAssertEqual(info["ITSAppUsesNonExemptEncryption"] as? Bool, false)
+        XCTAssertEqual(info["LSApplicationCategoryType"] as? String, "public.app-category.productivity")
+
+        let localizations = try XCTUnwrap(info["CFBundleLocalizations"] as? [String])
+        XCTAssertTrue(localizations.contains("en"))
+        XCTAssertTrue(localizations.contains("zh-Hans"))
+
+        let launchScreen = try XCTUnwrap(info["UILaunchScreen"] as? [String: Any])
+        XCTAssertEqual(launchScreen["UIColorName"] as? String, "LaunchBackground")
+
+        let privacyURL = bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
+        XCTAssertNotNil(privacyURL, "PrivacyInfo.xcprivacy must be bundled in Leafspan.app")
+    }
 }
