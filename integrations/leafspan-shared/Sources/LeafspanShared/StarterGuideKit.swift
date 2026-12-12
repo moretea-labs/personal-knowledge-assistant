@@ -1,0 +1,862 @@
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// Cross-platform (macOS + iPadOS) non-destructive interactive starter guide generator.
+/// Always creates a dedicated subfolder (`Leafspan 上手指南` / `Leafspan Starter Guide`,
+/// with numeric suffix if needed) so existing workspace files are never overwritten.
+public enum LeafspanStarterGuideKit {
+    public enum Language: Sendable, Equatable {
+        case english
+        case simplifiedChinese
+
+        public static func fromPreferredLanguages(_ languages: [String] = Locale.preferredLanguages) -> Language {
+            if let first = languages.first?.lowercased(), first.hasPrefix("zh") {
+                return .simplifiedChinese
+            }
+            return .english
+        }
+    }
+
+    public struct Result: Sendable, Equatable {
+        public let folderURL: URL
+        public let welcomeNoteURL: URL
+        public let samplePDFURL: URL
+        public let studyNoteURL: URL
+        public let flowchartURL: URL
+        public let shortcutsNoteURL: URL
+
+        public init(
+            folderURL: URL,
+            welcomeNoteURL: URL,
+            samplePDFURL: URL,
+            studyNoteURL: URL,
+            flowchartURL: URL,
+            shortcutsNoteURL: URL
+        ) {
+            self.folderURL = folderURL
+            self.welcomeNoteURL = welcomeNoteURL
+            self.samplePDFURL = samplePDFURL
+            self.studyNoteURL = studyNoteURL
+            self.flowchartURL = flowchartURL
+            self.shortcutsNoteURL = shortcutsNoteURL
+        }
+    }
+
+    public enum Error: Swift.Error, LocalizedError {
+        case pdfGenerationFailed
+
+        public var errorDescription: String? {
+            switch self {
+            case .pdfGenerationFailed:
+                return "Failed to generate the sample starter PDF."
+            }
+        }
+    }
+
+    public static func createStarterGuide(
+        in root: URL,
+        language: Language
+    ) async throws -> Result {
+        let fm = FileManager.default
+        let isChinese = language == .simplifiedChinese
+        let baseFolderName = isChinese ? "Leafspan 上手指南" : "Leafspan Starter Guide"
+
+        var folderURL = root.appendingPathComponent(baseFolderName, isDirectory: true)
+        var suffix = 2
+        while fm.fileExists(atPath: folderURL.path) {
+            folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
+            suffix += 1
+        }
+        try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+
+        let welcomeName = isChinese ? "01-欢迎与核心工作流.md" : "01-Welcome & Core Workflows.md"
+        let pdfName = isChinese ? "02-PDF批注与引文样本.pdf" : "02-PDF Annotation & Citation Sample.pdf"
+        let studyName = isChinese ? "03-PDF阅读学习笔记.md" : "03-PDF Study Notes Sample.md"
+        let flowName = isChinese ? "04-产品思考流程.leafnote" : "04-Product Thinking Flow.leafnote"
+        let shortcutsName = isChinese ? "05-快捷键与进阶能力.md" : "05-Shortcuts & Advanced Workflows.md"
+
+        let welcomeURL = folderURL.appendingPathComponent(welcomeName)
+        let pdfURL = folderURL.appendingPathComponent(pdfName)
+        let studyURL = folderURL.appendingPathComponent(studyName)
+        let flowURL = folderURL.appendingPathComponent(flowName, isDirectory: true)
+        let shortcutsURL = folderURL.appendingPathComponent(shortcutsName)
+
+        let welcomeStem = welcomeURL.deletingPathExtension().lastPathComponent
+        let studyStem = studyURL.deletingPathExtension().lastPathComponent
+        let shortcutsStem = shortcutsURL.deletingPathExtension().lastPathComponent
+        let encodedPDFName = encodeRelativeFilename(pdfName)
+
+        try welcomeMarkdown(
+            isChinese: isChinese,
+            pdfFilename: pdfName,
+            encodedPDFName: encodedPDFName,
+            studyStem: studyStem,
+            flowFilename: flowName,
+            shortcutsStem: shortcutsStem
+        ).write(to: welcomeURL, atomically: true, encoding: .utf8)
+
+        let pdfData = try generateSamplePDFData(isChinese: isChinese)
+        try pdfData.write(to: pdfURL, options: .atomic)
+
+        try studyNoteMarkdown(
+            isChinese: isChinese,
+            welcomeStem: welcomeStem,
+            shortcutsStem: shortcutsStem,
+            pdfFilename: pdfName,
+            encodedPDFName: encodedPDFName
+        ).write(to: studyURL, atomically: true, encoding: .utf8)
+
+        try shortcutsMarkdown(
+            isChinese: isChinese,
+            welcomeStem: welcomeStem,
+            studyStem: studyStem
+        ).write(to: shortcutsURL, atomically: true, encoding: .utf8)
+
+        let descriptor = starterFlowchartDescriptor(isChinese: isChinese)
+        let store = LeafspanInkPackageStore(rootURL: flowURL)
+        try await store.saveDocument(descriptor)
+
+        return Result(
+            folderURL: folderURL,
+            welcomeNoteURL: welcomeURL,
+            samplePDFURL: pdfURL,
+            studyNoteURL: studyURL,
+            flowchartURL: flowURL,
+            shortcutsNoteURL: shortcutsURL
+        )
+    }
+
+    private static func encodeRelativeFilename(_ filename: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "#?%")
+        return filename.addingPercentEncoding(withAllowedCharacters: allowed) ?? filename
+    }
+
+    // MARK: - Markdown Content
+
+    private static func welcomeMarkdown(
+        isChinese: Bool,
+        pdfFilename: String,
+        encodedPDFName: String,
+        studyStem: String,
+        flowFilename: String,
+        shortcutsStem: String
+    ) -> String {
+        if isChinese {
+            return """
+            # 欢迎使用 Leafspan
+
+            Leafspan 是一个以**本地纯文件**为核心的知识工作台：所有 Markdown 笔记、思维导图、PDF 批注引文与手绘白板都直接保存在你自己的文件夹中，零云端锁定，可配合 iCloud Drive 在 Mac 与 iPad 之间自然流转。
+
+            ## 1. 一键体验：Markdown 秒变思维导图
+            - 点击顶部工具栏的**思维导图图标**，这篇文档会立刻展开为可交互思维导图。
+            - 在导图中按 `Tab` 新增子节点、`Enter` 新增同级节点，修改会实时写回这份 Markdown 源码。
+
+            ### 为什么选择纯文件投影？
+            - 零重复维护：大纲、正文与思维导图共用同一份 `.md`
+            - 跨工具互通：支持导入/导出 MindNode、XMind 与 OPML
+            - 节点联动：可从导图分支直接派生关联笔记
+
+            ## 2. PDF 精读、批注与双向引文闭环
+            - 打开本目录中的 `\(pdfFilename)` 即可立刻体验：
+              - **选中文本高亮与批注**：支持 4 色高亮与文字批注（iPad 端同时支持下划线、删除线、便利贴与 Apple Pencil 手写 Ink 批注）。
+              - **边读边记与拖拽摘录**：开启分栏对照学习，将 PDF 选区直接「添加到学习笔记」或拖拽进 Markdown，自动生成带页码锚点的引用。
+              - **点击回跳原文**：点开已准备好的示例笔记 [[\(studyStem)]]，或直接点击下方引文 [p.1][pdf-1]，即可跳回 PDF 对应页码。
+              - **一键汇总导出（Pro）**：在 PDF 批注面板中，可将整份文档的高亮与笔记汇总导出为结构化 Markdown。
+
+            > 证据驱动的精读工作流：每一条笔记都能精准追溯到 PDF 原文页码与选区。[p.1][pdf-1]
+
+            ## 3. 富媒体 Markdown：公式、图表与双向链接
+            Leafspan 原生离线渲染数学公式与 Mermaid 图表（无需联网）：
+
+            行内公式如 $E = mc^2$，以及块级公式：
+
+            $$
+            \\text{Knowledge} = \\sum_{i=1}^{n} \\text{Evidence}_i \\times \\text{Synthesis}_i
+            $$
+
+            ```mermaid
+            flowchart LR
+                A[PDF 精读批注] --> B[Markdown 笔记与引文]
+                B <--> C[思维导图投影]
+                B <--> D[无限画布白板]
+            ```
+
+            - 使用 `[[笔记名]]` 建立双向链接，在右侧检查器（Inspector）可随时查看**反向链接（Backlinks）**与文档大纲。
+            - 文件重命名或移动目录时，Leafspan 会自动维护工作区内的双链引用。
+
+            ## 4. 统一分栏与无限画布白板
+            - **统一分栏**：Mac 按 `⌘\\` 一键切换分栏（编辑+预览、导图+源码或 PDF 对照学习），侧栏按住 **`⌥ + 点击`** [[\(shortcutsStem)]] 可直接并排打开；iPad 端可在文档顶栏开启伴读分屏。
+            - **无限画布流程图**：打开 `\(flowFilename)`，体验手绘风流程图、11 种图形、四向拖拽连线与 4 套整体风格一键切换（iPad 端支持 Apple Pencil 自由书写与手写 OCR 转 Markdown）。
+
+            | 常用场景 | 推荐入口 | 快捷键（Mac） |
+            | --- | --- | --- |
+            | 快速打开文件 | 左下角搜索图标 | `⌘P` |
+            | 全库检索（含扩展本地目录） | 全局搜索 | `⌘⇧F` |
+            | 开关分栏 / PDF 对照学习 | 顶部「分栏视图」图标 | `⌘\\` |
+            | 帮助、功能导览与快捷键 | 左下角 `?` 或「帮助」菜单 | `⌘/` |
+
+            - [x] 打开这份上手指南并切换为思维导图看一眼
+            - [ ] 打开 `\(pdfFilename)` 试着划一段高亮并添加到 [[\(studyStem)]]
+            - [ ] 打开 `\(flowFilename)` 试试切换整体手绘风格
+
+            > 提示：本指南存放在独立子文件夹中，熟悉后可随时删除，不会影响你的任何原有文件。
+
+            [pdf-1]: \(encodedPDFName)#page=1
+            """
+        }
+
+        return """
+        # Welcome to Leafspan
+
+        Leafspan is a **local-first** knowledge workspace: every Markdown note, mind map, PDF annotation, and infinite-canvas whiteboard lives directly in your own folders with zero vendor lock-in—syncing naturally across Mac and iPad via iCloud Drive.
+
+        ## 1. One Click: Markdown to Mind Map
+        - Click the **Mind Map** icon in the toolbar to project this note into an interactive mind map.
+        - Press `Tab` for a child topic or `Enter` for a sibling—every edit syncs straight back to this Markdown file.
+
+        ### Why Plain-File Projection?
+        - Single source of truth across Outline, Markdown, and Mind Map
+        - Portable interchange with MindNode, XMind, and OPML
+        - Create linked sub-notes directly from mind map branches
+
+        ## 2. PDF Reading, Annotations & Evidence Citations
+        - Open `\(pdfFilename)` in this folder to try the full PDF study loop:
+          - **Highlight & Annotate**: 4 highlight colors plus study comments (iPadOS also supports Underline, StrikeOut, Sticky Notes, and Apple Pencil Ink markup).
+          - **Side-by-Side Study & Drag Citations**: Open a companion study note and quote or drag selected PDF text straight into Markdown with page-anchored citations.
+          - **Click-Back to Source**: Open [[\(studyStem)]], or click this reference [p.1][pdf-1] to jump directly to Page 1 of the sample PDF.
+          - **Highlights Export (Pro)**: Compile all PDF highlights and notes into a structured Markdown summary in one click.
+
+        > Evidence-linked study: every insight in your Markdown notes stays anchored to its exact PDF page and passage.[p.1][pdf-1]
+
+        ## 3. Rich Markdown: Math, Diagrams & Backlinks
+        Leafspan renders KaTeX math and Mermaid diagrams completely offline:
+
+        Inline math like $E = mc^2$ and display equations:
+
+        $$
+        \\text{Knowledge} = \\sum_{i=1}^{n} \\text{Evidence}_i \\times \\text{Synthesis}_i
+        $$
+
+        ```mermaid
+        flowchart LR
+            A[PDF Highlights] --> B[Markdown Study Notes]
+            B <--> C[Mind Map Projection]
+            B <--> D[Whiteboard Canvas]
+        ```
+
+        - Link notes with `[[Note Name]]` and inspect incoming **Backlinks** and live outline in the Inspector.
+        - Renaming or moving files automatically keeps workspace links intact.
+
+        ## 4. Unified Split View & Infinite Whiteboard
+        - **Unified Split View**: On Mac, press `⌘\\` for Edit+Preview, Mind Map+Source, or PDF Study, or hold **`⌥ + Click`** on [[\(shortcutsStem)]] in the sidebar to open beside. On iPad, use the companion split button in the document bar.
+        - **Flowchart Whiteboard**: Open `\(flowFilename)` to try Excalidraw-style shapes, drag-to-connect handles, and 4 whole-diagram themes (plus Apple Pencil handwriting & OCR to Markdown on iPad).
+
+        | Workflow | Entry | Shortcut (Mac) |
+        | --- | --- | --- |
+        | Quick Open | Bottom-left search button | `⌘P` |
+        | Global Search (incl. Extra Libraries) | Global Search | `⌘⇧F` |
+        | Toggle Split / PDF Study | Toolbar Split View button | `⌘\\` |
+        | Help & Shortcuts Center | Bottom-left `?` or Help menu | `⌘/` |
+
+        - [x] Switch this guide into Mind Map view
+        - [ ] Open `\(pdfFilename)`, add a highlight, and quote it into [[\(studyStem)]]
+        - [ ] Open `\(flowFilename)` and switch the whole-diagram visual theme
+
+        > Tip: This starter folder is completely self-contained. Delete it anytime when you are done exploring.
+
+        [pdf-1]: \(encodedPDFName)#page=1
+        """
+    }
+
+    private static func studyNoteMarkdown(
+        isChinese: Bool,
+        welcomeStem: String,
+        shortcutsStem: String,
+        pdfFilename: String,
+        encodedPDFName: String
+    ) -> String {
+        if isChinese {
+            return """
+            # PDF 阅读学习笔记（示例）
+
+            返回总览：[[\(welcomeStem)]] · 查看快捷键：[[\(shortcutsStem)]]
+
+            这份笔记演示了 Leafspan 的 **PDF ↔ Markdown 双向证据链**：点击下方带页码的引文标签，可直接定位到 `\(pdfFilename)` 的对应页面。
+
+            ## 第 1 页摘录：本地优先的精读闭环
+
+            > Leafspan 将标准 Markdown、PDF 文献与手绘白板统一在同一本地目录中，让每一次划词批注都能沉淀为可检索、可回溯的长期知识。[p.1][pdf-1]
+
+            - **我的批注**：不需要导入专有数据库，原文件始终归自己所有；配合分栏模式可以一边读论文一边写总结。
+
+            ## 第 2 页摘录：从碎片高亮到结构化输出
+
+            > 通过页码引文回跳、已引用区域高亮与一键批注汇总导出，零散的 PDF 划线可以快速转化为结构化笔记与思维导图。[p.2][pdf-2]
+
+            - **动手试一试**：
+              1. 在左侧打开 `\(pdfFilename)`，或在当前页面开启分栏对照。
+              2. 选中 PDF 第 2 页的任意一句话，尝试添加黄色高亮并写一条批注。
+              3. 点击「添加到学习笔记」（或在 Mac 端直接拖拽选区到本文件），观察自动生成的引文锚点。
+
+            [pdf-1]: \(encodedPDFName)#page=1
+            [pdf-2]: \(encodedPDFName)#page=2
+            """
+        }
+
+        return """
+        # PDF Study Notes (Sample)
+
+        Back to overview: [[\(welcomeStem)]] · Shortcuts: [[\(shortcutsStem)]]
+
+        This note demonstrates Leafspan's **PDF ↔ Markdown evidence loop**. Click any page reference tag below to jump straight to that page in `\(pdfFilename)`.
+
+        ## Page 1 Excerpt: Local-First Study Loop
+
+        > Leafspan unites plain Markdown, PDFs, and whiteboards inside one local folder so every highlight becomes searchable, verifiable long-term knowledge.[p.1][pdf-1]
+
+        - **Study takeaway**: No proprietary vault import required—your original files stay untouched while split view lets you read and synthesize side by side.
+
+        ## Page 2 Excerpt: From Highlights to Structured Output
+
+        > Page-anchored citations, cited-region highlights on PDF pages, and one-click highlight export turn scattered reading marks into structured notes and mind maps.[p.2][pdf-2]
+
+        - **Try it yourself**:
+          1. Open `\(pdfFilename)` side by side with this note.
+          2. Select any sentence on Page 2, apply a highlight color, and add a short comment.
+          3. Choose **Add to Study Note** (or drag the selection directly into this Markdown file on Mac) to insert a live citation link.
+
+        [pdf-1]: \(encodedPDFName)#page=1
+        [pdf-2]: \(encodedPDFName)#page=2
+        """
+    }
+
+    private static func shortcutsMarkdown(
+        isChinese: Bool,
+        welcomeStem: String,
+        studyStem: String
+    ) -> String {
+        if isChinese {
+            return """
+            # 快捷键与进阶能力
+
+            返回总览：[[\(welcomeStem)]] · PDF 学习示例：[[\(studyStem)]]
+
+            ## 1. 全局导航与统一分栏（Mac）
+            - `⌘P`：快速打开任意笔记、PDF 或白板
+            - `⌘⇧F`：全局全文检索（支持中文与扩展本地资料库）
+            - `⌘\\`：智能开关分栏（编辑+预览 / 导图+源码 / PDF 对照学习）
+            - `⌥⌘\\`：交换左右分栏位置
+            - `⌥ + 点击` 侧栏文件：直接在右侧分栏并排打开
+            - `⌘/`：随时打开完整「帮助与快捷键」面板
+
+            ## 2. PDF 阅读与批注工作流
+            - **划词高亮与批注**：在 PDF 中选中文本弹出浮条，一键 4 色高亮或添加文字批注。
+            - **引用到 Markdown**：在浮条点击「添加到学习笔记」，或在 Mac 上直接**按住选区拖拽**到右侧笔记，自动生成 `[p.N][pdf-N]` 引文。
+            - **批注面板与汇总导出（Pro）**：点击 PDF 顶栏「批注」按钮集中浏览/跳转/删除批注，并支持一键导出为带页码引文的 Markdown。
+            - **iPad Apple Pencil 批注**：支持高亮、下划线、删除线、便利贴与自由手写 Ink 批注，开启「仅 Apple Pencil」后手指可直接翻页缩放不误触。
+
+            ## 3. 思维导图与跨格式互操作
+            - `Tab` / `↩`：新增子节点 / 同级节点；`⌫` 删除分支
+            - **导入与导出（Pro）**：支持 MindNode（`.mindnode`）、XMind（`.xmind`）与 OPML 导入导出，以及导出高清 PDF。
+            - **导图派生笔记**：右键节点可一键新建关联 Markdown 笔记并自动建立双链。
+
+            ## 4. 无限画布流程图白板（`.leafnote`）
+            - **双击空白处**：原位新建节点并立即输入；**双击节点**原位编辑
+            - `H / V / A`：移动画布 / 框选多选 / 连线工具（按住空格随时平移）
+            - `R / D / O / T / S`：快速插入流程框 / 判断 / 起止 / 文本 / 便签
+            - `Tab`：从选中节点派生相连下一步；`⌥ + 拖拽` 快速复制节点
+            - `⌘0` / `⌘1`：重置 100% / 适配全图；支持导出 Mermaid、PNG、PDF
+            - **iPad 手写 OCR（Pro）**：在手写页中可将 Apple Pencil 笔迹一键识别并转为 Markdown 笔记。
+
+            ## 5. 阅读主题与扩展本地知识库
+            - **社区阅读主题 v2**：在外观设置中自定义字体、配色与版式，并支持导入/导出分享主题包。
+            - **扩展本地检索库（Mac Pro）**：在设置 → 全局搜索中添加额外的本地文件夹，嵌入式 Rust 搜索引擎会离线建立全文索引（无需登录或后台服务）。
+            """
+        }
+
+        return """
+        # Shortcuts & Advanced Workflows
+
+        Back to overview: [[\(welcomeStem)]] · PDF study sample: [[\(studyStem)]]
+
+        ## 1. Navigation & Unified Split View (Mac)
+        - `⌘P`: Quick Open any note, PDF, or whiteboard
+        - `⌘⇧F`: Full-text global search (including extra local libraries)
+        - `⌘\\`: Smart toggle Split View (Edit+Preview / Mind Map+Source / PDF Study)
+        - `⌥⌘\\`: Swap left and right split panes
+        - `⌥ + Click` in sidebar: Open any file beside the current pane
+        - `⌘/`: Open the full Help & Shortcuts Center anytime
+
+        ## 2. PDF Reading & Annotation Workflows
+        - **Highlight & Comment**: Select text in any PDF to apply 4 highlight colors or attach a study note.
+        - **Cite into Markdown**: Click **Add to Study Note** in the selection popover—or **drag selected PDF text** straight into a Markdown pane on Mac—to insert `[p.N][pdf-N]` citations.
+        - **Annotations Drawer & Export (Pro)**: Review, jump to, or delete all highlights from the PDF Notes button, and compile them into a Markdown summary in one click.
+        - **iPad Apple Pencil Markup**: Supports Highlight, Underline, StrikeOut, Sticky Notes, and smooth freehand Ink with an Apple Pencil Only toggle for effortless finger scrolling.
+
+        ## 3. Mind Maps & Interchange
+        - `Tab` / `↩`: Add child / sibling node; `⌫`: delete branch
+        - **Import & Export (Pro)**: Exchange outlines with MindNode (`.mindnode`), XMind (`.xmind`), and OPML, or export vector PDFs.
+        - **Linked Notes**: Spawn a linked Markdown note directly from any mind map branch.
+
+        ## 4. Flowchart Whiteboard (`.leafnote`)
+        - **Double-click canvas / node**: Create a node at cursor or edit inline
+        - `H / V / A`: Move & Pan / Box Select / Arrow (hold Space to pan anytime)
+        - `R / D / O / T / S`: Quick-add Process / Decision / Start-End / Text / Sticky
+        - `Tab`: Add connected next step; `⌥ + Drag`: duplicate node
+        - `⌘0` / `⌘1`: Reset zoom to 100% / Fit all shapes; export Mermaid, PNG, or PDF
+        - **Handwriting OCR (iPad Pro)**: Convert Apple Pencil handwritten notes directly into editable Markdown.
+
+        ## 5. Community Themes & Extra Search Libraries
+        - **Community Reading Themes v2**: Customize typography and palettes in Appearance settings, and import/export portable theme packs.
+        - **Additional Indexed Libraries (Mac Pro)**: Add extra local folders in Search settings to index them offline with the embedded Rust search engine—no account or server required.
+        """
+    }
+
+    // MARK: - Runtime 2-Page Sample PDF Generator (CoreGraphics + CoreText)
+
+    public static func generateSamplePDFData(isChinese: Bool) throws -> Data {
+        let data = NSMutableData()
+        var mediaBox = CGRect(x: 0, y: 0, width: 595, height: 842) // A4 portrait
+
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw Error.pdfGenerationFailed
+        }
+
+        let pages = samplePDFPages(isChinese: isChinese)
+        for (idx, page) in pages.enumerated() {
+            ctx.beginPDFPage(nil)
+            drawSamplePDFPage(page, pageNumber: idx + 1, totalPages: pages.count, in: ctx, bounds: mediaBox)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+
+        let result = data as Data
+        guard result.count > 100 else {
+            throw Error.pdfGenerationFailed
+        }
+        return result
+    }
+
+    private struct SamplePDFSection {
+        let heading: String
+        let paragraphs: [String]
+        let callout: String?
+    }
+
+    private struct SamplePDFPage {
+        let kicker: String
+        let title: String
+        let subtitle: String
+        let sections: [SamplePDFSection]
+        let footer: String
+    }
+
+    private static func samplePDFPages(isChinese: Bool) -> [SamplePDFPage] {
+        if isChinese {
+            return [
+                SamplePDFPage(
+                    kicker: "LEAFSPAN STARTER SAMPLE · PAGE 1 / 2",
+                    title: "PDF 精读、批注与双向引文体验样本",
+                    subtitle: "这是一份内置的可选文本 PDF。你可以直接在这里划词高亮、写批注，并练习把摘录引用到 Markdown 学习笔记。",
+                    sections: [
+                        SamplePDFSection(
+                            heading: "1. 试试划词高亮与添加批注",
+                            paragraphs: [
+                                "请用鼠标或手指选中下面这句话：Leafspan 将标准 Markdown、PDF 文献与手绘白板统一在同一本地目录中，让每一次划词批注都能沉淀为可检索、可回溯的长期知识。",
+                                "选中后，点击浮条中的 4 种颜色圆点即可高亮，点击「添加批注」可以记录你的想法。在 iPad 端，还支持下划线、删除线、页面便利贴以及 Apple Pencil 自由手写批注（开启仅限 Pencil 模式后，手指可直接滚动缩放页面）。"
+                            ],
+                            callout: "小练习：选中上方加粗语义段落并添加黄色高亮，然后点击顶栏「批注」查看刚刚创建的记录。"
+                        ),
+                        SamplePDFSection(
+                            heading: "2. 分栏对照学习与拖拽引文",
+                            paragraphs: [
+                                "点击工具栏的分栏图标（Mac 快捷键 ⌘\\）或打开同目录中的「03-PDF阅读学习笔记.md」，即可实现左侧读 PDF、右侧记笔记的沉浸式对照布局。",
+                                "在 Mac 上，选中任意 PDF 文本后可以直接按住选区拖入右侧 Markdown 编辑器，或在浮条点击「添加到学习笔记」；Leafspan 会自动插入干净的引用块与页码参考链接 [p.1][pdf-1]，随时点击即可精准跳回原文位置。"
+                            ],
+                            callout: nil
+                        )
+                    ],
+                    footer: "Leafspan · 本地优先个人知识工作台 · 第 1 页"
+                ),
+                SamplePDFPage(
+                    kicker: "LEAFSPAN STARTER SAMPLE · PAGE 2 / 2",
+                    title: "从碎片划线到结构化知识沉淀",
+                    subtitle: "继续体验第 2 页的跨页回跳、已引用区域回显、一键批注汇总导出与跨设备协作。",
+                    sections: [
+                        SamplePDFSection(
+                            heading: "3. 双向证据链与已引用区域回显",
+                            paragraphs: [
+                                "当你在 Markdown 笔记中引用了本 PDF 的某一页或某段选区后，点击笔记中的 [p.2][pdf-2] 标签即可直接跳到本页。同时，PDF 页面会自动标记已被笔记引用的区域（Cited Regions），让你一眼分辨哪些重点已经消化沉淀。",
+                                "通过页码引文回跳、已引用区域高亮与一键批注汇总导出，零散的 PDF 划线可以快速转化为结构化笔记与思维导图。"
+                            ],
+                            callout: "小练习：选中上一句并添加到「03-PDF阅读学习笔记.md」，再点击新生成的 [p.2] 链接测试回跳。"
+                        ),
+                        SamplePDFSection(
+                            heading: "4. 一键汇总导出与跨设备同步",
+                            paragraphs: [
+                                "阅读完一整篇论文或书籍章节后，打开 PDF 顶栏的「批注」抽屉即可按页码浏览所有高亮与想法；解锁 Leafspan Pro 后，点击「导出批注为 Markdown」即可一键生成带完整页码引文的读书摘要，并可随时一键投影为思维导图。",
+                                "所有文件均为标准本地 .md / .pdf / .leafnote，只需将工作区放在 iCloud Drive 中，即可在 Mac 与 iPad 之间自然衔接阅读与写作。"
+                            ],
+                            callout: nil
+                        )
+                    ],
+                    footer: "Leafspan · 本地优先个人知识工作台 · 第 2 页"
+                )
+            ]
+        }
+
+        return [
+            SamplePDFPage(
+                kicker: "LEAFSPAN STARTER SAMPLE · PAGE 1 / 2",
+                title: "PDF Reading, Annotations & Citation Sample",
+                subtitle: "This is a real selectable-text PDF generated locally. Try highlighting sentences, adding study comments, and quoting passages into Markdown.",
+                sections: [
+                    SamplePDFSection(
+                        heading: "1. Try Highlighting & Adding a Study Note",
+                        paragraphs: [
+                            "Select this sentence to try it out: Leafspan unites plain Markdown, PDFs, and whiteboards inside one local folder so every highlight becomes searchable, verifiable long-term knowledge.",
+                            "Choose any of the 4 highlight colors from the selection bar, or tap Add Note to record a thought. On iPadOS, you can also add Underlines, StrikeOuts, Sticky Notes, and smooth Apple Pencil Ink markup (enable Pencil Only to scroll effortlessly with your finger)."
+                        ],
+                        callout: "Try it: Highlight the sentence above in yellow, then open the Notes button in the PDF toolbar to inspect your annotation."
+                    ),
+                    SamplePDFSection(
+                        heading: "2. Side-by-Side Study & Drag Citations",
+                        paragraphs: [
+                            "Toggle Split View (⌘\\ on Mac) or open 03-PDF Study Notes Sample.md beside this PDF to read on the left and synthesize on the right.",
+                            "Click Add to Study Note—or drag selected text directly into the Markdown editor on Mac—to insert a clean blockquote with a page-anchored reference [p.1][pdf-1] that jumps straight back to the source passage."
+                        ],
+                        callout: nil
+                    )
+                ],
+                footer: "Leafspan · Local-First Knowledge Workspace · Page 1"
+            ),
+            SamplePDFPage(
+                kicker: "LEAFSPAN STARTER SAMPLE · PAGE 2 / 2",
+                title: "From Scattered Highlights to Structured Knowledge",
+                subtitle: "Explore Page 2 to test cross-page citation jump-back, cited regions, one-click highlight export, and Mac + iPad workflows.",
+                sections: [
+                    SamplePDFSection(
+                        heading: "3. Evidence Loop & Cited Regions",
+                        paragraphs: [
+                            "Whenever a Markdown note cites a passage in this PDF, clicking [p.2][pdf-2] brings you right back to this page. Leafspan also tracks cited regions so you can immediately see which passages have already been synthesized into notes.",
+                            "Page-anchored citations, cited-region highlights on PDF pages, and one-click highlight export turn scattered reading marks into structured notes and mind maps."
+                        ],
+                        callout: "Try it: Select the sentence above, send it to 03-PDF Study Notes Sample.md, and click the generated [p.2] link to jump back."
+                    ),
+                    SamplePDFSection(
+                        heading: "4. Compile Highlights & Sync Naturally",
+                        paragraphs: [
+                            "After finishing a paper or chapter, open the PDF Notes drawer to review every highlight in order. With Leafspan Pro, export all annotations into a linked Markdown summary in one click—then toggle Mind Map view to organize your takeaways visually.",
+                            "Because everything stays as standard .md, .pdf, and .leafnote files, placing your folder in iCloud Drive keeps your Mac and iPad effortlessly in sync."
+                        ],
+                        callout: nil
+                    )
+                ],
+                footer: "Leafspan · Local-First Knowledge Workspace · Page 2"
+            )
+        ]
+    }
+
+    private static func drawSamplePDFPage(
+        _ page: SamplePDFPage,
+        pageNumber: Int,
+        totalPages: Int,
+        in ctx: CGContext,
+        bounds: CGRect
+    ) {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bgColor = CGColor(colorSpace: colorSpace, components: [0.992, 0.988, 0.978, 1.0])!
+        let accentColor = CGColor(colorSpace: colorSpace, components: [0.16, 0.45, 0.36, 1.0])!
+        let inkColor = CGColor(colorSpace: colorSpace, components: [0.12, 0.13, 0.15, 1.0])!
+        let mutedColor = CGColor(colorSpace: colorSpace, components: [0.38, 0.41, 0.45, 1.0])!
+        let ruleColor = CGColor(colorSpace: colorSpace, components: [0.86, 0.85, 0.82, 1.0])!
+        let calloutFill = CGColor(colorSpace: colorSpace, components: [0.94, 0.97, 0.95, 1.0])!
+
+        // Warm editorial paper background
+        ctx.setFillColor(bgColor)
+        ctx.fill(bounds)
+
+        // Top subtle accent bar
+        ctx.setFillColor(accentColor)
+        ctx.fill(CGRect(x: 0, y: bounds.height - 6, width: bounds.width, height: 6))
+
+        let marginX: CGFloat = 54
+        let contentWidth = bounds.width - marginX * 2
+        var cursorY = bounds.height - 54
+
+        // Kicker
+        cursorY = drawTextBlock(
+            page.kicker,
+            font: LeafspanSketchFont.ctFont(for: .sans, size: 9.5, bold: true),
+            color: accentColor,
+            lineSpacing: 3,
+            in: ctx,
+            x: marginX,
+            topY: cursorY,
+            width: contentWidth
+        ) - 10
+
+        // Title
+        cursorY = drawTextBlock(
+            page.title,
+            font: LeafspanSketchFont.ctFont(for: .sans, size: 22, bold: true),
+            color: inkColor,
+            lineSpacing: 5,
+            in: ctx,
+            x: marginX,
+            topY: cursorY,
+            width: contentWidth
+        ) - 10
+
+        // Subtitle
+        cursorY = drawTextBlock(
+            page.subtitle,
+            font: LeafspanSketchFont.ctFont(for: .sans, size: 11.5, bold: false),
+            color: mutedColor,
+            lineSpacing: 5,
+            in: ctx,
+            x: marginX,
+            topY: cursorY,
+            width: contentWidth
+        ) - 18
+
+        // Divider line
+        ctx.setStrokeColor(ruleColor)
+        ctx.setLineWidth(0.75)
+        ctx.move(to: CGPoint(x: marginX, y: cursorY))
+        ctx.addLine(to: CGPoint(x: bounds.width - marginX, y: cursorY))
+        ctx.strokePath()
+        cursorY -= 24
+
+        // Sections
+        for section in page.sections {
+            cursorY = drawTextBlock(
+                section.heading,
+                font: LeafspanSketchFont.ctFont(for: .sans, size: 14.5, bold: true),
+                color: inkColor,
+                lineSpacing: 4,
+                in: ctx,
+                x: marginX,
+                topY: cursorY,
+                width: contentWidth
+            ) - 10
+
+            for paragraph in section.paragraphs {
+                cursorY = drawTextBlock(
+                    paragraph,
+                    font: LeafspanSketchFont.ctFont(for: .sans, size: 11.5, bold: false),
+                    color: inkColor,
+                    lineSpacing: 6,
+                    in: ctx,
+                    x: marginX,
+                    topY: cursorY,
+                    width: contentWidth
+                ) - 12
+            }
+
+            if let callout = section.callout {
+                let calloutPadX: CGFloat = 14
+                let calloutPadY: CGFloat = 11
+                let calloutFont = LeafspanSketchFont.ctFont(for: .sans, size: 10.5, bold: false)
+                let calloutHeight = measureTextBlockHeight(
+                    callout,
+                    font: calloutFont,
+                    lineSpacing: 5,
+                    width: contentWidth - calloutPadX * 2 - 4
+                )
+                let boxHeight = calloutHeight + calloutPadY * 2
+                let boxRect = CGRect(x: marginX, y: cursorY - boxHeight, width: contentWidth, height: boxHeight)
+
+                ctx.setFillColor(calloutFill)
+                let rounded = CGPath(roundedRect: boxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+                ctx.addPath(rounded)
+                ctx.fillPath()
+
+                ctx.setFillColor(accentColor)
+                ctx.fill(CGRect(x: boxRect.minX, y: boxRect.minY, width: 3.5, height: boxRect.height))
+
+                _ = drawTextBlock(
+                    callout,
+                    font: calloutFont,
+                    color: accentColor,
+                    lineSpacing: 5,
+                    in: ctx,
+                    x: marginX + calloutPadX + 4,
+                    topY: cursorY - calloutPadY,
+                    width: contentWidth - calloutPadX * 2 - 4
+                )
+                cursorY -= (boxHeight + 18)
+            } else {
+                cursorY -= 12
+            }
+        }
+
+        // Footer
+        let footerY: CGFloat = 46
+        ctx.setStrokeColor(ruleColor)
+        ctx.setLineWidth(0.5)
+        ctx.move(to: CGPoint(x: marginX, y: footerY + 14))
+        ctx.addLine(to: CGPoint(x: bounds.width - marginX, y: footerY + 14))
+        ctx.strokePath()
+
+        _ = drawTextBlock(
+            "\(page.footer)   (\(pageNumber)/\(totalPages))",
+            font: LeafspanSketchFont.ctFont(for: .sans, size: 9, bold: false),
+            color: mutedColor,
+            lineSpacing: 2,
+            in: ctx,
+            x: marginX,
+            topY: footerY,
+            width: contentWidth
+        )
+    }
+
+    private static func makeAttributedString(
+        _ text: String,
+        font: CTFont,
+        color: CGColor,
+        lineSpacing: CGFloat
+    ) -> NSAttributedString {
+        var spacing = lineSpacing
+        let paragraphStyle: CTParagraphStyle = withUnsafeBytes(of: &spacing) { rawBuffer in
+            let setting = CTParagraphStyleSetting(
+                spec: .lineSpacingAdjustment,
+                valueSize: MemoryLayout<CGFloat>.size,
+                value: rawBuffer.baseAddress!
+            )
+            return withUnsafePointer(to: setting) { ptr in
+                CTParagraphStyleCreate(ptr, 1)
+            }
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(rawValue: kCTFontAttributeName as String): font,
+            NSAttributedString.Key(rawValue: kCTForegroundColorAttributeName as String): color,
+            NSAttributedString.Key(rawValue: kCTParagraphStyleAttributeName as String): paragraphStyle
+        ]
+        return NSAttributedString(string: text, attributes: attrs)
+    }
+
+    private static func measureTextBlockHeight(
+        _ text: String,
+        font: CTFont,
+        lineSpacing: CGFloat,
+        width: CGFloat
+    ) -> CGFloat {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let black = CGColor(colorSpace: colorSpace, components: [0, 0, 0, 1])!
+        let attr = makeAttributedString(text, font: font, color: black, lineSpacing: lineSpacing)
+        let framesetter = CTFramesetterCreateWithAttributedString(attr)
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter,
+            CFRange(location: 0, length: attr.length),
+            nil,
+            CGSize(width: width, height: 2000),
+            nil
+        )
+        return ceil(suggested.height) + 2
+    }
+
+    @discardableResult
+    private static func drawTextBlock(
+        _ text: String,
+        font: CTFont,
+        color: CGColor,
+        lineSpacing: CGFloat,
+        in ctx: CGContext,
+        x: CGFloat,
+        topY: CGFloat,
+        width: CGFloat
+    ) -> CGFloat {
+        let attr = makeAttributedString(text, font: font, color: color, lineSpacing: lineSpacing)
+        let framesetter = CTFramesetterCreateWithAttributedString(attr)
+        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
+            framesetter,
+            CFRange(location: 0, length: attr.length),
+            nil,
+            CGSize(width: width, height: 2000),
+            nil
+        )
+        let height = ceil(suggested.height) + 2
+        let rect = CGRect(x: x, y: topY - height, width: width, height: height)
+        let path = CGPath(rect: rect, transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+
+        ctx.saveGState()
+        ctx.textMatrix = .identity
+        CTFrameDraw(frame, ctx)
+        ctx.restoreGState()
+
+        return topY - height
+    }
+
+    // MARK: - Starter Flowchart (.leafnote)
+
+    private static func starterFlowchartDescriptor(isChinese: Bool) -> LeafspanInkDocumentDescriptor {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layerID = LeafspanInkLayerID(rawValue: "layer-page-1")
+        let cx = 2400.0
+        let cy = 1800.0
+
+        var descriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
+                    )
+                )
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)
+            ]
+        )
+
+        let nStart = LeafspanDiagramMutator.addNode(
+            to: &descriptor, pageID: pageID, shape: .rounded,
+            title: isChinese ? "PDF 精读与高亮批注" : "Read & Annotate PDFs",
+            x: cx, y: cy - 190
+        )
+        let nProcess = LeafspanDiagramMutator.addNode(
+            to: &descriptor, pageID: pageID, shape: .rectangle,
+            title: isChinese ? "Markdown 笔记与双链" : "Synthesize in Markdown",
+            x: cx, y: cy - 60
+        )
+        let nDecision = LeafspanDiagramMutator.addNode(
+            to: &descriptor, pageID: pageID, shape: .diamond,
+            title: isChinese ? "梳理结构或画图？" : "Structure or Diagram?",
+            x: cx, y: cy + 85
+        )
+        let nDB = LeafspanDiagramMutator.addNode(
+            to: &descriptor, pageID: pageID, shape: .database,
+            title: isChinese ? "一键投影思维导图" : "Live Mind Map View",
+            x: cx - 210, y: cy + 235
+        )
+        let nSticky = LeafspanDiagramMutator.addNode(
+            to: &descriptor, pageID: pageID, shape: .sticky,
+            title: isChinese ? "试试顶部「风格」一键换主题！" : "Try switching whole-diagram style in the top bar!",
+            x: cx + 220, y: cy + 235
+        )
+
+        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: nStart.id, to: nProcess.id, style: .curved)
+        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: nProcess.id, to: nDecision.id, style: .curved)
+        if let c1 = LeafspanDiagramMutator.connectNodes(
+            in: &descriptor, pageID: pageID, from: nDecision.id, to: nDB.id, style: .curved
+        ), let idx = descriptor.connectors.firstIndex(where: { $0.id == c1.id }) {
+            descriptor.connectors[idx].label = isChinese ? "导图大纲" : "Mind Map"
+        }
+        if let c2 = LeafspanDiagramMutator.connectNodes(
+            in: &descriptor, pageID: pageID, from: nDecision.id, to: nSticky.id, style: .curved
+        ), let idx = descriptor.connectors.firstIndex(where: { $0.id == c2.id }) {
+            descriptor.connectors[idx].label = isChinese ? "白板推演" : "Whiteboard"
+        }
+
+        LeafspanDiagramMutator.applyThemePreset(.colorful, to: &descriptor, pageID: pageID)
+        return descriptor
+    }
+}

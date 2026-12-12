@@ -136,6 +136,11 @@ struct LeafspanIPadRootView: View {
                         textPromptInput = ""
                         activeTextPrompt = .newFolder(parentURL: parentURL)
                     },
+                    onCreateStarterGuide: { parentURL in
+                        Task {
+                            _ = await workspace.createStarterGuide(inDirectory: parentURL)
+                        }
+                    },
                     onImportFile: { parentURL in
                         newFolderParentURL = parentURL
                         platform.requestDocumentImporter()

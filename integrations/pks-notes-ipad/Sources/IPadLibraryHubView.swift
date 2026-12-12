@@ -63,6 +63,7 @@ struct IPadLibraryHubView: View {
     let onCreateHandwritten: (URL?) -> Void
     let onCreateMindMap: (URL?) -> Void
     let onCreateFolder: (URL?) -> Void
+    let onCreateStarterGuide: (URL?) -> Void
     let onImportFile: (URL?) -> Void
     let onRenameDocument: (LeafspanDocument) -> Void
     let onDeleteDocument: (LeafspanDocument) -> Void
@@ -736,6 +737,10 @@ struct IPadLibraryHubView: View {
                 }
                 .accessibilityIdentifier("leafspan.library.newFolder")
                 Divider()
+                Button { onCreateStarterGuide(currentFolder?.url) } label: {
+                    Label(String(localized: "Create Starter Guide"), systemImage: "sparkles")
+                }
+                .accessibilityIdentifier("leafspan.library.createStarterGuide")
                 Button { onImportFile(currentFolder?.url) } label: {
                     Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
                 }
@@ -1126,8 +1131,8 @@ struct IPadLibraryHubView: View {
                         Label(String(localized: "New Note"), systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
-                    Button { onCreateHandwritten(currentFolder?.url) } label: {
-                        Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                    Button { onCreateStarterGuide(currentFolder?.url) } label: {
+                        Label(String(localized: "Create Starter Guide"), systemImage: "sparkles")
                     }
                     .buttonStyle(.bordered)
                 }

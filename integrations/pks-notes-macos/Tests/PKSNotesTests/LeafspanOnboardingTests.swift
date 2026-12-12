@@ -12,6 +12,8 @@ final class LeafspanOnboardingTests: XCTestCase {
 
         let zhResult = try await LeafspanOnboardingKit.createStarterGuide(in: root, language: .simplifiedChinese)
         XCTAssertTrue(FileManager.default.fileExists(atPath: zhResult.welcomeNoteURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: zhResult.samplePDFURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: zhResult.studyNoteURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: zhResult.shortcutsNoteURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: zhResult.flowchartURL.path))
 

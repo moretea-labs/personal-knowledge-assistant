@@ -1130,6 +1130,23 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
+    @discardableResult
+    func createStarterGuide(inDirectory customDir: URL? = nil) async -> LeafspanDocument? {
+        guard let dir = customDir ?? creationDirectory() else { return nil }
+        let language = LeafspanStarterGuideKit.Language.fromPreferredLanguages()
+        do {
+            let result = try await LeafspanStarterGuideKit.createStarterGuide(
+                in: dir,
+                language: language
+            )
+            refresh(selecting: result.welcomeNoteURL)
+            return document(at: result.welcomeNoteURL)
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
     func resolveLeafnoteDocument(
         target: String,
         relativeTo baseURL: URL?

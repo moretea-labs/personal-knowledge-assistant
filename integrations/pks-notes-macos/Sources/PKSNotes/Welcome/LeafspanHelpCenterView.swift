@@ -9,6 +9,8 @@ enum LeafspanOnboardingKit {
     struct StarterGuideResult: Sendable {
         let folderURL: URL
         let welcomeNoteURL: URL
+        let samplePDFURL: URL
+        let studyNoteURL: URL
         let shortcutsNoteURL: URL
         let flowchartURL: URL
     }
@@ -17,227 +19,20 @@ enum LeafspanOnboardingKit {
         in root: URL,
         language: AppLanguage
     ) async throws -> StarterGuideResult {
-        let fm = FileManager.default
-        let isChinese = language.resolved == .simplifiedChinese
-        let baseFolderName = isChinese ? "Leafspan 上手指南" : "Leafspan Starter Guide"
-
-        var folderURL = root.appendingPathComponent(baseFolderName, isDirectory: true)
-        var suffix = 2
-        while fm.fileExists(atPath: folderURL.path) {
-            folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
-            suffix += 1
-        }
-        try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
-
-        let welcomeName = isChinese ? "欢迎使用 Leafspan.md" : "Welcome to Leafspan.md"
-        let shortcutsName = isChinese ? "快捷键与高效用法.md" : "Shortcuts & Workflows.md"
-        let flowName = isChinese ? "产品思考流程.leafnote" : "Product Thinking Flow.leafnote"
-
-        let welcomeURL = folderURL.appendingPathComponent(welcomeName)
-        let shortcutsURL = folderURL.appendingPathComponent(shortcutsName)
-        let flowURL = folderURL.appendingPathComponent(flowName, isDirectory: true)
-
-        try welcomeMarkdown(isChinese: isChinese, shortcutsStem: shortcutsURL.deletingPathExtension().lastPathComponent, flowFilename: flowName)
-            .write(to: welcomeURL, atomically: true, encoding: .utf8)
-        try shortcutsMarkdown(isChinese: isChinese, welcomeStem: welcomeURL.deletingPathExtension().lastPathComponent)
-            .write(to: shortcutsURL, atomically: true, encoding: .utf8)
-
-        let descriptor = starterFlowchartDescriptor(isChinese: isChinese)
-        let store = LeafspanInkPackageStore(rootURL: flowURL)
-        try await store.saveDocument(descriptor)
-
+        let sharedLanguage: LeafspanStarterGuideKit.Language =
+            language.resolved == .simplifiedChinese ? .simplifiedChinese : .english
+        let result = try await LeafspanStarterGuideKit.createStarterGuide(
+            in: root,
+            language: sharedLanguage
+        )
         return StarterGuideResult(
-            folderURL: folderURL,
-            welcomeNoteURL: welcomeURL,
-            shortcutsNoteURL: shortcutsURL,
-            flowchartURL: flowURL
+            folderURL: result.folderURL,
+            welcomeNoteURL: result.welcomeNoteURL,
+            samplePDFURL: result.samplePDFURL,
+            studyNoteURL: result.studyNoteURL,
+            shortcutsNoteURL: result.shortcutsNoteURL,
+            flowchartURL: result.flowchartURL
         )
-    }
-
-    private static func welcomeMarkdown(
-        isChinese: Bool,
-        shortcutsStem: String,
-        flowFilename: String
-    ) -> String {
-        if isChinese {
-            return """
-            # 欢迎使用 Leafspan
-
-            Leafspan 是一个以**本地纯文件**为核心的知识工作台：所有笔记、思维导图、PDF 批注与无限画布流程图都直接保存在你自己的文件夹中。
-
-            ## 1. 一键体验：Markdown 秒变思维导图
-            - 点击右上角工具栏的**思维导图图标**，这篇笔记会立刻展开为可交互的思维导图。
-            - 在思维导图中按 `Tab` 新增子节点、`Enter` 新增同级节点，修改会实时写回这份 Markdown。
-
-            ### 核心特性一览
-            - 零云端锁定：标准 `.md` / `.pdf` / `.leafnote` 文件
-            - 双向同步：大纲、正文与思维导图始终共用同一份源码
-            - 极速检索：按 `⌘P` 快速打开文件，按 `⌘⇧F` 全库搜索
-
-            ## 2. 统一分栏对照阅读与写作
-            - 按 `⌘\\` 一键切换分栏（编辑 + 预览，或导图 + 源码）。
-            - 在左侧文件栏按住 **`⌥ (Option) + 点击`** 旁边的 [[\(shortcutsStem)]]，即可直接并排对照阅读。
-
-            ## 3. 无限画布流程图白板
-            - 打开本目录中的 `\(flowFilename)`，或随时点击左侧 `+` →「新建流程图白板」：
-              - 双击画布空白处快速新建节点，双击节点原位编辑文字；
-              - 选中节点后拖拽四向锚点直接连线；
-              - 顶部工具栏支持 11 种形状与 4 套**整体风格**一键切换。
-
-            | 场景 | 推荐入口 | 快捷键 |
-            | --- | --- | --- |
-            | 快速打开文件 | 左下角搜索图标 | `⌘P` |
-            | 开关分栏视图 | 顶部「分栏视图」图标 | `⌘\\` |
-            | 帮助与快捷键 | 左下角 `?` 或顶部「帮助」菜单 | `⌘/` |
-
-            > 提示：这组示例文件存放在独立子目录中，体验完后随时可以右键移到废纸篓，不会影响你的任何原有文件。
-            """
-        }
-
-        return """
-        # Welcome to Leafspan
-
-        Leafspan is a **local-first** knowledge workspace: every Markdown note, mind map, PDF annotation, and infinite-canvas flowchart lives directly in your own folder.
-
-        ## 1. One Click: Markdown to Mind Map
-        - Click the **Mind Map** icon in the top-right toolbar to turn this note into an interactive mind map.
-        - Press `Tab` for a child topic or `Enter` for a sibling — edits sync straight back to Markdown.
-
-        ### Core Pillars
-        - Plain local files (`.md`, `.pdf`, `.leafnote`) with zero lock-in
-        - Single source of truth across Outline, Markdown, and Mind Map
-        - Instant navigation with `⌘P` Quick Open and `⌘⇧F` Search
-
-        ## 2. Unified Split View
-        - Press `⌘\\` to toggle split view (Edit + Preview, or Mind Map + Source).
-        - Hold **`⌥ (Option) + Click`** on [[\(shortcutsStem)]] in the sidebar to open it side by side.
-
-        ## 3. Infinite-Canvas Flowchart Whiteboard
-        - Open `\(flowFilename)` in this folder to try the infinite canvas:
-          - Double-click empty space to add a node, double-click any node to edit inline;
-          - Drag any of the 4 edge handles to connect nodes;
-          - Switch all shapes between 4 whole-diagram styles from the top bar.
-
-        | Workflow | Entry | Shortcut |
-        | --- | --- | --- |
-        | Quick Open | Bottom-left search button | `⌘P` |
-        | Toggle Split View | Top toolbar Split View button | `⌘\\` |
-        | Help & Shortcuts | Bottom-left `?` or Help menu | `⌘/` |
-
-        > Tip: This starter folder is completely self-contained. Move it to Trash anytime when you are done exploring.
-        """
-    }
-
-    private static func shortcutsMarkdown(isChinese: Bool, welcomeStem: String) -> String {
-        if isChinese {
-            return """
-            # 快捷键与高效用法
-
-            返回主指南：[[\(welcomeStem)]]
-
-            ## 常用高频快捷键
-            - `⌘P`：快速打开任意笔记或文件
-            - `⌘⇧F`：全局全文检索
-            - `⌘\\`：智能一键开关分栏视图
-            - `⌥⌘\\`：交换左右分栏位置
-            - `⌥ + 点击` 侧栏文件：直接在右侧分栏并排打开
-            - `⌘/`：随时打开完整「帮助与快捷键」面板
-
-            ## 流程图白板快捷键
-            - **双击空白处**：在当前位置新建节点并立即输入
-            - **双击节点**：原位编辑文字（回车保存、Esc 取消）
-            - `Tab`：从选中节点快速派生相连的下一步
-            - `⌘D` / `⌫`：复制 / 删除选中节点
-            - `⌘0` / `⌘1`：重置 100% / 适配全图到画布
-            """
-        }
-
-        return """
-        # Shortcuts & Workflows
-
-        Back to guide: [[\(welcomeStem)]]
-
-        ## Essential Shortcuts
-        - `⌘P`: Quick Open any note or file
-        - `⌘⇧F`: Full-text search across workspace
-        - `⌘\\`: Smart toggle Split View
-        - `⌥⌘\\`: Swap left and right split panes
-        - `⌥ + Click` in sidebar: Open note directly in the right split pane
-        - `⌘/`: Open the full Help & Shortcuts Center anytime
-
-        ## Flowchart Whiteboard Shortcuts
-        - **Double-click canvas**: Create a node at cursor and start typing
-        - **Double-click node**: Edit text inline (Return to commit, Esc to cancel)
-        - `Tab`: Add a connected next step from the selected node
-        - `⌘D` / `⌫`: Duplicate / delete selected node
-        - `⌘0` / `⌘1`: Reset zoom to 100% / Fit all shapes to canvas
-        """
-    }
-
-    private static func starterFlowchartDescriptor(isChinese: Bool) -> LeafspanInkDocumentDescriptor {
-        let pageID = LeafspanInkPageID(rawValue: "page-1")
-        let layerID = LeafspanInkLayerID(rawValue: "layer-page-1")
-        let cx = 2400.0
-        let cy = 1800.0
-
-        var descriptor = LeafspanInkDocumentDescriptor(
-            canvasMode: .infinite,
-            paperPreset: .infinite,
-            orientation: .landscape,
-            pages: [
-                LeafspanInkPageDescriptor(
-                    id: pageID,
-                    coordinateSpace: LeafspanInkCoordinateSpace(
-                        canvasSize: LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
-                    )
-                )
-            ],
-            layers: [
-                LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)
-            ]
-        )
-
-        let nStart = LeafspanDiagramMutator.addNode(
-            to: &descriptor, pageID: pageID, shape: .rounded,
-            title: isChinese ? "收集灵感与资料" : "Capture Ideas",
-            x: cx, y: cy - 190
-        )
-        let nProcess = LeafspanDiagramMutator.addNode(
-            to: &descriptor, pageID: pageID, shape: .rectangle,
-            title: isChinese ? "Markdown 整理与导图" : "Structure in Markdown",
-            x: cx, y: cy - 60
-        )
-        let nDecision = LeafspanDiagramMutator.addNode(
-            to: &descriptor, pageID: pageID, shape: .diamond,
-            title: isChinese ? "需要可视化流程？" : "Need Visual Flow?",
-            x: cx, y: cy + 85
-        )
-        let nDB = LeafspanDiagramMutator.addNode(
-            to: &descriptor, pageID: pageID, shape: .database,
-            title: isChinese ? "本地知识库沉淀" : "Local Knowledge Base",
-            x: cx - 210, y: cy + 235
-        )
-        let nSticky = LeafspanDiagramMutator.addNode(
-            to: &descriptor, pageID: pageID, shape: .sticky,
-            title: isChinese ? "试试顶部「风格」一键换主题！" : "Try switching whole-diagram style in the top bar!",
-            x: cx + 220, y: cy + 235
-        )
-
-        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: nStart.id, to: nProcess.id, style: .curved)
-        _ = LeafspanDiagramMutator.connectNodes(in: &descriptor, pageID: pageID, from: nProcess.id, to: nDecision.id, style: .curved)
-        if let c1 = LeafspanDiagramMutator.connectNodes(
-            in: &descriptor, pageID: pageID, from: nDecision.id, to: nDB.id, style: .curved
-        ), let idx = descriptor.connectors.firstIndex(where: { $0.id == c1.id }) {
-            descriptor.connectors[idx].label = isChinese ? "沉淀归档" : "Archive"
-        }
-        if let c2 = LeafspanDiagramMutator.connectNodes(
-            in: &descriptor, pageID: pageID, from: nDecision.id, to: nSticky.id, style: .curved
-        ), let idx = descriptor.connectors.firstIndex(where: { $0.id == c2.id }) {
-            descriptor.connectors[idx].label = isChinese ? "画图推演" : "Diagram"
-        }
-
-        LeafspanDiagramMutator.applyThemePreset(.colorful, to: &descriptor, pageID: pageID)
-        return descriptor
     }
 }
 
@@ -307,6 +102,16 @@ struct LeafspanHelpCenterView: View {
                     ShortcutEntry(title: isChinese ? "智能开关分栏" : "Toggle Split View", keys: "⌘\\", detail: isChinese ? "Markdown 编辑+预览 / 导图+源码 / PDF 关联笔记" : "Edit+Preview / Mind Map+Source / PDF Study"),
                     ShortcutEntry(title: isChinese ? "交换左右分栏" : "Swap Split Panes", keys: "⌥⌘\\", detail: nil),
                     ShortcutEntry(title: isChinese ? "侧栏快速分栏打开" : "Open Sidebar Note Beside", keys: "⌥ + 点击", detail: isChinese ? "按住 Option 点击侧栏任意笔记" : "Hold Option and click any sidebar note"),
+                ]
+            ),
+            ShortcutGroup(
+                id: "pdf",
+                title: isChinese ? "PDF 精读与批注" : "PDF Reading & Annotations",
+                icon: "doc.richtext",
+                items: [
+                    ShortcutEntry(title: isChinese ? "划词 4 色高亮 / 添加批注" : "Highlight & Add Study Note", keys: isChinese ? "选中文本" : "Select Text", detail: isChinese ? "弹出浮条一键高亮或写批注，可在顶栏「批注」抽屉统一管理" : "Pick a highlight color or add a note from the selection bar"),
+                    ShortcutEntry(title: isChinese ? "拖拽摘录到 Markdown 笔记" : "Drag Citation to Study Note", keys: isChinese ? "选中并拖拽" : "Select & Drag", detail: isChinese ? "自动插入带页码选区锚点的 [p.N][pdf-N] 引文，点击可回跳原文" : "Inserts a page-anchored [p.N][pdf-N] blockquote that jumps back to the source"),
+                    ShortcutEntry(title: isChinese ? "一键汇总导出批注（Pro）" : "Export Highlights to Markdown (Pro)", keys: isChinese ? "批注抽屉 → 导出" : "Notes → Export", detail: isChinese ? "将整份 PDF 的高亮与批注汇总生成结构化 Markdown 笔记" : "Compile all PDF highlights and comments into a linked Markdown summary"),
                 ]
             ),
             ShortcutGroup(
@@ -391,20 +196,28 @@ struct LeafspanHelpCenterView: View {
                     : "11 flowchart & architecture shapes, 4 whole-diagram style presets, drag-to-connect handles, and Mermaid / PNG / PDF export."
             ),
             FeatureCard(
+                id: "pdf",
+                icon: "doc.richtext",
+                title: isChinese ? "PDF 批注、拖拽引文与双向回跳" : "PDF Annotations & Evidence Citations",
+                summary: isChinese
+                    ? "支持 4 色高亮、文字批注与批注抽屉管理；选中文本可直接拖拽或添加到 Markdown 笔记生成 [p.N] 回跳锚点，并支持 Pro 一键汇总导出。"
+                    : "4-color highlights, study comments, drag-to-cite into Markdown with [p.N] click-back anchors, and one-click Pro highlights export."
+            ),
+            FeatureCard(
                 id: "split",
                 icon: "rectangle.split.2x1",
-                title: isChinese ? "统一分栏与 PDF 对照学习" : "Unified Split & PDF Study",
+                title: isChinese ? "统一分栏与富媒体 Markdown" : "Unified Split & Rich Markdown",
                 summary: isChinese
-                    ? "使用顶部「分栏视图」或 ⌘\\ 快速开启编辑+预览、导图+源码、双笔记对照或 PDF 边读边记；侧栏按住 ⌥+点击 即可并排打开。"
-                    : "Use Split View (⌘\\) for Edit+Preview, Mind Map+Source, dual notes, or PDF study. Hold ⌥+Click in the sidebar to open beside."
+                    ? "按 ⌘\\ 快速开启编辑+预览、导图+源码或 PDF 边读边记（侧栏 ⌥+点击并排打开）；原生离线渲染 KaTeX 公式、Mermaid 图表与社区阅读主题 v2。"
+                    : "Press ⌘\\ for Edit+Preview, Mind Map+Source, or PDF study (⌥+Click in sidebar to open beside), with offline KaTeX, Mermaid, and Community Themes."
             ),
             FeatureCard(
                 id: "search",
                 icon: "magnifyingglass",
-                title: isChinese ? "极速检索与双向链接" : "Instant Search & Backlinks",
+                title: isChinese ? "极速检索、扩展知识库与双向链接" : "Instant Search, Libraries & Backlinks",
                 summary: isChinese
-                    ? "支持中文拼音/全文检索（⌘P / ⌘⇧F）、笔记大纲与双向反向链接，文件重命名或移动时自动维护链接。"
-                    : "Fast full-text & CJK search (⌘P / ⌘⇧F), live outline, and automatic backlink tracking across folders."
+                    ? "支持中文全文检索（⌘P / ⌘⇧F）、笔记大纲与双向反向链接，文件移动/重命名自动修复链接；Pro 支持添加额外本地目录到嵌入式 Rust 索引。"
+                    : "Fast full-text & CJK search (⌘P / ⌘⇧F), live outline, automatic backlink maintenance, and extra local indexed libraries in Pro."
             ),
         ]
     }
