@@ -2,7 +2,7 @@
 
 **Effective date: December 12, 2026**
 
-This policy applies to the macOS app **Leafspan** (`com.moretea.pks.notes`).
+This policy applies to **Leafspan** for macOS and iPadOS (`com.moretea.pks.notes`).
 
 ## Summary
 
@@ -10,7 +10,7 @@ Leafspan is a local-first Markdown, PDF, and visual knowledge workspace. The dev
 
 ## Notes and files
 
-Leafspan reads and writes only folders and files that you choose to open. Access is provided through the macOS App Sandbox and security-scoped permissions.
+Leafspan reads and writes only folders and files that you choose to open. Access is provided through the platform's App Sandbox, security-scoped permissions, and, on iPadOS, the system Files document picker.
 
 The developer does not receive or store the contents of your Markdown notes, PDFs, `.leafnote` whiteboards, mind maps, MindNode files, filenames, or local file paths.
 
@@ -18,7 +18,7 @@ If you choose a folder in iCloud Drive, synchronization is provided by Apple and
 
 ## Optional local PKS integration
 
-Leafspan can connect to an optional Personal Knowledge System service at `127.0.0.1` on the same Mac for local cross-source search and related-knowledge features. This connection uses the local loopback interface; Leafspan does not send those requests to a developer-operated server.
+On macOS, Leafspan can connect to an optional Personal Knowledge System service at `127.0.0.1` on the same Mac for local cross-source search and related-knowledge features. This connection uses the local loopback interface; Leafspan does not send those requests to a developer-operated server. The iPadOS app does not use this Mac-local integration.
 
 The app remains fully usable for its core Markdown, file-management, PDF, whiteboard, and mind-map features when that optional local service is unavailable.
 
@@ -38,7 +38,7 @@ If you choose to open a web source in your browser, the destination website and 
 
 Because Leafspan has no developer-operated account or application backend, the developer has no Leafspan user profile, note database, or cloud copy to retain or delete.
 
-Your documents remain in the locations you selected. App preferences and sandbox access bookmarks are stored locally by the app/macOS and can be removed by deleting the app's local data.
+Your documents remain in the locations you selected. App preferences and sandbox access bookmarks are stored locally by the app and operating system and can be removed by deleting the app's local data.
 
 ## Support and privacy questions
 
