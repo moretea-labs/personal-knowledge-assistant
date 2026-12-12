@@ -214,6 +214,25 @@ struct InspectorPanelView: View {
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
+
+                    LocalRelationshipGraphView(
+                        centerURL: inspectedPDFURL ?? model.selected,
+                        centerTitle: inspectedDocumentTitle ?? model.title,
+                        root: model.root,
+                        outgoingLinks: inspectedIsMarkdown ? outgoingLinkPresentations : [],
+                        backlinks: relationshipState.backlinks,
+                        theme: theme,
+                        onOpenPath: { path in
+                            model.openFile(URL(fileURLWithPath: path))
+                        },
+                        onOpenLinkTarget: { target in
+                            _ = model.openKnowledgeLink(
+                                target,
+                                onUnresolved: { onBeginLinkRepair(target) }
+                            )
+                        }
+                    )
+
                 if inspectedIsMarkdown {
                     relationshipSectionTitle(language.text("Links from this note"))
                     if outgoingLinkPresentations.isEmpty {
