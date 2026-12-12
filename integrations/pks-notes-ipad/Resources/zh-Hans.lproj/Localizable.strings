@@ -480,3 +480,9 @@
 "Add Starter Templates" = "补充示例模板";
 "Created starter templates in Templates/" = "已在 Templates/ 创建示例模板";
 "Project to Mind Map" = "生成思维导图";
+"Local Graph" = "本地关系图谱";
+"Link to other notes or share #tags to see local connections here." = "添加笔记双向链接或共享 #标签 后，即可在此查看本地关系图谱。";
+"Mutual Link" = "双向链接";
+"Outgoing Link" = "出链";
+"Backlink" = "反向链接";
+"Shared Tag" = "共享标签";

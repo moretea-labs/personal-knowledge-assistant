@@ -258,6 +258,7 @@ private struct MarkdownFilePreview: View {
     @State private var splitActivePane: IPadCompanionPane = .primary
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
     @State private var showsAssetPicker = false
+    @State private var showsLocalGraph = false
     @State private var editorSelectionBox: Any?
     @State private var isCitationDropTargeted = false
 
@@ -484,6 +485,31 @@ private struct MarkdownFilePreview: View {
                         ) {
                             outlinePopover
                         }
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showsLocalGraph.toggle()
+                    } label: {
+                        Image(systemName: "circle.hexagongrid")
+                    }
+                    .accessibilityLabel(String(localized: "Local Graph"))
+                    .accessibilityIdentifier("leafspan.markdown.localGraph")
+                    .popover(isPresented: $showsLocalGraph) {
+                        IPadLocalGraphPopover(
+                            centerURL: url,
+                            centerTitle: url.deletingPathExtension().lastPathComponent,
+                            markdown: document.draft,
+                            workspaceRoot: workspace.root,
+                            markdownDocuments: workspace.markdownDocuments,
+                            tagIndex: workspace.tagIndex,
+                            accentColor: appearance.theme.accent,
+                            onSelectPath: { path in
+                                showsLocalGraph = false
+                                workspace.selectDocument(at: URL(fileURLWithPath: path))
+                            }
+                        )
                     }
                 }
             }
@@ -5726,6 +5752,273 @@ private extension View {
             self.keyboardShortcut(key, modifiers: modifiers)
         } else {
             self
+        }
+    }
+}
+
+
+private struct IPadLocalGraphPopover: View {
+    let centerURL: URL
+    let centerTitle: String
+    let markdown: String
+    let workspaceRoot: URL?
+    let markdownDocuments: [LeafspanDocument]
+    let tagIndex: LeafspanTagIndex
+    let accentColor: Color
+    let onSelectPath: (String) -> Void
+
+    @State private var incomingInputs: [LeafspanLocalGraphBuilder.NeighborInput] = []
+
+    private var centerPath: String {
+        centerURL.standardizedFileURL.path
+    }
+
+    private var outgoingInputs: [LeafspanLocalGraphBuilder.NeighborInput] {
+        var result: [LeafspanLocalGraphBuilder.NeighborInput] = []
+        var seen = Set<String>()
+
+        let docsByLowerName: [String: LeafspanDocument] = Dictionary(
+            markdownDocuments.map { ($0.url.lastPathComponent.lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let docsByLowerStem: [String: LeafspanDocument] = Dictionary(
+            markdownDocuments.map { ($0.url.deletingPathExtension().lastPathComponent.lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        func addResolved(_ targetRaw: String) {
+            let clean = targetRaw
+                .split(separator: "#", maxSplits: 1)
+                .first
+                .map(String.init)?
+                .removingPercentEncoding?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !clean.isEmpty,
+                  !clean.hasPrefix("http://"),
+                  !clean.hasPrefix("https://"),
+                  !clean.hasPrefix("mailto:") else { return }
+
+            let relativeCandidate = centerURL.deletingLastPathComponent()
+                .appendingPathComponent(clean)
+                .standardizedFileURL
+            if FileManager.default.fileExists(atPath: relativeCandidate.path) {
+                let p = relativeCandidate.path
+                if p != centerPath, seen.insert(p).inserted {
+                    result.append(.init(id: p, title: relativeCandidate.deletingPathExtension().lastPathComponent, targetPath: p))
+                }
+                return
+            }
+
+            let filename = URL(fileURLWithPath: clean).lastPathComponent.lowercased()
+            let stem = URL(fileURLWithPath: clean).deletingPathExtension().lastPathComponent.lowercased()
+            if let doc = docsByLowerName[filename] ?? docsByLowerStem[stem] {
+                let p = doc.url.standardizedFileURL.path
+                if p != centerPath, seen.insert(p).inserted {
+                    result.append(.init(id: p, title: doc.name, targetPath: p))
+                }
+            }
+        }
+
+        let ns = markdown as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        if let mdRegex = try? NSRegularExpression(pattern: #"\[[^\]]+\]\(([^)\n]+)\)"#) {
+            for match in mdRegex.matches(in: markdown, range: fullRange) where match.numberOfRanges > 1 {
+                addResolved(ns.substring(with: match.range(at: 1)))
+            }
+        }
+        if let wikiRegex = try? NSRegularExpression(pattern: #"\[\[([^\]\n|]+)(?:\|[^\]\n]+)?\]\]"#) {
+            for match in wikiRegex.matches(in: markdown, range: fullRange) where match.numberOfRanges > 1 {
+                addResolved(ns.substring(with: match.range(at: 1)))
+            }
+        }
+        return result
+    }
+
+    private var graph: LeafspanLocalGraph {
+        LeafspanLocalGraphBuilder.build(
+            centerID: centerPath,
+            centerTitle: centerTitle,
+            outgoing: outgoingInputs,
+            incoming: incomingInputs,
+            tagIndex: tagIndex,
+            maxNeighbors: 10
+        )
+    }
+
+    var body: some View {
+        let current = graph
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if current.isEmpty {
+                        ContentUnavailableView {
+                            Label(String(localized: "Local Graph"), systemImage: "circle.hexagongrid")
+                        } description: {
+                            Text(String(localized: "Link to other notes or share #tags to see local connections here."))
+                        }
+                        .padding(.vertical, 24)
+                    } else {
+                        graphCanvas(current)
+                            .frame(height: 210)
+                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, 14)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(current.neighbors) { node in
+                                Button {
+                                    if let path = node.targetPath {
+                                        onSelectPath(path)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Circle()
+                                            .fill(nodeColor(for: node.relation))
+                                            .frame(width: 8, height: 8)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(node.title)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Text(relationSubtitle(for: node))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                    }
+                }
+                .padding(.vertical, 12)
+            }
+            .navigationTitle(String(localized: "Local Graph"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .frame(width: 340, height: 420)
+        .task(id: centerPath) {
+            let targetName = centerURL.lastPathComponent.lowercased()
+            let targetStem = centerURL.deletingPathExtension().lastPathComponent.lowercased()
+            let docs = markdownDocuments.map { ($0.url.standardizedFileURL, $0.name) }
+            let found = await Task.detached(priority: .utility) { () -> [LeafspanLocalGraphBuilder.NeighborInput] in
+                var backlinks: [LeafspanLocalGraphBuilder.NeighborInput] = []
+                for (docURL, name) in docs {
+                    let path = docURL.path
+                    guard path != centerPath else { continue }
+                    guard let data = try? Data(contentsOf: docURL, options: [.mappedIfSafe]),
+                          data.count <= 256 * 1024,
+                          let text = String(data: data, encoding: .utf8) else { continue }
+                    let lower = text.lowercased()
+                    if lower.contains(targetName) || lower.contains("[[" + targetStem) {
+                        backlinks.append(.init(id: path, title: name, targetPath: path))
+                    }
+                }
+                return backlinks
+            }.value
+            guard !Task.isCancelled else { return }
+            incomingInputs = found
+        }
+    }
+
+    private func graphCanvas(_ graph: LeafspanLocalGraph) -> some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let cPt = CGPoint(
+                x: graph.center.normalizedPosition.x * size.width,
+                y: graph.center.normalizedPosition.y * size.height
+            )
+            ZStack {
+                Canvas { context, canvasSize in
+                    let centerPt = CGPoint(
+                        x: graph.center.normalizedPosition.x * canvasSize.width,
+                        y: graph.center.normalizedPosition.y * canvasSize.height
+                    )
+                    for node in graph.neighbors {
+                        let nPt = CGPoint(
+                            x: node.normalizedPosition.x * canvasSize.width,
+                            y: node.normalizedPosition.y * canvasSize.height
+                        )
+                        var path = Path()
+                        path.move(to: centerPt)
+                        path.addLine(to: nPt)
+                        let color = nodeColor(for: node.relation).opacity(0.35)
+                        if node.relation == .sharedTag {
+                            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.0, dash: [3, 3]))
+                        } else {
+                            context.stroke(path, with: .color(color), lineWidth: 1.25)
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+
+                ForEach(graph.neighbors) { node in
+                    let pt = CGPoint(
+                        x: node.normalizedPosition.x * size.width,
+                        y: node.normalizedPosition.y * size.height
+                    )
+                    Button {
+                        if let path = node.targetPath {
+                            onSelectPath(path)
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Circle()
+                                .fill(nodeColor(for: node.relation))
+                                .frame(width: 9, height: 9)
+                            Text(node.title)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 74)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .position(pt)
+                }
+
+                VStack(spacing: 2) {
+                    Circle()
+                        .fill(accentColor)
+                        .frame(width: 11, height: 11)
+                    Text(graph.center.title)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 96)
+                }
+                .position(cPt)
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func nodeColor(for relation: LeafspanGraphRelationKind) -> Color {
+        switch relation {
+        case .center, .bidirectional: return accentColor
+        case .outgoing: return .blue
+        case .incoming: return .green
+        case .sharedTag: return .orange
+        }
+    }
+
+    private func relationSubtitle(for node: LeafspanGraphNode) -> String {
+        switch node.relation {
+        case .center: return ""
+        case .bidirectional: return String(localized: "Mutual Link")
+        case .outgoing: return String(localized: "Outgoing Link")
+        case .incoming: return String(localized: "Backlink")
+        case .sharedTag:
+            let tags = node.sharedTags.prefix(3).map { "#\($0)" }.joined(separator: " ")
+            return tags.isEmpty ? String(localized: "Shared Tag") : tags
         }
     }
 }
