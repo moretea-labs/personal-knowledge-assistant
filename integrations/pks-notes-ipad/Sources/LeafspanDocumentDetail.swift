@@ -2769,6 +2769,11 @@ private struct PDFFilePreview: View {
                             } label: {
                                 Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
                             }
+                            Button {
+                                createMindMapFromPDF()
+                            } label: {
+                                Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                            }
                             if studyNoteURL != nil, pageReference != nil {
                                 Divider()
                                 Button {
@@ -2922,6 +2927,33 @@ private struct PDFFilePreview: View {
             }
             workspace.refresh()
             chooseStudyNote(note)
+            studyNoteError = nil
+        } catch {
+            studyNoteError = error.localizedDescription
+        }
+    }
+
+    private func createMindMapFromPDF() {
+        guard let document else { return }
+        let projected = LeafspanPDFMindMapProjector.project(
+            document: document,
+            pdfURL: url,
+            workspaceRoot: workspaceRoot
+        )
+        let directory = url.deletingLastPathComponent()
+        let stem = projected.suggestedFilename.hasSuffix(".md")
+            ? String(projected.suggestedFilename.dropLast(3))
+            : projected.suggestedFilename
+        var candidate = directory.appendingPathComponent("\(stem).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
+            suffix += 1
+        }
+        do {
+            try Data(projected.markdown.utf8).write(to: candidate, options: .atomic)
+            workspace.refresh()
+            chooseStudyNote(candidate)
             studyNoteError = nil
         } catch {
             studyNoteError = error.localizedDescription
