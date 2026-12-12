@@ -323,4 +323,359 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    // MARK: - App Store Screenshot Capture
+
+    private func seedPromoVault(in root: URL, isChinese: Bool) throws {
+        let mdName = isChinese ? "Leafspan 知识库架构指南.md" : "Leafspan Architecture Guide.md"
+        let mdContent = isChinese ? """
+        # Leafspan 知识库架构指南
+
+        > **本地优先，永久掌控。** 你的每一篇笔记、论文批注与思维导图，都以标准开放文件保存在自己的文件夹中。
+
+        ## 核心工作流
+
+        - [x] 原生 Markdown 出版级排版与实时大纲
+        - [x] 内置 Mermaid 架构图与 KaTeX 数学公式渲染
+        - [x] Apple Pencil 手写画布（`.leafnote`）与 PDF 分屏研读
+        - [ ] 跨设备 iCloud / 本地目录无缝同步
+
+        ## 知识流转架构
+
+        ```mermaid
+        flowchart LR
+            A[灵感捕捉] --> B[Markdown 笔记]
+            A --> C[Apple Pencil 手写]
+            B --> D[思维导图投影]
+            C --> E[本地知识库]
+            D --> E
+        ```
+
+        ## 信息熵与知识压缩
+
+        $$H(X) = -\\sum_{i=1}^{n} P(x_i) \\log_2 P(x_i)$$
+
+        ```swift
+        struct LocalVault {
+            let rootURL: URL
+            var isOfflineReady: Bool { true }
+        }
+        ```
+        """ : """
+        # Leafspan Architecture Guide
+
+        > **Local-first, built to last.** Every note, PDF annotation, and mind map lives as an open file in the folder you choose.
+
+        ## Core Workflow
+
+        - [x] Editorial Markdown typography with live document outline
+        - [x] Native Mermaid diagrams and KaTeX math rendering
+        - [x] Apple Pencil `.leafnote` canvas & split-screen PDF study
+        - [ ] Zero-lock-in sync via iCloud Drive or local folders
+
+        ## Knowledge Flow
+
+        ```mermaid
+        flowchart LR
+            A[Capture] --> B[Markdown Notes]
+            A --> C[Apple Pencil Ink]
+            B --> D[Mind Map View]
+            C --> E[Local Vault]
+            D --> E
+        ```
+
+        ## Information Entropy
+
+        $$H(X) = -\\sum_{i=1}^{n} P(x_i) \\log_2 P(x_i)$$
+
+        ```swift
+        struct LocalVault {
+            let rootURL: URL
+            var isOfflineReady: Bool { true }
+        }
+        ```
+        """
+        try mdContent.write(to: root.appendingPathComponent(mdName), atomically: true, encoding: .utf8)
+
+        let roadmapName = isChinese ? "产品路线图.md" : "Product Roadmap.md"
+        let roadmapContent = isChinese ? """
+        # Leafspan 知识系统
+
+        - 本地优先存储
+          - 纯文本 Markdown 文件
+          - 无云端锁定与订阅束缚
+          - 完整目录树与快捷跳转
+        - 深度阅读与写作
+          - 出版级排版与专注模式
+          - Mermaid 图表与 KaTeX 公式
+          - PDF 批注与分屏研读笔记
+        - 可视化思考
+          - 双向同步思维导图
+          - Apple Pencil 手写画布
+          - 流程图节点与连接线
+        - 跨端一致体验
+          - iPadOS 与 macOS 原生打造
+          - 一次买断解锁 Pro 能力
+        """ : """
+        # Leafspan Workspace
+
+        - Local-First Storage
+          - Plain Markdown files
+          - No account or cloud lock-in
+          - Instant folder & quick open
+        - Deep Reading & Writing
+          - Editorial typography & outline
+          - Mermaid diagrams & KaTeX math
+          - Split-view PDF study notes
+        - Visual Thinking
+          - Editable Markdown mind maps
+          - Apple Pencil ink canvas
+          - Structured flowchart shapes
+        - Native Apple Craft
+          - Built for iPadOS & macOS
+          - One-time Pro purchase
+        """
+        try roadmapContent.write(to: root.appendingPathComponent(roadmapName), atomically: true, encoding: .utf8)
+
+        let weeklyName = isChinese ? "每周复盘.md" : "Weekly Review.md"
+        let weeklyContent = isChinese
+            ? "# 每周复盘\n\n## 本周完成\n\n- 完成 iPad 端发布前稳定性验证\n- 整理三篇本地优先架构研读笔记\n"
+            : "# Weekly Review\n\n## Highlights\n\n- Completed iPad release stability audit\n- Synthesized three local-first research papers\n"
+        try weeklyContent.write(to: root.appendingPathComponent(weeklyName), atomically: true, encoding: .utf8)
+
+        let folderName = isChinese ? "研读笔记" : "Reading Notes"
+        let folderURL = root.appendingPathComponent(folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let subNote = isChinese ? "设计原则.md" : "Design Principles.md"
+        try (isChinese ? "# 设计原则\n\n克制、清晰、本地优先。\n" : "# Design Principles\n\nCalm, legible, local-first.\n")
+            .write(to: folderURL.appendingPathComponent(subNote), atomically: true, encoding: .utf8)
+
+        let pdfName = isChinese ? "本地优先知识管理白皮书.pdf" : "Local-First Knowledge Paper.pdf"
+        let pdfBounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let pdfData = UIGraphicsPDFRenderer(bounds: pdfBounds).pdfData { ctx in
+            ctx.beginPage()
+            let titleFont = UIFont.boldSystemFont(ofSize: 24)
+            let subFont = UIFont.systemFont(ofSize: 13, weight: .medium)
+            let headingFont = UIFont.boldSystemFont(ofSize: 16)
+            let bodyFont = UIFont.systemFont(ofSize: 12.5)
+            let mutedColor = UIColor(white: 0.35, alpha: 1.0)
+            let accentColor = UIColor(red: 0.16, green: 0.42, blue: 0.30, alpha: 1.0)
+
+            let title = isChinese ? "本地优先知识软件的长期主义架构" : "Local-First Software for Durable Personal Knowledge"
+            (title as NSString).draw(in: CGRect(x: 54, y: 60, width: 504, height: 64), withAttributes: [.font: titleFont, .foregroundColor: UIColor.black])
+
+            let subtitle = isChinese ? "Moretea Research · 2026 年技术白皮书" : "Moretea Research · Technical Monograph 2026"
+            (subtitle as NSString).draw(in: CGRect(x: 54, y: 128, width: 504, height: 24), withAttributes: [.font: subFont, .foregroundColor: accentColor])
+
+            ctx.cgContext.setStrokeColor(UIColor(white: 0.85, alpha: 1.0).cgColor)
+            ctx.cgContext.setLineWidth(1.0)
+            ctx.cgContext.move(to: CGPoint(x: 54, y: 158))
+            ctx.cgContext.addLine(to: CGPoint(x: 558, y: 158))
+            ctx.cgContext.strokePath()
+
+            ctx.cgContext.setFillColor(UIColor(red: 0.94, green: 0.97, blue: 0.95, alpha: 1.0).cgColor)
+            ctx.cgContext.fill(CGRect(x: 54, y: 176, width: 504, height: 96))
+            let abstractText = isChinese
+                ? "摘要：随着个人知识库跨度延长至十年以上，文件格式的可移植性与离线可用性成为决定工具寿命的核心指标。本文系统分析纯文本 Markdown、PDF 批注与结构化画布的协同模型。"
+                : "Abstract: As personal knowledge archives span decades, open file portability and offline durability become decisive architectural properties. We examine how plain Markdown, annotated PDFs, and structured ink canvases interoperate without cloud lock-in."
+            (abstractText as NSString).draw(in: CGRect(x: 70, y: 192, width: 472, height: 72), withAttributes: [.font: bodyFont, .foregroundColor: mutedColor])
+
+            let sec1 = isChinese ? "1. 文件即主权（Files Over Apps）" : "1. Files Over Apps"
+            (sec1 as NSString).draw(in: CGRect(x: 54, y: 298, width: 504, height: 28), withAttributes: [.font: headingFont, .foregroundColor: UIColor.black])
+
+            let p1 = isChinese
+                ? "当笔记以标准 Markdown 与 PDF 形式直接存储在本地目录时，用户可以自由使用任意编辑器、版本控制或同步工具管理资料，而无需担心服务停运或格式迁移成本。\n\n在 iPad 端，结合分屏研读笔记与 Apple Pencil 手写墨迹，既保留纸质阅读的直觉体验，又将所有摘录自动沉淀为可检索的纯文本知识资产。"
+                : "Storing notes directly as standard Markdown and PDF files guarantees that your archive remains readable by any editor, backup tool, or sync provider decades from now.\n\nOn iPad, pairing side-by-side Markdown study notes with Apple Pencil annotations preserves the tactile flow of paper while keeping every insight searchable and portable."
+            (p1 as NSString).draw(in: CGRect(x: 54, y: 332, width: 504, height: 150), withAttributes: [.font: bodyFont, .foregroundColor: UIColor.darkGray])
+
+            let sec2 = isChinese ? "2. 思维导图与大纲的单一事实源" : "2. Single Source of Truth for Outlines & Mind Maps"
+            (sec2 as NSString).draw(in: CGRect(x: 54, y: 496, width: 504, height: 28), withAttributes: [.font: headingFont, .foregroundColor: UIColor.black])
+
+            let p2 = isChinese
+                ? "通过将层级列表实时投影为可交互的思维导图画布，Leafspan 让结构化大纲与可视化发散共享同一份 .md 文件，消除重复整理与格式割裂。"
+                : "By projecting hierarchical headings and bullet lists directly into an editable mind map canvas, Leafspan unifies linear writing and visual synthesis inside the exact same .md file."
+            (p2 as NSString).draw(in: CGRect(x: 54, y: 530, width: 504, height: 120), withAttributes: [.font: bodyFont, .foregroundColor: UIColor.darkGray])
+
+            ctx.beginPage()
+            let p2Title = isChinese ? "3. 实验结论与性能指标" : "3. Benchmarks & Offline Reliability"
+            (p2Title as NSString).draw(in: CGRect(x: 54, y: 64, width: 504, height: 28), withAttributes: [.font: headingFont, .foregroundColor: UIColor.black])
+        }
+        try pdfData.write(to: root.appendingPathComponent(pdfName), options: .atomic)
+
+        let handName = isChinese ? "系统架构手绘稿.leafnote" : "System Flow Sketch.leafnote"
+        let notePkg = root.appendingPathComponent(handName, isDirectory: true)
+        try FileManager.default.createDirectory(at: notePkg, withIntermediateDirectories: true)
+        let n1 = isChinese ? "灵感与资料收集" : "Capture & Research"
+        let n2 = isChinese ? "Markdown 笔记" : "Markdown Notes"
+        let n3 = isChinese ? "PDF 批注研读" : "PDF Annotations"
+        let n4 = isChinese ? "思维导图投影" : "Mind Map Canvas"
+        let n5 = isChinese ? "本地持久知识库" : "Local-First Vault"
+        let cLabel1 = isChinese ? "结构化整理" : "Organize"
+        let cLabel2 = isChinese ? "深度批注" : "Annotate"
+        let cLabel3 = isChinese ? "实时同步" : "Sync"
+        let docJSON = """
+        {
+          "schemaVersion": 1,
+          "canvasMode": "paged",
+          "paperPreset": "a4",
+          "orientation": "portrait",
+          "pages": [
+            {
+              "id": "page-1",
+              "coordinateSpace": { "canvasSize": { "width": 840, "height": 1188 } }
+            }
+          ],
+          "layers": [
+            {
+              "id": "layer-page-1",
+              "pageID": "page-1",
+              "payloadFormat": "pencilKitDrawingV1",
+              "revision": 1
+            }
+          ],
+          "nodes": [
+            { "id": "n1", "pageID": "page-1", "shape": "rounded", "title": "\(n1)", "x": 420, "y": 170, "width": 250, "height": 74, "fillColorHex": "#E3F2EA", "strokeColorHex": "#1F6E4A", "fillStyle": "solid", "fontFamily": "sans" },
+            { "id": "n2", "pageID": "page-1", "shape": "rounded", "title": "\(n2)", "x": 220, "y": 380, "width": 220, "height": 70, "fillColorHex": "#F5EFE1", "strokeColorHex": "#8A6228", "fillStyle": "solid", "fontFamily": "sans" },
+            { "id": "n3", "pageID": "page-1", "shape": "rounded", "title": "\(n3)", "x": 620, "y": 380, "width": 220, "height": 70, "fillColorHex": "#E6F0FA", "strokeColorHex": "#265E99", "fillStyle": "solid", "fontFamily": "sans" },
+            { "id": "n4", "pageID": "page-1", "shape": "diamond", "title": "\(n4)", "x": 420, "y": 600, "width": 250, "height": 100, "fillColorHex": "#EFE9FA", "strokeColorHex": "#5D3E99", "fillStyle": "solid", "fontFamily": "sans" },
+            { "id": "n5", "pageID": "page-1", "shape": "rounded", "title": "\(n5)", "x": 420, "y": 830, "width": 270, "height": 78, "fillColorHex": "#DDF0E6", "strokeColorHex": "#195A3C", "fillStyle": "solid", "fontFamily": "sans" }
+          ],
+          "connectors": [
+            { "id": "c1", "pageID": "page-1", "fromNodeID": "n1", "toNodeID": "n2", "label": "\(cLabel1)", "style": "curved", "fontFamily": "sans" },
+            { "id": "c2", "pageID": "page-1", "fromNodeID": "n1", "toNodeID": "n3", "label": "\(cLabel2)", "style": "curved", "fontFamily": "sans" },
+            { "id": "c3", "pageID": "page-1", "fromNodeID": "n2", "toNodeID": "n4", "style": "curved", "fontFamily": "sans" },
+            { "id": "c4", "pageID": "page-1", "fromNodeID": "n3", "toNodeID": "n4", "style": "curved", "fontFamily": "sans" },
+            { "id": "c5", "pageID": "page-1", "fromNodeID": "n4", "toNodeID": "n5", "label": "\(cLabel3)", "style": "curved", "fontFamily": "sans" }
+          ],
+          "recognizedTextByPage": {}
+        }
+        """
+        let jsonData = Data(docJSON.utf8)
+        try jsonData.write(to: notePkg.appendingPathComponent("manifest.json"), options: .atomic)
+        try jsonData.write(to: notePkg.appendingPathComponent("document.json"), options: .atomic)
+    }
+
+    @MainActor
+    func testCaptureAppStoreScreenshots() throws {
+        guard let outputDirPath = ProcessInfo.processInfo.environment["LEAFSPAN_CAPTURE_DIR"],
+              !outputDirPath.isEmpty else {
+            throw XCTSkip("Set LEAFSPAN_CAPTURE_DIR to run App Store screenshot capture.")
+        }
+        let locale = ProcessInfo.processInfo.environment["LEAFSPAN_CAPTURE_LOCALE"] ?? "en-US"
+        let mode = ProcessInfo.processInfo.environment["LEAFSPAN_CAPTURE_MODE"] ?? "light5"
+        let isChinese = locale.hasPrefix("zh")
+
+        let outDir = URL(fileURLWithPath: outputDirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        let parentTemp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanPromo-\(UUID().uuidString)", isDirectory: true)
+        let promoVault = parentTemp.appendingPathComponent(
+            isChinese ? "我的知识库" : "My Knowledge Vault",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: promoVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parentTemp) }
+        try seedPromoVault(in: promoVault, isChinese: isChinese)
+
+        XCUIDevice.shared.orientation = (mode == "landscape_split_only") ? .landscapeLeft : .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+
+        let mdNameArg = isChinese ? "Leafspan 知识库架构指南.md" : "Leafspan Architecture Guide.md"
+        let roadmapFileArg = isChinese ? "产品路线图.md" : "Product Roadmap.md"
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", promoVault.path,
+            "-LEAFSPAN_UITEST_MINDMAP_FILE", roadmapFileArg,
+            "-ApplePersistenceIgnoreState", "YES",
+            "-AppleLanguages", isChinese ? "(zh-Hans)" : "(en)",
+            "-AppleLocale", isChinese ? "zh_Hans_CN" : "en_US"
+        ]
+        if mode == "landscape_split_only" {
+            app.launchArguments += ["-LEAFSPAN_UITEST_SPLIT_FILE", mdNameArg]
+        }
+        app.launch()
+
+        let mdName = isChinese ? "Leafspan 知识库架构指南.md" : "Leafspan Architecture Guide.md"
+        let pdfName = isChinese ? "本地优先知识管理白皮书.pdf" : "Local-First Knowledge Paper.pdf"
+        let handName = isChinese ? "系统架构手绘稿.leafnote" : "System Flow Sketch.leafnote"
+        let roadmapName = isChinese ? "产品路线图.md" : "Product Roadmap.md"
+
+        func saveShot(_ filename: String) throws {
+            let data = XCUIScreen.main.screenshot().pngRepresentation
+            try data.write(to: outDir.appendingPathComponent(filename), options: .atomic)
+        }
+
+        let firstItem = libraryItem(app, filename: mdName)
+        XCTAssertTrue(firstItem.waitForExistence(timeout: 12), "Promo vault should load in Library")
+
+        if mode == "dark_quick_open" {
+            // Capture clean Dark Mode Library Hub (no on-screen keyboard clutter)
+            Thread.sleep(forTimeInterval: 1.5)
+            try saveShot("06_quick_open_dark_mode.png")
+            return
+        }
+
+        if mode == "mindmap_only" {
+            let roadmapItem = libraryItem(app, filename: roadmapName)
+            XCTAssertTrue(roadmapItem.waitForExistence(timeout: 10))
+            roadmapItem.tap()
+            let backButton = app.buttons["leafspan.host.backToLibrary"]
+            XCTAssertTrue(backButton.waitForExistence(timeout: 10))
+            Thread.sleep(forTimeInterval: 2.0)
+            try saveShot("05_editable_mind_maps_pro.png")
+            return
+        }
+
+        if mode == "landscape_split_only" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            firstItem.tap()
+            let backButton = app.buttons["leafspan.host.backToLibrary"]
+            XCTAssertTrue(backButton.waitForExistence(timeout: 10))
+            Thread.sleep(forTimeInterval: 2.5)
+            try saveShot("07_landscape_split_studio.png")
+            return
+        }
+
+        // 1. Library Workspace (Light)
+        Thread.sleep(forTimeInterval: 1.5)
+        try saveShot("01_library_workspace.png")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+
+        // 2. Markdown Editorial Reader + Mermaid + KaTeX
+        firstItem.tap()
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2.5)
+        try saveShot("02_markdown_editorial_reader.png")
+        backButton.tap()
+
+        // 4. Apple Pencil Handwritten & Flowchart Canvas (.leafnote)
+        let handItem = libraryItem(app, filename: handName)
+        XCTAssertTrue(handItem.waitForExistence(timeout: 10))
+        handItem.tap()
+        _ = app.buttons["leafspan.handwritten.shapes"].waitForExistence(timeout: 8)
+        Thread.sleep(forTimeInterval: 1.5)
+        try saveShot("04_apple_pencil_handwritten.png")
+        backButton.tap()
+
+        // 5. Editable Mind Map (Pro) — opens directly in .mindMap presentationMode
+        let roadmapItem = libraryItem(app, filename: roadmapName)
+        XCTAssertTrue(roadmapItem.waitForExistence(timeout: 10))
+        roadmapItem.tap()
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2.0)
+        try saveShot("05_editable_mind_maps_pro.png")
+        backButton.tap()
+
+        // 3. PDF Reader + Ink Annotation Studio (shows actual PDF paper cleanly!)
+        let pdfItem = libraryItem(app, filename: pdfName)
+        XCTAssertTrue(pdfItem.waitForExistence(timeout: 10))
+        pdfItem.tap()
+        let pdfInk = app.buttons["leafspan.pdf.ink"]
+        XCTAssertTrue(pdfInk.waitForExistence(timeout: 8))
+        pdfInk.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        try saveShot("03_pdf_study_split.png")
+    }
 }

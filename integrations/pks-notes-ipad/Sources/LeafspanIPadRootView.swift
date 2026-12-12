@@ -256,7 +256,14 @@ struct LeafspanIPadRootView: View {
             if let flagIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_WORKSPACE"),
                args.indices.contains(flagIndex + 1) {
                 let testPath = args[flagIndex + 1]
-                workspace.openWorkspaceForUITest(URL(fileURLWithPath: testPath, isDirectory: true))
+                let testRoot = URL(fileURLWithPath: testPath, isDirectory: true)
+                workspace.openWorkspaceForUITest(testRoot)
+                if let mmIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
+                   args.indices.contains(mmIndex + 1) {
+                    let mmURL = testRoot.appendingPathComponent(args[mmIndex + 1])
+                    let mmDoc = LeafspanDocument(url: mmURL, kind: .markdown)
+                    foundation.updateSession(document: mmDoc) { $0.presentationMode = .mindMap }
+                }
             } else {
                 workspace.restoreLastWorkspaceIfAvailable()
             }

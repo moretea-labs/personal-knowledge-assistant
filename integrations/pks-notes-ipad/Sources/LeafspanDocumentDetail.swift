@@ -391,9 +391,20 @@ private struct MarkdownFilePreview: View {
                 loadFailed = false
                 loadErrorDetail = nil
                 saveFailed = false
-                mode = IPadMarkdownMode(
-                    sharedMode: initialPresentationMode
-                )
+                let launchArgs = ProcessInfo.processInfo.arguments
+                if let mmIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
+                   launchArgs.indices.contains(mmIdx + 1),
+                   launchArgs[mmIdx + 1] == url.lastPathComponent {
+                    mode = .mindMap
+                } else if let spIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_SPLIT_FILE"),
+                          launchArgs.indices.contains(spIdx + 1),
+                          launchArgs[spIdx + 1] == url.lastPathComponent {
+                    mode = .split
+                } else {
+                    mode = IPadMarkdownMode(
+                        sharedMode: initialPresentationMode
+                    )
+                }
                 onPresentationModeChange?(mode.sharedMode)
                 expandedRichBlock = nil
                 loadedURL = url
@@ -568,6 +579,8 @@ private struct MarkdownFilePreview: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(candidate.title)
+                .accessibilityIdentifier("leafspan.markdown.mode.\(String(describing: candidate))")
             }
         }
         .padding(3)
