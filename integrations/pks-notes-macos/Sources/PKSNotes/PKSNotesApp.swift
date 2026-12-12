@@ -6793,6 +6793,9 @@ struct NotesWindow: View {
             onExportPDFAnnotations: {
                 exportCurrentPDFAnnotationsToNote()
             },
+            onProjectPDFToMindMap: {
+                projectCurrentPDFToMindMap()
+            },
             inspectedDocumentTitle: inspectedDocumentTitle,
             inspectedDocumentIcon: inspectedDocumentIcon,
             inspectedPDFURL: inspectedPDFURL,
@@ -7846,6 +7849,51 @@ struct NotesWindow: View {
             } else {
                 activePane = .primary
                 model.openFile(candidate)
+            }
+        } catch {
+            return
+        }
+    }
+
+    private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else {
+            showingProUpsell = true
+            return
+        }
+        guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF,
+              let root = model.root,
+              let document = PDFDocument(url: pdf) else { return }
+        let isChinese = language.resolved == .simplifiedChinese
+        let projected = LeafspanPDFMindMapProjector.project(
+            document: document,
+            pdfURL: pdf,
+            workspaceRoot: root
+        )
+
+        let pdfStem = pdf.deletingPathExtension().lastPathComponent
+        let baseName = isChinese ? "\(pdfStem) 思维导图" : "\(pdfStem) - Mind Map"
+        let folder = pdf.deletingLastPathComponent()
+        var candidate = folder.appendingPathComponent("\(baseName).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(baseName) \(suffix).md")
+            suffix += 1
+        }
+        do {
+            try projected.markdown.write(to: candidate, atomically: true, encoding: .utf8)
+            model.refresh()
+            if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
+                model.openStudyNote(candidate)
+                showingMindMap = true
+                compactStudyShowsStudyPane = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    syncPDFOverlays()
+                }
+            } else {
+                activePane = .primary
+                model.openFile(candidate)
+                showingMindMap = true
             }
         } catch {
             return

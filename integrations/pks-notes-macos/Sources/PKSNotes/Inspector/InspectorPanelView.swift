@@ -34,6 +34,7 @@ struct InspectorPanelView: View {
     let onRevealMarkdownLine: (Int) -> Void
     let onJumpToPDFAnnotation: (PDFStudyAnnotation) -> Void
     let onExportPDFAnnotations: () -> Void
+    let onProjectPDFToMindMap: () -> Void
 
     var inspectedDocumentTitle: String? = nil
     var inspectedDocumentIcon: String = "doc.text"
@@ -696,6 +697,29 @@ struct InspectorPanelView: View {
                     .buttonStyle(.plain)
                     .help(isChinese ? "将全部高亮与批注导出为一篇结构化 Markdown 笔记" : "Export all highlights and notes to a Markdown note")
                     .accessibilityIdentifier("pks-pdf-export-annotations")
+                }
+
+                if model.root != nil {
+                    Button {
+                        onProjectPDFToMindMap()
+                    } label: {
+                        HStack(spacing: 4) {
+                            LeafspanIcon(systemName: "point.3.connected.trianglepath.dotted", size: 12)
+                            Text(isChinese ? "思维导图" : "Mind Map")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 22)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(isChinese ? "将 PDF 目录与高亮批注投影为可编辑思维导图并保留页码回链" : "Project PDF outline and highlights into an editable Mind Map with page backlinks")
+                    .accessibilityIdentifier("pks-pdf-project-mindmap")
                 }
             }
         .padding(.horizontal, 12)

@@ -1,0 +1,136 @@
+import LeafspanShared
+import PDFKit
+import XCTest
+
+final class PDFMindMapProjectorTests: XCTestCase {
+    func testProjectsOutlineAndPlacesAnnotationsUnderDeepestMatchingSection() {
+        let outline: [LeafspanPDFOutlineItem] = [
+            LeafspanPDFOutlineItem(
+                title: "Chapter 1: Foundations",
+                page: 1,
+                children: [
+                    LeafspanPDFOutlineItem(title: "1.1 Core Concepts", page: 2),
+                    LeafspanPDFOutlineItem(title: "1.2 Trade-offs", page: 5)
+                ]
+            ),
+            LeafspanPDFOutlineItem(title: "Chapter 2: Practice", page: 10)
+        ]
+
+        let annotations: [LeafspanPDFStudyRecord] = [
+            LeafspanPDFStudyRecord(
+                pdfKey: "Papers/Systems Design.pdf",
+                page: 3,
+                quote: "Local-first storage avoids hidden databases.",
+                note: "Matches Leafspan architecture",
+                color: .yellow,
+                anchorFragment: "page=3&rects=0.10,0.20,0.50,0.05&fp=0123456789abcdef"
+            ),
+            LeafspanPDFStudyRecord(
+                pdfKey: "Papers/Systems Design.pdf",
+                page: 12,
+                quote: "Measure cold start before optimizing.",
+                note: "",
+                color: .green
+            )
+        ]
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Systems Design",
+            pdfLinkPath: "Systems Design.pdf",
+            outline: outline,
+            annotations: annotations
+        )
+
+        XCTAssertEqual(result.suggestedFilename, "Systems Design - Mind Map.md")
+        XCTAssertEqual(result.outlineNodeCount, 4)
+        XCTAssertEqual(result.annotationCount, 2)
+        XCTAssertTrue(result.markdown.contains("type: mindmap"))
+        XCTAssertTrue(result.markdown.contains("tags: [pdf-mindmap]"))
+        XCTAssertTrue(result.markdown.contains("# Systems Design"))
+        XCTAssertTrue(result.markdown.contains("- Chapter 1: Foundations ([p. 1](Systems%20Design.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("  - 1.1 Core Concepts ([p. 2](Systems%20Design.pdf#page=2))"))
+        // Page 3 annotation must nest under 1.1 Core Concepts (page 2) at depth 2 (4 spaces)
+        XCTAssertTrue(result.markdown.contains("    - Local-first storage avoids hidden databases. ([p. 3](Systems%20Design.pdf#page=3&rects=0.10,0.20,0.50,0.05&fp=0123456789abcdef))"))
+        XCTAssertTrue(result.markdown.contains("      > Matches Leafspan architecture"))
+        // Page 12 annotation must nest under Chapter 2: Practice (page 10) at depth 1 (2 spaces)
+        XCTAssertTrue(result.markdown.contains("  - Measure cold start before optimizing. ([p. 12](Systems%20Design.pdf#page=12))"))
+    }
+
+    func testProjectsAnnotationsGroupedByPageWhenOutlineIsMissing() {
+        let annotations: [LeafspanPDFStudyRecord] = [
+            LeafspanPDFStudyRecord(pdfKey: "Notes.pdf", page: 4, quote: "Second highlight"),
+            LeafspanPDFStudyRecord(pdfKey: "Notes.pdf", page: 2, quote: "First highlight", note: "Remember this")
+        ]
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Notes",
+            pdfLinkPath: "Notes.pdf",
+            outline: [],
+            annotations: annotations
+        )
+
+        XCTAssertEqual(result.outlineNodeCount, 0)
+        XCTAssertEqual(result.annotationCount, 2)
+        let page2Range = try? XCTUnwrap(result.markdown.range(of: "- [Page 2](Notes.pdf#page=2)"))
+        let page4Range = try? XCTUnwrap(result.markdown.range(of: "- [Page 4](Notes.pdf#page=4)"))
+        XCTAssertNotNil(page2Range)
+        XCTAssertNotNil(page4Range)
+        if let p2 = page2Range, let p4 = page4Range {
+            XCTAssertTrue(p2.lowerBound < p4.lowerBound)
+        }
+        XCTAssertTrue(result.markdown.contains("  - First highlight ([p. 2](Notes.pdf#page=2))"))
+        XCTAssertTrue(result.markdown.contains("    > Remember this"))
+    }
+
+    func testProjectsStarterSkeletonWhenNeitherOutlineNorAnnotationsExist() {
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Blank Paper",
+            pdfLinkPath: "Blank Paper.pdf",
+            outline: [],
+            annotations: []
+        )
+
+        XCTAssertEqual(result.outlineNodeCount, 0)
+        XCTAssertEqual(result.annotationCount, 0)
+        XCTAssertTrue(result.markdown.contains("# Blank Paper"))
+        XCTAssertTrue(result.markdown.contains("- Source ([Page 1](Blank%20Paper.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("- Key Takeaways"))
+    }
+
+    func testExtractsOutlineFromLivePDFDocument() {
+        let doc = PDFDocument()
+        let page1 = PDFPage()
+        let page2 = PDFPage()
+        doc.insert(page1, at: 0)
+        doc.insert(page2, at: 1)
+
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Introduction"
+        ch1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 700))
+        let ch2 = PDFOutline()
+        ch2.label = "Conclusion"
+        ch2.destination = PDFDestination(page: page2, at: CGPoint(x: 0, y: 700))
+        root.insertChild(ch1, at: 0)
+        root.insertChild(ch2, at: 1)
+        doc.outlineRoot = root
+
+        let extracted = LeafspanPDFMindMapProjector.extractOutline(from: doc)
+        XCTAssertEqual(extracted.count, 2)
+        XCTAssertEqual(extracted[0].title, "Introduction")
+        XCTAssertEqual(extracted[0].page, 1)
+        XCTAssertEqual(extracted[1].title, "Conclusion")
+        XCTAssertEqual(extracted[1].page, 2)
+
+        let url = URL(fileURLWithPath: "/tmp/Research Paper.pdf")
+        let projected = LeafspanPDFMindMapProjector.project(
+            document: doc,
+            pdfURL: url,
+            workspaceRoot: nil,
+            sidecarRecords: []
+        )
+        XCTAssertEqual(projected.outlineNodeCount, 2)
+        XCTAssertTrue(projected.markdown.contains("- Introduction ([p. 1](Research%20Paper.pdf#page=1))"))
+        XCTAssertTrue(projected.markdown.contains("- Conclusion ([p. 2](Research%20Paper.pdf#page=2))"))
+    }
+}
