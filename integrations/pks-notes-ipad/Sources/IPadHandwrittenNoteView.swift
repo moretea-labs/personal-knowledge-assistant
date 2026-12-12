@@ -42,6 +42,7 @@ struct IPadHandwrittenNoteView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
@@ -224,6 +225,10 @@ struct IPadHandwrittenNoteView: View {
 
             if isReadOnly {
                 VStack {
+                    if horizontalSizeClass == .compact {
+                        handwrittenModePill
+                            .padding(.top, 8)
+                    }
                     Spacer()
                     bottomPageDock
                         .padding(.bottom, 12)
@@ -264,9 +269,13 @@ struct IPadHandwrittenNoteView: View {
                     Spacer()
                 }
             } else {
-                VStack {
+                VStack(spacing: 6) {
+                    if horizontalSizeClass == .compact {
+                        handwrittenModePill
+                            .padding(.top, 8)
+                    }
                     topToolDock
-                        .padding(.top, 8)
+                        .padding(.top, horizontalSizeClass == .compact ? 0 : 8)
                         .padding(.horizontal, 14)
 
                     if let statusMessage {
@@ -380,8 +389,10 @@ struct IPadHandwrittenNoteView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                handwrittenModePill
+            if horizontalSizeClass != .compact {
+                ToolbarItem(placement: .principal) {
+                    handwrittenModePill
+                }
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(packageReloadToken)") {
@@ -716,6 +727,7 @@ struct IPadHandwrittenNoteView: View {
 
     private var topToolDock: some View {
         IPadFloatingGlassPill(cornerRadius: 20) {
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 toolButton(.pen, symbol: "pencil.tip", label: String(localized: "Pen"))
                 toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
@@ -910,11 +922,15 @@ struct IPadHandwrittenNoteView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
+            }
+            .scrollDisabled(horizontalSizeClass != .compact)
+            .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
         }
     }
 
     private var bottomPageDock: some View {
         IPadFloatingGlassPill(cornerRadius: 18) {
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 if isInfiniteCanvas {
                     HStack(spacing: 6) {
@@ -1150,6 +1166,9 @@ struct IPadHandwrittenNoteView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
+            }
+            .scrollDisabled(horizontalSizeClass != .compact)
+            .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
         }
     }
 

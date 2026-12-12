@@ -456,10 +456,78 @@ private struct MarkdownFilePreview: View {
                         .fill(appearance.theme.hairline)
                         .frame(height: 0.5)
                 }
+            } else if presentation == .document && horizontalSizeClass == .compact {
+                HStack(spacing: 8) {
+                    modeSegmentedPill(compact: true)
+                    Spacer(minLength: 4)
+                    if mode != .mindMap, !headings.isEmpty {
+                        Button {
+                            foundation.toggleInspector(.outline, forDocumentURL: url)
+                        } label: {
+                            Image(systemName: "list.bullet.indent")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(appearance.theme.ink)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(appearance.theme.surface))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Outline"))
+                        .popover(
+                            isPresented: Binding(
+                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
+                                set: { isPresented in
+                                    if isPresented {
+                                        foundation.setInspector(.outline, forDocumentURL: url)
+                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                                        foundation.closeInspector()
+                                    }
+                                }
+                            )
+                        ) {
+                            outlinePopover
+                        }
+                    }
+
+                    Button {
+                        showsLocalGraph.toggle()
+                    } label: {
+                        Image(systemName: "circle.hexagongrid")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(appearance.theme.ink)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(appearance.theme.surface))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Local Graph"))
+                    .accessibilityIdentifier("leafspan.markdown.localGraph")
+                    .popover(isPresented: $showsLocalGraph) {
+                        IPadLocalGraphPopover(
+                            centerURL: url,
+                            centerTitle: url.deletingPathExtension().lastPathComponent,
+                            markdown: document.draft,
+                            workspaceRoot: workspace.root,
+                            markdownDocuments: workspace.markdownDocuments,
+                            tagIndex: workspace.tagIndex,
+                            accentColor: appearance.theme.accent,
+                            onSelectPath: { path in
+                                showsLocalGraph = false
+                                workspace.selectDocument(at: URL(fileURLWithPath: path))
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(appearance.theme.sidebarCanvas)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(appearance.theme.hairline)
+                        .frame(height: 0.5)
+                }
             }
         }
         .toolbar {
-            if presentation == .document {
+            if presentation == .document && horizontalSizeClass != .compact {
                 ToolbarItem(placement: .principal) {
                     modeSegmentedPill(compact: horizontalSizeClass == .compact)
                 }
@@ -2150,6 +2218,7 @@ private struct PDFFilePreview: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var document: PDFDocument?
     @State private var studyNoteURL: URL?
@@ -2520,6 +2589,7 @@ private struct PDFFilePreview: View {
                     }
 
                     IPadFloatingGlassPill(cornerRadius: 20) {
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         Button {
                             goToPreviousPage()
@@ -2832,7 +2902,11 @@ private struct PDFFilePreview: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     }
+                    .scrollDisabled(horizontalSizeClass != .compact)
+                    .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
+                    }
                 }
+                .padding(.horizontal, horizontalSizeClass == .compact ? 12 : 0)
                 .padding(.bottom, 18)
             }
         } else if loadFailed {
@@ -3482,7 +3556,8 @@ private struct PDFFilePreview: View {
             (2, .red),
             (3, .orange),
         ]
-        return HStack(spacing: 8) {
+        return ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
             HStack(spacing: 4) {
                 Button {
                     pdfInkTool = .pen
@@ -3633,9 +3708,13 @@ private struct PDFFilePreview: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
+        }
+        .scrollDisabled(horizontalSizeClass != .compact)
+        .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
         .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
         .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.8))
         .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
+        .padding(.horizontal, horizontalSizeClass == .compact ? 12 : 0)
     }
 
     private func pdfSelectedAnnotationBar(_ active: IPadSelectedPDFAnnotation, in doc: PDFDocument) -> some View {

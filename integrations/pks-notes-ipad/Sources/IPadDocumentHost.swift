@@ -264,7 +264,7 @@ struct IPadDocumentHost: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(appearance.theme.ink)
                                 .lineLimit(1)
-                                .frame(maxWidth: horizontalSizeClass == .compact ? 150 : 260)
+                                .frame(maxWidth: horizontalSizeClass == .compact ? 130 : 260)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(appearance.theme.mutedInk)
