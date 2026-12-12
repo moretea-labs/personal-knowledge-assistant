@@ -73,6 +73,7 @@ struct IPadLibraryHubView: View {
     @State private var selectedTag: String? = nil
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
+    @State private var showsQuickCaptureSheet = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
     @State private var searchVisibleLimit: Int = 20
@@ -291,6 +292,53 @@ struct IPadLibraryHubView: View {
             mainShelfArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(appearance.theme.canvas)
+                .overlay(alignment: .bottomTrailing) {
+                    if isCompact && !isSelecting {
+                        Button {
+                            showsQuickCaptureSheet = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text(String(localized: "Quick Capture"))
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(appearance.theme.accent)
+                                    .shadow(color: appearance.theme.accent.opacity(0.32), radius: 10, y: 4)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 22)
+                        .accessibilityIdentifier("leafspan.library.quickCaptureFAB")
+                    }
+                }
+        }
+        .sheet(isPresented: $showsQuickCaptureSheet) {
+            IPadQuickCaptureSheet(
+                suggestedTags: Array(workspace.tagIndex.tags.prefix(8).map(\.name)),
+                onCapture: { text, title, tags, openAfterSave in
+                    if let doc = workspace.quickCapture(
+                        text: text,
+                        title: title,
+                        tags: tags,
+                        inDirectory: currentFolder?.url,
+                        openAfterSave: openAfterSave
+                    ) {
+                        if openAfterSave {
+                            onOpenDocument(doc)
+                        } else {
+                            showShelfToast(String(localized: "Saved to Quick Capture"))
+                        }
+                    }
+                }
+            )
+            .environmentObject(appearance)
         }
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
@@ -838,6 +886,10 @@ struct IPadLibraryHubView: View {
                     Label(String(localized: "New from Template"), systemImage: "doc.on.doc")
                 }
                 .accessibilityIdentifier("leafspan.library.newFromTemplate")
+                Button { showsQuickCaptureSheet = true } label: {
+                    Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
+                }
+                .accessibilityIdentifier("leafspan.library.quickCapture")
                 Button { onCreateHandwritten(currentFolder?.url) } label: {
                     Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
                 }
@@ -1737,5 +1789,142 @@ private struct IPadShelfCardButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.972 : 1.0)
             .opacity(configuration.isPressed ? 0.94 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+private struct IPadQuickCaptureSheet: View {
+    let suggestedTags: [String]
+    let onCapture: (_ text: String, _ title: String, _ tags: [String], _ openAfterSave: Bool) -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var titleText = ""
+    @State private var bodyText = ""
+    @State private var selectedTags: Set<String> = []
+    @FocusState private var bodyFocused: Bool
+
+    private var canSave: Bool {
+        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField(String(localized: "Optional Title (blank appends to Quick Capture.md)"), text: $titleText)
+                    .font(.headline)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(appearance.theme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                    )
+
+                if !suggestedTags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(suggestedTags, id: \.self) { tag in
+                                let active = selectedTags.contains(tag)
+                                Button {
+                                    if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
+                                } label: {
+                                    Text("#\(tag)")
+                                        .font(.caption.weight(active ? .semibold : .medium))
+                                        .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            Capsule(style: .continuous)
+                                                .fill(active ? appearance.theme.accent : appearance.theme.surface)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $bodyText)
+                        .font(.body)
+                        .focused($bodyFocused)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(appearance.theme.surface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                        )
+
+                    if bodyText.isEmpty {
+                        Text(String(localized: "Capture a quick thought, quote, or link…"))
+                            .font(.body)
+                            .foregroundStyle(appearance.theme.mutedInk)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 16)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(minHeight: 150)
+
+                HStack(spacing: 10) {
+                    Button {
+                        onCapture(bodyText, titleText, Array(selectedTags).sorted(), false)
+                        dismiss()
+                    } label: {
+                        Text(String(localized: "Save"))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(canSave ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.3))
+                            )
+                            .foregroundStyle(Color.white)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSave)
+
+                    Button {
+                        onCapture(bodyText, titleText, Array(selectedTags).sorted(), true)
+                        dismiss()
+                    } label: {
+                        Text(String(localized: "Save & Open"))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 11)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(appearance.theme.surface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                            )
+                            .foregroundStyle(canSave ? appearance.theme.ink : appearance.theme.mutedInk)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSave)
+                }
+            }
+            .padding(16)
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Quick Capture"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear { bodyFocused = true }
     }
 }

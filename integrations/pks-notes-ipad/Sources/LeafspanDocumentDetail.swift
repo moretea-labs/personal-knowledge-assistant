@@ -234,6 +234,7 @@ private struct MarkdownFilePreview: View {
 
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
@@ -460,7 +461,7 @@ private struct MarkdownFilePreview: View {
         .toolbar {
             if presentation == .document {
                 ToolbarItem(placement: .principal) {
-                    modeSegmentedPill(compact: false)
+                    modeSegmentedPill(compact: horizontalSizeClass == .compact)
                 }
 
                 if mode != .mindMap, !headings.isEmpty {
@@ -964,7 +965,7 @@ private struct MarkdownFilePreview: View {
             .navigationTitle(String(localized: "Outline"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .frame(width: 300, height: 380)
+        .adaptivePopoverFrame(width: 300, height: 380)
     }
 
     private var readerSurface: some View {
@@ -3088,7 +3089,7 @@ private struct PDFFilePreview: View {
             .navigationTitle(String(localized: "Outline"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .frame(width: 320, height: 420)
+        .adaptivePopoverFrame(width: 320, height: 420)
     }
 
     private func pdfSearchPopover(for doc: PDFDocument) -> some View {
@@ -3172,7 +3173,7 @@ private struct PDFFilePreview: View {
                 runPDFSearch(in: doc, query: newValue)
             }
         }
-        .frame(width: 340, height: 420)
+        .adaptivePopoverFrame(width: 340, height: 420)
     }
 
     private func runPDFSearch(in doc: PDFDocument, query: String) {
@@ -3346,7 +3347,7 @@ private struct PDFFilePreview: View {
                 }
             }
         }
-        .frame(width: 340, height: 420)
+        .adaptivePopoverFrame(width: 340, height: 420)
     }
 
     private func copyAllHighlightsAsMarkdown() {
@@ -5904,7 +5905,7 @@ private struct IPadLocalGraphPopover: View {
             .navigationTitle(String(localized: "Local Graph"))
             .navigationBarTitleDisplayMode(.inline)
         }
-        .frame(width: 340, height: 420)
+        .adaptivePopoverFrame(width: 340, height: 420)
         .task(id: centerPath) {
             let targetName = centerURL.lastPathComponent.lowercased()
             let targetStem = centerURL.deletingPathExtension().lastPathComponent.lowercased()

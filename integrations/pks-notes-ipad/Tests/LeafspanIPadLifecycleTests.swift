@@ -350,7 +350,9 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let bundle = Bundle.main
         let info = try XCTUnwrap(bundle.infoDictionary)
 
-        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.0")
+        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.1")
+        let orientations = try XCTUnwrap(info["UISupportedInterfaceOrientations"] as? [String])
+        XCTAssertTrue(orientations.contains("UIInterfaceOrientationPortrait"))
         let buildNumber = try XCTUnwrap(info["CFBundleVersion"] as? String)
         XCTAssertFalse(buildNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         XCTAssertEqual(info["ITSAppUsesNonExemptEncryption"] as? Bool, false)

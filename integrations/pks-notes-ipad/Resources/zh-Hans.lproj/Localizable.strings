@@ -486,3 +486,9 @@
 "Outgoing Link" = "出链";
 "Backlink" = "反向链接";
 "Shared Tag" = "共享标签";
+
+"Quick Capture" = "快速记录";
+"Optional Title (blank appends to Quick Capture.md)" = "可选标题（留空将追加到 Quick Capture.md）";
+"Capture a quick thought, quote, or link…" = "记下灵感、摘录或链接…";
+"Save & Open" = "保存并打开";
+"Saved to Quick Capture" = "已保存到快速记录";

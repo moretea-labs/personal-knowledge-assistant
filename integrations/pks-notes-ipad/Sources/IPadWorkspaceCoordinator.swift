@@ -742,6 +742,75 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
+    @discardableResult
+    func quickCapture(
+        text: String,
+        title: String = "",
+        tags: [String] = [],
+        inDirectory customDir: URL? = nil,
+        openAfterSave: Bool = false
+    ) -> LeafspanDocument? {
+        let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBody.isEmpty,
+              let root = customDir ?? creationDirectory() else { return nil }
+
+        let cleanedTags = tags
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { $0.hasPrefix("#") ? $0 : "#\($0)" }
+        let tagsLine = cleanedTags.isEmpty ? "" : cleanedTags.joined(separator: " ") + "\n\n"
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let timestamp = formatter.string(from: Date())
+
+        do {
+            if !trimmedTitle.isEmpty {
+                let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+                    trimmedTitle,
+                    fallback: String(localized: "Quick Capture")
+                )
+                let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+                    directory: root,
+                    baseName: safeBase,
+                    pathExtension: "md"
+                )
+                let content = "# \(safeBase)\n\n\(tagsLine)\(trimmedBody)\n"
+                try content.write(to: destination, atomically: true, encoding: .utf8)
+                let created = LeafspanDocument(url: destination, kind: .markdown, modifiedAt: Date())
+                applyLocalInsert(created)
+                if openAfterSave { selectedDocument = created }
+                return created
+            } else {
+                let inboxURL = root.appendingPathComponent("Quick Capture.md")
+                let entry = "## \(timestamp)\n\n\(tagsLine)\(trimmedBody)\n"
+                let existed = FileManager.default.fileExists(atPath: inboxURL.path)
+                let updatedContent: String
+                if existed, let existing = try? String(contentsOf: inboxURL, encoding: .utf8) {
+                    let sep = existing.hasSuffix("\n\n") ? "" : (existing.hasSuffix("\n") ? "\n" : "\n\n")
+                    updatedContent = existing + sep + entry
+                } else {
+                    updatedContent = "# Quick Capture\n\n" + entry
+                }
+                try updatedContent.write(to: inboxURL, atomically: true, encoding: .utf8)
+                let doc: LeafspanDocument
+                if let existingDoc = document(at: inboxURL) {
+                    doc = existingDoc
+                    libraryRevision &+= 1
+                } else {
+                    doc = LeafspanDocument(url: inboxURL, kind: .markdown, modifiedAt: Date())
+                    applyLocalInsert(doc)
+                }
+                if openAfterSave { selectedDocument = doc }
+                return doc
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
     func renameDocument(_ document: LeafspanDocument, to newName: String) {
         guard let targetName = LeafspanWorkspacePathUtilities.sanitizedRenameFilename(
             newName,

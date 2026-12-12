@@ -651,7 +651,7 @@ struct IPadAppearancePopover: View {
             }
             .padding(18)
         }
-        .frame(width: 340, height: 520)
+        .adaptivePopoverFrame(width: 340, height: 520)
         .background(appearance.theme.canvas)
     }
 
@@ -1047,5 +1047,29 @@ struct IPadSettingsView: View {
                 if statusBanner == message { statusBanner = nil }
             }
         }
+    }
+}
+
+private struct AdaptivePopoverFrameModifier: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    let width: CGFloat
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if horizontalSizeClass == .compact {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        } else {
+            content
+                .frame(width: width, height: height)
+        }
+    }
+}
+
+extension View {
+    func adaptivePopoverFrame(width: CGFloat, height: CGFloat) -> some View {
+        modifier(AdaptivePopoverFrameModifier(width: width, height: height))
     }
 }

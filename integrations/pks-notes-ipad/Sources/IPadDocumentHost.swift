@@ -13,6 +13,7 @@ struct IPadDocumentHost: View {
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @FocusedValue(\.leafspanDocumentCommands) private var documentCommands
 
     @State private var showsAppearancePopover = false
@@ -263,12 +264,12 @@ struct IPadDocumentHost: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(appearance.theme.ink)
                                 .lineLimit(1)
-                                .frame(maxWidth: 260)
+                                .frame(maxWidth: horizontalSizeClass == .compact ? 150 : 260)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(appearance.theme.mutedInk)
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 12)
                         .padding(.vertical, 6)
                         .background(
                             Capsule(style: .continuous)
@@ -445,7 +446,7 @@ struct IPadDocumentHost: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
-        .frame(width: 320, height: 390)
+        .adaptivePopoverFrame(width: 320, height: 390)
         .background(appearance.theme.canvas)
     }
 

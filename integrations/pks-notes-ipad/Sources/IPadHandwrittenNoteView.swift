@@ -2503,7 +2503,7 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }
-        .frame(width: 360, height: 460)
+        .adaptivePopoverFrame(width: 360, height: 460)
     }
 
     private func movePage(from sourceIndex: Int, to destinationIndex: Int) {
