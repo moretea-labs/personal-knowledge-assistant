@@ -4,6 +4,7 @@ import Foundation
 import LeafspanShared
 import ImageIO
 import MarkdownUI
+import PencilKit
 import SwiftUI
 
 /// Reads only attachments within the active Markdown workspace.
@@ -14,8 +15,15 @@ struct LocalMarkdownImageProvider: ImageProvider {
     @ViewBuilder
     func makeImage(url: URL?) -> some View {
         if let url, let note, let root,
-           let localURL = WorkspaceFiles.resolve(url, from: note, in: root) {
-            LocalAttachmentImage(file: localURL)
+           let localURL = Self.resolveLocalAttachment(url, from: note, in: root) {
+            if localURL.pathExtension.lowercased() == "leafnote" {
+                LocalLeafnoteEmbedPreview(
+                    file: localURL,
+                    pageIndex: LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: url.fragment)
+                )
+            } else {
+                LocalAttachmentImage(file: localURL)
+            }
         } else if let url, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
             DefaultImageProvider.default.makeImage(url: url)
         } else {
@@ -23,6 +31,36 @@ struct LocalMarkdownImageProvider: ImageProvider {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
+        if let direct = WorkspaceFiles.resolve(url, from: note, in: root) {
+            return direct
+        }
+        // Fallback for workspace-wide `![[Name.leafnote]]` wikilink embeds.
+        let decodedName = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
+        guard decodedName.lowercased().hasSuffix(".leafnote"),
+              !decodedName.isEmpty,
+              !decodedName.contains("/") else {
+            return nil
+        }
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        guard let enumerator = FileManager.default.enumerator(
+            at: canonicalRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else {
+            return nil
+        }
+        var inspected = 0
+        for case let candidate as URL in enumerator {
+            inspected += 1
+            if inspected > 600 { break }
+            if candidate.lastPathComponent.caseInsensitiveCompare(decodedName) == .orderedSame {
+                return candidate.standardizedFileURL
+            }
+        }
+        return nil
     }
 }
 
@@ -171,3 +209,159 @@ private struct LocalAttachmentImage: View {
         }
     }
 }
+
+private struct LocalLeafnoteEmbedPreview: View {
+    @Environment(\.openURL) private var openURL
+    let file: URL
+    let pageIndex: Int
+
+    @State private var renderedImage: NSImage?
+    @State private var pageCount: Int = 1
+    @State private var nodeCount: Int = 0
+    @State private var loadFailed = false
+
+    private var displayTitle: String {
+        file.deletingPathExtension().lastPathComponent
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if let renderedImage {
+                    Image(nsImage: renderedImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 760, maxHeight: 460)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.white)
+                } else if loadFailed {
+                    HStack(spacing: 8) {
+                        Image(systemName: "pencil.and.scribble")
+                            .foregroundStyle(.secondary)
+                        Text(AppLanguage.current.text("Unable to render .leafnote preview"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 96)
+                    .background(Color.primary.opacity(0.03))
+                } else {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(displayTitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 110)
+                    .background(Color.primary.opacity(0.025))
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Image(systemName: "pencil.and.scribble")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(displayTitle)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if pageCount > 1 {
+                    Text("p.\(min(pageIndex + 1, pageCount))/\(pageCount)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if nodeCount > 0 {
+                    Text("\(nodeCount) nodes")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    openURL(file)
+                } label: {
+                    Label(AppLanguage.current.text("Open"), systemImage: "arrow.up.right.square")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.025))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+        )
+        .frame(maxWidth: 760, alignment: .leading)
+        .padding(.vertical, 4)
+        .task(id: "\(file.path)#\(pageIndex)") {
+            await loadPreview()
+        }
+    }
+
+    @MainActor
+    private func loadPreview() async {
+        loadFailed = false
+        let manifestURL = file.appendingPathComponent("document.json")
+        let cacheKey = Self.cacheKey(manifestURL: manifestURL, pageIndex: pageIndex)
+
+        let store = LeafspanInkPackageStore(rootURL: file)
+        guard let descriptor = try? await store.loadDocument(), !descriptor.pages.isEmpty else {
+            loadFailed = true
+            return
+        }
+        guard !Task.isCancelled else { return }
+
+        let clampedIndex = max(0, min(pageIndex, descriptor.pages.count - 1))
+        let page = descriptor.pages[clampedIndex]
+        let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
+        let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
+        pageCount = descriptor.pages.count
+        nodeCount = pageNodes.count
+
+        if let key = cacheKey, let cached = LocalAttachmentImageCache.image(for: key) {
+            renderedImage = cached
+            return
+        }
+
+        var inkImage: NSImage?
+        if let layer = descriptor.layers.first(where: { $0.pageID == page.id }),
+           let payload = try? await store.loadPayload(for: layer),
+           let drawing = try? PKDrawing(data: payload),
+           !drawing.bounds.isEmpty {
+            let rect = CGRect(
+                x: 0,
+                y: 0,
+                width: max(320, page.coordinateSpace.canvasSize.width),
+                height: max(320, page.coordinateSpace.canvasSize.height)
+            )
+            inkImage = drawing.image(from: rect, scale: 2.0)
+        }
+        guard !Task.isCancelled else { return }
+
+        guard let pngData = LeafnoteCanvasExporter.pngData(
+            page: page,
+            inkImage: inkImage,
+            nodes: pageNodes,
+            connectors: pageConnectors
+        ), let decoded = NSImage(data: pngData) else {
+            loadFailed = true
+            return
+        }
+
+        if let key = cacheKey {
+            LocalAttachmentImageCache.store(decoded, key: key, cost: pngData.count)
+        }
+        renderedImage = decoded
+    }
+
+    private static func cacheKey(manifestURL: URL, pageIndex: Int) -> String? {
+        var info = Darwin.stat()
+        guard manifestURL.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return nil }
+        return "leafnote:\(manifestURL.path)#\(pageIndex)#\(info.st_size)#\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec)"
+    }
+}
+

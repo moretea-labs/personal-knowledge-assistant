@@ -292,7 +292,10 @@ enum MarkdownPreviewParsing {
             if isDocumentTitle {
                 return MarkdownContent(markdown)
             }
-            return MarkdownContent(MindMapOutline.previewMarkdown(in: markdown))
+            let prepared = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(
+                in: MindMapOutline.previewMarkdown(in: markdown)
+            )
+            return MarkdownContent(prepared)
         }
 
         guard let title = MarkdownDocumentTitle.split(text), let first = parts.first,
