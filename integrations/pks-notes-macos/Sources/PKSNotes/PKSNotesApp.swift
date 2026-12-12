@@ -7525,6 +7525,11 @@ struct NotesWindow: View {
         }
         let targetPDF = pdf.standardizedFileURL
         let root = model.root?.standardizedFileURL
+        pdfAnnotationStore.syncEmbeddedAnnotations(
+            from: pdfReaderController.document,
+            for: targetPDF,
+            in: root
+        )
         let highlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
         let backlinks = model.backlinks
         guard let root, !backlinks.isEmpty else {

@@ -303,7 +303,7 @@ final class PDFReaderController: ObservableObject {
         guard let window = pdfView?.window else { return false }
         return window === NSApp.keyWindow
     }
-    private var document: PDFDocument?
+    private(set) var document: PDFDocument?
     private var documentURL: URL?
     private var requestedPage: Int?
     private var requestedAnchor: PDFSourceAnchor?
@@ -654,13 +654,16 @@ final class PDFReaderController: ObservableObject {
             }
         }
         for item in highlights {
+            // Native embedded annotations (e.g., from iPadOS or Preview) already render on the PDF page.
+            if item.isEmbedded { continue }
             guard let anchor = item.anchor else { continue }
             let idx = anchor.page - 1
             guard idx >= 0, idx < document.pageCount,
                   let page = document.page(at: idx) else { continue }
             let pageBounds = page.bounds(for: .cropBox)
+            let subtype = item.kind?.pdfSubtype ?? .highlight
             for rect in anchor.rects(in: pageBounds) {
-                let annot = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
+                let annot = PDFAnnotation(bounds: rect, forType: subtype, withProperties: nil)
                 annot.color = item.color.pdfNSColor
                 annot.userName = "leafspan-highlight:\(item.id.uuidString)"
                 // Never set `annot.contents` on PDFKit markup annotations: macOS PDFKit

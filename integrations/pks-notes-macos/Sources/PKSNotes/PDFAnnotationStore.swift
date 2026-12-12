@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LeafspanShared
 import PDFKit
 import SwiftUI
 
@@ -48,6 +49,12 @@ struct PDFStudyAnnotation: Identifiable, Codable, Equatable, Sendable {
     var color: PDFHighlightColor
     let anchorFragment: String?
     let createdAt: Date
+    var kind: LeafspanPDFMarkupKind?
+    var isEmbedded: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, pdfKey, page, quote, note, color, anchorFragment, createdAt, kind
+    }
 
     var anchor: PDFSourceAnchor? {
         guard let anchorFragment, !anchorFragment.isEmpty,
@@ -65,7 +72,9 @@ struct PDFStudyAnnotation: Identifiable, Codable, Equatable, Sendable {
         note: String = "",
         color: PDFHighlightColor = .yellow,
         anchor: PDFSourceAnchor? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        kind: LeafspanPDFMarkupKind? = nil,
+        isEmbedded: Bool = false
     ) {
         self.id = id
         self.pdfKey = pdfKey
@@ -75,6 +84,8 @@ struct PDFStudyAnnotation: Identifiable, Codable, Equatable, Sendable {
         self.color = color
         self.anchorFragment = anchor?.fragment
         self.createdAt = createdAt
+        self.kind = kind
+        self.isEmbedded = isEmbedded
     }
 }
 
@@ -92,6 +103,7 @@ struct PDFCitedRegion: Identifiable, Equatable, Sendable {
 @MainActor
 final class PDFAnnotationStore: ObservableObject {
     @Published private(set) var annotationsByPDF: [String: [PDFStudyAnnotation]] = [:]
+    @Published private(set) var embeddedByPDF: [String: [PDFStudyAnnotation]] = [:]
     private var loadedRootPath: String?
     private var saveTask: Task<Void, Never>?
 
@@ -202,9 +214,70 @@ final class PDFAnnotationStore: ObservableObject {
 
     func annotations(for pdf: URL, in root: URL?) -> [PDFStudyAnnotation] {
         let key = Self.pdfKey(for: pdf, in: root)
-        return (annotationsByPDF[key] ?? []).sorted { lhs, rhs in
+        let sidecar = annotationsByPDF[key] ?? []
+        let embedded = embeddedByPDF[key] ?? []
+        let merged = sidecar + embedded
+        return merged.sorted { lhs, rhs in
             if lhs.page != rhs.page { return lhs.page < rhs.page }
             return lhs.createdAt < rhs.createdAt
+        }
+    }
+
+    /// Scans native embedded PDFKit annotations (e.g., created on iPadOS or Preview)
+    /// and merges them into the in-memory view/export model without polluting sidecar JSON.
+    func syncEmbeddedAnnotations(from document: PDFDocument?, for pdf: URL, in root: URL?) {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard let document else {
+            if embeddedByPDF[key] != nil {
+                embeddedByPDF.removeValue(forKey: key)
+            }
+            return
+        }
+        let existingSidecar: [LeafspanPDFStudyRecord] = (annotationsByPDF[key] ?? []).map { item in
+            LeafspanPDFStudyRecord(
+                id: item.id,
+                pdfKey: item.pdfKey,
+                page: item.page,
+                quote: item.quote,
+                note: item.note,
+                color: LeafspanPDFHighlightColor(rawValue: item.color.rawValue) ?? .yellow,
+                anchorFragment: item.anchorFragment,
+                createdAt: item.createdAt,
+                kind: item.kind
+            )
+        }
+        let extracted = LeafspanPDFAnnotationInterop.extractEmbeddedRecords(
+            from: document,
+            pdfKey: key,
+            excluding: existingSidecar
+        )
+        let converted: [PDFStudyAnnotation] = extracted.map { rec in
+            let anchor: PDFSourceAnchor?
+            if let fragment = rec.anchorFragment,
+               let syntheticURL = URL(string: "leafspan.pdf#\(fragment)") {
+                anchor = PDFPageReference.anchor(from: syntheticURL)
+            } else {
+                anchor = nil
+            }
+            return PDFStudyAnnotation(
+                id: rec.id,
+                pdfKey: rec.pdfKey,
+                page: rec.page,
+                quote: rec.quote,
+                note: rec.note,
+                color: PDFHighlightColor(rawValue: rec.color.rawValue) ?? .yellow,
+                anchor: anchor,
+                createdAt: rec.createdAt,
+                kind: rec.kind,
+                isEmbedded: true
+            )
+        }
+        if converted.isEmpty {
+            if embeddedByPDF[key] != nil {
+                embeddedByPDF.removeValue(forKey: key)
+            }
+        } else if embeddedByPDF[key] != converted {
+            embeddedByPDF[key] = converted
         }
     }
 

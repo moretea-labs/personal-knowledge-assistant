@@ -1,5 +1,8 @@
+import AppKit
 import CoreGraphics
 import Foundation
+import LeafspanShared
+import PDFKit
 import XCTest
 @testable import PKSNotes
 
@@ -200,5 +203,45 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertTrue(compacted.contains("> are claimed as trademarks.  [↗ Spring Boot in Action · p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3&sel=0.1,0.2,0.5,0.03&fp=0123456789abcdef)"))
         XCTAssertTrue(compacted.contains("test 这个引用  [↗ Spring Boot in Action · p.3](/Java/Spring%20Boot%20in%20Action.pdf#page=3)"))
         XCTAssertFalse(compacted.contains("📄"))
+    }
+
+    @MainActor
+    func testPDFAnnotationStoreMergesEmbeddedIPadAnnotationsWithoutPollutingSidecar() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = root.appendingPathComponent("Starter.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let document = try XCTUnwrap(PDFDocument(data: pdfData))
+        let page = try XCTUnwrap(document.page(at: 0))
+        let selection = try XCTUnwrap(document.findString("local-first", withOptions: .caseInsensitive).first)
+        let bounds = selection.bounds(for: page)
+
+        let embeddedHighlight = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
+        embeddedHighlight.color = NSColor.systemBlue
+        embeddedHighlight.contents = "Annotated on iPad"
+        page.addAnnotation(embeddedHighlight)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        store.syncEmbeddedAnnotations(from: document, for: pdfURL, in: root)
+
+        let merged = store.annotations(for: pdfURL, in: root)
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertTrue(merged[0].isEmbedded)
+        XCTAssertEqual(merged[0].page, 1)
+        XCTAssertEqual(merged[0].color, .blue)
+        XCTAssertEqual(merged[0].note, "Annotated on iPad")
+        XCTAssertTrue(merged[0].quote.localizedCaseInsensitiveContains("local-first"))
+
+        let exported = store.exportMarkdown(for: pdfURL, in: root, chinese: false)
+        XCTAssertTrue(exported.contains("Annotated on iPad"))
+        XCTAssertTrue(exported.contains("[p.1][pdf-1]"))
+
+        // Embedded annotations must remain in-memory only so deleting on iPad leaves no ghost sidecar entry.
+        let sidecarURL = root.appendingPathComponent(".leafspan/pdf-annotations.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecarURL.path))
     }
 }

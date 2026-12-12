@@ -2294,6 +2294,13 @@ private struct PDFFilePreview: View {
                 guard let pdf, pdf.pageCount > 0 else {
                     return (nil, resolvedNote, [], [])
                 }
+                // Bridge macOS sidecar highlights (`.leafspan/pdf-annotations.json`) onto the PDF
+                // so Mac annotations are immediately visible and inspectable on iPadOS.
+                let sidecarRecords = LeafspanPDFAnnotationInterop.loadSidecarRecords(
+                    for: targetURL,
+                    in: workspaceRoot
+                )
+                LeafspanPDFAnnotationInterop.applySidecarRecords(sidecarRecords, to: pdf)
                 let outlines = IPadPDFOutlineItem.extract(from: pdf)
                 let highlights = IPadPDFHighlightItem.extract(from: pdf)
                 return (pdf, resolvedNote, outlines, highlights)
