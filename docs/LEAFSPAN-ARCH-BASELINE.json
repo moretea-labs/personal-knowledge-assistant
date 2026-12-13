@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "8a0bfb1b50e82a045174a907382a0af42bc809c4",
+  "git_revision": "fd63cea7b5408976d3ff624554e5a1f846b7eba8",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -55,8 +55,8 @@
       "code_lines": 48427
     },
     "LeafspanIPad": {
-      "files": 42,
-      "code_lines": 20674
+      "files": 45,
+      "code_lines": 20685
     },
     "pks-core": {
       "files": 2,
@@ -70,12 +70,6 @@
       "code_lines": 1623,
       "limit": 1000
     },
-    "integrations/pks-notes-ipad/Sources/IPadDocumentHost.swift": {
-      "module": "LeafspanIPad",
-      "kind": "view",
-      "code_lines": 1084,
-      "limit": 800
-    },
     "integrations/pks-notes-ipad/Sources/IPadEditorialMarkdownReader.swift": {
       "module": "LeafspanIPad",
       "kind": "view",
@@ -88,23 +82,11 @@
       "code_lines": 2956,
       "limit": 800
     },
-    "integrations/pks-notes-ipad/Sources/IPadTheme.swift": {
-      "module": "LeafspanIPad",
-      "kind": "view",
-      "code_lines": 988,
-      "limit": 800
-    },
     "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift": {
       "module": "LeafspanIPad",
       "kind": "source",
       "code_lines": 1417,
       "limit": 1000
-    },
-    "integrations/pks-notes-ipad/Sources/RichBlockViews.swift": {
-      "module": "LeafspanIPad",
-      "kind": "view",
-      "code_lines": 810,
-      "limit": 800
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift": {
       "module": "PKSNotes",

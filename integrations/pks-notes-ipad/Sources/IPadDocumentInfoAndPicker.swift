@@ -1,0 +1,484 @@
+import LeafspanShared
+import PDFKit
+import SwiftUI
+
+struct IPadDocumentInfoView: View {
+    let document: LeafspanDocument
+    let workspaceRoot: URL?
+    let onSelectBacklink: (LeafspanDocument) -> Void
+    var onOpenBacklinkInSplit: ((LeafspanDocument) -> Void)? = nil
+
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var platform: IPadPlatformServices
+
+    @State private var backlinks: [LeafspanDocument] = []
+    @State private var isLoadingBacklinks = true
+    @State private var outlinks = LeafspanOutlinkScanResult()
+    @State private var isLoadingOutlinks = true
+    @Environment(\.openURL) private var openURL
+    @State private var copiedPath = false
+    @State private var sizeText = "—"
+    @State private var modifiedText = "—"
+    @State private var extraMetrics: [(label: String, value: String)] = []
+
+    private var relativePath: String {
+        guard let workspaceRoot else { return document.url.lastPathComponent }
+        let rootPath = workspaceRoot.standardizedFileURL.path
+        let docPath = document.url.standardizedFileURL.path
+        if docPath.hasPrefix(rootPath + "/") {
+            return String(docPath.dropFirst(rootPath.count + 1))
+        }
+        return document.url.lastPathComponent
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    Image(systemName: document.kind.iPadSymbolName)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
+                        .frame(width: 40, height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(appearance.theme.surface)
+                        )
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(document.name)
+                            .font(.headline)
+                            .foregroundStyle(appearance.theme.ink)
+                            .lineLimit(2)
+                        Text(relativePath)
+                            .font(.caption)
+                            .foregroundStyle(appearance.theme.mutedInk)
+                            .lineLimit(2)
+                    }
+                }
+
+                VStack(spacing: 0) {
+                    infoRow(label: String(localized: "Size"), value: sizeText)
+                    Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+                    infoRow(label: String(localized: "Modified"), value: modifiedText)
+                    ForEach(Array(extraMetrics.enumerated()), id: \.offset) { _, metric in
+                        Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+                        infoRow(label: metric.label, value: metric.value)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(appearance.theme.surface)
+                )
+
+                Button {
+                    platform.copyText(relativePath)
+                    copiedPath = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.2))
+                        copiedPath = false
+                    }
+                } label: {
+                    Label(
+                        copiedPath ? String(localized: "Copied") : String(localized: "Copy Path"),
+                        systemImage: copiedPath ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.bordered)
+
+                if document.kind == .markdown {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(String(localized: "Outgoing Links"))
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(appearance.theme.secondaryInk)
+                            Spacer()
+                            if !isLoadingOutlinks {
+                                Text("\(outlinks.documents.count + outlinks.webLinks.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                            }
+                        }
+
+                        if isLoadingOutlinks {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 6)
+                        } else if outlinks.isEmpty {
+                            Text(String(localized: "No outgoing links in this note."))
+                                .font(.footnote)
+                                .foregroundStyle(appearance.theme.mutedInk)
+                                .padding(.vertical, 4)
+                        } else {
+                            VStack(spacing: 6) {
+                                ForEach(outlinks.documents) { linkDoc in
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            onSelectBacklink(linkDoc)
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Image(systemName: linkDoc.kind.iPadSymbolName)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(linkDoc.kind.iPadTint(theme: appearance.theme))
+                                                Text(linkDoc.name)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(appearance.theme.ink)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 0)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if let onOpenBacklinkInSplit {
+                                            Button {
+                                                onOpenBacklinkInSplit(linkDoc)
+                                            } label: {
+                                                Image(systemName: "rectangle.split.2x1")
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                                    .frame(width: 28, height: 28)
+                                                    .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel(String(localized: "Open in Split View"))
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(appearance.theme.surface)
+                                    )
+                                }
+
+                                ForEach(outlinks.webLinks) { webLink in
+                                    Button {
+                                        openURL(webLink.url)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "globe")
+                                                .font(.subheadline)
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(webLink.label)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(appearance.theme.ink)
+                                                    .lineLimit(1)
+                                                Text(webLink.host)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(appearance.theme.mutedInk)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "arrow.up.right")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.mutedInk)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(appearance.theme.surface)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(String(localized: "Backlinks"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                        Spacer()
+                        if !isLoadingBacklinks {
+                            Text("\(backlinks.count)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(appearance.theme.mutedInk)
+                        }
+                    }
+
+                    if isLoadingBacklinks {
+                        HStack {
+                            Spacer()
+                            ProgressView().controlSize(.small)
+                            Spacer()
+                        }
+                        .padding(.vertical, 12)
+                    } else if backlinks.isEmpty {
+                        Text(String(localized: "No backlinks found in this workspace."))
+                            .font(.caption)
+                            .foregroundStyle(appearance.theme.mutedInk)
+                            .padding(.vertical, 4)
+                    } else {
+                        VStack(spacing: 6) {
+                            ForEach(backlinks) { linkDoc in
+                                HStack(spacing: 8) {
+                                    Button {
+                                        onSelectBacklink(linkDoc)
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "arrow.turn.down.right")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.accent)
+                                            Text(linkDoc.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(appearance.theme.ink)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if let onOpenBacklinkInSplit {
+                                        Button {
+                                            onOpenBacklinkInSplit(linkDoc)
+                                        } label: {
+                                            Image(systemName: "rectangle.split.2x1")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                                .frame(width: 28, height: 28)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Open in Split View"))
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(appearance.theme.surface)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .background(appearance.theme.canvas)
+        .task(id: document.id) {
+            isLoadingBacklinks = true
+            let targetURL = document.url
+            let targetKind = document.kind
+            let meta = await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
+                let fm = FileManager.default
+                let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
+                var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
+                if targetKind == .handwritten,
+                   let enumerator = fm.enumerator(
+                       at: targetURL,
+                       includingPropertiesForKeys: [.fileSizeKey],
+                       options: [.skipsHiddenFiles]
+                   ) {
+                    var bundleSum: Int64 = 0
+                    for case let fileURL as URL in enumerator {
+                        if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
+                           let size = values.fileSize {
+                            bundleSum += Int64(size)
+                        }
+                    }
+                    if bundleSum > 0 { totalBytes = bundleSum }
+                }
+                let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+                let modified = (attrs?[.modificationDate] as? Date)
+                    .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
+
+                var metrics: [(String, String)] = []
+                switch targetKind {
+                case .markdown:
+                    if let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) {
+                        let text = loaded.draft
+                        let cjkCount = text.unicodeScalars.filter {
+                            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
+                        }.count
+                        let latinWords = text
+                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                            .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { $0.value < 0x3000 } }
+                            .count
+                        let totalUnits = cjkCount + latinWords
+                        let minutes = max(1, Int(ceil(Double(totalUnits) / 260.0)))
+                        metrics.append((String(localized: "Words"), "\(totalUnits)"))
+                        metrics.append((String(localized: "Reading Time"), String(format: String(localized: "~%d min"), minutes)))
+                    }
+                case .handwritten:
+                    let descURL = targetURL.appendingPathComponent("document.json", isDirectory: false)
+                    if let data = try? Data(contentsOf: descURL),
+                       let desc = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) {
+                        if desc.canvasMode == .infinite {
+                            metrics.append((String(localized: "Canvas"), String(localized: "Infinite Canvas")))
+                        } else {
+                            metrics.append((String(localized: "Pages"), "\(desc.pages.count)"))
+                        }
+                        if !desc.nodes.isEmpty {
+                            metrics.append((String(localized: "Shapes"), "\(desc.nodes.count)"))
+                        }
+                        let hasOCR = desc.recognizedTextByPage.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        if hasOCR {
+                            metrics.append((String(localized: "Handwriting OCR"), String(localized: "Indexed")))
+                        }
+                    }
+                case .pdf:
+                    if let pdf = PDFDocument(url: targetURL) {
+                        metrics.append((String(localized: "Pages"), "\(pdf.pageCount)"))
+                    }
+                default:
+                    break
+                }
+                return (size, modified, metrics)
+            }.value
+            sizeText = meta.0
+            modifiedText = meta.1
+            extraMetrics = meta.2
+            isLoadingOutlinks = true
+            async let loadedBacklinks = workspace.backlinks(for: document)
+            async let loadedOutlinks = workspace.outlinks(for: document)
+            backlinks = await loadedBacklinks
+            outlinks = await loadedOutlinks
+            isLoadingBacklinks = false
+            isLoadingOutlinks = false
+        }
+    }
+
+    private func infoRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(appearance.theme.secondaryInk)
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.medium).monospacedDigit())
+                .foregroundStyle(appearance.theme.ink)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}
+
+struct IPadCompanionDocumentPicker: View {
+    enum KindFilter: String, CaseIterable, Identifiable {
+        case all, notes, handwritten, pdfs
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: String(localized: "All Files")
+            case .notes: String(localized: "Notes")
+            case .handwritten: String(localized: "Handwritten")
+            case .pdfs: String(localized: "PDFs")
+            }
+        }
+    }
+
+    let documents: [LeafspanDocument]
+    let onSelect: (LeafspanDocument) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var query = ""
+    @State private var selectedKind: KindFilter = .all
+    @State private var visibleLimit = 30
+
+    private var filtered: [LeafspanDocument] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return documents.filter { doc in
+            switch selectedKind {
+            case .all: break
+            case .notes: guard doc.kind == .markdown else { return false }
+            case .handwritten: guard doc.kind == .handwritten else { return false }
+            case .pdfs: guard doc.kind == .pdf else { return false }
+            }
+            if q.isEmpty { return true }
+            return doc.name.localizedCaseInsensitiveContains(q)
+                || doc.url.lastPathComponent.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var body: some View {
+        let allMatches = filtered
+        let slice = allMatches.prefix(visibleLimit)
+        let prefetchIdx = max(0, slice.count - 5)
+        NavigationStack {
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(KindFilter.allCases) { kind in
+                            let isSelected = selectedKind == kind
+                            Button {
+                                selectedKind = kind
+                                visibleLimit = 30
+                            } label: {
+                                Text(kind.title)
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.white : appearance.theme.secondaryInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(isSelected ? appearance.theme.accent : appearance.theme.surface)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+
+                List {
+                    ForEach(Array(slice.enumerated()), id: \.element.id) { idx, doc in
+                        Button {
+                            onSelect(doc)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: doc.kind.iPadSymbolName)
+                                    .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(doc.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(appearance.theme.ink)
+                                    Text(doc.url.deletingLastPathComponent().lastPathComponent)
+                                        .font(.caption2)
+                                        .foregroundStyle(appearance.theme.mutedInk)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(appearance.theme.canvas)
+                        .onAppear {
+                            if idx >= prefetchIdx && visibleLimit < allMatches.count {
+                                visibleLimit = min(allMatches.count, visibleLimit + 30)
+                            }
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Choose Companion"))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query)
+            .onChange(of: query) { _, _ in
+                visibleLimit = 30
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+}
