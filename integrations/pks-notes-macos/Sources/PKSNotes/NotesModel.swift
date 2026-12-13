@@ -89,8 +89,7 @@ final class NotesModel: ObservableObject {
         set {
             guard newValue != searchState.query else { return }
             searchState.query = newValue
-            searchTask?.cancel()
-            searchTask = nil
+            searchCoordinator.cancelSearch()
             hits = []
             searching = false
             searchFailed = false
@@ -235,8 +234,7 @@ final class NotesModel: ObservableObject {
     private static let anonymousDraftFoldersDefaultsKey = "LeafspanAnonymousDraftFolders"
     private static let anonymousDraftWorkspacesDefaultsKey = "LeafspanAnonymousDraftWorkspaces"
     private var anonymousDraftFolder: URL?
-    private var autoSaveTask: Task<Void, Never>?
-    private var searchTask: Task<Void, Never>?
+
     private var markdownSemanticSnapshotCache: MarkdownSemanticSnapshot?
     private var markdownSemanticTask: Task<MarkdownSemanticSnapshot?, Never>?
     private var markdownSemanticTaskKey: MarkdownSemanticSnapshot.Key?
@@ -251,6 +249,8 @@ final class NotesModel: ObservableObject {
     private var filePrefetchPath: String?
     private var securityScopedFolder: URL?
     private lazy var relationshipCoordinator = WorkspaceRelationshipCoordinator(presentation: relationshipState)
+    private lazy var searchCoordinator = WorkspaceSearchCoordinator(presentation: searchState)
+    private let persistenceCoordinator = WorkspaceDocumentPersistenceCoordinator()
     private let imageImporter = WorkspaceImageImporter()
     private let libraryProvider: any LibrarySearchProviding
     private let librarySourceRegistry: EmbeddedPKSLibrarySourceRegistry
@@ -587,28 +587,7 @@ final class NotesModel: ObservableObject {
     /// Named notes retain the single-file writer. Anonymous drafts use a plain
     /// Markdown scratch file outside the workspace until the first explicit Save.
     private func scheduleAutoSave() {
-        autoSaveTask?.cancel()
-        let dirty = draft.utf8.count != baseline.utf8.count || draft != baseline
-        guard !loadingNote, selected != nil || isAnonymousDraft, dirty else {
-            if autoSavePending { autoSavePending = false }
-            return
-        }
-        if !autoSavePending { autoSavePending = true }
-        let revision = draftRevision
-        let note = selected
-        let draftID = anonymousDraftID
-        autoSaveTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(450)) }
-            catch { return }
-            guard !Task.isCancelled, let self,
-                  self.selected == note, self.anonymousDraftID == draftID,
-                  self.draftRevision == revision, self.draft != self.baseline else { return }
-            if let draftID {
-                await self.autoSaveAnonymousDraft(id: draftID, expectedRevision: revision)
-            } else {
-                _ = await self.autoSaveNamedNote(expectedNote: note, expectedRevision: revision)
-            }
-        }
+        persistenceCoordinator.scheduleAutoSave(host: makePersistenceHost())
     }
 
     init(
@@ -1228,7 +1207,7 @@ final class NotesModel: ObservableObject {
         }
 
         applyPathMutation(.init(oldURL: oldNote, newURL: newNote))
-        autoSaveTask?.cancel()
+        persistenceCoordinator.cancelAutoSave()
         if autoSavePending { autoSavePending = false }
         loadNote(newNote, preservePDFPreview: true)
     }
@@ -1777,8 +1756,7 @@ final class NotesModel: ObservableObject {
 
     func confirmClosingNote(decision: UnsavedNoteDecision? = nil) -> Bool {
         guard isAnonymousDraft else { return confirmLeavingNote(decision: decision) }
-        autoSaveTask?.cancel()
-        autoSaveTask = nil
+        persistenceCoordinator.cancelAutoSave()
         guard persistAnonymousDraft() else { return false }
         guard hasAnonymousDraftContent else {
             discardAnonymousDraft()
@@ -1816,8 +1794,7 @@ final class NotesModel: ObservableObject {
 
     func saveAs() -> Bool {
         guard let root, isAnonymousDraft, hasAnonymousDraftContent else { return false }
-        autoSaveTask?.cancel()
-        autoSaveTask = nil
+        persistenceCoordinator.cancelAutoSave()
         guard persistAnonymousDraft() else { return false }
 
         let folder = anonymousDraftFolder.flatMap {
@@ -1877,8 +1854,7 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Save failed")
             return false
         }
-        autoSaveTask?.cancel()
-        autoSaveTask = nil
+        persistenceCoordinator.cancelAutoSave()
         anonymousDraftID = nil
         anonymousDraftTitleOverride = nil
         anonymousDraftFolder = nil
@@ -1969,8 +1945,7 @@ final class NotesModel: ObservableObject {
         if !AnonymousDraftStore.hasContent(draft) {
             forgetAnonymousDraftFolder(activeDraftID)
         }
-        autoSaveTask?.cancel()
-        autoSaveTask = nil
+        persistenceCoordinator.cancelAutoSave()
         anonymousDraftID = nil
         anonymousDraftTitleOverride = nil
         lastPromotedAnonymousDraftID = nil
@@ -1987,7 +1962,7 @@ final class NotesModel: ObservableObject {
     @discardableResult
     func discardSavedDraft(_ id: UUID) -> Bool {
         let active = anonymousDraftID == id
-        if active { autoSaveTask?.cancel(); autoSaveTask = nil }
+        if active { persistenceCoordinator.cancelAutoSave() }
         do {
             try anonymousDraftStore.remove(id)
         } catch {
@@ -2795,196 +2770,53 @@ final class NotesModel: ObservableObject {
         }
     }
 
-    private enum AsyncAutoSaveOutcome: Sendable {
-        case saved(WorkspaceFileStamp)
-        case cloudConflict
-        case conflict
-        case failed(String)
+    private func makePersistenceHost() -> WorkspaceDocumentPersistenceCoordinator.Host {
+        WorkspaceDocumentPersistenceCoordinator.Host(
+            root: { [weak self] in self?.root },
+            selected: { [weak self] in self?.selected },
+            anonymousDraftID: { [weak self] in self?.anonymousDraftID },
+            isAnonymousDraft: { [weak self] in self?.isAnonymousDraft ?? false },
+            hasAnonymousDraftContent: { [weak self] in self?.hasAnonymousDraftContent ?? false },
+            loadingNote: { [weak self] in self?.loadingNote ?? false },
+            isDirty: { [weak self] in self?.isDirty ?? false },
+            draft: { [weak self] in self?.draft ?? "" },
+            baseline: { [weak self] in self?.baseline ?? "" },
+            setBaseline: { [weak self] value in self?.baseline = value },
+            draftRevision: { [weak self] in self?.draftRevision ?? 0 },
+            autoSavePending: { [weak self] in self?.autoSavePending ?? false },
+            setAutoSavePending: { [weak self] value in self?.autoSavePending = value },
+            savedFileStamp: { [weak self] in self?.savedFileStamp },
+            setSavedFileStamp: { [weak self] value in self?.savedFileStamp = value },
+            savedLineEnding: { [weak self] in self?.savedLineEnding ?? .lf },
+            cloudConflictChecker: cloudConflictChecker,
+            cacheNote: { [weak self] note, content, stamp, lineEnding in
+                self?.cacheNote(note, content: content, stamp: stamp, lineEnding: lineEnding)
+            },
+            setMessage: { [weak self] value in self?.message = value },
+            saveAs: { [weak self] in self?.saveAs() ?? false },
+            autoSaveAnonymousDraft: { [weak self] id, expectedRevision in
+                await self?.autoSaveAnonymousDraft(id: id, expectedRevision: expectedRevision)
+            },
+            createRecoveredNote: { [weak self] name, folder, content in
+                self?.newNote(named: name, in: folder, initialContent: content, activateAfterCreation: false)
+            }
+        )
     }
 
-    /// Off-main atomic file write for debounced autosave so pausing typing never stalls
-    /// the UI thread on APFS or iCloud Drive, while preserving the exact conflict checks
-    /// and single-writer authority of synchronous save().
-    @discardableResult
-    private func autoSaveNamedNote(expectedNote: URL?, expectedRevision: UInt64) async -> Bool {
-        guard !loadingNote, isDirty,
-              let root, let note = selected, note == expectedNote else {
-            if !isDirty, autoSavePending { autoSavePending = false }
-            return !isDirty
-        }
-        let snapshot = draft
-        let expectedBaseline = baseline
-        let expectedStamp = savedFileStamp
-        let lineEnding = savedLineEnding
-        let checkCloudConflicts = cloudConflictChecker
-        let outcome = await Task.detached(priority: .utility) { () -> AsyncAutoSaveOutcome in
-            guard WorkspaceFiles.contains(note, in: root) else { return .conflict }
-            do {
-                if checkCloudConflicts(note) {
-                    return .cloudConflict
-                }
-                guard let actualStamp = WorkspaceFiles.fileStamp(note) else { return .conflict }
-                if actualStamp != expectedStamp {
-                    guard let diskContent = try? String(contentsOf: note, encoding: .utf8),
-                          WorkspaceFiles.editorText(diskContent) == expectedBaseline else {
-                        return .conflict
-                    }
-                }
-                let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
-                try diskText.write(to: note, atomically: true, encoding: .utf8)
-                guard let updatedStamp = WorkspaceFiles.fileStamp(note) else {
-                    throw CocoaError(.fileReadUnknown)
-                }
-                return .saved(updatedStamp)
-            } catch {
-                return .failed(error.localizedDescription)
-            }
-        }.value
-
-        guard selected == note else { return false }
-        switch outcome {
-        case .saved(let updatedStamp):
-            baseline = snapshot
-            savedFileStamp = updatedStamp
-            cacheNote(note, content: snapshot, stamp: updatedStamp, lineEnding: lineEnding)
-            if draftRevision == expectedRevision, autoSavePending {
-                autoSavePending = false
-            }
-            return true
-        case .cloudConflict:
-            if autoSavePending { autoSavePending = false }
-            message = AppLanguage.current.text("The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.")
-            return false
-        case .conflict:
-            if autoSavePending { autoSavePending = false }
-            message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
-            return false
-        case .failed(let description):
-            if autoSavePending { autoSavePending = false }
-            message = "\(AppLanguage.current.text("Save failed")): \(description)"
-            return false
-        }
-    }
-
-    /// Explicit user save without main-thread filesystem I/O.
-    ///
-    /// Join a cancelled autosave first because its detached writer may already
-    /// be in flight; otherwise that older snapshot could finish after the
-    /// explicit save and overwrite newer content.
     @discardableResult
     func saveAsync() async -> Bool {
-        guard !loadingNote else { return false }
-        if isAnonymousDraft {
-            guard hasAnonymousDraftContent else { return false }
-            _ = saveAs()
-            return !isDirty
-        }
-
-        let pendingAutoSave = autoSaveTask
-        autoSaveTask = nil
-        pendingAutoSave?.cancel()
-        await pendingAutoSave?.value
-
-        while isDirty {
-            guard !loadingNote, let note = selected else { return false }
-            let revision = draftRevision
-            if !autoSavePending { autoSavePending = true }
-            guard await autoSaveNamedNote(
-                expectedNote: note,
-                expectedRevision: revision
-            ), selected == note else {
-                return false
-            }
-
-            if draftRevision == revision || !isDirty {
-                return true
-            }
-            // A newer edit arrived while the disk write was in flight. Explicit
-            // Save means flush the latest revision too rather than returning with
-            // an unsaved tail.
-        }
-        if autoSavePending { autoSavePending = false }
-        return true
+        await persistenceCoordinator.saveAsync(host: makePersistenceHost())
     }
 
     func save() {
-        guard !loadingNote else { return }
-        if isAnonymousDraft {
-            guard hasAnonymousDraftContent else { return }
-            _ = saveAs()
-            return
-        }
-        guard isDirty, let root, let selected else { return }
-        autoSaveTask?.cancel()
-        autoSaveTask = nil
-        defer { if autoSavePending { autoSavePending = false } }
-        guard WorkspaceFiles.contains(selected, in: root) else {
-            message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
-            return
-        }
-        do {
-            // POSIX ctime/inode/size/mtime together detect ordinary writes and atomic
-            // replacement without rereading the whole Markdown file on every autosave.
-            if cloudConflictChecker(selected) {
-                message = AppLanguage.current.text("The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.")
-                return
-            }
-            guard let actualStamp = WorkspaceFiles.fileStamp(selected) else {
-                message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
-                return
-            }
-            if actualStamp != savedFileStamp {
-                // File Provider hydration/metadata updates may change ctime without
-                // changing Markdown. Verify the single authoritative file content
-                // before classifying the stamp drift as an external edit.
-                guard let diskContent = try? String(contentsOf: selected, encoding: .utf8),
-                      WorkspaceFiles.editorText(diskContent) == baseline else {
-                    message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
-                    return
-                }
-                savedFileStamp = actualStamp
-                cacheNote(selected, content: baseline, stamp: actualStamp, lineEnding: savedLineEnding)
-            }
-            let diskText = LeafspanLineEnding.apply(savedLineEnding, to: draft)
-            try diskText.write(to: selected, atomically: true, encoding: .utf8)
-            baseline = draft
-            guard let updatedStamp = WorkspaceFiles.fileStamp(selected) else {
-                throw CocoaError(.fileReadUnknown)
-            }
-            savedFileStamp = updatedStamp
-            cacheNote(selected, content: draft, stamp: updatedStamp, lineEnding: savedLineEnding)
-            // Successful saves are silent. Existing notices are user-dismissed;
-            // localized presentation text is never used as save-state authority.
-        } catch {
-            message = "\(AppLanguage.current.text("Save failed")): \(error.localizedDescription)"
-        }
+        persistenceCoordinator.save(host: makePersistenceHost())
     }
 
     /// Preserve a conflicted draft using the existing exclusive note writer.
     /// Never overwrite the external edit or discard/navigate away from the draft.
     @discardableResult
     func saveDraftCopy() -> URL? {
-        guard !loadingNote, isDirty, let root, let selected else { return nil }
-        let parent = selected.deletingLastPathComponent()
-        let folder = parent == root || WorkspaceFiles.contains(parent, in: root) ? parent : root
-        let title = selected.deletingPathExtension().lastPathComponent + " (Recovered)"
-        let content = LeafspanLineEnding.apply(savedLineEnding, to: draft)
-        let createdInFolder: URL? = {
-            guard let name = WorkspaceFiles.nextAvailableNoteName(basedOn: title, in: folder) else { return nil }
-            return newNote(named: name, in: folder, initialContent: content, activateAfterCreation: false)
-        }()
-        let created: URL?
-        if let createdInFolder {
-            created = createdInFolder
-        } else if folder != root,
-                  let fallbackName = WorkspaceFiles.nextAvailableNoteName(basedOn: title, in: root) {
-            created = newNote(named: fallbackName, in: root, initialContent: content, activateAfterCreation: false)
-        } else {
-            created = nil
-        }
-        guard let created else { return nil }
-        message = AppLanguage.current.text("Draft saved as a separate note") + ": " + created.lastPathComponent
-        return created
+        persistenceCoordinator.saveDraftCopy(host: makePersistenceHost())
     }
 
     /// Appends a portable PDF page reference without replacing the target note.
@@ -3536,194 +3368,34 @@ final class NotesModel: ObservableObject {
 
     /// A directory scope is valid only for a real, non-package directory inside
     /// the selected workspace. The workspace root itself is always a valid scope.
-    func isSearchableWorkspaceDirectory(_ candidate: URL) -> Bool {
-        guard let workspaceRoot = root else { return false }
-        let directory = candidate.standardizedFileURL
-        let rootURL = workspaceRoot.standardizedFileURL
-        if directory == rootURL { return true }
-
-        let rootPath = rootURL.path
-        let canonicalRootPath = rootURL.resolvingSymlinksInPath().path
-        guard WorkspaceFiles.fileStampIfContained(
-            directory, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
-        ) != nil, !WorkspaceFiles.isOpaqueDocumentPackage(directory) else { return false }
-        var info = Darwin.stat()
-        return directory.path.withCString({ Darwin.lstat($0, &info) }) == 0
-            && (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+    private func makeSearchHost() -> WorkspaceSearchCoordinator.Host {
+        WorkspaceSearchCoordinator.Host(
+            root: { [weak self] in self?.root },
+            files: { [weak self] in self?.files ?? [] },
+            selected: { [weak self] in self?.selected },
+            draft: { [weak self] in self?.draft ?? "" },
+            globalFileIndexReady: { [weak self] in self?.globalFileIndexReady ?? false },
+            globalFileIndexRevision: { [weak self] in self?.globalFileIndexRevision ?? 0 },
+            globalQuickOpenEntries: { [weak self] in self?.globalQuickOpenEntries ?? [] },
+            ensureGlobalFileIndex: { [weak self] in await self?.ensureGlobalFileIndex() ?? false },
+            libraryProvider: { [weak self] in self?.libraryProvider ?? EmbeddedPKSSearchProvider() }
+        )
     }
 
-    /// Search the active workspace with the existing bounded Markdown body reader.
-    /// Quick Open remains the file inventory; a folder scope filters that same
-    /// projection and uses the folder as the containment root—never a second index.
+    func isSearchableWorkspaceDirectory(_ candidate: URL) -> Bool {
+        searchCoordinator.isSearchableWorkspaceDirectory(candidate, host: makeSearchHost())
+    }
+
     func searchWorkspace(
         _ query: String,
         within directory: URL? = nil,
         onPartial: (@MainActor (WorkspaceSearch.Result) -> Void)? = nil
     ) async -> WorkspaceSearch.Result {
-        guard let workspaceRoot = root else { return WorkspaceSearch.Result() }
-        let searchRoot = directory?.standardizedFileURL ?? workspaceRoot
-        if let directory, !isSearchableWorkspaceDirectory(directory) {
-            return WorkspaceSearch.Result()
-        }
-        let searchRootPath = searchRoot.standardizedFileURL.path
-        let searchPrefix = searchRootPath.hasSuffix("/") ? searchRootPath : searchRootPath + "/"
-        let isNestedScope = searchRoot.standardizedFileURL != workspaceRoot.standardizedFileURL
-
-        if !globalFileIndexReady {
-            let loadedFiles = files
-            let currentNote = selected
-            let partialEntries = await Task.detached(priority: .userInitiated) {
-                let entries = NoteTreePresentation.quickOpenEntries(
-                    loadedFiles,
-                    prioritizedFiles: currentNote.map { [$0] } ?? []
-                )
-                return isNestedScope
-                    ? entries.filter { $0.item.url.standardizedFileURL.path.hasPrefix(searchPrefix) }
-                    : entries
-            }.value
-            guard !Task.isCancelled, root == workspaceRoot else {
-                return WorkspaceSearch.Result()
-            }
-
-            if !partialEntries.isEmpty {
-                let partialTask = Task.detached(priority: .userInitiated) {
-                    WorkspaceSearch.search(
-                        entries: partialEntries,
-                        root: searchRoot,
-                        query: query,
-                        searchBodies: false,
-                        limits: .init(files: 0, bytesPerFile: 0, totalBytes: 0, results: 20)
-                    )
-                }
-                let partial = await withTaskCancellationHandler(operation: {
-                    await partialTask.value
-                }, onCancel: {
-                    partialTask.cancel()
-                })
-                guard !Task.isCancelled, root == workspaceRoot else {
-                    return WorkspaceSearch.Result()
-                }
-                if !partial.hits.isEmpty {
-                    onPartial?(partial)
-                }
-            }
-        }
-
-        return await localWorkspaceSearch(
-            query, workspaceRoot: workspaceRoot, searchRoot: searchRoot,
-            searchPrefix: searchPrefix, isNestedScope: isNestedScope, searchBodies: true
-        )
-    }
-
-    private func localWorkspaceSearch(
-        _ query: String, workspaceRoot: URL, searchRoot: URL,
-        searchPrefix: String, isNestedScope: Bool, searchBodies: Bool
-    ) async -> WorkspaceSearch.Result {
-        for _ in 0..<2 {
-            guard root == workspaceRoot,
-                  await ensureGlobalFileIndex(), !Task.isCancelled else {
-                return WorkspaceSearch.Result()
-            }
-            let snapshotRevision = globalFileIndexRevision
-            // Reuse the complete-vault Quick Open projection; do not create another index.
-            let entries = isNestedScope
-                ? globalQuickOpenEntries.filter {
-                    $0.item.url.standardizedFileURL.path.hasPrefix(searchPrefix)
-                }
-                : globalQuickOpenEntries
-            let currentNote = selected
-            let currentDraft = draft
-            let localTask = Task.detached(priority: .userInitiated) {
-                WorkspaceSearch.search(
-                    entries: entries, root: searchRoot, query: query,
-                    draftURL: currentNote, draft: currentDraft,
-                    searchBodies: searchBodies
-                )
-            }
-            let result = await withTaskCancellationHandler(operation: {
-                await localTask.value
-            }, onCancel: {
-                localTask.cancel()
-            })
-            guard !Task.isCancelled, root == workspaceRoot else {
-                return WorkspaceSearch.Result()
-            }
-            if globalFileIndexRevision == snapshotRevision {
-                return result
-            }
-            // One retry is enough to join the newest snapshot after a concurrent
-            // local patch or external invalidation without allowing stale results
-            // to overwrite the current search session.
-        }
-        return WorkspaceSearch.Result()
+        await searchCoordinator.searchWorkspace(query, within: directory, onPartial: onPartial, host: makeSearchHost())
     }
 
     func search() {
-        // The local workspace remains searchable without the optional related-knowledge service.
-        searchTask?.cancel()
-        searchTask = nil
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        hits = []
-        searchFailed = false
-        guard !text.isEmpty else {
-            searching = false
-            searchStatus = ""
-            return
-        }
-
-        searching = true
-        searchStatus = AppLanguage.current.text("Searching…")
-        searchTask = Task { [weak self] in
-            guard let self else { return }
-            let workspaceRoot = self.root
-            let searchRoot = workspaceRoot ?? URL(fileURLWithPath: "/")
-            let rootPath = searchRoot.standardizedFileURL.path
-            let searchPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-            let local = await self.localWorkspaceSearch(
-                text, workspaceRoot: searchRoot, searchRoot: searchRoot,
-                searchPrefix: searchPrefix, isNestedScope: false, searchBodies: true
-            )
-            guard !Task.isCancelled,
-                  self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
-                  self.root == workspaceRoot else { return }
-
-            // Publish local matches immediately; the optional library request must
-            // never hold workspace search behind its network timeout.
-            self.hits = local.hits
-            self.searchStatus = self.localSearchStatus(local, providerAvailable: nil)
-            var providerAvailable = false
-            do {
-                let remote = try await self.libraryProvider.search(text, mode: "auto", limit: 30, excludeURI: nil)
-                guard !Task.isCancelled,
-                      self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
-                      self.root == workspaceRoot else { return }
-                self.hits = WorkspaceSearch.merging(local: local.hits, remote: remote)
-                providerAvailable = true
-            } catch {
-                guard !Task.isCancelled,
-                      self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text,
-                      self.root == workspaceRoot else { return }
-            }
-
-            self.searchFailed = workspaceRoot == nil && !providerAvailable
-            self.searchStatus = self.localSearchStatus(local, providerAvailable: providerAvailable)
-            self.searching = false
-            self.searchTask = nil
-        }
-    }
-
-    private func localSearchStatus(_ local: WorkspaceSearch.Result, providerAvailable: Bool?) -> String {
-        let language = AppLanguage.current
-        let source = language.text(root == nil
-            ? "Knowledge Library"
-            : providerAvailable == true ? "Directory + Library" : "Directory")
-        var status = "\(groupedHits.count) \(language.text("documents")) · \(source)"
-        if providerAvailable == false { status += " · " + language.text("Library search unavailable") }
-        if local.coverage.limited { status += " · " + language.text("Partial results") }
-        if local.coverage.skippedFiles > 0 {
-            status += " · \(local.coverage.skippedFiles) " + language.text("bodies not searched")
-        }
-        return status
+        searchCoordinator.search(host: makeSearchHost())
     }
 
     private func requestMarkdownAnchor(
@@ -3891,7 +3563,7 @@ final class NotesModel: ObservableObject {
             if affectsCurrent || isInside(requestedNote, item: target) {
                 cancelNoteLoad()
                 previewTask?.cancel()
-                autoSaveTask?.cancel()
+                persistenceCoordinator.cancelAutoSave()
                 if autoSavePending { autoSavePending = false }
                 selected = nil
                 previewPDF = nil
@@ -4046,10 +3718,10 @@ final class NotesModel: ObservableObject {
             if relatedRepaired, !affected, let edit = selectedRelatedEdit,
                selected?.standardizedFileURL == edit.source.standardizedFileURL,
                draft == edit.original, baseline == edit.original {
-                autoSaveTask?.cancel()
+                persistenceCoordinator.cancelAutoSave()
                 baseline = edit.updated
                 draft = edit.updated
-                autoSaveTask?.cancel()
+                persistenceCoordinator.cancelAutoSave()
                 if autoSavePending { autoSavePending = false }
                 savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
             }
@@ -4375,10 +4047,10 @@ final class NotesModel: ObservableObject {
             if relatedRepaired, !affected, let edit = selectedRelatedEdit,
                selected?.standardizedFileURL == edit.source.standardizedFileURL,
                draft == edit.original, baseline == edit.original {
-                autoSaveTask?.cancel()
+                persistenceCoordinator.cancelAutoSave()
                 baseline = edit.updated
                 draft = edit.updated
-                autoSaveTask?.cancel()
+                persistenceCoordinator.cancelAutoSave()
                 if autoSavePending { autoSavePending = false }
                 savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
             }
