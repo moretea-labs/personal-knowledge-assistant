@@ -1,0 +1,357 @@
+import PDFKit
+import SwiftUI
+import UIKit
+
+struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPopover: View>: View {
+    let currentPage: Int
+    let pageCount: Int
+    let hasPageReference: Bool
+    let copiedReference: Bool
+    let draggableCitation: String
+    let isPDFPaneActive: Bool
+    let hasOutlineItems: Bool
+    let isOutlinePresented: Binding<Bool>
+    @Binding var showsPDFSearch: Bool
+    @Binding var showsPDFHighlights: Bool
+    @Binding var highlightRequest: IPadPDFHighlightRequest?
+    @Binding var pdfLastMarkupTypeKey: String
+    @Binding var pdfLastMarkupColorKey: String
+    let hasSelectedAnnotation: Bool
+    let canUndo: Bool
+    let canRedo: Bool
+    let highlightsCount: Int
+    let isPDFInkMode: Bool
+    let pdfDarkComfort: Bool
+    let hasStudyNote: Bool
+    let showsStudyNote: Bool
+    let isCompact: Bool
+    let theme: IPadActiveTheme
+    let onPreviousPage: () -> Void
+    let onNextPage: () -> Void
+    let onCiteAction: () -> Void
+    let onToggleOutline: () -> Void
+    let onPrimaryHighlight: () -> Void
+    let onAddStickyNote: () -> Void
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onClearSelection: () -> Void
+    let onShowHighlights: () -> Void
+    let onToggleInkMode: () -> Void
+    let onToggleDarkComfort: () -> Void
+    let onToggleStudyNote: () -> Void
+    let onChooseStudyNote: () -> Void
+    let onCreateStudyNote: () -> Void
+    let onCreateHandwrittenStudyNote: () -> Void
+    let onCreateMindMapFromPDF: () -> Void
+    let onInsertPageReference: () -> Void
+    @ViewBuilder let searchPopover: () -> SearchPopover
+    @ViewBuilder let outlinePopover: () -> OutlinePopover
+    @ViewBuilder let highlightsPopover: () -> HighlightsPopover
+
+    var body: some View {
+        IPadFloatingGlassPill(cornerRadius: 20) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    pageNavigationControls
+                    if hasPageReference {
+                        divider
+                        citeButton
+                    }
+                    divider
+                    searchButton
+                    if hasOutlineItems {
+                        outlineButton
+                    }
+                    highlightMenu
+                    inkModeButton
+                    darkComfortButton
+                    divider
+                    studyNoteMenu
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .scrollDisabled(!isCompact)
+            .fixedSize(horizontal: !isCompact, vertical: true)
+        }
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(theme.hairline)
+            .frame(width: 1, height: 18)
+            .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder
+    private var pageNavigationControls: some View {
+        Button {
+            onPreviousPage()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.plain)
+        .disabled(currentPage <= 1)
+        .foregroundStyle(currentPage <= 1 ? theme.mutedInk : theme.ink)
+        .accessibilityLabel(String(localized: "Previous Page"))
+
+        Text("\(currentPage) / \(pageCount)")
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .foregroundStyle(theme.ink)
+            .padding(.horizontal, 6)
+
+        Button {
+            onNextPage()
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.plain)
+        .disabled(currentPage >= pageCount)
+        .foregroundStyle(currentPage >= pageCount ? theme.mutedInk : theme.ink)
+        .accessibilityLabel(String(localized: "Next Page"))
+    }
+
+    private var citeButton: some View {
+        Button {
+            onCiteAction()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: copiedReference ? "checkmark" : (showsStudyNote ? "text.badge.plus" : "quote.opening"))
+                    .font(.system(size: 13, weight: .semibold))
+                Text(copiedReference ? String(localized: "Copied") : String(localized: "Cite"))
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(copiedReference ? theme.accent : theme.ink)
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .draggable(draggableCitation)
+    }
+
+    private var searchButton: some View {
+        Button {
+            showsPDFSearch.toggle()
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(showsPDFSearch ? theme.accent : theme.ink)
+                .frame(width: 38, height: 38)
+        }
+        .buttonStyle(.plain)
+        .conditionalKeyboardShortcut(isPDFPaneActive, "f", modifiers: .command)
+        .accessibilityLabel(String(localized: "Search PDF"))
+        .accessibilityIdentifier("leafspan.pdf.search")
+        .popover(isPresented: $showsPDFSearch) {
+            searchPopover()
+        }
+    }
+
+    private var outlineButton: some View {
+        Button {
+            onToggleOutline()
+        } label: {
+            Image(systemName: "list.bullet.indent")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.ink)
+                .frame(width: 38, height: 38)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Outline"))
+        .popover(isPresented: isOutlinePresented) {
+            outlinePopover()
+        }
+    }
+
+    private var highlightMenu: some View {
+        Menu {
+            Button {
+                pdfLastMarkupTypeKey = "highlight"
+                pdfLastMarkupColorKey = "yellow"
+                highlightRequest = .add(color: UIColor.systemYellow.withAlphaComponent(0.45), subtype: .highlight)
+            } label: {
+                Label(String(localized: "Yellow"), systemImage: "highlighter")
+            }
+            Button {
+                pdfLastMarkupTypeKey = "highlight"
+                pdfLastMarkupColorKey = "green"
+                highlightRequest = .add(color: UIColor.systemGreen.withAlphaComponent(0.38), subtype: .highlight)
+            } label: {
+                Label(String(localized: "Green"), systemImage: "highlighter")
+            }
+            Button {
+                pdfLastMarkupTypeKey = "highlight"
+                pdfLastMarkupColorKey = "blue"
+                highlightRequest = .add(color: UIColor.systemBlue.withAlphaComponent(0.32), subtype: .highlight)
+            } label: {
+                Label(String(localized: "Blue"), systemImage: "highlighter")
+            }
+            Button {
+                pdfLastMarkupTypeKey = "highlight"
+                pdfLastMarkupColorKey = "pink"
+                highlightRequest = .add(color: UIColor.systemPink.withAlphaComponent(0.36), subtype: .highlight)
+            } label: {
+                Label(String(localized: "Pink"), systemImage: "highlighter")
+            }
+            Divider()
+            Button {
+                pdfLastMarkupTypeKey = "underline"
+                highlightRequest = .add(color: UIColor.systemBlue.withAlphaComponent(0.85), subtype: .underline)
+            } label: {
+                Label(String(localized: "Underline"), systemImage: "underline")
+            }
+            Button {
+                pdfLastMarkupTypeKey = "strikeOut"
+                highlightRequest = .add(color: UIColor.systemRed.withAlphaComponent(0.82), subtype: .strikeOut)
+            } label: {
+                Label(String(localized: "Strikethrough"), systemImage: "strikethrough")
+            }
+            Button {
+                onAddStickyNote()
+            } label: {
+                Label(String(localized: "Add Note"), systemImage: "note.text.badge.plus")
+            }
+            Divider()
+            Button(role: .destructive) {
+                highlightRequest = .removeInSelection
+            } label: {
+                Label(String(localized: "Remove Highlight on Selection"), systemImage: "eraser")
+            }
+            if canUndo {
+                Button {
+                    onUndo()
+                } label: {
+                    Label(String(localized: "Undo Last Markup"), systemImage: "arrow.uturn.backward")
+                }
+            }
+            if canRedo {
+                Button {
+                    onRedo()
+                } label: {
+                    Label(String(localized: "Redo"), systemImage: "arrow.uturn.forward")
+                }
+            }
+            Button {
+                onClearSelection()
+            } label: {
+                Label(String(localized: "Clear Selection"), systemImage: "xmark.circle")
+            }
+            Divider()
+            Button {
+                onShowHighlights()
+            } label: {
+                Label(
+                    highlightsCount == 0
+                        ? String(localized: "Highlights")
+                        : "\(String(localized: "Highlights")) (\(highlightsCount))",
+                    systemImage: "list.bullet.rectangle"
+                )
+            }
+        } label: {
+            Image(systemName: "highlighter")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(hasSelectedAnnotation ? theme.accent : theme.ink)
+                .frame(width: 38, height: 38)
+        } primaryAction: {
+            onPrimaryHighlight()
+        }
+        .accessibilityLabel(String(localized: "Highlight"))
+        .accessibilityIdentifier("leafspan.pdf.highlight")
+        .popover(isPresented: $showsPDFHighlights) {
+            highlightsPopover()
+        }
+    }
+
+    private var inkModeButton: some View {
+        Button {
+            onToggleInkMode()
+        } label: {
+            Image(systemName: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isPDFInkMode ? theme.accent : theme.ink)
+                .frame(width: 38, height: 38)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Draw on PDF"))
+        .accessibilityIdentifier("leafspan.pdf.ink")
+    }
+
+    private var darkComfortButton: some View {
+        Button {
+            onToggleDarkComfort()
+        } label: {
+            Image(systemName: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(pdfDarkComfort ? theme.accent : theme.ink)
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "PDF Dark Comfort"))
+    }
+
+    private var studyNoteMenu: some View {
+        Menu {
+            if hasStudyNote {
+                Button {
+                    onToggleStudyNote()
+                } label: {
+                    Label(
+                        showsStudyNote
+                            ? String(localized: "Hide Study Note")
+                            : String(localized: "Show Study Note"),
+                        systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
+                    )
+                }
+            }
+            Button {
+                onChooseStudyNote()
+            } label: {
+                Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
+            }
+            Button {
+                onCreateStudyNote()
+            } label: {
+                Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
+            }
+            Button {
+                onCreateHandwrittenStudyNote()
+            } label: {
+                Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
+            }
+            Button {
+                onCreateMindMapFromPDF()
+            } label: {
+                Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            if hasStudyNote, hasPageReference {
+                Divider()
+                Button {
+                    onInsertPageReference()
+                } label: {
+                    Label(
+                        String(localized: "Insert Page Reference"),
+                        systemImage: "text.badge.plus"
+                    )
+                }
+            }
+        } label: {
+            Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(showsStudyNote ? theme.accent : theme.ink)
+                .frame(width: 40, height: 40)
+        } primaryAction: {
+            if hasStudyNote {
+                onToggleStudyNote()
+            } else {
+                onChooseStudyNote()
+            }
+        }
+        .accessibilityLabel(String(localized: "Study Notes"))
+        .accessibilityIdentifier("leafspan.pdf.studyNote")
+    }
+}

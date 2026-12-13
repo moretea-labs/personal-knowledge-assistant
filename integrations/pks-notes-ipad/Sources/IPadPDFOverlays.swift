@@ -323,3 +323,31 @@ struct IPadPDFSelectedAnnotationBar: View {
         }
     }
 }
+
+struct IPadPDFStatusToast: View {
+    let message: String
+    let canUndo: Bool
+    let theme: IPadActiveTheme
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(theme.ink)
+            if canUndo {
+                Button(action: onUndo) {
+                    Text(String(localized: "Undo"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Capsule(style: .continuous).fill(theme.surface.opacity(0.96)))
+        .overlay(Capsule(style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
+        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
+    }
+}

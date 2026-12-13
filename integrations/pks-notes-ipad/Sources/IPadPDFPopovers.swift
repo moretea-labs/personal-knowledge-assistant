@@ -261,3 +261,47 @@ struct IPadPDFHighlightsSheet: View {
         .background(theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
+
+struct IPadPDFNoteEditorSheet: View {
+    let draft: IPadPDFNoteDraft
+    @Binding var text: String
+    let theme: IPadActiveTheme
+    let onCancel: () -> Void
+    let onSave: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                if let quote = draft.excerpt, !quote.isEmpty {
+                    Text(quote)
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryInk)
+                        .lineLimit(3)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                TextEditor(text: $text)
+                    .font(.body)
+                    .foregroundStyle(theme.ink)
+                    .scrollContentBackground(.hidden)
+                    .padding(12)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .padding(16)
+            .background(theme.canvas)
+            .navigationTitle(draft.existingAnnotation == nil ? String(localized: "Add Note") : String(localized: "Edit Note"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel"), action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Save"), action: onSave)
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}

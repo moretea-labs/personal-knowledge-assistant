@@ -289,3 +289,310 @@ final class IPadPDFInkCanvasView: PKCanvasView {
     }
 }
 
+enum IPadPDFDocumentHelpers {
+    static func activeInkColor(index: Int) -> UIColor {
+        let palette: [UIColor] = [
+            UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0),
+            UIColor.systemBlue,
+            UIColor.systemRed,
+            UIColor.systemOrange
+        ]
+        return palette[min(max(0, index), palette.count - 1)]
+    }
+
+    static func preferredMarkupPreset(
+        typeKey: String,
+        colorKey: String
+    ) -> (color: UIColor, subtype: PDFAnnotationSubtype) {
+        let subtype: PDFAnnotationSubtype = switch typeKey {
+        case "underline": .underline
+        case "strikeOut": .strikeOut
+        default: .highlight
+        }
+        if subtype == .underline {
+            return (UIColor.systemBlue.withAlphaComponent(0.85), .underline)
+        }
+        if subtype == .strikeOut {
+            return (UIColor.systemRed.withAlphaComponent(0.82), .strikeOut)
+        }
+        let color: UIColor = switch colorKey {
+        case "green": UIColor.systemGreen.withAlphaComponent(0.38)
+        case "blue": UIColor.systemBlue.withAlphaComponent(0.32)
+        case "pink": UIColor.systemPink.withAlphaComponent(0.36)
+        default: UIColor.systemYellow.withAlphaComponent(0.45)
+        }
+        return (color, .highlight)
+    }
+
+    static func resolveWorkspaceLink(_ link: URL, root: URL) -> URL? {
+        let rawPath = link.path.removingPercentEncoding ?? link.path
+        let relativePath = rawPath.hasPrefix("/")
+            ? String(rawPath.dropFirst())
+            : rawPath
+        guard !relativePath.isEmpty else { return nil }
+
+        let canonicalRoot = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let candidate = canonicalRoot
+            .appendingPathComponent(relativePath)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+
+        let rootPrefix = canonicalRoot.path.hasSuffix("/")
+            ? canonicalRoot.path
+            : canonicalRoot.path + "/"
+        guard candidate.path.hasPrefix(rootPrefix) else { return nil }
+        return candidate
+    }
+
+    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
+        ==
+        rhs.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
+    }
+
+    static func formattedCitation(
+        url: URL,
+        workspaceRoot: URL?,
+        excerpt: String?,
+        pageNumber: Int
+    ) -> String {
+        let ref: String
+        if let workspaceRoot {
+            ref = LeafspanPDFPageReference.markdown(for: url, page: pageNumber, root: workspaceRoot) ?? "p.\(pageNumber)"
+        } else {
+            ref = "p.\(pageNumber)"
+        }
+        let cleaned = excerpt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return cleaned.isEmpty ? ref : "> \(cleaned)\n\(ref)"
+    }
+
+    static func highlightsMarkdown(
+        highlights: [IPadPDFHighlightItem],
+        url: URL,
+        workspaceRoot: URL?
+    ) -> String {
+        let lines = highlights.map { item -> String in
+            let ref: String
+            if let workspaceRoot {
+                ref = LeafspanPDFPageReference.markdown(for: url, page: item.pageNumber, root: workspaceRoot) ?? "p.\(item.pageNumber)"
+            } else {
+                ref = "p.\(item.pageNumber)"
+            }
+            return "> \(item.excerpt)\n\(ref)"
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    static func createStudyNote(for pdfURL: URL) throws -> URL {
+        let directory = pdfURL.deletingLastPathComponent()
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        let note = directory.appendingPathComponent(title + " - Notes.md")
+        if !FileManager.default.fileExists(atPath: note.path) {
+            let markdown = "# " + title + "\n\n"
+            try Data(markdown.utf8).write(to: note, options: .atomic)
+        }
+        return note
+    }
+
+    static func createMindMapFromPDF(
+        document: PDFDocument,
+        pdfURL: URL,
+        workspaceRoot: URL?
+    ) throws -> URL {
+        let projected = LeafspanPDFMindMapProjector.project(
+            document: document,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot
+        )
+        let directory = pdfURL.deletingLastPathComponent()
+        let stem = projected.suggestedFilename.hasSuffix(".md")
+            ? String(projected.suggestedFilename.dropLast(3))
+            : projected.suggestedFilename
+        var candidate = directory.appendingPathComponent("\(stem).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
+            suffix += 1
+        }
+        try Data(projected.markdown.utf8).write(to: candidate, options: .atomic)
+        return candidate
+    }
+
+    static func createHandwrittenStudyNote(for pdfURL: URL) async throws -> URL {
+        let directory = pdfURL.deletingLastPathComponent()
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        let noteURL = directory.appendingPathComponent(title + " - Notes.leafnote")
+        if !FileManager.default.fileExists(atPath: noteURL.path) {
+            let pageID = LeafspanInkPageID(rawValue: "page-1")
+            let descriptor = LeafspanInkDocumentDescriptor(
+                canvasMode: .paged,
+                paperPreset: .a4,
+                orientation: .portrait,
+                pages: [
+                    LeafspanInkPageDescriptor(
+                        id: pageID,
+                        coordinateSpace: LeafspanInkCoordinateSpace(
+                            canvasSize: LeafspanInkPaperPreset.a4.canvasSize(orientation: .portrait)
+                        )
+                    )
+                ],
+                layers: [
+                    LeafspanInkLayerDescriptor(
+                        id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                        pageID: pageID
+                    )
+                ]
+            )
+            let packageStore = LeafspanInkPackageStore(rootURL: noteURL)
+            try await packageStore.saveDocument(descriptor)
+        }
+        return noteURL
+    }
+
+    static func applyUndoEntry(
+        _ entry: IPadPDFAnnotationUndoEntry,
+        selectedAnnotation: inout IPadSelectedPDFAnnotation?
+    ) -> IPadPDFAnnotationUndoEntry {
+        switch entry {
+        case .added(let pairs):
+            for (page, ann) in pairs {
+                page.removeAnnotation(ann)
+                if selectedAnnotation?.annotation === ann {
+                    selectedAnnotation = nil
+                }
+            }
+            return .removed(pairs)
+        case .removed(let pairs):
+            for (page, ann) in pairs {
+                page.addAnnotation(ann)
+            }
+            return .added(pairs)
+        case .colorChanged(let page, let ann, let oldColor, let newColor):
+            ann.color = oldColor
+            return .colorChanged(page: page, annotation: ann, oldColor: newColor, newColor: oldColor)
+        case .borderWidthChanged(let page, let ann, let oldWidth, let newWidth):
+            let border = ann.border ?? PDFBorder()
+            border.lineWidth = oldWidth
+            ann.border = border
+            return .borderWidthChanged(page: page, annotation: ann, oldWidth: newWidth, newWidth: oldWidth)
+        case .contentsChanged(let page, let ann, let oldContents, let newContents):
+            ann.contents = oldContents
+            return .contentsChanged(page: page, annotation: ann, oldContents: newContents, newContents: oldContents)
+        }
+    }
+}
+
+extension IPadPDFDocumentHelpers {
+    struct LoadedDocumentResult {
+        let document: PDFDocument?
+        let studyNoteURL: URL?
+        let outlines: [IPadPDFOutlineItem]
+        let highlights: [IPadPDFHighlightItem]
+    }
+
+    static func loadDocumentAndMetadata(
+        url targetURL: URL,
+        workspaceRoot: URL?,
+        storedStudyNotePath: String?
+    ) -> LoadedDocumentResult {
+        let adjacent = targetURL.deletingPathExtension().appendingPathExtension("md")
+        let resolvedNote: URL?
+        if let storedStudyNotePath, FileManager.default.fileExists(atPath: storedStudyNotePath) {
+            resolvedNote = URL(fileURLWithPath: storedStudyNotePath)
+        } else if FileManager.default.fileExists(atPath: adjacent.path) {
+            resolvedNote = adjacent
+        } else {
+            resolvedNote = nil
+        }
+        let pdf = IPadPDFDocumentMemoryCache.shared.load(url: targetURL)
+        guard let pdf, pdf.pageCount > 0 else {
+            return LoadedDocumentResult(document: nil, studyNoteURL: resolvedNote, outlines: [], highlights: [])
+        }
+        let sidecarRecords = LeafspanPDFAnnotationInterop.loadSidecarRecords(
+            for: targetURL,
+            in: workspaceRoot
+        )
+        LeafspanPDFAnnotationInterop.applySidecarRecords(sidecarRecords, to: pdf)
+        let outlines = IPadPDFOutlineItem.extract(from: pdf)
+        let highlights = IPadPDFHighlightItem.extract(from: pdf)
+        return LoadedDocumentResult(document: pdf, studyNoteURL: resolvedNote, outlines: outlines, highlights: highlights)
+    }
+
+    static func search(in doc: PDFDocument, query trimmed: String) -> [IPadPDFSearchHit] {
+        let rawMatches = doc.findString(trimmed, withOptions: .caseInsensitive)
+        guard !Task.isCancelled else { return [] }
+        var collected: [IPadPDFSearchHit] = []
+        collected.reserveCapacity(min(rawMatches.count, 100))
+        for (idx, sel) in rawMatches.prefix(100).enumerated() {
+            if Task.isCancelled { break }
+            guard let page = sel.pages.first else { continue }
+            let pageIndex = doc.index(for: page)
+            guard pageIndex != NSNotFound else { continue }
+            let lineSel = sel.copy() as? PDFSelection
+            lineSel?.extendForLineBoundaries()
+            let rawText = (lineSel?.string ?? sel.string ?? trimmed)
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            collected.append(IPadPDFSearchHit(
+                id: "\(idx)-\(pageIndex)",
+                pageNumber: pageIndex + 1,
+                excerpt: rawText.isEmpty ? trimmed : rawText,
+                selection: sel
+            ))
+        }
+        return collected
+    }
+
+    static func applyNoteDraft(
+        _ draft: IPadPDFNoteDraft,
+        text: String,
+        selectedAnnotation: inout IPadSelectedPDFAnnotation?
+    ) -> (undoEntry: IPadPDFAnnotationUndoEntry, statusMessage: String)? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = draft.existingAnnotation {
+            let oldContents = existing.contents
+            let newContents: String? = trimmed.isEmpty ? nil : trimmed
+            guard oldContents != newContents else { return nil }
+            existing.contents = newContents
+            if selectedAnnotation?.annotation === existing {
+                selectedAnnotation = IPadSelectedPDFAnnotation(
+                    page: draft.page,
+                    annotation: existing,
+                    excerpt: selectedAnnotation?.excerpt ?? ""
+                )
+            }
+            return (
+                .contentsChanged(page: draft.page, annotation: existing, oldContents: oldContents, newContents: newContents),
+                String(localized: "Note updated")
+            )
+        } else {
+            guard !trimmed.isEmpty else { return nil }
+            let mediaBox = draft.page.bounds(for: .cropBox)
+            let noteRect = CGRect(x: mediaBox.midX - 14, y: mediaBox.midY - 14, width: 28, height: 28)
+            let ann = PDFAnnotation(bounds: noteRect, forType: .text, withProperties: nil)
+            ann.color = UIColor.systemYellow
+            ann.contents = trimmed
+            draft.page.addAnnotation(ann)
+            return (.added([(draft.page, ann)]), String(localized: "Note added"))
+        }
+    }
+
+    static func clearInk(onPage currentPage: Int, in doc: PDFDocument) -> [(PDFPage, PDFAnnotation)] {
+        let index = min(max(0, currentPage - 1), max(0, doc.pageCount - 1))
+        guard let page = doc.page(at: index) else { return [] }
+        let inks = page.annotations.filter { $0.type == "Ink" }
+        var removed: [(PDFPage, PDFAnnotation)] = []
+        for ann in inks {
+            page.removeAnnotation(ann)
+            removed.append((page, ann))
+        }
+        return removed
+    }
+}

@@ -283,7 +283,7 @@
           "must_not_contain": []
         },
         {
-          "file": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+          "file": "integrations/pks-notes-ipad/Sources/IPadPDFPreview.swift",
           "must_contain": [
             "IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)",
             "flushPendingPagePersistIfNeeded()",

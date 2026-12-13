@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "f74757426dc13ca18c6a53406a682010f3a7d1e2",
+  "git_revision": "9dbc0f530ab0d627535b09342814c044f1dcf02c",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -55,8 +55,8 @@
       "code_lines": 48427
     },
     "LeafspanIPad": {
-      "files": 34,
-      "code_lines": 20175
+      "files": 37,
+      "code_lines": 20465
     },
     "pks-core": {
       "files": 2,
@@ -105,12 +105,6 @@
       "kind": "source",
       "code_lines": 1417,
       "limit": 1000
-    },
-    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift": {
-      "module": "LeafspanIPad",
-      "kind": "view",
-      "code_lines": 1367,
-      "limit": 800
     },
     "integrations/pks-notes-ipad/Sources/RichBlockViews.swift": {
       "module": "LeafspanIPad",
@@ -212,16 +206,6 @@
       "code_lines": 1355,
       "files": [
         "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift"
-      ],
-      "declarations": 1,
-      "extensions": 0
-    },
-    "LeafspanIPad::PDFFilePreview": {
-      "module": "LeafspanIPad",
-      "type": "PDFFilePreview",
-      "code_lines": 1307,
-      "files": [
-        "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift"
       ],
       "declarations": 1,
       "extensions": 0
