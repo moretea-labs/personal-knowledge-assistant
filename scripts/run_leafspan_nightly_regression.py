@@ -429,6 +429,7 @@ def run_static_governance(work_dir: Path, run_dir: Path, env: dict[str, str]) ->
     checks: list[tuple[str, list[str], Path, int]] = [
         ("nightly-script-unittests", ["python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"], work_dir, 120),
         ("loop-contract", ["python3", "scripts/check_leafspan_loop_contract.py", "--repo-root", str(work_dir)], work_dir, 120),
+        ("architecture-ratchet", ["python3", "scripts/check_leafspan_architecture_ratchet.py", "--repo-root", str(work_dir)], work_dir, 120),
         ("macos-app-icon", ["python3", "integrations/pks-notes-macos/scripts/verify-app-icon.py"], work_dir, 120),
         ("ipad-localization", ["python3", "scripts/check_ipad_localization.py", "--ipad-dir", str(work_dir / "integrations/pks-notes-ipad")], work_dir, 120),
         ("macos-localization", ["python3", "integrations/pks-notes-macos/scripts/verify-localization.py"], work_dir, 120),

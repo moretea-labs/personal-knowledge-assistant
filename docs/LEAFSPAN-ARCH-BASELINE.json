@@ -1,0 +1,878 @@
+{
+  "schema_version": 1,
+  "git_revision": "6ba0d43190cf5f253bf326639eca068d506c8e26",
+  "exceptions": [
+    {
+      "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
+      "issue": "#49",
+      "reason": "Conditional #if canImport(AppKit) bridge for PDFKit NSColor/NSBezierPath highlight interop"
+    },
+    {
+      "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::UIKit",
+      "issue": "#49",
+      "reason": "Conditional #elseif canImport(UIKit) bridge for PDFKit UIColor/UIBezierPath highlight interop"
+    },
+    {
+      "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/ResourceGovernance.swift::AppKit",
+      "issue": "#49",
+      "reason": "Conditional #if os(macOS) bridge for platform memory-pressure/app-lifecycle notification hooks"
+    },
+    {
+      "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/ResourceGovernance.swift::UIKit",
+      "issue": "#49",
+      "reason": "Conditional #elseif canImport(UIKit) bridge for UIApplication didReceiveMemoryWarning notification hooks"
+    }
+  ],
+  "limits": {
+    "view_file_loc": {
+      "warn": 400,
+      "hard": 800
+    },
+    "source_file_loc": {
+      "warn": 500,
+      "hard": 1000
+    },
+    "logical_type_loc": {
+      "warn": 400,
+      "hard": 800
+    },
+    "method_loc": {
+      "warn": 50,
+      "hard": 100
+    },
+    "method_complexity": {
+      "warn": 15,
+      "hard": 30
+    }
+  },
+  "module_summary": {
+    "LeafspanShared": {
+      "files": 51,
+      "code_lines": 18916
+    },
+    "PKSNotes": {
+      "files": 85,
+      "code_lines": 47976
+    },
+    "LeafspanIPad": {
+      "files": 20,
+      "code_lines": 19620
+    },
+    "pks-core": {
+      "files": 2,
+      "code_lines": 2451
+    }
+  },
+  "file_violations": {
+    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift": {
+      "module": "LeafspanShared",
+      "kind": "source",
+      "code_lines": 1623,
+      "limit": 1000
+    },
+    "integrations/pks-notes-ipad/Sources/IPadDocumentHost.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 1084,
+      "limit": 800
+    },
+    "integrations/pks-notes-ipad/Sources/IPadEditorialMarkdownReader.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 1095,
+      "limit": 800
+    },
+    "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 2956,
+      "limit": 800
+    },
+    "integrations/pks-notes-ipad/Sources/IPadLibraryHubView.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 1942,
+      "limit": 800
+    },
+    "integrations/pks-notes-ipad/Sources/IPadTheme.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 988,
+      "limit": 800
+    },
+    "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift": {
+      "module": "LeafspanIPad",
+      "kind": "source",
+      "code_lines": 1417,
+      "limit": 1000
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 5739,
+      "limit": 800
+    },
+    "integrations/pks-notes-ipad/Sources/RichBlockViews.swift": {
+      "module": "LeafspanIPad",
+      "kind": "view",
+      "code_lines": 810,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 2446,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/Inspector/InspectorPanelView.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 991,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 3884,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownPreviewPane.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 1295,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 4114,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapOutline.swift": {
+      "module": "PKSNotes",
+      "kind": "source",
+      "code_lines": 1409,
+      "limit": 1000
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift": {
+      "module": "PKSNotes",
+      "kind": "source",
+      "code_lines": 4447,
+      "limit": 1000
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 2028,
+      "limit": 800
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift": {
+      "module": "PKSNotes",
+      "kind": "view",
+      "code_lines": 8227,
+      "limit": 800
+    },
+    "native/pks-core/src/embedded.rs": {
+      "module": "pks-core",
+      "kind": "source",
+      "code_lines": 1375,
+      "limit": 1000
+    },
+    "native/pks-core/src/lib.rs": {
+      "module": "pks-core",
+      "kind": "source",
+      "code_lines": 1076,
+      "limit": 1000
+    }
+  },
+  "type_violations": {
+    "LeafspanIPad::IPadHandwrittenNoteView": {
+      "module": "LeafspanIPad",
+      "type": "IPadHandwrittenNoteView",
+      "code_lines": 2566,
+      "files": [
+        "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanIPad::IPadLibraryHubView": {
+      "module": "LeafspanIPad",
+      "type": "IPadLibraryHubView",
+      "code_lines": 1571,
+      "files": [
+        "integrations/pks-notes-ipad/Sources/IPadLibraryHubView.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanIPad::IPadMindMapPreview": {
+      "module": "LeafspanIPad",
+      "type": "IPadMindMapPreview",
+      "code_lines": 1014,
+      "files": [
+        "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanIPad::IPadWorkspaceCoordinator": {
+      "module": "LeafspanIPad",
+      "type": "IPadWorkspaceCoordinator",
+      "code_lines": 1355,
+      "files": [
+        "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanIPad::MarkdownFilePreview": {
+      "module": "LeafspanIPad",
+      "type": "MarkdownFilePreview",
+      "code_lines": 1047,
+      "files": [
+        "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanIPad::PDFFilePreview": {
+      "module": "LeafspanIPad",
+      "type": "PDFFilePreview",
+      "code_lines": 1688,
+      "files": [
+        "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanShared::LeafspanMindMapEditing": {
+      "module": "LeafspanShared",
+      "type": "LeafspanMindMapEditing",
+      "code_lines": 1509,
+      "files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "LeafspanShared::LeafspanSketchGeometry": {
+      "module": "LeafspanShared",
+      "type": "LeafspanSketchGeometry",
+      "code_lines": 842,
+      "files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/SketchGeometry.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::AppLanguage": {
+      "module": "PKSNotes",
+      "type": "AppLanguage",
+      "code_lines": 814,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/AppPreferences.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::InspectorPanelView": {
+      "module": "PKSNotes",
+      "type": "InspectorPanelView",
+      "code_lines": 990,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/Inspector/InspectorPanelView.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::LeafnoteCanvasView": {
+      "module": "PKSNotes",
+      "type": "LeafnoteCanvasView",
+      "code_lines": 3125,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::MindMapCanvas": {
+      "module": "PKSNotes",
+      "type": "MindMapCanvas",
+      "code_lines": 3577,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::MindMapOutline": {
+      "module": "PKSNotes",
+      "type": "MindMapOutline",
+      "code_lines": 1378,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/MindMapOutline.swift"
+      ],
+      "declarations": 1,
+      "extensions": 5
+    },
+    "PKSNotes::MindNodePackage": {
+      "module": "PKSNotes",
+      "type": "MindNodePackage",
+      "code_lines": 876,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::NativePDFPreview": {
+      "module": "PKSNotes",
+      "type": "NativePDFPreview",
+      "code_lines": 882,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::NotesModel": {
+      "module": "PKSNotes",
+      "type": "NotesModel",
+      "code_lines": 4439,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "PKSNotes::NotesWindow": {
+      "module": "PKSNotes",
+      "type": "NotesWindow",
+      "code_lines": 7702,
+      "files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift"
+      ],
+      "declarations": 1,
+      "extensions": 0
+    },
+    "pks-core::PksHandle": {
+      "module": "pks-core",
+      "type": "PksHandle",
+      "code_lines": 1891,
+      "files": [
+        "native/pks-core/src/embedded.rs",
+        "native/pks-core/src/lib.rs"
+      ],
+      "declarations": 1,
+      "extensions": 2
+    }
+  },
+  "method_violations": {
+    "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift::LeafspanAttachmentAuditor.audit": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift",
+      "method": "LeafspanAttachmentAuditor.audit",
+      "code_lines": 157,
+      "complexity": 31
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift::LeafspanAttachmentAuditor.recordReference": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift",
+      "method": "LeafspanAttachmentAuditor.recordReference",
+      "code_lines": 137,
+      "complexity": 27
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/BoundedZipArchive.swift::LeafspanBoundedZipArchive.readEntry": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/BoundedZipArchive.swift",
+      "method": "LeafspanBoundedZipArchive.readEntry",
+      "code_lines": 149,
+      "complexity": 39
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/CanvasDiagramCore.swift::LeafspanDiagramLayoutEngine.routeConnector": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/CanvasDiagramCore.swift",
+      "method": "LeafspanDiagramLayoutEngine.routeConnector",
+      "code_lines": 122,
+      "complexity": 13
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/CanvasDiagramCore.swift::LeafspanDiagramMutator.style": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/CanvasDiagramCore.swift",
+      "method": "LeafspanDiagramMutator.style",
+      "code_lines": 90,
+      "complexity": 34
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/LocalRelationshipGraph.swift::LeafspanLocalGraphBuilder.build": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/LocalRelationshipGraph.swift",
+      "method": "LeafspanLocalGraphBuilder.build",
+      "code_lines": 135,
+      "complexity": 31
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownEditing.swift::MarkdownEditing.toggleListLines": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownEditing.swift",
+      "method": "MarkdownEditing.toggleListLines",
+      "code_lines": 103,
+      "complexity": 34
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownHTMLExporter.swift::LeafspanMarkdownHTMLExporter.renderBlocks": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownHTMLExporter.swift",
+      "method": "LeafspanMarkdownHTMLExporter.renderBlocks",
+      "code_lines": 182,
+      "complexity": 58
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapCore.swift::LeafspanMindMapProjection.lineIndexMap": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindMapCore.swift",
+      "method": "LeafspanMindMapProjection.lineIndexMap",
+      "code_lines": 196,
+      "complexity": 43
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift::LeafspanMindMapEditing.moveHeadingSubtreeWithOutcome": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift",
+      "method": "LeafspanMindMapEditing.moveHeadingSubtreeWithOutcome",
+      "code_lines": 101,
+      "complexity": 18
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift::LeafspanMindMapEditing.moveListSubtreeWithOutcome": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift",
+      "method": "LeafspanMindMapEditing.moveListSubtreeWithOutcome",
+      "code_lines": 159,
+      "complexity": 27
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift::LeafspanMindNodeImport.classicMarkdown": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift",
+      "method": "LeafspanMindNodeImport.classicMarkdown",
+      "code_lines": 133,
+      "complexity": 30
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift::LeafspanMindNodeImport.readNext": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift",
+      "method": "LeafspanMindNodeImport.readNext",
+      "code_lines": 226,
+      "complexity": 45
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/SearchQualityAndScale.swift::LeafspanPDFContentExtractor.extract": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SearchQualityAndScale.swift",
+      "method": "LeafspanPDFContentExtractor.extract",
+      "code_lines": 133,
+      "complexity": 21
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/SecurityAndPortability.swift::LeafspanPortableExportManager.exportBackup": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SecurityAndPortability.swift",
+      "method": "LeafspanPortableExportManager.exportBackup",
+      "code_lines": 110,
+      "complexity": 23
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/SketchGeometry.swift::LeafspanSketchGeometry.clippedHatchSegments": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SketchGeometry.swift",
+      "method": "LeafspanSketchGeometry.clippedHatchSegments",
+      "code_lines": 122,
+      "complexity": 21
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift::LeafspanSketchCGContextRenderer.drawDiagram": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift",
+      "method": "LeafspanSketchCGContextRenderer.drawDiagram",
+      "code_lines": 168,
+      "complexity": 31
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/StarterGuideKit.swift::LeafspanStarterGuideKit.drawSamplePDFPage": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/StarterGuideKit.swift",
+      "method": "LeafspanStarterGuideKit.drawSamplePDFPage",
+      "code_lines": 130,
+      "complexity": 11
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/WorkspacePathUtilities.swift::LeafspanOutlinkScanner.extract": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/WorkspacePathUtilities.swift",
+      "method": "LeafspanOutlinkScanner.extract",
+      "code_lines": 116,
+      "complexity": 45
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift::LeafspanWorkspaceSearch.search": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift",
+      "method": "LeafspanWorkspaceSearch.search",
+      "code_lines": 198,
+      "complexity": 59
+    },
+    "integrations/leafspan-shared/Sources/LeafspanShared/XMindImport.swift::LeafspanXMindImport.parseJSON": {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/XMindImport.swift",
+      "method": "LeafspanXMindImport.parseJSON",
+      "code_lines": 137,
+      "complexity": 33
+    },
+    "integrations/pks-notes-ipad/Sources/IPadCanvasDiagramOverlay.swift::IPadCanvasDiagramOverlay.nodeActionBar": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/IPadCanvasDiagramOverlay.swift",
+      "method": "IPadCanvasDiagramOverlay.nodeActionBar",
+      "code_lines": 102,
+      "complexity": 5
+    },
+    "integrations/pks-notes-ipad/Sources/IPadEditorialMarkdownReader.swift::IPadEditorialMarkdownReader.blockView": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/IPadEditorialMarkdownReader.swift",
+      "method": "IPadEditorialMarkdownReader.blockView",
+      "code_lines": 106,
+      "complexity": 13
+    },
+    "integrations/pks-notes-ipad/Sources/IPadEditorialMarkdownReader.swift::IPadMarkdownBlockParser.parse": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/IPadEditorialMarkdownReader.swift",
+      "method": "IPadMarkdownBlockParser.parse",
+      "code_lines": 129,
+      "complexity": 30
+    },
+    "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift::IPadWorkspaceCoordinator.refresh": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift",
+      "method": "IPadWorkspaceCoordinator.refresh",
+      "code_lines": 126,
+      "complexity": 24
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::IPadMindMapPreview.canvas": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "IPadMindMapPreview.canvas",
+      "code_lines": 368,
+      "complexity": 20
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::MarkdownFilePreview.openInternalNoteLink": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "MarkdownFilePreview.openInternalNoteLink",
+      "code_lines": 66,
+      "complexity": 35
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::PDFFilePreview.pdfHighlightsPopover": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "PDFFilePreview.pdfHighlightsPopover",
+      "code_lines": 126,
+      "complexity": 7
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::PDFFilePreview.pdfInkToolbar": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "PDFFilePreview.pdfInkToolbar",
+      "code_lines": 156,
+      "complexity": 3
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::PDFFilePreview.pdfSelectedAnnotationBar": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "PDFFilePreview.pdfSelectedAnnotationBar",
+      "code_lines": 141,
+      "complexity": 12
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::PDFKitReader.Coordinator.canvasViewDrawingDidChange": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "PDFKitReader.Coordinator.canvasViewDrawingDidChange",
+      "code_lines": 101,
+      "complexity": 27
+    },
+    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::PDFKitReader.updateUIView": {
+      "module": "LeafspanIPad",
+      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
+      "method": "PDFKitReader.updateUIView",
+      "code_lines": 105,
+      "complexity": 26
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/BoundedZipArchive.swift::BoundedZipArchive.readEntry": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/BoundedZipArchive.swift",
+      "method": "BoundedZipArchive.readEntry",
+      "code_lines": 149,
+      "complexity": 39
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift::LucideIcon.fromSystemName": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift",
+      "method": "LucideIcon.fromSystemName",
+      "code_lines": 58,
+      "complexity": 54
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift::SVGPathParser.append": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift",
+      "method": "SVGPathParser.append",
+      "code_lines": 186,
+      "complexity": 63
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/EmbeddedPKSLibrary.swift::EmbeddedPKSLibraryIndexer.refresh": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/EmbeddedPKSLibrary.swift",
+      "method": "EmbeddedPKSLibraryIndexer.refresh",
+      "code_lines": 165,
+      "complexity": 29
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift::GlobalSearchPalette.resultRow": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift",
+      "method": "GlobalSearchPalette.resultRow",
+      "code_lines": 124,
+      "complexity": 11
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift::GlobalSearchResults.scheduleSearch": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift",
+      "method": "GlobalSearchResults.scheduleSearch",
+      "code_lines": 132,
+      "complexity": 29
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift::LeafnoteCanvasExporter.exportSurface": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift",
+      "method": "LeafnoteCanvasExporter.exportSurface",
+      "code_lines": 129,
+      "complexity": 22
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift::LeafnoteCanvasView.nodeLayer": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift",
+      "method": "LeafnoteCanvasView.nodeLayer",
+      "code_lines": 506,
+      "complexity": 108
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift::LeafnoteCanvasView.nodeStylePopover": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift",
+      "method": "LeafnoteCanvasView.nodeStylePopover",
+      "code_lines": 116,
+      "complexity": 2
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift::LeafnoteViewportGestureCapture.GestureCaptureView.viewDidMoveToWindow": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift",
+      "method": "LeafnoteViewportGestureCapture.GestureCaptureView.viewDidMoveToWindow",
+      "code_lines": 107,
+      "complexity": 23
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownPreviewPane.swift::Theme.pksReading": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownPreviewPane.swift",
+      "method": "Theme.pksReading",
+      "code_lines": 156,
+      "complexity": 4
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownSyntaxHighlighter.swift::LeafspanCodeSyntaxHighlighter.highlightAttributed": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownSyntaxHighlighter.swift",
+      "method": "LeafspanCodeSyntaxHighlighter.highlightAttributed",
+      "code_lines": 97,
+      "complexity": 33
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift::MindMapCanvas.nodeCard": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift",
+      "method": "MindMapCanvas.nodeCard",
+      "code_lines": 437,
+      "complexity": 45
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift::MindMapCanvas.performShortcut": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift",
+      "method": "MindMapCanvas.performShortcut",
+      "code_lines": 151,
+      "complexity": 59
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapSpatialLayout.swift::MindMapLayoutSnapshot.init": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapSpatialLayout.swift",
+      "method": "MindMapLayoutSnapshot.init",
+      "code_lines": 133,
+      "complexity": 29
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift::MindNodePackage.readDocument": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift",
+      "method": "MindNodePackage.readDocument",
+      "code_lines": 209,
+      "complexity": 46
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift::MindNodePackage.readNextDocument": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift",
+      "method": "MindNodePackage.readNextDocument",
+      "code_lines": 277,
+      "complexity": 71
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.appendPDFReference": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+      "method": "NotesModel.appendPDFReference",
+      "code_lines": 115,
+      "complexity": 22
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.copyItem": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+      "method": "NotesModel.copyItem",
+      "code_lines": 144,
+      "complexity": 42
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.moveItem": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+      "method": "NotesModel.moveItem",
+      "code_lines": 163,
+      "complexity": 49
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.openFile": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+      "method": "NotesModel.openFile",
+      "code_lines": 199,
+      "complexity": 53
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.renameItem": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+      "method": "NotesModel.renameItem",
+      "code_lines": 166,
+      "complexity": 49
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PDFAnnotationStore.swift::PDFCitationReferenceComposer.compactPDFLinksForPreview": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PDFAnnotationStore.swift",
+      "method": "PDFCitationReferenceComposer.compactPDFLinksForPreview",
+      "code_lines": 87,
+      "complexity": 36
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift::NativePDFPreview.pdfSelectionFloatingBar": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift",
+      "method": "NativePDFPreview.pdfSelectionFloatingBar",
+      "code_lines": 221,
+      "complexity": 18
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift::NotesWindow.fileActions": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift",
+      "method": "NotesWindow.fileActions",
+      "code_lines": 128,
+      "complexity": 20
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift::NotesWindow.fileTreeRow": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift",
+      "method": "NotesWindow.fileTreeRow",
+      "code_lines": 201,
+      "complexity": 23
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift::NotesWindow.pdfReader": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift",
+      "method": "NotesWindow.pdfReader",
+      "code_lines": 145,
+      "complexity": 15
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift::NotesWindow.studyNotePane": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift",
+      "method": "NotesWindow.studyNotePane",
+      "code_lines": 166,
+      "complexity": 13
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/Window/WorkspaceLayout.swift::WorkspaceSurface.resolve": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/Window/WorkspaceLayout.swift",
+      "method": "WorkspaceSurface.resolve",
+      "code_lines": 81,
+      "complexity": 38
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/Workspace/WorkspaceBacklinks.swift::WorkspaceBacklinks.scan": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/Workspace/WorkspaceBacklinks.swift",
+      "method": "WorkspaceBacklinks.scan",
+      "code_lines": 103,
+      "complexity": 17
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift::WorkspaceLinkRelocation.prepareCopiedSources": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift",
+      "method": "WorkspaceLinkRelocation.prepareCopiedSources",
+      "code_lines": 104,
+      "complexity": 18
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift::WorkspaceLinkRelocation.prepareRelatedSources": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift",
+      "method": "WorkspaceLinkRelocation.prepareRelatedSources",
+      "code_lines": 133,
+      "complexity": 35
+    },
+    "integrations/pks-notes-macos/Sources/PKSNotes/XMindPackage.swift::XMindPackage.readJSON": {
+      "module": "PKSNotes",
+      "path": "integrations/pks-notes-macos/Sources/PKSNotes/XMindPackage.swift",
+      "method": "XMindPackage.readJSON",
+      "code_lines": 122,
+      "complexity": 33
+    },
+    "native/pks-core/src/embedded.rs::PksHandle.index_embedded_document": {
+      "module": "pks-core",
+      "path": "native/pks-core/src/embedded.rs",
+      "method": "PksHandle.index_embedded_document",
+      "code_lines": 135,
+      "complexity": 12
+    },
+    "native/pks-core/src/embedded.rs::PksHandle.open_shadow_embedded": {
+      "module": "pks-core",
+      "path": "native/pks-core/src/embedded.rs",
+      "method": "PksHandle.open_shadow_embedded",
+      "code_lines": 102,
+      "complexity": 12
+    },
+    "native/pks-core/src/lib.rs::PksHandle.fts": {
+      "module": "pks-core",
+      "path": "native/pks-core/src/lib.rs",
+      "method": "PksHandle.fts",
+      "code_lines": 135,
+      "complexity": 3
+    },
+    "native/pks-core/src/lib.rs::PksHandle.metadata": {
+      "module": "pks-core",
+      "path": "native/pks-core/src/lib.rs",
+      "method": "PksHandle.metadata",
+      "code_lines": 194,
+      "complexity": 29
+    }
+  },
+  "import_violations": [
+    {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift",
+      "import": "AppKit"
+    },
+    {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift",
+      "import": "UIKit"
+    },
+    {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/ResourceGovernance.swift",
+      "import": "AppKit"
+    },
+    {
+      "module": "LeafspanShared",
+      "path": "integrations/leafspan-shared/Sources/LeafspanShared/ResourceGovernance.swift",
+      "import": "UIKit"
+    }
+  ]
+}
