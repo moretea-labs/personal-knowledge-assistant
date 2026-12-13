@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "575c48f3c78b9497da33f2ca6f4fdbe54477f575",
+  "git_revision": "f74757426dc13ca18c6a53406a682010f3a7d1e2",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -51,8 +51,8 @@
       "code_lines": 20060
     },
     "PKSNotes": {
-      "files": 89,
-      "code_lines": 48392
+      "files": 90,
+      "code_lines": 48427
     },
     "LeafspanIPad": {
       "files": 34,
@@ -145,7 +145,7 @@
     "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift": {
       "module": "PKSNotes",
       "kind": "view",
-      "code_lines": 4114,
+      "code_lines": 3560,
       "limit": 800
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/MindMapOutline.swift": {
@@ -279,7 +279,7 @@
     "PKSNotes::MindMapCanvas": {
       "module": "PKSNotes",
       "type": "MindMapCanvas",
-      "code_lines": 3577,
+      "code_lines": 3549,
       "files": [
         "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift"
       ],
@@ -614,13 +614,6 @@
       "method": "MindMapCanvas.nodeCard",
       "code_lines": 437,
       "complexity": 45
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift::MindMapCanvas.performShortcut": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift",
-      "method": "MindMapCanvas.performShortcut",
-      "code_lines": 151,
-      "complexity": 59
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/MindMapSpatialLayout.swift::MindMapLayoutSnapshot.init": {
       "module": "PKSNotes",
