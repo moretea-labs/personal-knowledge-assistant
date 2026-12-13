@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "6ba0d43190cf5f253bf326639eca068d506c8e26",
+  "git_revision": "14c9788edf0a95bf679157ad4649a2ee8f25cf9d",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -51,8 +51,8 @@
       "code_lines": 18916
     },
     "PKSNotes": {
-      "files": 85,
-      "code_lines": 47976
+      "files": 87,
+      "code_lines": 48145
     },
     "LeafspanIPad": {
       "files": 20,
@@ -157,7 +157,7 @@
     "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift": {
       "module": "PKSNotes",
       "kind": "source",
-      "code_lines": 4447,
+      "code_lines": 4037,
       "limit": 1000
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift": {
@@ -339,7 +339,7 @@
     "PKSNotes::NotesModel": {
       "module": "PKSNotes",
       "type": "NotesModel",
-      "code_lines": 4439,
+      "code_lines": 4029,
       "files": [
         "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift"
       ],
@@ -737,7 +737,7 @@
       "module": "PKSNotes",
       "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
       "method": "NotesModel.openFile",
-      "code_lines": 199,
+      "code_lines": 196,
       "complexity": 53
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.renameItem": {

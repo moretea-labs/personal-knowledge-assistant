@@ -250,11 +250,8 @@ final class NotesModel: ObservableObject {
     private var filePrefetchTask: Task<Void, Never>?
     private var filePrefetchPath: String?
     private var securityScopedFolder: URL?
-    private var backlinkTask: Task<Void, Never>?
-    private var relationshipTargetURL: URL?
-    private var backlinkParseCache = WorkspaceBacklinkParseCache()
-    private var cloudBacklinkCursor = 0
-    private var relatedTask: Task<Void, Never>?
+    private lazy var relationshipCoordinator = WorkspaceRelationshipCoordinator(presentation: relationshipState)
+    private let imageImporter = WorkspaceImageImporter()
     private let libraryProvider: any LibrarySearchProviding
     private let librarySourceRegistry: EmbeddedPKSLibrarySourceRegistry
     private let workspaceTreeLoader: @Sendable (URL, Bool) -> [NoteItem]
@@ -276,7 +273,6 @@ final class NotesModel: ObservableObject {
     private var globalFileScanGeneration: UInt64 = 0
     private var globalFileIndexGeneration: UInt64 = 0
     private var globalFileIndexSnapshot: WorkspaceFileIndexSnapshot?
-    private var knowledgeLinkTask: Task<Void, Never>?
     private var markdownAnchorSequence: UInt64 = 0
     private var fileRefreshGeneration: UInt64 = 0
     private var workspaceMonitor: WorkspaceChangeMonitor?
@@ -901,10 +897,7 @@ final class NotesModel: ObservableObject {
         previewTask?.cancel()
         cancelNoteLoad()
         cancelFilePrefetch()
-        backlinkTask?.cancel()
-        // A detached scan may still finish after cancellation. Swapping the
-        // cache object isolates any late writes to the old workspace instance.
-        backlinkParseCache = WorkspaceBacklinkParseCache()
+        relationshipCoordinator.resetForWorkspaceSwitch()
         // Stop observing the old workspace before publishing the new one.
         workspaceMonitor = nil
         externalRefreshTask?.cancel()
@@ -930,7 +923,6 @@ final class NotesModel: ObservableObject {
         backlinks = []
         loadingBacklinks = false
         relatedHits = []
-        relatedTask?.cancel()
         loadingRelated = false
         relatedError = nil
         refresh()
@@ -1727,8 +1719,7 @@ final class NotesModel: ObservableObject {
         cancelNoteLoad()
         previewTask?.cancel()
         cancelFilePrefetch()
-        backlinkTask?.cancel()
-        relatedTask?.cancel()
+        relationshipCoordinator.cancelTasks()
         selected = nil
         previewPDF = nil
         previewImage = nil
@@ -2035,8 +2026,7 @@ final class NotesModel: ObservableObject {
         previewSource = nil
         activeMatch = nil
         markdownAnchorRequest = nil
-        backlinkTask?.cancel()
-        relatedTask?.cancel()
+        relationshipCoordinator.cancelTasks()
         backlinks = []
         backlinkSkippedCloudFiles = 0
         loadingBacklinks = false
@@ -2357,14 +2347,13 @@ final class NotesModel: ObservableObject {
             if !backlinks.isEmpty {
                 backlinks = []
             }
-            backlinkTask?.cancel()
+            relationshipCoordinator.cancelTasks()
             if loadingBacklinks {
                 loadingBacklinks = false
             }
             if !relatedHits.isEmpty {
                 relatedHits = []
             }
-            relatedTask?.cancel()
             if loadingRelated {
                 loadingRelated = false
             }
@@ -2399,8 +2388,7 @@ final class NotesModel: ObservableObject {
 
             cancelNoteLoad()
             previewTask?.cancel()
-            backlinkTask?.cancel()
-            relatedTask?.cancel()
+            relationshipCoordinator.cancelTasks()
             selected = nil
             previewPDF = nil
             previewPDFPage = nil
@@ -2439,8 +2427,7 @@ final class NotesModel: ObservableObject {
 
             cancelNoteLoad()
             previewTask?.cancel()
-            backlinkTask?.cancel()
-            relatedTask?.cancel()
+            relationshipCoordinator.cancelTasks()
             selected = nil
             previewPDF = nil
             previewPDFPage = nil
@@ -2664,11 +2651,10 @@ final class NotesModel: ObservableObject {
             requestRecentHydration(excluding: url, in: root)
         }
         UserDefaults.standard.set(url.path, forKey: "PKSNotesLastOpenedMarkdown")
-        backlinkTask?.cancel()
+        relationshipCoordinator.cancelTasks()
         backlinks = []
         backlinkSkippedCloudFiles = 0
         loadingBacklinks = false
-        relatedTask?.cancel()
         relatedHits = []
         loadingRelated = false
         relatedError = nil
@@ -2715,7 +2701,7 @@ final class NotesModel: ObservableObject {
         previewPDF = nil
         previewPDFPage = nil
         previewPDFAnchor = nil
-        backlinkTask?.cancel()
+        relationshipCoordinator.cancelBacklinks()
         backlinks = []
         loadingBacklinks = false
     }
@@ -2729,10 +2715,10 @@ final class NotesModel: ObservableObject {
         draft = ""
         baseline = ""
         if autoSavePending { autoSavePending = false }
-        backlinkTask?.cancel()
+        relationshipCoordinator.cancelBacklinks()
         backlinks = []
         loadingBacklinks = false
-        refreshBacklinks(for: pdf)
+        relationshipCoordinator.refreshBacklinks(for: pdf, host: makeRelationshipHost())
     }
 
     func reloadPreviewPDF() {
@@ -2741,190 +2727,59 @@ final class NotesModel: ObservableObject {
         previewPDFReloadSequence &+= 1
     }
 
+    private func makeRelationshipHost() -> WorkspaceRelationshipCoordinator.Host {
+        WorkspaceRelationshipCoordinator.Host(
+            root: { [weak self] in self?.root },
+            selected: { [weak self] in self?.selected },
+            previewPDF: { [weak self] in self?.previewPDF },
+            previewLeafnote: { [weak self] in self?.previewLeafnote },
+            previewImage: { [weak self] in self?.previewImage },
+            draft: { [weak self] in self?.draft ?? "" },
+            globalFileIndexReady: { [weak self] in self?.globalFileIndexReady ?? false },
+            globalFileIndexSnapshot: { [weak self] in self?.globalFileIndexSnapshot },
+            globalFileIndexRevision: { [weak self] in self?.globalFileIndexRevision ?? 0 },
+            ensureGlobalFileIndex: { [weak self] in await self?.ensureGlobalFileIndex() ?? false },
+            libraryProvider: { [weak self] in
+                guard let self else { preconditionFailure("NotesModel deallocated") }
+                return self.libraryProvider
+            },
+            message: { [weak self] in self?.message },
+            setMessage: { [weak self] in self?.message = $0 },
+            openSourceLink: { [weak self] in self?.openSourceLink($0) },
+            requestMarkdownAnchor: { [weak self] fragment, note in
+                self?.requestMarkdownAnchor(fragment, note: note)
+            },
+            requestMarkdownAnchorIfNavigationStarted: { [weak self] fragment, note in
+                self?.requestMarkdownAnchorIfNavigationStarted(fragment, note: note)
+            },
+            openFile: { [weak self] url, page, anchor, leafnotePage in
+                self?.openFile(url, pdfPage: page, pdfAnchor: anchor, leafnotePage: leafnotePage)
+            }
+        )
+    }
+
     func loadRelationships() {
         let primaryTarget = previewPDF ?? selected ?? previewLeafnote ?? previewImage
         loadRelationships(for: primaryTarget, draftText: previewPDF == nil && selected != nil ? draft : nil)
     }
 
     func loadRelationships(for targetURL: URL?, draftText: String? = nil) {
-        guard let target = targetURL?.standardizedFileURL else {
-            relationshipTargetURL = nil
-            backlinkTask?.cancel()
-            relatedTask?.cancel()
-            backlinks = []
-            backlinkSkippedCloudFiles = 0
-            loadingBacklinks = false
-            relatedHits = []
-            relatedError = nil
-            loadingRelated = false
-            return
-        }
-        let keepExisting = (relationshipTargetURL == target)
-        relationshipTargetURL = target
-        refreshBacklinks(for: target, keepExisting: keepExisting)
-        let isMarkdown = ["md", "markdown"].contains(target.pathExtension.lowercased())
-        if isMarkdown {
-            let sourceText = draftText ?? (target == selected?.standardizedFileURL ? draft : "")
-            loadRelatedNotes(for: target, draftText: sourceText, keepExisting: keepExisting)
-        } else {
-            relatedTask?.cancel()
-            relatedHits = []
-            relatedError = nil
-            loadingRelated = false
-        }
+        relationshipCoordinator.loadRelationships(
+            for: targetURL,
+            draftText: draftText,
+            host: makeRelationshipHost()
+        )
     }
 
     func loadBacklinks() {
-        guard let target = (previewPDF ?? selected ?? previewLeafnote ?? previewImage)?.standardizedFileURL else { return }
-        relationshipTargetURL = target
-        refreshBacklinks(for: target)
-    }
-
-    private func loadRelatedNotes(for note: URL, draftText: String, keepExisting: Bool = false) {
-        let standardized = note.standardizedFileURL
-        relatedTask?.cancel()
-        if !keepExisting {
-            relatedHits = []
-            relatedError = nil
-            loadingRelated = true
-        }
-        // Filename-only similarity creates noisy matches. Use the current note's
-        // canonical editor text as retrieval evidence; do not create an index.
-        let title = standardized.deletingPathExtension().lastPathComponent
-        let queryText = String((title + " " + String(draftText.prefix(420))).prefix(500))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !queryText.isEmpty else {
-            loadingRelated = false
-            return
-        }
-
-        relatedTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let results = try await self.libraryProvider.search(
-                    queryText,
-                    mode: "related",
-                    limit: 8,
-                    excludeURI: standardized.path
-                )
-                guard !Task.isCancelled, self.relationshipTargetURL == standardized else { return }
-
-                var seen: Set<String> = []
-                self.relatedHits = results.filter { hit in
-                    if hit.localFileURL?.standardizedFileURL == standardized { return false }
-                    return seen.insert(hit.documentId).inserted
-                }
-                self.loadingRelated = false
-            } catch is CancellationError {
-            } catch {
-                guard !Task.isCancelled, self.relationshipTargetURL == standardized else { return }
-                self.relatedHits = []
-                self.relatedError = "Related search unavailable."
-                self.loadingRelated = false
-            }
-        }
+        let target = previewPDF ?? selected ?? previewLeafnote ?? previewImage
+        relationshipCoordinator.loadBacklinks(for: target, host: makeRelationshipHost())
     }
 
     /// Cloud-only backlinks remain excluded by default: opt in to a bounded
     /// download batch instead of silently hydrating an entire large vault.
     func loadMoreCloudBacklinks(for explicitTarget: URL? = nil) {
-        guard !loadingBacklinks, backlinkSkippedCloudFiles > 0,
-              let target = (explicitTarget ?? relationshipTargetURL ?? previewPDF ?? selected)?.standardizedFileURL else { return }
-        relationshipTargetURL = target
-        refreshBacklinks(for: target, hydrateCloudLimit: 6)
-    }
-
-    private func refreshBacklinks(
-        for note: URL,
-        files suppliedFiles: [NoteItem]? = nil,
-        hydrateCloudLimit: Int = 0,
-        keepExisting: Bool = false
-    ) {
-        guard let root else { return }
-        backlinkTask?.cancel()
-        if hydrateCloudLimit == 0 {
-            if !keepExisting {
-                backlinks = []
-                backlinkSkippedCloudFiles = 0
-            }
-            cloudBacklinkCursor = 0
-        }
-        let startCursor = cloudBacklinkCursor
-        if !keepExisting || hydrateCloudLimit > 0 {
-            loadingBacklinks = true
-        }
-        backlinkTask = Task { [weak self] in
-            guard let self else { return }
-            let snapshot: [NoteItem]
-            let fileIndex: WorkspaceFileIndexSnapshot?
-            if let suppliedFiles {
-                snapshot = suppliedFiles
-                fileIndex = nil
-            } else {
-                guard await self.ensureGlobalFileIndex() else {
-                    // A workspace switch can invalidate the index while this
-                    // task is awaiting it. Do not clear loading owned by a newer
-                    // relationship request after this task has been cancelled.
-                    guard !Task.isCancelled, self.root == root else { return }
-                    self.loadingBacklinks = false
-                    return
-                }
-                snapshot = []
-                fileIndex = self.globalFileIndexSnapshot
-            }
-            guard !Task.isCancelled, self.root == root else { return }
-
-            let parseCache = self.backlinkParseCache
-            let scanTask = Task.detached(priority: .utility) {
-                var nextCursor = startCursor
-                if hydrateCloudLimit > 0 {
-                    let sources = fileIndex?.markdownFiles
-                        ?? WorkspaceBacklinks.markdownFiles(snapshot)
-                    var attempted = 0
-                    while nextCursor < sources.count && attempted < hydrateCloudLimit {
-                        guard !Task.isCancelled else { break }
-                        let source = sources[nextCursor]
-                        nextCursor += 1
-                        guard source != note, WorkspaceFiles.isDataless(source) else { continue }
-                        attempted += 1
-                        // One click attempts at most six downloads; a failure
-                        // stays visibly skipped, but the next click advances.
-                        try? await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(source)
-                    }
-                    if nextCursor == sources.count { nextCursor = 0 }
-                }
-                let scan = WorkspaceBacklinks.scan(
-                    target: note,
-                    root: root,
-                    files: snapshot,
-                    fileIndex: fileIndex,
-                    parseCache: parseCache
-                )
-                return (scan, nextCursor)
-            }
-            let (scan, nextCursor) = await withTaskCancellationHandler {
-                await scanTask.value
-            } onCancel: {
-                scanTask.cancel()
-            }
-            guard !Task.isCancelled,
-                  (self.relationshipTargetURL == note.standardizedFileURL
-                   || self.selected?.standardizedFileURL == note.standardizedFileURL
-                   || self.previewPDF?.standardizedFileURL == note.standardizedFileURL),
-                  self.root == root else { return }
-            self.cloudBacklinkCursor = nextCursor
-            self.backlinks = scan.backlinks
-            self.backlinkSkippedCloudFiles = scan.skippedDatalessFiles
-            if scan.skippedUnavailableFiles > 0, self.message == nil {
-                self.message = String(
-                    format: AppLanguage.current.text(
-                        "Some notes could not be checked for links: %d"
-                    ),
-                    scan.skippedUnavailableFiles
-                )
-            }
-            self.loadingBacklinks = false
-        }
+        relationshipCoordinator.loadMoreCloudBacklinks(for: explicitTarget, host: makeRelationshipHost())
     }
 
     private func failOpeningNote(_ url: URL, identity: UUID, reason: String,
@@ -3932,54 +3787,11 @@ final class NotesModel: ObservableObject {
         for links: [MindMapLink],
         from sourceNote: URL
     ) async -> [RelationshipLinkPresentation]? {
-        guard let root else { return nil }
-        if links.isEmpty { return [] }
-        guard await ensureGlobalFileIndex(),
-              !Task.isCancelled,
-              self.root == root,
-              let fileIndex = globalFileIndexSnapshot else { return nil }
-        let indexRevision = globalFileIndexRevision
-
-        let source = sourceNote.standardizedFileURL
-        let resolver = Task.detached(priority: .utility) {
-            let normalizedSource = source.resolvingSymlinksInPath()
-            return links.map { link -> RelationshipLinkPresentation in
-                let target = link.target.trimmingCharacters(in: .whitespacesAndNewlines)
-                if target.hasPrefix("#") {
-                    return RelationshipLinkPresentation(link: link, kind: .currentDocument)
-                }
-                if let url = URL(string: target),
-                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                    return RelationshipLinkPresentation(
-                        link: link,
-                        kind: .web(host: url.host ?? "")
-                    )
-                }
-                guard let resolved = fileIndex.resolve(target, from: source) else {
-                    return RelationshipLinkPresentation(link: link, kind: .unavailable)
-                }
-                let normalized = resolved.standardizedFileURL.resolvingSymlinksInPath()
-                if normalized == normalizedSource {
-                    return RelationshipLinkPresentation(link: link, kind: .currentDocument)
-                }
-                switch normalized.pathExtension.lowercased() {
-                case "md", "markdown":
-                    return RelationshipLinkPresentation(link: link, kind: .leafspanNote)
-                case "pdf":
-                    return RelationshipLinkPresentation(link: link, kind: .leafspanPDF)
-                default:
-                    return RelationshipLinkPresentation(link: link, kind: .workspaceFile)
-                }
-            }
-        }
-        let presentations = await withTaskCancellationHandler {
-            await resolver.value
-        } onCancel: {
-            resolver.cancel()
-        }
-        guard !Task.isCancelled, self.root == root,
-              globalFileIndexRevision == indexRevision else { return nil }
-        return presentations
+        await relationshipCoordinator.relationshipLinkPresentations(
+            for: links,
+            from: sourceNote,
+            host: makeRelationshipHost()
+        )
     }
 
     @discardableResult
@@ -3987,38 +3799,11 @@ final class NotesModel: ObservableObject {
         _ target: String,
         relativeTo linkSource: URL? = nil
     ) -> URL? {
-        let value = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty, !value.hasPrefix("#"), let root else { return nil }
-        if let external = URL(string: value),
-           ["http", "https"].contains(external.scheme?.lowercased() ?? "") {
-            return nil
-        }
-        let primaryContext = selected ?? previewLeafnote ?? previewPDF ?? root
-        let anchorSource = linkSource.map { $0.standardizedFileURL } ?? primaryContext
-        let directURL: URL? = URL(string: value) ?? {
-            let parts = value.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-            guard let rawPath = parts.first,
-                  let encodedPath = String(rawPath).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
-                return nil
-            }
-            if parts.count == 2 {
-                let encodedFrag = String(parts[1]).addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
-                    ?? String(parts[1])
-                return URL(string: "\(encodedPath)#\(encodedFrag)")
-            }
-            return URL(string: encodedPath)
-        }()
-        if let linkURL = directURL,
-           let direct = WorkspaceFiles.resolve(linkURL, from: anchorSource, in: root),
-           FileManager.default.fileExists(atPath: direct.path) {
-            return direct.standardizedFileURL
-        }
-        if globalFileIndexReady,
-           let fileIndex = globalFileIndexSnapshot,
-           let resolved = fileIndex.resolve(value, from: anchorSource) {
-            return resolved.standardizedFileURL
-        }
-        return nil
+        relationshipCoordinator.resolveLocalKnowledgeLinkURL(
+            target,
+            relativeTo: linkSource,
+            host: makeRelationshipHost()
+        )
     }
 
     func openKnowledgeLink(
@@ -4027,144 +3812,17 @@ final class NotesModel: ObservableObject {
         onUnresolved: (() -> Void)? = nil,
         openResolved: ((_ resolved: URL, _ fragment: String?) -> Void)? = nil
     ) -> Bool {
-        let value = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return false }
-
-        knowledgeLinkTask?.cancel()
-        if let external = URL(string: value),
-           ["http", "https"].contains(external.scheme?.lowercased() ?? "") {
-            openSourceLink(external)
-            return true
-        }
-        guard let root else {
-            if let onUnresolved { onUnresolved() }
-            else { message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
-            return false
-        }
-        // Links are resolved against the document that contains them. The secondary
-        // (dual-pane) note passes its own file so `Sibling.md` / `../x.md` resolve from
-        // that note's directory instead of the primary note's.
-        let primaryContext = selected ?? previewLeafnote ?? previewPDF ?? root
-        let anchorSource = linkSource.map { $0.standardizedFileURL } ?? primaryContext
-
-        if value.hasPrefix("#"),
-           linkSource == nil || linkSource?.standardizedFileURL == selected?.standardizedFileURL,
-           let selected,
-           ["md", "markdown"].contains(selected.pathExtension.lowercased()),
-           let fragment = WorkspaceFiles.knowledgeFragment(in: value) {
-            requestMarkdownAnchor(fragment, note: selected)
-            message = nil
-            return true
-        }
-
-        // Exact relative/root paths remain immediate (including filenames with spaces
-        // and #page-N / #heading fragments). Basename fallback must only use a complete
-        // vault candidate set; a partially expanded sidebar can otherwise make an
-        // ambiguous basename look unique.
-        let directURL: URL? = URL(string: value) ?? {
-            let parts = value.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-            guard let rawPath = parts.first,
-                  let encodedPath = String(rawPath).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
-                return nil
-            }
-            if parts.count == 2 {
-                let encodedFrag = String(parts[1]).addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
-                    ?? String(parts[1])
-                return URL(string: "\(encodedPath)#\(encodedFrag)")
-            }
-            return URL(string: encodedPath)
-        }()
-        if let linkURL = directURL,
-           let direct = WorkspaceFiles.resolve(linkURL, from: anchorSource, in: root),
-           FileManager.default.fileExists(atPath: direct.path) {
-            openResolvedKnowledgeLink(value, resolved: direct, openResolved: openResolved)
-            return true
-        }
-
-        if globalFileIndexReady,
-           let fileIndex = globalFileIndexSnapshot,
-           let resolved = fileIndex.resolve(value, from: anchorSource) {
-            openResolvedKnowledgeLink(value, resolved: resolved, openResolved: openResolved)
-            return true
-        }
-
-        guard !globalFileIndexReady else {
-            if let onUnresolved { onUnresolved() }
-            else { message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
-            return false
-        }
-
-        let sourceNote = anchorSource
-        message = AppLanguage.current.text("Scanning files…")
-        knowledgeLinkTask = Task { [weak self] in
-            guard let self else { return }
-            let indexReady = await self.ensureGlobalFileIndex()
-            guard !Task.isCancelled,
-                  self.root == root,
-                  (self.selected ?? self.previewLeafnote ?? self.previewPDF ?? root) == primaryContext else { return }
-            guard indexReady else {
-                if let onUnresolved { onUnresolved() }
-                else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
-                return
-            }
-
-            guard let fileIndex = self.globalFileIndexSnapshot,
-                  let resolved = fileIndex.resolve(value, from: sourceNote) else {
-                if let onUnresolved { onUnresolved() }
-                else { self.message = AppLanguage.current.text("Link target not available or is ambiguous in this directory.") }
-                return
-            }
-
-            self.message = nil
-            self.openResolvedKnowledgeLink(value, resolved: resolved, openResolved: openResolved)
-        }
-        return true
+        relationshipCoordinator.openKnowledgeLink(
+            target,
+            relativeTo: linkSource,
+            onUnresolved: onUnresolved,
+            openResolved: openResolved,
+            host: makeRelationshipHost()
+        )
     }
 
     static func leafnotePage(fromFragment rawFragment: String?) -> Int? {
-        guard let rawFragment else { return nil }
-        let cleaned = rawFragment
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        guard !cleaned.isEmpty else { return nil }
-        if cleaned.hasPrefix("page-"), let num = Int(cleaned.dropFirst(5)), num >= 1 {
-            return num
-        }
-        if cleaned.hasPrefix("page="), let num = Int(cleaned.dropFirst(5)), num >= 1 {
-            return num
-        }
-        if cleaned.hasPrefix("p"), let num = Int(cleaned.dropFirst(1)), num >= 1 {
-            return num
-        }
-        if let num = Int(cleaned), num >= 1 {
-            return num
-        }
-        return nil
-    }
-
-    private func openResolvedKnowledgeLink(
-        _ value: String,
-        resolved: URL,
-        openResolved: ((_ resolved: URL, _ fragment: String?) -> Void)? = nil
-    ) {
-        if let openResolved {
-            let ext = resolved.pathExtension.lowercased()
-            let fragment = ext == "pdf" ? nil : WorkspaceFiles.knowledgeFragment(in: value)
-            openResolved(resolved, fragment)
-            return
-        }
-        let linkURL = URL(string: value)
-        let ext = resolved.pathExtension.lowercased()
-        let isPDF = ext == "pdf"
-        let isLeafnote = ext == "leafnote"
-        let anchor = isPDF ? linkURL.flatMap(PDFPageReference.anchor(from:)) : nil
-        let page = isPDF ? anchor?.page ?? linkURL.flatMap(PDFPageReference.page(from:)) : nil
-        let fragment = isPDF ? nil : WorkspaceFiles.knowledgeFragment(in: value)
-        let leafnotePage = isLeafnote ? Self.leafnotePage(fromFragment: fragment) : nil
-        openFile(resolved, pdfPage: page, pdfAnchor: anchor, leafnotePage: leafnotePage)
-        if !isLeafnote {
-            requestMarkdownAnchorIfNavigationStarted(fragment, note: resolved)
-        }
+        WorkspaceRelationshipCoordinator.leafnotePage(fromFragment: rawFragment)
     }
 
     /// Markdown preview and relationship panels use the same resolver, fallback
@@ -4791,138 +4449,35 @@ final class NotesModel: ObservableObject {
         NSWorkspace.shared.open(url)
     }
 
-    func importClipboardImageAsync(for targetNote: URL? = nil) async -> String? {
-        guard let root else { return nil }
-        let resolvedNote = (targetNote ?? selected)?.standardizedFileURL
-        guard let expectedNote = resolvedNote else { return nil }
-        let expectedRoot = root.standardizedFileURL
-        guard WorkspaceFiles.contains(expectedNote, in: expectedRoot) else { return nil }
-        let requireSelectedMatch = (targetNote == nil)
-        let pasteboard = NSPasteboard.general
-        let sourceData: Data?
-        if let png = pasteboard.data(forType: .png) {
-            sourceData = png
-        } else if let tiff = pasteboard.data(forType: .tiff) {
-            sourceData = tiff
-        } else {
-            sourceData = NSImage(pasteboard: pasteboard)?.tiffRepresentation
-        }
-        guard let sourceData else { return nil }
-
-        let stored = await Task.detached(priority: .userInitiated) {
-            WorkspaceFiles.storePNGImageAttachment(
-                sourceData,
-                for: expectedNote,
-                in: expectedRoot,
-                stem: "pasted-image"
-            )
-        }.value
-        return await finalizeAsyncImageImport(
-            stored,
-            expectedRoot: expectedRoot,
-            expectedNote: expectedNote,
-            altText: "Pasted image",
-            requireSelectedMatch: requireSelectedMatch
+    private func makeImageImporterHost() -> WorkspaceImageImporter.Host {
+        WorkspaceImageImporter.Host(
+            root: { [weak self] in self?.root },
+            selected: { [weak self] in self?.selected },
+            registerAddedAttachment: { [weak self] addedURL, parentFolders in
+                guard let self else { return }
+                let indexPatched = self.patchGlobalFileIndex { $0.adding([addedURL]) }
+                self.scheduleFilesystemMutationRefresh(
+                    parentFolders: parentFolders,
+                    globalIndexHandled: indexPatched
+                )
+            }
         )
+    }
+
+    func importClipboardImageAsync(for targetNote: URL? = nil) async -> String? {
+        await imageImporter.importClipboardImageAsync(for: targetNote, host: makeImageImporterHost())
     }
 
     func importImageAsync(from sourceURL: URL) async -> String? {
-        guard let root, let selected, sourceURL.isFileURL else { return nil }
-        let expectedRoot = root.standardizedFileURL
-        let expectedNote = selected.standardizedFileURL
-        let acquiredScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if acquiredScope { sourceURL.stopAccessingSecurityScopedResource() }
-        }
-
-        let stored = await Task.detached(priority: .userInitiated) {
-            () -> StoredWorkspaceImageAttachment? in
-            guard let sourceData = try? Data(contentsOf: sourceURL) else { return nil }
-            return WorkspaceFiles.storePNGImageAttachment(
-                sourceData,
-                for: expectedNote,
-                in: expectedRoot,
-                stem: "image"
-            )
-        }.value
-        return await finalizeAsyncImageImport(
-            stored,
-            expectedRoot: expectedRoot,
-            expectedNote: expectedNote,
-            altText: "Image"
-        )
-    }
-
-    private func finalizeAsyncImageImport(
-        _ stored: StoredWorkspaceImageAttachment?,
-        expectedRoot: URL,
-        expectedNote: URL,
-        altText: String,
-        requireSelectedMatch: Bool = true
-    ) async -> String? {
-        guard let stored else { return nil }
-        guard root?.standardizedFileURL == expectedRoot,
-              (!requireSelectedMatch || selected?.standardizedFileURL == expectedNote) else {
-            let orphan = stored.fileURL
-            await Task.detached(priority: .utility) {
-                try? FileManager.default.removeItem(at: orphan)
-            }.value
-            return nil
-        }
-
-        let parent = expectedNote.deletingLastPathComponent()
-        let attachmentFolder = parent.appendingPathComponent("attachments", isDirectory: true)
-        let indexPatched = patchGlobalFileIndex { $0.adding([stored.fileURL]) }
-        scheduleFilesystemMutationRefresh(
-            parentFolders: [parent, attachmentFolder],
-            globalIndexHandled: indexPatched
-        )
-        return "![\(altText)](\(stored.relativePath))"
+        await imageImporter.importImageAsync(from: sourceURL, host: makeImageImporterHost())
     }
 
     func importClipboardImage() -> String? {
-        guard root != nil, selected != nil else { return nil }
-        let pasteboard = NSPasteboard.general
-        let image: NSImage?
-        if let data = pasteboard.data(forType: .png) {
-            image = NSImage(data: data)
-        } else {
-            image = NSImage(pasteboard: pasteboard)
-        }
-        guard let image else { return nil }
-        return importImage(image, stem: "pasted-image", altText: "Pasted image")
+        imageImporter.importClipboardImage(host: makeImageImporterHost())
     }
 
     func importImage(from sourceURL: URL) -> String? {
-        guard root != nil, selected != nil, sourceURL.isFileURL else { return nil }
-        let acquiredScope = sourceURL.startAccessingSecurityScopedResource()
-        defer {
-            if acquiredScope { sourceURL.stopAccessingSecurityScopedResource() }
-        }
-        guard let data = try? Data(contentsOf: sourceURL),
-              let image = NSImage(data: data) else { return nil }
-        return importImage(image, stem: "image", altText: "Image")
-    }
-
-    private func importImage(_ image: NSImage, stem: String, altText: String) -> String? {
-        guard let root, let selected,
-              let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff),
-              let png = bitmap.representation(using: .png, properties: [:]),
-              let relative = WorkspaceFiles.storeAttachment(
-                  png, for: selected, in: root, stem: stem, fileExtension: "png"
-              ) else {
-            return nil
-        }
-        let parent = selected.deletingLastPathComponent()
-        let attachmentFolder = parent.appendingPathComponent("attachments", isDirectory: true)
-        let attachmentURL = parent.appendingPathComponent(relative).standardizedFileURL
-        let indexPatched = patchGlobalFileIndex { $0.adding([attachmentURL]) }
-        scheduleFilesystemMutationRefresh(
-            parentFolders: [parent, attachmentFolder],
-            globalIndexHandled: indexPatched
-        )
-        return "![\(altText)](\(relative))"
+        imageImporter.importImage(from: sourceURL, host: makeImageImporterHost())
     }
 
     func copySource(_ value: String) {
