@@ -1,8 +1,13 @@
 import LeafspanShared
 import SwiftUI
 
-// Compact 1-hop local relationship graph rendered at the top of the macOS Inspector Relationships tab.
-// Displays outgoing links, incoming backlinks, mutual links, and shared #tag neighbors with click-to-open.
+/// Cross-document link graph rendered at the top of the macOS Inspector Relationships tab (`LINK-01`).
+///
+/// Powered by `LeafspanWorkspaceIndex` and `LeafspanDocumentLinkGraphBuilder`:
+/// - Real document references only (outgoing, incoming, bidirectional; no fake tag/AI edges)
+/// - Multi-hop on-demand node expansion (`expandedPaths`)
+/// - Workspace search-to-locate (`locateQuery`)
+/// - Explicit broken-link diagnostics without creating fake graph nodes
 struct LocalRelationshipGraphView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
@@ -16,180 +21,213 @@ struct LocalRelationshipGraphView: View {
     let onOpenPath: (String) -> Void
     let onOpenLinkTarget: (String) -> Void
 
-    @State private var tagIndex: LeafspanTagIndex?
+    @State private var workspaceIndex: LeafspanWorkspaceIndex?
+    @State private var expandedPaths: Set<String> = []
+    @State private var focusedRelativePath: String?
     @State private var hoveredNodeID: String?
+    @State private var showLocateSearch = false
+    @State private var locateQuery = ""
 
     private var isChinese: Bool {
         language.resolved == .simplifiedChinese
     }
 
-    private var centerID: String {
-        centerURL?.standardizedFileURL.path ?? centerTitle
+    private var activeCenterRelativePath: String? {
+        if let focusedRelativePath { return focusedRelativePath }
+        guard let root, let centerURL else { return nil }
+        let rootPath = root.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let centerPath = centerURL.standardizedFileURL.path
+        guard centerPath.hasPrefix(prefix) else { return nil }
+        return LeafspanWorkspaceIndex.normalizeRelativePath(String(centerPath.dropFirst(prefix.count)))
     }
 
-    private var outgoingInputs: [LeafspanLocalGraphBuilder.NeighborInput] {
-        var inputs: [LeafspanLocalGraphBuilder.NeighborInput] = []
-        for presentation in outgoingLinks {
-            switch presentation.kind {
-            case .leafspanNote, .leafspanPDF, .workspaceFile:
-                let rawTarget = presentation.link.target
-                let label = MindMapOutline.displayMarkdownLinkLabel(presentation.link.label)
-                if let centerURL,
-                   let root,
-                   let parsedURL = URL(string: rawTarget) ?? URL(string: rawTarget.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? rawTarget),
-                   let resolved = WorkspaceFiles.resolve(parsedURL, from: centerURL, in: root) {
-                    let stdPath = resolved.standardizedFileURL.path
-                    inputs.append(.init(
-                        id: stdPath,
-                        title: label.isEmpty ? resolved.deletingPathExtension().lastPathComponent : label,
-                        targetPath: stdPath
-                    ))
-                } else {
-                    inputs.append(.init(
-                        id: "link:" + rawTarget,
-                        title: label.isEmpty ? rawTarget : label,
-                        targetPath: nil
-                    ))
-                }
-            case .currentDocument, .web, .unavailable:
-                continue
-            }
+    private var documentGraph: LeafspanDocumentLinkGraph? {
+        guard let workspaceIndex,
+              let root,
+              workspaceIndex.workspaceRootPath == root.standardizedFileURL.path,
+              let centerPath = activeCenterRelativePath else {
+            return nil
         }
-        return inputs
-    }
-
-    private var incomingInputs: [LeafspanLocalGraphBuilder.NeighborInput] {
-        backlinks.map { backlink in
-            let stdPath = backlink.source.standardizedFileURL.path
-            return LeafspanLocalGraphBuilder.NeighborInput(
-                id: stdPath,
-                title: backlink.title,
-                targetPath: stdPath
-            )
-        }
-    }
-
-    private var graph: LeafspanLocalGraph {
-        LeafspanLocalGraphBuilder.build(
-            centerID: centerID,
-            centerTitle: centerTitle,
-            outgoing: outgoingInputs,
-            incoming: incomingInputs,
-            tagIndex: tagIndex,
-            maxNeighbors: 10
+        return LeafspanDocumentLinkGraphBuilder.build(
+            from: workspaceIndex,
+            centeredAt: centerPath,
+            expandedPaths: expandedPaths,
+            maxNodes: 28
         )
     }
 
+    private var locateHits: [LeafspanIndexSearchHit] {
+        guard showLocateSearch, let workspaceIndex else { return [] }
+        let trimmed = locateQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 6)
+    }
+
+    private var refreshTaskID: String {
+        let rootKey = root?.standardizedFileURL.path ?? ""
+        let centerKey = centerURL?.standardizedFileURL.path ?? ""
+        return "\(rootKey)|\(centerKey)|\(outgoingLinks.count)|\(backlinks.count)"
+    }
+
     var body: some View {
-        let current = graph
         VStack(alignment: .leading, spacing: 6) {
-            if !current.isEmpty {
-                HStack(spacing: 6) {
-                    Text(isChinese ? "本地关系图谱" : "Local Graph")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(isChinese ? "\(current.neighbors.count) 个关联" : "\(current.neighbors.count) linked")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 14)
-
-                graphCard(current)
-                    .padding(.horizontal, 10)
-
-                legendRow(for: current)
+            if let graph = documentGraph, (!graph.isEmpty || showLocateSearch) {
+                headerRow(for: graph)
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 6)
+
+                if showLocateSearch {
+                    locateSearchBar
+                        .padding(.horizontal, 10)
+                }
+
+                if !graph.nodes.isEmpty {
+                    graphCard(graph)
+                        .padding(.horizontal, 10)
+                }
+
+                legendRow(for: graph)
+                    .padding(.horizontal, 14)
+
+                if !graph.brokenLinks.isEmpty {
+                    brokenLinksRow(graph.brokenLinks)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 6)
+                }
             }
         }
-        .task(id: root?.standardizedFileURL.path) {
+        .onChange(of: centerURL?.standardizedFileURL.path) { _, _ in
+            focusedRelativePath = nil
+            expandedPaths.removeAll()
+        }
+        .task(id: refreshTaskID) {
             guard let root else {
-                tagIndex = nil
+                workspaceIndex = nil
                 return
             }
-            let built = await Task.detached(priority: .utility) {
-                LeafspanTagIndex.build(root: root)
+            let targetRoot = root.standardizedFileURL
+            let rebuilt = await Task.detached(priority: .utility) {
+                LeafspanWorkspaceIndex.rebuild(workspaceRoot: targetRoot)
             }.value
-            guard !Task.isCancelled else { return }
-            tagIndex = built
+            guard !Task.isCancelled, root.standardizedFileURL == targetRoot else { return }
+            workspaceIndex = rebuilt
         }
     }
 
-    private func graphCard(_ graph: LeafspanLocalGraph) -> some View {
+    private func headerRow(for graph: LeafspanDocumentLinkGraph) -> some View {
+        let neighborCount = max(0, graph.nodes.count - 1)
+        return HStack(spacing: 6) {
+            Text(isChinese ? "文档链图" : "Link Graph")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !expandedPaths.isEmpty || focusedRelativePath != nil {
+                Button(isChinese ? "重置" : "Reset") {
+                    expandedPaths.removeAll()
+                    focusedRelativePath = nil
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5))
+                .foregroundStyle(theme.brandAccent)
+            }
+            Button {
+                showLocateSearch.toggle()
+                if !showLocateSearch { locateQuery = "" }
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(showLocateSearch ? theme.brandAccent : .secondary)
+            }
+            .buttonStyle(.plain)
+            .help(isChinese ? "搜索定位工作区文档" : "Locate document in workspace")
+            .accessibilityIdentifier("pks-inspector-graph-locate")
+
+            Text(isChinese ? "\(neighborCount) 个关联" : "\(neighborCount) linked")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private var locateSearchBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(isChinese ? "定位工作区文档…" : "Locate workspace note…", text: $locateQuery)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11))
+                .accessibilityIdentifier("pks-inspector-graph-locate-input")
+
+            if !locateHits.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(locateHits) { hit in
+                        Button {
+                            focusedRelativePath = hit.relativePath
+                            expandedPaths.removeAll()
+                            showLocateSearch = false
+                            locateQuery = ""
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: iconName(for: hit.kind))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                Text(hit.title)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(hit.relativePath)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(4)
+                .background(theme.canvas.opacity(0.92), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+        }
+    }
+
+    private func graphCard(_ graph: LeafspanDocumentLinkGraph) -> some View {
         GeometryReader { geo in
             let size = geo.size
-            let centerPoint = CGPoint(
-                x: graph.center.normalizedPosition.x * size.width,
-                y: graph.center.normalizedPosition.y * size.height
-            )
+            let positionByPath = Dictionary(uniqueKeysWithValues: graph.nodes.map { node in
+                (node.relativePath, CGPoint(
+                    x: node.normalizedPosition.x * size.width,
+                    y: node.normalizedPosition.y * size.height
+                ))
+            })
 
             ZStack {
-                Canvas { context, canvasSize in
-                    let cPt = CGPoint(
-                        x: graph.center.normalizedPosition.x * canvasSize.width,
-                        y: graph.center.normalizedPosition.y * canvasSize.height
-                    )
-                    for node in graph.neighbors {
-                        let nPt = CGPoint(
-                            x: node.normalizedPosition.x * canvasSize.width,
-                            y: node.normalizedPosition.y * canvasSize.height
-                        )
+                Canvas { context, _ in
+                    for edge in graph.edges {
+                        guard let fromPt = positionByPath[edge.fromRelativePath],
+                              let toPt = positionByPath[edge.toRelativePath] else { continue }
                         var path = Path()
-                        path.move(to: cPt)
-                        path.addLine(to: nPt)
-
-                        let highlighted = hoveredNodeID == node.id
-                        let strokeColor = edgeColor(for: node.relation, highlighted: highlighted)
-                        if node.relation == .sharedTag {
-                            context.stroke(
-                                path,
-                                with: .color(strokeColor),
-                                style: StrokeStyle(lineWidth: highlighted ? 1.5 : 1.0, dash: [3, 3])
-                            )
-                        } else {
-                            context.stroke(
-                                path,
-                                with: .color(strokeColor),
-                                lineWidth: highlighted ? 1.75 : 1.15
-                            )
-                        }
+                        path.move(to: fromPt)
+                        path.addLine(to: toPt)
+                        let highlighted = hoveredNodeID == edge.fromRelativePath || hoveredNodeID == edge.toRelativePath
+                        let strokeColor = edgeColor(for: edge.direction, highlighted: highlighted)
+                        context.stroke(
+                            path,
+                            with: .color(strokeColor),
+                            lineWidth: highlighted ? 1.85 : 1.15
+                        )
                     }
                 }
                 .allowsHitTesting(false)
 
-                ForEach(graph.neighbors) { node in
-                    let pt = CGPoint(
-                        x: node.normalizedPosition.x * size.width,
-                        y: node.normalizedPosition.y * size.height
-                    )
-                    neighborButton(node)
-                        .position(pt)
+                ForEach(graph.nodes) { node in
+                    if let pt = positionByPath[node.relativePath] {
+                        nodeButton(node, graph: graph)
+                            .position(pt)
+                    }
                 }
-
-                // Center node
-                VStack(spacing: 2) {
-                    Circle()
-                        .fill(theme.brandAccent)
-                        .frame(width: 11, height: 11)
-                        .overlay {
-                            Circle()
-                                .strokeBorder(theme.canvas, lineWidth: 2)
-                        }
-                    Text(graph.center.title)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .frame(maxWidth: 96)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(theme.canvas.opacity(0.92), in: Capsule())
-                }
-                .position(centerPoint)
-                .allowsHitTesting(false)
             }
         }
-        .frame(height: 190)
+        .frame(height: 205)
         .background(
             Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.025),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -202,42 +240,62 @@ struct LocalRelationshipGraphView: View {
         .accessibilityIdentifier("pks-inspector-local-graph")
     }
 
-    private func neighborButton(_ node: LeafspanGraphNode) -> some View {
-        let isHovered = hoveredNodeID == node.id
+    private func nodeButton(_ node: LeafspanDocumentLinkNode, graph: LeafspanDocumentLinkGraph) -> some View {
+        let isHovered = hoveredNodeID == node.relativePath
+        let diameter: CGFloat = node.isCenter ? 11 : (isHovered ? 10 : 8)
         return Button {
-            if let path = node.targetPath {
-                onOpenPath(path)
-            } else if node.id.hasPrefix("link:") {
-                onOpenLinkTarget(String(node.id.dropFirst(5)))
-            }
+            openNode(node, in: graph)
         } label: {
             VStack(spacing: 2) {
                 Circle()
-                    .fill(nodeColor(for: node.relation))
-                    .frame(width: isHovered ? 10 : 8, height: isHovered ? 10 : 8)
+                    .fill(nodeColor(for: node))
+                    .frame(width: diameter, height: diameter)
                     .overlay {
                         Circle()
-                            .strokeBorder(theme.canvas, lineWidth: 1.5)
+                            .strokeBorder(theme.canvas, lineWidth: node.isCenter ? 2 : 1.5)
                     }
-                Text(node.title)
-                    .font(.system(size: 9.5, weight: isHovered ? .semibold : .regular))
-                    .foregroundStyle(isHovered ? .primary : .secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: 78)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(
-                        theme.canvas.opacity(isHovered ? 0.96 : 0.82),
-                        in: Capsule()
-                    )
+                HStack(spacing: 2) {
+                    Text(node.title)
+                        .font(.system(size: node.isCenter ? 10 : 9.5, weight: (node.isCenter || isHovered) ? .semibold : .regular))
+                        .foregroundStyle((node.isCenter || isHovered) ? .primary : .secondary)
+                        .lineLimit(1)
+                    if node.canExpand {
+                        Text("+")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(theme.brandAccent)
+                    }
+                }
+                .frame(maxWidth: node.isCenter ? 100 : 82)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(
+                    theme.canvas.opacity((node.isCenter || isHovered) ? 0.96 : 0.82),
+                    in: Capsule()
+                )
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button(isChinese ? "打开文档" : "Open Document") {
+                openNode(node, in: graph)
+            }
+            if node.canExpand {
+                Button(isChinese ? "展开关联节点" : "Expand Connections") {
+                    expandedPaths.insert(node.relativePath)
+                }
+            }
+            if !node.isCenter {
+                Button(isChinese ? "设为图谱中心" : "Focus as Center") {
+                    focusedRelativePath = node.relativePath
+                    expandedPaths.removeAll()
+                }
+            }
+        }
         .onHover { hovering in
             if hovering {
-                hoveredNodeID = node.id
-            } else if hoveredNodeID == node.id {
+                hoveredNodeID = node.relativePath
+            } else if hoveredNodeID == node.relativePath {
                 hoveredNodeID = nil
             }
         }
@@ -247,80 +305,105 @@ struct LocalRelationshipGraphView: View {
         .accessibilityIdentifier("pks-graph-node-\(node.title)")
     }
 
-    private func legendRow(for graph: LeafspanLocalGraph) -> some View {
-        let present = Set(graph.neighbors.map(\.relation))
+    private func openNode(_ node: LeafspanDocumentLinkNode, in graph: LeafspanDocumentLinkGraph) {
+        guard let root else { return }
+        if let edge = graph.edges.first(where: {
+            ($0.fromRelativePath == graph.centerRelativePath && $0.toRelativePath == node.relativePath)
+                || ($0.fromRelativePath == node.relativePath && $0.toRelativePath == graph.centerRelativePath)
+        }), let anchor = edge.headingAnchors.first, !anchor.isEmpty {
+            onOpenLinkTarget("\(node.relativePath)#\(anchor)")
+            return
+        }
+        let absolutePath = root.standardizedFileURL.appendingPathComponent(node.relativePath).path
+        onOpenPath(absolutePath)
+    }
+
+    private func legendRow(for graph: LeafspanDocumentLinkGraph) -> some View {
+        let directions = Set(graph.nodes.compactMap(\.directionFromCenter))
         return HStack(spacing: 10) {
-            if present.contains(.bidirectional) {
-                legendItem(color: nodeColor(for: .bidirectional), label: isChinese ? "双向" : "Mutual")
+            if directions.contains(.bidirectional) {
+                legendItem(color: theme.brandAccent, label: isChinese ? "双向" : "Mutual")
             }
-            if present.contains(.outgoing) {
-                legendItem(color: nodeColor(for: .outgoing), label: isChinese ? "出链" : "Out")
+            if directions.contains(.outgoing) {
+                legendItem(color: Color.blue.opacity(0.82), label: isChinese ? "出链" : "Out")
             }
-            if present.contains(.incoming) {
-                legendItem(color: nodeColor(for: .incoming), label: isChinese ? "入链" : "In")
+            if directions.contains(.incoming) {
+                legendItem(color: Color.green.opacity(0.78), label: isChinese ? "入链" : "In")
             }
-            if present.contains(.sharedTag) {
-                legendItem(color: nodeColor(for: .sharedTag), label: isChinese ? "同标签" : "Tag")
+            if graph.nodes.contains(where: { $0.hopDistance >= 2 }) {
+                legendItem(color: Color.secondary.opacity(0.75), label: isChinese ? "二级" : "2-hop")
             }
             Spacer(minLength: 0)
         }
     }
 
+    private func brokenLinksRow(_ broken: [LeafspanResolvedLink]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                Text(isChinese ? "断链（\(broken.count)）" : "Broken links (\(broken.count))")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(broken.prefix(3)) { item in
+                Text(item.link.rawTarget)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityIdentifier("pks-inspector-graph-broken-links")
+    }
+
     private func legendItem(color: Color, label: String) -> some View {
         HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
         }
     }
 
-    private func nodeColor(for relation: LeafspanGraphRelationKind) -> Color {
-        switch relation {
-        case .center:
-            return theme.brandAccent
-        case .bidirectional:
-            return theme.brandAccent
-        case .outgoing:
-            return Color.blue.opacity(0.82)
-        case .incoming:
-            return Color.green.opacity(0.78)
-        case .sharedTag:
-            return Color.orange.opacity(0.78)
+    private func iconName(for kind: LeafspanIndexedDocumentKind) -> String {
+        switch kind {
+        case .markdown: return "doc.text"
+        case .leafnote: return "scribble.variable"
+        case .pdf: return "doc.richtext"
+        case .other: return "doc"
         }
     }
 
-    private func edgeColor(for relation: LeafspanGraphRelationKind, highlighted: Bool) -> Color {
-        let alpha: Double = highlighted ? 0.72 : 0.28
-        switch relation {
-        case .center, .bidirectional:
-            return theme.brandAccent.opacity(alpha)
-        case .outgoing:
-            return Color.blue.opacity(alpha)
-        case .incoming:
-            return Color.green.opacity(alpha)
-        case .sharedTag:
-            return Color.orange.opacity(alpha)
+    private func nodeColor(for node: LeafspanDocumentLinkNode) -> Color {
+        if node.isCenter { return theme.brandAccent }
+        switch node.directionFromCenter {
+        case .bidirectional: return theme.brandAccent
+        case .outgoing: return Color.blue.opacity(0.82)
+        case .incoming: return Color.green.opacity(0.78)
+        case nil: return Color.secondary.opacity(0.75)
         }
     }
 
-    private func tooltip(for node: LeafspanGraphNode) -> String {
-        let relationText: String
-        switch node.relation {
-        case .center:
-            relationText = isChinese ? "当前文档" : "Current note"
-        case .bidirectional:
-            relationText = isChinese ? "双向链接" : "Mutual link"
-        case .outgoing:
-            relationText = isChinese ? "出链" : "Outgoing link"
-        case .incoming:
-            relationText = isChinese ? "反向链接" : "Backlink"
-        case .sharedTag:
-            let tags = node.sharedTags.prefix(3).map { "#\($0)" }.joined(separator: " ")
-            relationText = isChinese ? "共享标签 \(tags)" : "Shared tags \(tags)"
+    private func edgeColor(for direction: LeafspanDocumentLinkDirection, highlighted: Bool) -> Color {
+        let alpha: Double = highlighted ? 0.76 : 0.30
+        switch direction {
+        case .bidirectional: return theme.brandAccent.opacity(alpha)
+        case .outgoing: return Color.blue.opacity(alpha)
+        case .incoming: return Color.green.opacity(alpha)
         }
-        return "\(node.title) · \(relationText)"
+    }
+
+    private func tooltip(for node: LeafspanDocumentLinkNode) -> String {
+        let role: String
+        if node.isCenter {
+            role = isChinese ? "当前文档" : "Current document"
+        } else {
+            switch node.directionFromCenter {
+            case .bidirectional: role = isChinese ? "双向链接" : "Mutual link"
+            case .outgoing: role = isChinese ? "出链" : "Outgoing link"
+            case .incoming: role = isChinese ? "反向链接" : "Backlink"
+            case nil: role = isChinese ? "展开节点" : "Expanded node"
+            }
+        }
+        return "\(node.title) · \(role)"
     }
 }
