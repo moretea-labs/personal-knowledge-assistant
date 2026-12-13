@@ -1,0 +1,828 @@
+import LeafspanShared
+import SwiftUI
+import UIKit
+
+struct MarkdownFilePreview: View {
+    let url: URL
+    var presentation: IPadMarkdownPresentation = .document
+    var insertionRequest: Binding<String?>? = nil
+    var onOpenLink: ((URL) -> Bool)? = nil
+    var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
+    var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var isActive: Bool = true
+    var onActivate: (() -> Void)? = nil
+
+    @Environment(\.undoManager) private var undoManager
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
+    @StateObject private var commandTarget = IPadDocumentCommandTarget()
+    @State private var markdownUndoStack: [String] = []
+    @State private var markdownRedoStack: [String] = []
+    @State private var mindMapSelectionRequest: Int?
+    @State private var document = LeafspanMarkdownDocumentState()
+    @State private var mode: IPadMarkdownMode = .read
+    @State private var expandedRichBlock: IPadExpandedRichBlock?
+    @State private var autosaveTask: Task<Void, Never>?
+    @State private var saveInFlightTask: Task<Void, Never>?
+    @State private var isLoadingDocument = false
+    @State private var loadFailed = false
+    @State private var loadErrorDetail: String?
+    @State private var reloadToken = 0
+    @State private var saveFailed = false
+    @State private var conflictCopyFilename: String?
+    @State private var loadedURL: URL?
+    @State private var scrollToHeadingID: Int?
+    @State private var splitActivePane: IPadCompanionPane = .primary
+    @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
+    @State private var showsAssetPicker = false
+    @State private var showsLocalGraph = false
+    @State private var editorSelectionBox: Any?
+    @State private var isCitationDropTargeted = false
+
+    init(
+        url: URL,
+        presentation: IPadMarkdownPresentation = .document,
+        insertionRequest: Binding<String?>? = nil,
+        onOpenLink: ((URL) -> Bool)? = nil,
+        initialPresentationMode: LeafspanDocumentPresentationMode? = nil,
+        onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil,
+        isActive: Bool = true,
+        onActivate: (() -> Void)? = nil
+    ) {
+        self.url = url
+        self.presentation = presentation
+        self.insertionRequest = insertionRequest
+        self.onOpenLink = onOpenLink
+        self.initialPresentationMode = initialPresentationMode
+        self.onPresentationModeChange = onPresentationModeChange
+        self.isActive = isActive
+        self.onActivate = onActivate
+        if let cached = IPadMarkdownMemoryCache.shared.cached(for: url) {
+            _document = State(initialValue: cached)
+            _loadedURL = State(initialValue: url)
+        } else {
+            _document = State(initialValue: LeafspanMarkdownDocumentState())
+            _loadedURL = State(initialValue: nil)
+        }
+        _mode = State(initialValue: IPadMarkdownMode(sharedMode: initialPresentationMode))
+    }
+
+    private var headings: [LeafspanMarkdownHeading] {
+        cachedHeadings
+    }
+
+    var body: some View {
+        Group {
+            if mode == .mindMap {
+                IPadMindMapPreview(
+                    markdown: Binding(
+                        get: { document.draft },
+                        set: { document.updateDraft($0) }
+                    ),
+                    selectionRequest: $mindMapSelectionRequest,
+                    onCommit: commitMindMapTransaction,
+                    isActive: isActive
+                )
+            } else if mode == .split {
+                IPadCompanionHost(
+                    activePane: $splitActivePane,
+                    primaryTitle: String(localized: "Edit"),
+                    companionTitle: String(localized: "Read"),
+                    splitThreshold: 760
+                ) {
+                    editorSurface
+                } companion: {
+                    readerSurface
+                }
+            } else if mode == .edit {
+                editorSurface
+            } else if let expandedRichBlock {
+                IPadRichBlockExpandedView(
+                    block: expandedRichBlock,
+                    onClose: {
+                        self.expandedRichBlock = nil
+                    }
+                )
+            } else {
+                readerSurface
+            }
+        }
+        .background(appearance.theme.canvas)
+        .overlay {
+            if isLoadingDocument {
+                ZStack {
+                    appearance.theme.canvas
+                    ProgressView()
+                        .controlSize(.regular)
+                }
+            } else if loadFailed {
+                ZStack {
+                    appearance.theme.canvas
+                    ContentUnavailableView {
+                        Label(
+                            String(localized: "Unable to Open Document"),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        if let loadErrorDetail, !loadErrorDetail.isEmpty {
+                            Text(loadErrorDetail)
+                        }
+                    } actions: {
+                        Button(String(localized: "Refresh")) {
+                            reloadToken &+= 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
+            let spinnerTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                if !Task.isCancelled && loadedURL != url {
+                    isLoadingDocument = true
+                }
+            }
+            defer { spinnerTask.cancel() }
+            isLoadingDocument = false
+            loadFailed = false
+            loadErrorDetail = nil
+            if loadedURL != url {
+                loadedURL = nil
+            }
+            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapSelectionRequest = nil
+            configureMindMapUndoTarget()
+            if loadedURL == url, !document.draft.isEmpty {
+                applyPendingReference()
+            }
+            do {
+                let targetURL = url
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
+                }.value
+                guard !Task.isCancelled else { return }
+                IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
+                if loadedURL != url || !document.isDirty {
+                    document = loaded
+                }
+                loadFailed = false
+                loadErrorDetail = nil
+                saveFailed = false
+                let launchArgs = ProcessInfo.processInfo.arguments
+                if let mmIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
+                   launchArgs.indices.contains(mmIdx + 1),
+                   launchArgs[mmIdx + 1] == url.lastPathComponent {
+                    mode = .mindMap
+                } else if let spIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_SPLIT_FILE"),
+                          launchArgs.indices.contains(spIdx + 1),
+                          launchArgs[spIdx + 1] == url.lastPathComponent {
+                    mode = .split
+                } else {
+                    mode = IPadMarkdownMode(
+                        sharedMode: initialPresentationMode
+                    )
+                }
+                onPresentationModeChange?(mode.sharedMode)
+                expandedRichBlock = nil
+                loadedURL = url
+                isLoadingDocument = false
+                applyPendingReference()
+            } catch {
+                guard !Task.isCancelled else { return }
+                document = LeafspanMarkdownDocumentState()
+                loadFailed = true
+                loadErrorDetail = error.localizedDescription
+                isLoadingDocument = false
+            }
+        }
+        .onChange(of: insertionRequest?.wrappedValue) { _, _ in
+            applyPendingReference()
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if presentation == .studyNote {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                    Text(url.deletingPathExtension().lastPathComponent)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    modeSegmentedPill(compact: true)
+                    if document.isDirty {
+                        Button {
+                            save()
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(appearance.theme.accent)
+                                .frame(width: 34, height: 34)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Save"))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(appearance.theme.sidebarCanvas)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(appearance.theme.hairline)
+                        .frame(height: 0.5)
+                }
+            } else if presentation == .document && horizontalSizeClass == .compact {
+                HStack(spacing: 8) {
+                    modeSegmentedPill(compact: true)
+                    Spacer(minLength: 4)
+                    if mode != .mindMap, !headings.isEmpty {
+                        Button {
+                            foundation.toggleInspector(.outline, forDocumentURL: url)
+                        } label: {
+                            Image(systemName: "list.bullet.indent")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(appearance.theme.ink)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(appearance.theme.surface))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Outline"))
+                        .popover(
+                            isPresented: Binding(
+                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
+                                set: { isPresented in
+                                    if isPresented {
+                                        foundation.setInspector(.outline, forDocumentURL: url)
+                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                                        foundation.closeInspector()
+                                    }
+                                }
+                            )
+                        ) {
+                            outlinePopover
+                        }
+                    }
+
+                    Button {
+                        showsLocalGraph.toggle()
+                    } label: {
+                        Image(systemName: "circle.hexagongrid")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(appearance.theme.ink)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(appearance.theme.surface))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Local Graph"))
+                    .accessibilityIdentifier("leafspan.markdown.localGraph")
+                    .popover(isPresented: $showsLocalGraph) {
+                        IPadLocalGraphPopover(
+                            centerURL: url,
+                            centerTitle: url.deletingPathExtension().lastPathComponent,
+                            markdown: document.draft,
+                            workspaceRoot: workspace.root,
+                            markdownDocuments: workspace.markdownDocuments,
+                            tagIndex: workspace.tagIndex,
+                            accentColor: appearance.theme.accent,
+                            onSelectPath: { path in
+                                showsLocalGraph = false
+                                workspace.selectDocument(at: URL(fileURLWithPath: path))
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(appearance.theme.sidebarCanvas)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(appearance.theme.hairline)
+                        .frame(height: 0.5)
+                }
+            }
+        }
+        .toolbar {
+            if presentation == .document && horizontalSizeClass != .compact {
+                ToolbarItem(placement: .principal) {
+                    modeSegmentedPill(compact: horizontalSizeClass == .compact)
+                }
+
+                if mode != .mindMap, !headings.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            foundation.toggleInspector(.outline, forDocumentURL: url)
+                        } label: {
+                            Image(systemName: "list.bullet.indent")
+                        }
+                        .accessibilityLabel(String(localized: "Outline"))
+                        .popover(
+                            isPresented: Binding(
+                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
+                                set: { isPresented in
+                                    if isPresented {
+                                        foundation.setInspector(.outline, forDocumentURL: url)
+                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                                        foundation.closeInspector()
+                                    }
+                                }
+                            )
+                        ) {
+                            outlinePopover
+                        }
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showsLocalGraph.toggle()
+                    } label: {
+                        Image(systemName: "circle.hexagongrid")
+                    }
+                    .accessibilityLabel(String(localized: "Local Graph"))
+                    .accessibilityIdentifier("leafspan.markdown.localGraph")
+                    .popover(isPresented: $showsLocalGraph) {
+                        IPadLocalGraphPopover(
+                            centerURL: url,
+                            centerTitle: url.deletingPathExtension().lastPathComponent,
+                            markdown: document.draft,
+                            workspaceRoot: workspace.root,
+                            markdownDocuments: workspace.markdownDocuments,
+                            tagIndex: workspace.tagIndex,
+                            accentColor: appearance.theme.accent,
+                            onSelectPath: { path in
+                                showsLocalGraph = false
+                                workspace.selectDocument(at: URL(fileURLWithPath: path))
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        .task(id: document.draft) {
+            let source = document.draft
+            if source.count <= 4_000 {
+                cachedHeadings = LeafspanMarkdownParser.headings(in: source)
+            } else {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                let parsed = await Task.detached(priority: .utility) {
+                    LeafspanMarkdownParser.headings(in: source)
+                }.value
+                guard !Task.isCancelled else { return }
+                cachedHeadings = parsed
+            }
+        }
+        .onChange(of: document.revision) { _, _ in
+            scheduleAutosave()
+        }
+        .alert(
+            String(localized: "Unable to Save Document"),
+            isPresented: $saveFailed
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        }
+        .alert(
+            String(localized: "External Change Detected"),
+            isPresented: Binding(
+                get: { conflictCopyFilename != nil },
+                set: { if !$0 { conflictCopyFilename = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {}
+        } message: {
+            if let conflictCopyFilename {
+                Text("This file changed on disk, so your edits were saved as a conflict copy: \(conflictCopyFilename).")
+            }
+        }
+        .focusedSceneValue(
+            \.leafspanDocumentCommands,
+            isActive ? documentCommandActions : nil
+        )
+        .onDisappear {
+            autosaveTask?.cancel()
+            if document.isDirty && !loadFailed {
+                save()
+            }
+            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoTarget.apply = nil
+            commandTarget.clear()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
+                autosaveTask?.cancel()
+                save()
+            }
+        }
+    }
+
+    private func modeSegmentedPill(compact: Bool) -> some View {
+        IPadMarkdownModePill(
+            mode: mode,
+            compact: compact,
+            disabled: loadFailed,
+            theme: appearance.theme,
+            onSelectMode: { setMode($0) }
+        )
+    }
+
+    @ViewBuilder
+    private var markdownTextEditorView: some View {
+        let draftBinding = Binding(
+            get: { document.draft },
+            set: { document.updateDraft($0) }
+        )
+        if #available(iOS 18.0, *) {
+            let selectionBinding = Binding<TextSelection?>(
+                get: { editorSelectionBox as? TextSelection },
+                set: { newValue in
+                    guard (editorSelectionBox as? TextSelection) != newValue else { return }
+                    editorSelectionBox = newValue
+                }
+            )
+            TextEditor(text: draftBinding, selection: selectionBinding)
+        } else {
+            TextEditor(text: draftBinding)
+        }
+    }
+
+    private var editorSurface: some View {
+        ZStack(alignment: .bottom) {
+            markdownTextEditorView
+            .font(appearance.bodyFont())
+            .foregroundStyle(appearance.theme.ink)
+            .lineSpacing(appearance.readingScale.lineSpacing - 1)
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, horizontalSizeClass == .compact ? 16 : 24)
+            .padding(.top, 16)
+            .padding(.bottom, 76)
+            .background(appearance.theme.canvas)
+            .accessibilityLabel(String(localized: "Markdown Editor"))
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    IPadMarkdownKeyboardAccessory(
+                        theme: appearance.theme,
+                        canUndo: !markdownUndoStack.isEmpty || undoManager?.canUndo == true,
+                        canRedo: !markdownRedoStack.isEmpty || undoManager?.canRedo == true,
+                        onUndo: { performMarkdownUndo() },
+                        onRedo: { performMarkdownRedo() },
+                        onInsertSnippet: { appendMarkdownSnippet($0) },
+                        onInsertSketch: { insertLinkedSketch() },
+                        onShowAssetPicker: { showsAssetPicker = true }
+                    )
+                    Spacer()
+                    Button {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                    }
+                    .accessibilityLabel(String(localized: "Hide Keyboard"))
+                }
+            }
+
+            editorQuickInsertBar
+                .padding(.bottom, 16)
+                .padding(.horizontal, 16)
+        }
+        .overlay {
+            if isCitationDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: String.self) { items, _ in
+            handleDroppedCitation(items)
+        } isTargeted: { targeted in
+            isCitationDropTargeted = targeted
+        }
+        .sheet(isPresented: $showsAssetPicker) {
+            IPadMarkdownAssetPickerSheet(
+                documents: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten || $0.kind == .image },
+                onSelect: { chosen, openInSplit in
+                    insertExistingAsset(chosen, openInSplit: openInSplit)
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var editorQuickInsertBar: some View {
+        IPadMarkdownQuickInsertBar(
+            theme: appearance.theme,
+            canUndo: !markdownUndoStack.isEmpty || undoManager?.canUndo == true,
+            canRedo: !markdownRedoStack.isEmpty || undoManager?.canRedo == true,
+            onUndo: { performMarkdownUndo() },
+            onRedo: { performMarkdownRedo() },
+            onInsertSnippet: { appendMarkdownSnippet($0) },
+            onInsertSketch: { insertLinkedSketch(template: $0) },
+            onShowAssetPicker: { showsAssetPicker = true }
+        )
+    }
+
+    private func pushMarkdownUndoSnapshot(_ text: String) {
+        if markdownUndoStack.last != text {
+            markdownUndoStack.append(text)
+            if markdownUndoStack.count > 40 {
+                markdownUndoStack.removeFirst(markdownUndoStack.count - 40)
+            }
+        }
+        markdownRedoStack.removeAll()
+    }
+
+    private func performMarkdownUndo() {
+        if let prev = markdownUndoStack.popLast() {
+            markdownRedoStack.append(document.draft)
+            document.updateDraft(prev)
+        } else {
+            undoManager?.undo()
+        }
+    }
+
+    private func performMarkdownRedo() {
+        if let next = markdownRedoStack.popLast() {
+            markdownUndoStack.append(document.draft)
+            document.updateDraft(next)
+        } else {
+            undoManager?.redo()
+        }
+    }
+
+    private func appendMarkdownSnippet(_ snippet: String) {
+        let current = document.draft
+        pushMarkdownUndoSnapshot(current)
+        let result = IPadMarkdownSnippetHelper.insert(
+            snippet: snippet,
+            into: current,
+            selectionBox: editorSelectionBox
+        )
+        document.updateDraft(result.updated)
+        editorSelectionBox = result.nextSelectionBox
+    }
+
+    private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {
+        let embed = IPadMarkdownSnippetHelper.embedSnippet(for: asset, relativeTo: url)
+        appendMarkdownSnippet(embed)
+        if openInSplit {
+            foundation.activateCompanion(asset)
+        }
+    }
+
+    private func insertLinkedSketch(template: LeafspanHandwrittenStarterTemplate = .flowchart) {
+        let suffix = template == .flowchart ? " Flowchart" : " Sketch"
+        let baseTitle = url.deletingPathExtension().lastPathComponent + suffix
+        let folder = url.deletingLastPathComponent()
+        Task {
+            if let created = await workspace.createNewHandwrittenNote(
+                title: baseTitle,
+                canvasMode: .infinite,
+                paperPreset: .infinite,
+                orientation: .landscape,
+                starterTemplate: template,
+                inDirectory: folder,
+                selectImmediately: false
+            ) {
+                let embedLine = "\n![[\(created.url.lastPathComponent)]]\n"
+                appendMarkdownSnippet(embedLine)
+                foundation.activateCompanion(created)
+            }
+        }
+    }
+
+    private var outlinePopover: some View {
+        IPadMarkdownOutlineSheet(
+            headings: headings,
+            theme: appearance.theme,
+            onSelectHeading: { idx in
+                foundation.closeInspector()
+                if mode != .read {
+                    setMode(.read)
+                }
+                scrollToHeadingID = idx
+            }
+        )
+    }
+
+    private var readerSurface: some View {
+        IPadEditorialMarkdownReader(
+            markdown: document.draft,
+            sourceURL: url,
+            scrollToHeadingID: $scrollToHeadingID,
+            onToggleTaskOccurrence: { index in
+                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
+                    document.updateDraft(updated)
+                }
+            },
+            onOpenLeafnote: { targetDoc in
+                workspace.selectedDocument = targetDoc
+            },
+            onSplitLeafnote: { targetDoc in
+                foundation.activateCompanion(targetDoc)
+            },
+            onExpand: {
+                expandedRichBlock = $0
+            }
+        )
+        .environment(
+            \.openURL,
+            OpenURLAction { link in
+                if onOpenLink?(link) == true {
+                    return .handled
+                }
+                if openInternalNoteLink(link) {
+                    return .handled
+                }
+                return .systemAction
+            }
+        )
+        .overlay {
+            if isCitationDropTargeted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: String.self) { items, _ in
+            handleDroppedCitation(items)
+        } isTargeted: { targeted in
+            isCitationDropTargeted = targeted
+        }
+    }
+
+    private func handleDroppedCitation(_ items: [String]) -> Bool {
+        guard loadedURL == url, !loadFailed else { return false }
+        let merged = items
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("leafspan-mindmap-node:") }
+            .joined(separator: "\n\n")
+        guard !merged.isEmpty else { return false }
+        let prefix = document.draft.isEmpty ? "" : (document.draft.hasSuffix("\n\n") ? "" : (document.draft.hasSuffix("\n") ? "\n" : "\n\n"))
+        appendMarkdownSnippet(prefix + merged + "\n")
+        onActivate?()
+        return true
+    }
+
+    private func openInternalNoteLink(_ link: URL) -> Bool {
+        guard let match = IPadMarkdownLinkResolver.resolve(
+            link: link,
+            sourceURL: url,
+            workspace: workspace
+        ) else {
+            return false
+        }
+        if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
+            foundation.updateSession(document: match) { session in
+                session.viewport.page = max(1, nav.page)
+            }
+        } else if match.kind == .handwritten,
+                  let page = IPadMarkdownLinkResolver.leafnotePageNumber(from: link) {
+            foundation.updateSession(document: match) { session in
+                session.viewport.page = page
+            }
+        }
+        workspace.selectedDocument = match
+        return true
+    }
+
+    private var documentCommandActions: IPadDocumentCommandActions {
+        commandTarget.save = save
+        commandTarget.toggleEditing = toggleEditingMode
+        commandTarget.toggleSplit = toggleSplitMode
+        commandTarget.toggleMindMap = toggleMindMapMode
+        return IPadDocumentCommandActions(
+            target: commandTarget,
+            canSave: document.isDirty && !loadFailed
+        )
+    }
+
+    private func setMode(_ newMode: IPadMarkdownMode) {
+        guard !loadFailed else { return }
+        onActivate?()
+        expandedRichBlock = nil
+        mode = newMode
+        onPresentationModeChange?(newMode.sharedMode)
+    }
+
+    private func toggleEditingMode() {
+        setMode(mode == .edit ? .read : .edit)
+    }
+
+    private func toggleSplitMode() {
+        setMode(mode == .split ? .read : .split)
+    }
+
+    private func toggleMindMapMode() {
+        setMode(mode == .mindMap ? .read : .mindMap)
+    }
+
+    private func configureMindMapUndoTarget() {
+        mindMapUndoTarget.apply = { transaction in
+            document.updateDraft(transaction.afterSource)
+            mindMapSelectionRequest = transaction.afterSelectionID
+        }
+    }
+
+    private func commitMindMapTransaction(
+        _ transaction: LeafspanMindMapEditTransaction
+    ) {
+        mindMapUndoTarget.registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: mindMapUndoActionName(transaction.action)
+        )
+        document.updateDraft(transaction.afterSource)
+        mindMapSelectionRequest = transaction.afterSelectionID
+    }
+
+    private func mindMapUndoActionName(
+        _ action: LeafspanMindMapEditAction
+    ) -> String {
+        switch action {
+        case .createMap:
+            return String(localized: "Create Mind Map")
+        case .addChild, .addSibling:
+            return String(localized: "Add Mind Map Node")
+        case .rename:
+            return String(localized: "Rename Mind Map Node")
+        case .move:
+            return String(localized: "Move Mind Map Node")
+        case .promote, .demote:
+            return String(localized: "Change Mind Map Level")
+        case .deleteNode:
+            return String(localized: "Delete Mind Map Node")
+        case .deleteBranch:
+            return String(localized: "Delete Mind Map Branch")
+        case .edit:
+            return String(localized: "Edit Mind Map")
+        }
+    }
+
+    private func applyPendingReference() {
+        guard loadedURL == url, !loadFailed,
+              let insertionRequest,
+              let reference = insertionRequest.wrappedValue,
+              !reference.isEmpty else { return }
+
+        let separator: String
+        if document.draft.isEmpty {
+            separator = ""
+        } else if document.draft.hasSuffix("\n\n") {
+            separator = ""
+        } else if document.draft.hasSuffix("\n") {
+            separator = "\n"
+        } else {
+            separator = "\n\n"
+        }
+        document.updateDraft(document.draft + separator + reference + "\n")
+        insertionRequest.wrappedValue = nil
+        setMode(.edit)
+    }
+
+    private func scheduleAutosave() {
+        autosaveTask?.cancel()
+        guard document.isDirty, !loadFailed else { return }
+
+        autosaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled, document.isDirty, !loadFailed else { return }
+            save()
+        }
+    }
+
+    private func save() {
+        let snapshot = document
+        let targetURL = url
+        let previousSave = saveInFlightTask
+        saveInFlightTask = Task { @MainActor in
+            await previousSave?.value
+            do {
+                let saved = try await Task.detached(priority: .utility) {
+                    try LeafspanMarkdownFileIO.save(snapshot)
+                }.value
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
+                if document.revision == snapshot.revision {
+                    document = saved
+                }
+                if let conflictURL = saved.lastConflictCopyURL {
+                    conflictCopyFilename = conflictURL.lastPathComponent
+                    workspace.refresh()
+                }
+                saveFailed = false
+            } catch {
+                saveFailed = true
+            }
+        }
+    }
+}
+
+

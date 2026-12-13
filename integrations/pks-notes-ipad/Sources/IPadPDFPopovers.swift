@@ -1,0 +1,263 @@
+import LeafspanShared
+import PDFKit
+import SwiftUI
+
+struct IPadPDFOutlineSheet: View {
+    let items: [IPadPDFOutlineItem]
+    let theme: IPadActiveTheme
+    let onSelectPage: (Int) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(items) { item in
+                        Button {
+                            onSelectPage(item.pageNumber)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(item.title)
+                                    .font(item.level == 0 ? .subheadline.weight(.semibold) : .subheadline)
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+                                Text("\(item.pageNumber)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(theme.mutedInk)
+                            }
+                            .padding(.leading, CGFloat(min(item.level, 3)) * 14)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+            }
+            .background(theme.canvas)
+            .navigationTitle(String(localized: "Outline"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .adaptivePopoverFrame(width: 320, height: 420)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+struct IPadPDFSearchSheet: View {
+    @Binding var query: String
+    let hits: [IPadPDFSearchHit]
+    let theme: IPadActiveTheme
+    let onSearch: (String) -> Void
+    let onClear: () -> Void
+    let onSelectHit: (IPadPDFSearchHit) -> Void
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(theme.mutedInk)
+                    TextField(String(localized: "Search in PDF…"), text: $query)
+                        .textFieldStyle(.plain)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            onSearch(query)
+                        }
+                    if !query.isEmpty {
+                        Button(action: onClear) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(theme.mutedInk)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(12)
+
+                Divider()
+
+                resultsContent
+            }
+            .background(theme.canvas)
+            .navigationTitle(String(localized: "Search PDF"))
+            .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: query) { _, newValue in
+                onSearch(newValue)
+            }
+        }
+        .adaptivePopoverFrame(width: 340, height: 420)
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private var resultsContent: some View {
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Spacer()
+            Text(String(localized: "Type keywords to search this PDF"))
+                .font(.subheadline)
+                .foregroundStyle(theme.mutedInk)
+            Spacer()
+        } else if hits.isEmpty {
+            Spacer()
+            Text(String(localized: "No matches found"))
+                .font(.subheadline)
+                .foregroundStyle(theme.mutedInk)
+            Spacer()
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(hits) { hit in
+                        Button {
+                            onSelectHit(hit)
+                        } label: {
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(hit.excerpt)
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+                                Text("p.\(hit.pageNumber)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(theme.accent)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+            }
+        }
+    }
+}
+
+struct IPadPDFHighlightsSheet: View {
+    let highlights: [IPadPDFHighlightItem]
+    let theme: IPadActiveTheme
+    let formatCitation: (String?, Int) -> String
+    let onSelectHighlight: (IPadPDFHighlightItem) -> Void
+    let onEditNote: (IPadPDFHighlightItem) -> Void
+    let onQuoteToNote: (IPadPDFHighlightItem) -> Void
+    let onDeleteHighlight: (IPadPDFHighlightItem) -> Void
+    let onCopyAll: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if highlights.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "highlighter")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(theme.mutedInk)
+                        Text(String(localized: "No highlights yet"))
+                            .font(.subheadline)
+                            .foregroundStyle(theme.secondaryInk)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            ForEach(highlights) { item in
+                                highlightRow(item)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+            }
+            .background(theme.canvas)
+            .navigationTitle(String(localized: "Highlights"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !highlights.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Copy All"), action: onCopyAll)
+                            .font(.subheadline.weight(.medium))
+                    }
+                }
+            }
+        }
+        .adaptivePopoverFrame(width: 340, height: 420)
+        .presentationDetents([.medium, .large])
+    }
+
+    private func highlightRow(_ item: IPadPDFHighlightItem) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button {
+                onSelectHighlight(item)
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: item.typeSymbolName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: item.color).opacity(0.95))
+                        .frame(width: 18, height: 18)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.excerpt)
+                            .font(.subheadline)
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                        if let note = item.noteContents, !note.isEmpty {
+                            Text(note)
+                                .font(.caption)
+                                .foregroundStyle(theme.accent)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Text("p.\(item.pageNumber)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(theme.mutedInk)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                onEditNote(item)
+            } label: {
+                Image(systemName: "note.text")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.secondaryInk)
+                    .frame(width: 28, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Edit Note"))
+
+            Button {
+                onQuoteToNote(item)
+            } label: {
+                Image(systemName: "quote.bubble")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 28, height: 30)
+            }
+            .buttonStyle(.plain)
+            .draggable(formatCitation(item.excerpt, item.pageNumber))
+            .accessibilityLabel(String(localized: "Quote to Note"))
+
+            Button(role: .destructive) {
+                onDeleteHighlight(item)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption)
+                    .foregroundStyle(.red.opacity(0.8))
+                    .frame(width: 28, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Delete"))
+        }
+        .padding(10)
+        .background(theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}

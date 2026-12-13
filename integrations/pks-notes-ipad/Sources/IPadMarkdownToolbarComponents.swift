@@ -1,0 +1,340 @@
+import LeafspanShared
+import SwiftUI
+
+/// Horizontal Markdown formatting & quick-insert bar shared by iPad and compact iPhone (`IOS-PHONE-02`).
+struct IPadMarkdownQuickInsertBar: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    let theme: IPadActiveTheme
+    let canUndo: Bool
+    let canRedo: Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onInsertSnippet: (String) -> Void
+    let onInsertSketch: (LeafspanHandwrittenStarterTemplate) -> Void
+    let onShowAssetPicker: () -> Void
+
+    private var isCompact: Bool { horizontalSizeClass == .compact }
+    private var buttonHeight: CGFloat { isCompact ? 42 : 38 }
+
+    var body: some View {
+        IPadFloatingGlassPill(cornerRadius: 16) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    Button(action: onUndo) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(canUndo ? theme.ink : theme.mutedInk)
+                            .frame(minWidth: 36, minHeight: buttonHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canUndo)
+                    .accessibilityLabel(String(localized: "Undo"))
+
+                    Button(action: onRedo) {
+                        Image(systemName: "arrow.uturn.forward")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(canRedo ? theme.ink : theme.mutedInk)
+                            .frame(minWidth: 36, minHeight: buttonHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canRedo)
+                    .accessibilityLabel(String(localized: "Redo"))
+
+                    Rectangle()
+                        .fill(theme.hairline)
+                        .frame(width: 1, height: 18)
+                        .padding(.horizontal, 2)
+
+                    quickInsertButton(label: "H1", snippet: "\n# ")
+                    quickInsertButton(label: "H2", snippet: "\n## ")
+                    quickInsertButton(symbol: "bold", snippet: "**text**", accessibility: String(localized: "Bold"))
+                    quickInsertButton(symbol: "italic", snippet: "*text*", accessibility: String(localized: "Italic"))
+                    quickInsertButton(symbol: "text.quote", snippet: "\n> ", accessibility: String(localized: "Quote"))
+                    quickInsertButton(symbol: "chevron.left.forwardslash.chevron.right", snippet: "\n```\n\n```\n", accessibility: String(localized: "Code Block"))
+                    quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
+                    quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
+                    quickInsertButton(symbol: "link.badge.plus", snippet: "[[]]", accessibility: String(localized: "Wiki Link"))
+                    Menu {
+                        Button {
+                            onInsertSketch(.flowchart)
+                        } label: {
+                            Label(String(localized: "Flowchart"), systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        Button {
+                            onInsertSketch(.blank)
+                        } label: {
+                            Label(String(localized: "Blank"), systemImage: "pencil.and.scribble")
+                        }
+                        Divider()
+                        Button(action: onShowAssetPicker) {
+                            Label(String(localized: "Insert Existing Sketch / Image…"), systemImage: "photo.on.rectangle.angled")
+                        }
+                    } label: {
+                        Image(systemName: "pencil.and.scribble")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(theme.accent)
+                            .frame(minWidth: 40, minHeight: buttonHeight)
+                            .contentShape(Rectangle())
+                    } primaryAction: {
+                        onInsertSketch(.flowchart)
+                    }
+                    .accessibilityLabel(String(localized: "Insert Sketch"))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            }
+            .frame(maxWidth: isCompact ? .infinity : 460)
+        }
+    }
+
+    private func quickInsertButton(label: String, snippet: String) -> some View {
+        Button {
+            onInsertSnippet(snippet)
+        } label: {
+            Text(label)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(theme.ink)
+                .frame(minWidth: 40, minHeight: buttonHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quickInsertButton(symbol: String, snippet: String, accessibility: String) -> some View {
+        Button {
+            onInsertSnippet(snippet)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(theme.ink)
+                .frame(minWidth: 40, minHeight: buttonHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility)
+    }
+}
+
+/// Adaptive Markdown heading outline popover (iPad) / half-sheet (iPhone compact).
+struct IPadMarkdownOutlineSheet: View {
+    let headings: [LeafspanMarkdownHeading]
+    let theme: IPadActiveTheme
+    let onSelectHeading: (Int) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(headings.enumerated()), id: \.element.id) { idx, heading in
+                        Button {
+                            onSelectHeading(idx)
+                        } label: {
+                            HStack(spacing: 8) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(heading.level == 1 ? theme.accent : theme.mutedInk.opacity(0.45))
+                                    .frame(width: 3, height: heading.level == 1 ? 16 : 12)
+
+                                Text(heading.title)
+                                    .font(heading.level == 1 ? .subheadline.weight(.semibold) : .subheadline)
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.leading, CGFloat(max(0, heading.level - 1)) * 14)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+            }
+            .background(theme.canvas)
+            .navigationTitle(String(localized: "Outline"))
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .adaptivePopoverFrame(width: 300, height: 380)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Resolves internal `leafspan-wikilink://` and relative file links for iOS Markdown previews.
+enum IPadMarkdownLinkResolver {
+    @MainActor
+    static func resolve(
+        link: URL,
+        sourceURL: URL,
+        workspace: IPadWorkspaceCoordinator
+    ) -> LeafspanDocument? {
+        if link.scheme == "leafspan-wikilink" {
+            return resolveWikiLink(link, workspace: workspace)
+        }
+        if link.isFileURL || link.scheme == nil {
+            return resolveFileLink(link, sourceURL: sourceURL, workspace: workspace)
+        }
+        return nil
+    }
+
+    @MainActor
+    private static func resolveWikiLink(
+        _ link: URL,
+        workspace: IPadWorkspaceCoordinator
+    ) -> LeafspanDocument? {
+        let hostPart = link.host?.removingPercentEncoding ?? ""
+        let pathPart = link.path.removingPercentEncoding ?? ""
+        let combined = (!hostPart.isEmpty && !pathPart.isEmpty)
+            ? (hostPart + pathPart)
+            : (!hostPart.isEmpty ? hostPart : pathPart)
+        let targetName = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard !targetName.isEmpty else { return nil }
+
+        if targetName.contains("/") {
+            let normalized = targetName.lowercased()
+            let suffixes = ["", ".md", ".markdown", ".pdf", ".leafnote"].map { "/" + normalized + $0 }
+            if let pathMatch = workspace.flattenedOpenableDocuments.first(where: { doc in
+                let stdPath = doc.url.standardizedFileURL.path.lowercased()
+                return suffixes.contains { stdPath.hasSuffix($0) }
+            }) {
+                return pathMatch
+            }
+        }
+        return workspace.flattenedOpenableDocuments.first {
+            $0.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+                || $0.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+        }
+    }
+
+    @MainActor
+    private static func resolveFileLink(
+        _ link: URL,
+        sourceURL: URL,
+        workspace: IPadWorkspaceCoordinator
+    ) -> LeafspanDocument? {
+        let cleanPath = link.path
+        let candidate = sourceURL.deletingLastPathComponent()
+            .appendingPathComponent(cleanPath)
+            .standardizedFileURL
+        if let direct = workspace.document(at: candidate) {
+            return direct
+        }
+        guard let root = workspace.root else { return nil }
+        let rel = cleanPath.hasPrefix("/") ? String(cleanPath.dropFirst()) : cleanPath
+        let rootResolved = root.appendingPathComponent(rel).standardizedFileURL
+        return workspace.document(at: rootResolved)
+    }
+
+    static func leafnotePageNumber(from link: URL) -> Int? {
+        guard let fragment = link.fragment?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !fragment.isEmpty else {
+            return nil
+        }
+        let digits: Substring
+        if fragment.hasPrefix("page-") {
+            digits = fragment.dropFirst("page-".count)
+        } else if fragment.hasPrefix("page=") {
+            digits = fragment.dropFirst("page=".count)
+        } else {
+            return nil
+        }
+        guard let page = Int(digits), page > 0 else { return nil }
+        return page
+    }
+}
+
+/// Adaptive segmented Read / Edit / Mind Map pill shared by iPad and iPhone toolbars.
+struct IPadMarkdownModePill: View {
+    let mode: IPadMarkdownMode
+    let compact: Bool
+    let disabled: Bool
+    let theme: IPadActiveTheme
+    let onSelectMode: (IPadMarkdownMode) -> Void
+
+    var body: some View {
+        let modes: [IPadMarkdownMode] = [.read, .edit, .mindMap]
+        HStack(spacing: 2) {
+            ForEach(modes, id: \.self) { candidate in
+                let isSelected = candidate == mode
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                        onSelectMode(candidate)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: candidate.symbolName)
+                            .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
+                        if !compact || isSelected {
+                            Text(candidate.title)
+                                .font(.system(size: compact ? 12 : 13, weight: isSelected ? .semibold : .medium))
+                        }
+                    }
+                    .foregroundStyle(isSelected ? theme.ink : theme.secondaryInk)
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .padding(.vertical, compact ? 5 : 6)
+                    .background {
+                        if isSelected {
+                            Capsule(style: .continuous)
+                                .fill(theme.canvas)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(theme.hairline, lineWidth: 0.5)
+                                )
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(candidate.title)
+                .accessibilityIdentifier("leafspan.markdown.mode.\(String(describing: candidate))")
+            }
+        }
+        .padding(3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(theme.surface)
+        )
+        .disabled(disabled)
+    }
+}
+
+/// Native keyboard-attached Markdown formatting accessory for iPhone & iPad (`IOS-PHONE-02`).
+struct IPadMarkdownKeyboardAccessory: View {
+    let theme: IPadActiveTheme
+    let canUndo: Bool
+    let canRedo: Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+    let onInsertSnippet: (String) -> Void
+    let onInsertSketch: () -> Void
+    let onShowAssetPicker: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Button(action: onUndo) { Image(systemName: "arrow.uturn.backward") }
+                    .disabled(!canUndo)
+                Button(action: onRedo) { Image(systemName: "arrow.uturn.forward") }
+                    .disabled(!canRedo)
+                Divider().frame(height: 16)
+                Button("H2") { onInsertSnippet("\n## ") }
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                Button { onInsertSnippet("**text**") } label: { Image(systemName: "bold") }
+                Button { onInsertSnippet("*text*") } label: { Image(systemName: "italic") }
+                Button { onInsertSnippet("\n- [ ] ") } label: { Image(systemName: "checklist") }
+                Button { onInsertSnippet("\n> ") } label: { Image(systemName: "text.quote") }
+                Button { onInsertSnippet("`code`") } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
+                Button { onInsertSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
+                Button(action: onInsertSketch) { Image(systemName: "pencil.and.scribble") }
+                Button(action: onShowAssetPicker) { Image(systemName: "photo.on.rectangle.angled") }
+                    .accessibilityLabel(String(localized: "Insert Existing Sketch / Image"))
+            }
+            .foregroundStyle(theme.ink)
+        }
+    }
+}

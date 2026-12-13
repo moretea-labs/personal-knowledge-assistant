@@ -62,1097 +62,6 @@ struct LeafspanDocumentDetail: View {
 }
 
 
-private struct MarkdownFilePreview: View {
-    let url: URL
-    var presentation: IPadMarkdownPresentation = .document
-    var insertionRequest: Binding<String?>? = nil
-    var onOpenLink: ((URL) -> Bool)? = nil
-    var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
-    var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
-    var isActive: Bool = true
-    var onActivate: (() -> Void)? = nil
-
-    @Environment(\.undoManager) private var undoManager
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @EnvironmentObject private var appearance: IPadAppearanceStore
-    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
-    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
-    @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
-    @StateObject private var commandTarget = IPadDocumentCommandTarget()
-    @State private var markdownUndoStack: [String] = []
-    @State private var markdownRedoStack: [String] = []
-    @State private var mindMapSelectionRequest: Int?
-    @State private var document = LeafspanMarkdownDocumentState()
-    @State private var mode: IPadMarkdownMode = .read
-    @State private var expandedRichBlock: IPadExpandedRichBlock?
-    @State private var autosaveTask: Task<Void, Never>?
-    @State private var saveInFlightTask: Task<Void, Never>?
-    @State private var isLoadingDocument = false
-    @State private var loadFailed = false
-    @State private var loadErrorDetail: String?
-    @State private var reloadToken = 0
-    @State private var saveFailed = false
-    @State private var conflictCopyFilename: String?
-    @State private var loadedURL: URL?
-    @State private var scrollToHeadingID: Int?
-    @State private var splitActivePane: IPadCompanionPane = .primary
-    @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
-    @State private var showsAssetPicker = false
-    @State private var showsLocalGraph = false
-    @State private var editorSelectionBox: Any?
-    @State private var isCitationDropTargeted = false
-
-    init(
-        url: URL,
-        presentation: IPadMarkdownPresentation = .document,
-        insertionRequest: Binding<String?>? = nil,
-        onOpenLink: ((URL) -> Bool)? = nil,
-        initialPresentationMode: LeafspanDocumentPresentationMode? = nil,
-        onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil,
-        isActive: Bool = true,
-        onActivate: (() -> Void)? = nil
-    ) {
-        self.url = url
-        self.presentation = presentation
-        self.insertionRequest = insertionRequest
-        self.onOpenLink = onOpenLink
-        self.initialPresentationMode = initialPresentationMode
-        self.onPresentationModeChange = onPresentationModeChange
-        self.isActive = isActive
-        self.onActivate = onActivate
-        if let cached = IPadMarkdownMemoryCache.shared.cached(for: url) {
-            _document = State(initialValue: cached)
-            _loadedURL = State(initialValue: url)
-        } else {
-            _document = State(initialValue: LeafspanMarkdownDocumentState())
-            _loadedURL = State(initialValue: nil)
-        }
-        _mode = State(initialValue: IPadMarkdownMode(sharedMode: initialPresentationMode))
-    }
-
-    private var headings: [LeafspanMarkdownHeading] {
-        cachedHeadings
-    }
-
-    var body: some View {
-        Group {
-            if mode == .mindMap {
-                IPadMindMapPreview(
-                    markdown: Binding(
-                        get: { document.draft },
-                        set: { document.updateDraft($0) }
-                    ),
-                    selectionRequest: $mindMapSelectionRequest,
-                    onCommit: commitMindMapTransaction,
-                    isActive: isActive
-                )
-            } else if mode == .split {
-                IPadCompanionHost(
-                    activePane: $splitActivePane,
-                    primaryTitle: String(localized: "Edit"),
-                    companionTitle: String(localized: "Read"),
-                    splitThreshold: 760
-                ) {
-                    editorSurface
-                } companion: {
-                    readerSurface
-                }
-            } else if mode == .edit {
-                editorSurface
-            } else if let expandedRichBlock {
-                IPadRichBlockExpandedView(
-                    block: expandedRichBlock,
-                    onClose: {
-                        self.expandedRichBlock = nil
-                    }
-                )
-            } else {
-                readerSurface
-            }
-        }
-        .background(appearance.theme.canvas)
-        .overlay {
-            if isLoadingDocument {
-                ZStack {
-                    appearance.theme.canvas
-                    ProgressView()
-                        .controlSize(.regular)
-                }
-            } else if loadFailed {
-                ZStack {
-                    appearance.theme.canvas
-                    ContentUnavailableView {
-                        Label(
-                            String(localized: "Unable to Open Document"),
-                            systemImage: "exclamationmark.triangle"
-                        )
-                    } description: {
-                        if let loadErrorDetail, !loadErrorDetail.isEmpty {
-                            Text(loadErrorDetail)
-                        }
-                    } actions: {
-                        Button(String(localized: "Refresh")) {
-                            reloadToken &+= 1
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-            }
-        }
-        .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
-            let spinnerTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(120))
-                if !Task.isCancelled && loadedURL != url {
-                    isLoadingDocument = true
-                }
-            }
-            defer { spinnerTask.cancel() }
-            isLoadingDocument = false
-            loadFailed = false
-            loadErrorDetail = nil
-            if loadedURL != url {
-                loadedURL = nil
-            }
-            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
-            mindMapSelectionRequest = nil
-            configureMindMapUndoTarget()
-            if loadedURL == url, !document.draft.isEmpty {
-                applyPendingReference()
-            }
-            do {
-                let targetURL = url
-                let loaded = try await Task.detached(priority: .userInitiated) {
-                    try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
-                }.value
-                guard !Task.isCancelled else { return }
-                IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
-                if loadedURL != url || !document.isDirty {
-                    document = loaded
-                }
-                loadFailed = false
-                loadErrorDetail = nil
-                saveFailed = false
-                let launchArgs = ProcessInfo.processInfo.arguments
-                if let mmIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
-                   launchArgs.indices.contains(mmIdx + 1),
-                   launchArgs[mmIdx + 1] == url.lastPathComponent {
-                    mode = .mindMap
-                } else if let spIdx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_SPLIT_FILE"),
-                          launchArgs.indices.contains(spIdx + 1),
-                          launchArgs[spIdx + 1] == url.lastPathComponent {
-                    mode = .split
-                } else {
-                    mode = IPadMarkdownMode(
-                        sharedMode: initialPresentationMode
-                    )
-                }
-                onPresentationModeChange?(mode.sharedMode)
-                expandedRichBlock = nil
-                loadedURL = url
-                isLoadingDocument = false
-                applyPendingReference()
-            } catch {
-                guard !Task.isCancelled else { return }
-                document = LeafspanMarkdownDocumentState()
-                loadFailed = true
-                loadErrorDetail = error.localizedDescription
-                isLoadingDocument = false
-            }
-        }
-        .onChange(of: insertionRequest?.wrappedValue) { _, _ in
-            applyPendingReference()
-        }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if presentation == .studyNote {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc.text")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.theme.accent)
-                    Text(url.deletingPathExtension().lastPathComponent)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appearance.theme.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    modeSegmentedPill(compact: true)
-                    if document.isDirty {
-                        Button {
-                            save()
-                        } label: {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(appearance.theme.accent)
-                                .frame(width: 34, height: 34)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Save"))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(appearance.theme.sidebarCanvas)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(appearance.theme.hairline)
-                        .frame(height: 0.5)
-                }
-            } else if presentation == .document && horizontalSizeClass == .compact {
-                HStack(spacing: 8) {
-                    modeSegmentedPill(compact: true)
-                    Spacer(minLength: 4)
-                    if mode != .mindMap, !headings.isEmpty {
-                        Button {
-                            foundation.toggleInspector(.outline, forDocumentURL: url)
-                        } label: {
-                            Image(systemName: "list.bullet.indent")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(appearance.theme.ink)
-                                .frame(width: 32, height: 32)
-                                .background(Circle().fill(appearance.theme.surface))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Outline"))
-                        .popover(
-                            isPresented: Binding(
-                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
-                                set: { isPresented in
-                                    if isPresented {
-                                        foundation.setInspector(.outline, forDocumentURL: url)
-                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
-                                        foundation.closeInspector()
-                                    }
-                                }
-                            )
-                        ) {
-                            outlinePopover
-                        }
-                    }
-
-                    Button {
-                        showsLocalGraph.toggle()
-                    } label: {
-                        Image(systemName: "circle.hexagongrid")
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(appearance.theme.ink)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(appearance.theme.surface))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Local Graph"))
-                    .accessibilityIdentifier("leafspan.markdown.localGraph")
-                    .popover(isPresented: $showsLocalGraph) {
-                        IPadLocalGraphPopover(
-                            centerURL: url,
-                            centerTitle: url.deletingPathExtension().lastPathComponent,
-                            markdown: document.draft,
-                            workspaceRoot: workspace.root,
-                            markdownDocuments: workspace.markdownDocuments,
-                            tagIndex: workspace.tagIndex,
-                            accentColor: appearance.theme.accent,
-                            onSelectPath: { path in
-                                showsLocalGraph = false
-                                workspace.selectDocument(at: URL(fileURLWithPath: path))
-                            }
-                        )
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(appearance.theme.sidebarCanvas)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(appearance.theme.hairline)
-                        .frame(height: 0.5)
-                }
-            }
-        }
-        .toolbar {
-            if presentation == .document && horizontalSizeClass != .compact {
-                ToolbarItem(placement: .principal) {
-                    modeSegmentedPill(compact: horizontalSizeClass == .compact)
-                }
-
-                if mode != .mindMap, !headings.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            foundation.toggleInspector(.outline, forDocumentURL: url)
-                        } label: {
-                            Image(systemName: "list.bullet.indent")
-                        }
-                        .accessibilityLabel(String(localized: "Outline"))
-                        .popover(
-                            isPresented: Binding(
-                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
-                                set: { isPresented in
-                                    if isPresented {
-                                        foundation.setInspector(.outline, forDocumentURL: url)
-                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
-                                        foundation.closeInspector()
-                                    }
-                                }
-                            )
-                        ) {
-                            outlinePopover
-                        }
-                    }
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showsLocalGraph.toggle()
-                    } label: {
-                        Image(systemName: "circle.hexagongrid")
-                    }
-                    .accessibilityLabel(String(localized: "Local Graph"))
-                    .accessibilityIdentifier("leafspan.markdown.localGraph")
-                    .popover(isPresented: $showsLocalGraph) {
-                        IPadLocalGraphPopover(
-                            centerURL: url,
-                            centerTitle: url.deletingPathExtension().lastPathComponent,
-                            markdown: document.draft,
-                            workspaceRoot: workspace.root,
-                            markdownDocuments: workspace.markdownDocuments,
-                            tagIndex: workspace.tagIndex,
-                            accentColor: appearance.theme.accent,
-                            onSelectPath: { path in
-                                showsLocalGraph = false
-                                workspace.selectDocument(at: URL(fileURLWithPath: path))
-                            }
-                        )
-                    }
-                }
-            }
-        }
-        .task(id: document.draft) {
-            let source = document.draft
-            if source.count <= 4_000 {
-                cachedHeadings = LeafspanMarkdownParser.headings(in: source)
-            } else {
-                try? await Task.sleep(for: .milliseconds(120))
-                guard !Task.isCancelled else { return }
-                let parsed = await Task.detached(priority: .utility) {
-                    LeafspanMarkdownParser.headings(in: source)
-                }.value
-                guard !Task.isCancelled else { return }
-                cachedHeadings = parsed
-            }
-        }
-        .onChange(of: document.revision) { _, _ in
-            scheduleAutosave()
-        }
-        .alert(
-            String(localized: "Unable to Save Document"),
-            isPresented: $saveFailed
-        ) {
-            Button(String(localized: "OK"), role: .cancel) {}
-        }
-        .alert(
-            String(localized: "External Change Detected"),
-            isPresented: Binding(
-                get: { conflictCopyFilename != nil },
-                set: { if !$0 { conflictCopyFilename = nil } }
-            )
-        ) {
-            Button(String(localized: "OK"), role: .cancel) {}
-        } message: {
-            if let conflictCopyFilename {
-                Text("This file changed on disk, so your edits were saved as a conflict copy: \(conflictCopyFilename).")
-            }
-        }
-        .focusedSceneValue(
-            \.leafspanDocumentCommands,
-            isActive ? documentCommandActions : nil
-        )
-        .onDisappear {
-            autosaveTask?.cancel()
-            if document.isDirty && !loadFailed {
-                save()
-            }
-            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
-            mindMapUndoTarget.apply = nil
-            commandTarget.clear()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
-                autosaveTask?.cancel()
-                save()
-            }
-        }
-    }
-
-    private func modeSegmentedPill(compact: Bool) -> some View {
-        let modes: [IPadMarkdownMode] = [.read, .edit, .mindMap]
-        return HStack(spacing: 2) {
-            ForEach(modes, id: \.self) { candidate in
-                let isSelected = candidate == mode
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                        setMode(candidate)
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: candidate.symbolName)
-                            .font(.system(size: compact ? 12 : 12.5, weight: .semibold))
-                        if !compact || isSelected {
-                            Text(candidate.title)
-                                .font(.system(size: compact ? 12 : 13, weight: isSelected ? .semibold : .medium))
-                        }
-                    }
-                    .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.secondaryInk)
-                    .padding(.horizontal, compact ? 10 : 12)
-                    .padding(.vertical, compact ? 5 : 6)
-                    .background {
-                        if isSelected {
-                            Capsule(style: .continuous)
-                                .fill(appearance.theme.canvas)
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.5)
-                                )
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(candidate.title)
-                .accessibilityIdentifier("leafspan.markdown.mode.\(String(describing: candidate))")
-            }
-        }
-        .padding(3)
-        .background(
-            Capsule(style: .continuous)
-                .fill(appearance.theme.surface)
-        )
-        .disabled(loadFailed)
-    }
-
-    @ViewBuilder
-    private var markdownTextEditorView: some View {
-        let draftBinding = Binding(
-            get: { document.draft },
-            set: { document.updateDraft($0) }
-        )
-        if #available(iOS 18.0, *) {
-            let selectionBinding = Binding<TextSelection?>(
-                get: { editorSelectionBox as? TextSelection },
-                set: { newValue in
-                    guard (editorSelectionBox as? TextSelection) != newValue else { return }
-                    editorSelectionBox = newValue
-                }
-            )
-            TextEditor(text: draftBinding, selection: selectionBinding)
-        } else {
-            TextEditor(text: draftBinding)
-        }
-    }
-
-    private var editorSurface: some View {
-        ZStack(alignment: .bottom) {
-            markdownTextEditorView
-            .font(appearance.bodyFont())
-            .foregroundStyle(appearance.theme.ink)
-            .lineSpacing(appearance.readingScale.lineSpacing - 1)
-            .scrollContentBackground(.hidden)
-            .frame(maxWidth: 760)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 24)
-            .padding(.top, 16)
-            .padding(.bottom, 76)
-            .background(appearance.theme.canvas)
-            .accessibilityLabel(String(localized: "Markdown Editor"))
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            Button { performMarkdownUndo() } label: { Image(systemName: "arrow.uturn.backward") }
-                                .disabled(markdownUndoStack.isEmpty && undoManager?.canUndo != true)
-                            Button { performMarkdownRedo() } label: { Image(systemName: "arrow.uturn.forward") }
-                                .disabled(markdownRedoStack.isEmpty && undoManager?.canRedo != true)
-                            Divider().frame(height: 16)
-                            Button("H2") { appendMarkdownSnippet("\n## ") }
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            Button { appendMarkdownSnippet("**text**") } label: { Image(systemName: "bold") }
-                            Button { appendMarkdownSnippet("*text*") } label: { Image(systemName: "italic") }
-                            Button { appendMarkdownSnippet("\n- [ ] ") } label: { Image(systemName: "checklist") }
-                            Button { appendMarkdownSnippet("\n> ") } label: { Image(systemName: "text.quote") }
-                            Button { appendMarkdownSnippet("`code`") } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
-                            Button { appendMarkdownSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
-                            Button { insertLinkedSketch() } label: { Image(systemName: "pencil.and.scribble") }
-                            Button { showsAssetPicker = true } label: { Image(systemName: "photo.on.rectangle.angled") }
-                                .accessibilityLabel(String(localized: "Insert Existing Sketch / Image"))
-                        }
-                        .foregroundStyle(appearance.theme.ink)
-                    }
-                    Spacer()
-                    Button {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                    }
-                    .accessibilityLabel(String(localized: "Hide Keyboard"))
-                }
-            }
-
-            editorQuickInsertBar
-                .padding(.bottom, 16)
-                .padding(.horizontal, 16)
-        }
-        .overlay {
-            if isCitationDropTargeted {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .padding(8)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: String.self) { items, _ in
-            handleDroppedCitation(items)
-        } isTargeted: { targeted in
-            isCitationDropTargeted = targeted
-        }
-        .sheet(isPresented: $showsAssetPicker) {
-            IPadMarkdownAssetPickerSheet(
-                documents: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten || $0.kind == .image },
-                onSelect: { chosen, openInSplit in
-                    insertExistingAsset(chosen, openInSplit: openInSplit)
-                }
-            )
-        }
-    }
-
-    private var editorQuickInsertBar: some View {
-        IPadFloatingGlassPill(cornerRadius: 16) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    Button {
-                        performMarkdownUndo()
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle((!markdownUndoStack.isEmpty || undoManager?.canUndo == true) ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(minWidth: 36, minHeight: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(markdownUndoStack.isEmpty && undoManager?.canUndo != true)
-                    .accessibilityLabel(String(localized: "Undo"))
-
-                    Button {
-                        performMarkdownRedo()
-                    } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle((!markdownRedoStack.isEmpty || undoManager?.canRedo == true) ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(minWidth: 36, minHeight: 38)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(markdownRedoStack.isEmpty && undoManager?.canRedo != true)
-                    .accessibilityLabel(String(localized: "Redo"))
-
-                    Rectangle()
-                        .fill(appearance.theme.hairline)
-                        .frame(width: 1, height: 18)
-                        .padding(.horizontal, 2)
-
-                    quickInsertButton(label: "H1", snippet: "\n# ")
-                    quickInsertButton(label: "H2", snippet: "\n## ")
-                    quickInsertButton(symbol: "bold", snippet: "**text**", accessibility: String(localized: "Bold"))
-                    quickInsertButton(symbol: "italic", snippet: "*text*", accessibility: String(localized: "Italic"))
-                    quickInsertButton(symbol: "text.quote", snippet: "\n> ", accessibility: String(localized: "Quote"))
-                    quickInsertButton(symbol: "chevron.left.forwardslash.chevron.right", snippet: "\n```\n\n```\n", accessibility: String(localized: "Code Block"))
-                    quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
-                    quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
-                    quickInsertButton(symbol: "link.badge.plus", snippet: "[[]]", accessibility: String(localized: "Wiki Link"))
-                    Menu {
-                        Button {
-                            insertLinkedSketch(template: .flowchart)
-                        } label: {
-                            Label(String(localized: "Flowchart"), systemImage: "point.3.connected.trianglepath.dotted")
-                        }
-                        Button {
-                            insertLinkedSketch(template: .blank)
-                        } label: {
-                            Label(String(localized: "Blank"), systemImage: "pencil.and.scribble")
-                        }
-                        Divider()
-                        Button {
-                            showsAssetPicker = true
-                        } label: {
-                            Label(String(localized: "Insert Existing Sketch / Image…"), systemImage: "photo.on.rectangle.angled")
-                        }
-                    } label: {
-                        Image(systemName: "pencil.and.scribble")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(appearance.theme.accent)
-                            .frame(minWidth: 40, minHeight: 38)
-                            .contentShape(Rectangle())
-                    } primaryAction: {
-                        insertLinkedSketch(template: .flowchart)
-                    }
-                    .accessibilityLabel(String(localized: "Insert Sketch"))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-            }
-            .frame(maxWidth: 460)
-        }
-    }
-
-    private func quickInsertButton(label: String, snippet: String) -> some View {
-        Button {
-            appendMarkdownSnippet(snippet)
-        } label: {
-            Text(label)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(appearance.theme.ink)
-                .frame(minWidth: 40, minHeight: 38)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func quickInsertButton(symbol: String, snippet: String, accessibility: String) -> some View {
-        Button {
-            appendMarkdownSnippet(snippet)
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(appearance.theme.ink)
-                .frame(minWidth: 40, minHeight: 38)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibility)
-    }
-
-    private func pushMarkdownUndoSnapshot(_ text: String) {
-        if markdownUndoStack.last != text {
-            markdownUndoStack.append(text)
-            if markdownUndoStack.count > 40 {
-                markdownUndoStack.removeFirst(markdownUndoStack.count - 40)
-            }
-        }
-        markdownRedoStack.removeAll()
-    }
-
-    private func performMarkdownUndo() {
-        if let prev = markdownUndoStack.popLast() {
-            markdownRedoStack.append(document.draft)
-            document.updateDraft(prev)
-        } else {
-            undoManager?.undo()
-        }
-    }
-
-    private func performMarkdownRedo() {
-        if let next = markdownRedoStack.popLast() {
-            markdownUndoStack.append(document.draft)
-            document.updateDraft(next)
-        } else {
-            undoManager?.redo()
-        }
-    }
-
-    private func appendMarkdownSnippet(_ snippet: String) {
-        let current = document.draft
-        pushMarkdownUndoSnapshot(current)
-        if #available(iOS 18.0, *),
-           let selection = editorSelectionBox as? TextSelection,
-           case .selection(let range) = selection.indices,
-           range.lowerBound >= current.startIndex,
-           range.upperBound <= current.endIndex {
-            var updated = current
-            var adjustedSnippet = snippet
-            if adjustedSnippet.hasPrefix("\n") {
-                if range.lowerBound == current.startIndex {
-                    adjustedSnippet = String(adjustedSnippet.dropFirst())
-                } else if current[current.index(before: range.lowerBound)] == "\n" {
-                    adjustedSnippet = String(adjustedSnippet.dropFirst())
-                }
-            }
-            let prefixOffset = current.distance(from: current.startIndex, to: range.lowerBound)
-            updated.replaceSubrange(range, with: adjustedSnippet)
-            document.updateDraft(updated)
-            let newOffset = min(updated.count, prefixOffset + adjustedSnippet.count)
-            let newIndex = updated.index(updated.startIndex, offsetBy: newOffset)
-            editorSelectionBox = TextSelection(insertionPoint: newIndex)
-            return
-        }
-        if snippet.hasPrefix("\n") && (current.isEmpty || current.hasSuffix("\n")) {
-            document.updateDraft(current + String(snippet.dropFirst()))
-        } else {
-            document.updateDraft(current + snippet)
-        }
-    }
-
-    private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {
-        if asset.kind == .handwritten {
-            let embed = "\n![[\(asset.url.lastPathComponent)]]\n"
-            appendMarkdownSnippet(embed)
-            if openInSplit {
-                foundation.activateCompanion(asset)
-            }
-        } else {
-            let baseDir = url.deletingLastPathComponent().standardizedFileURL.path
-            let assetPath = asset.url.standardizedFileURL.path
-            let relPath: String
-            let prefix = baseDir.hasSuffix("/") ? baseDir : baseDir + "/"
-            if assetPath.hasPrefix(prefix) {
-                relPath = String(assetPath.dropFirst(prefix.count))
-            } else {
-                relPath = asset.url.lastPathComponent
-            }
-            let encoded = relPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? relPath
-            let embed = "\n![\(asset.name)](\(encoded))\n"
-            appendMarkdownSnippet(embed)
-            if openInSplit {
-                foundation.activateCompanion(asset)
-            }
-        }
-    }
-
-    private func insertLinkedSketch(template: LeafspanHandwrittenStarterTemplate = .flowchart) {
-        let suffix = template == .flowchart ? " Flowchart" : " Sketch"
-        let baseTitle = url.deletingPathExtension().lastPathComponent + suffix
-        let folder = url.deletingLastPathComponent()
-        Task {
-            if let created = await workspace.createNewHandwrittenNote(
-                title: baseTitle,
-                canvasMode: .infinite,
-                paperPreset: .infinite,
-                orientation: .landscape,
-                starterTemplate: template,
-                inDirectory: folder,
-                selectImmediately: false
-            ) {
-                let embedLine = "\n![[\(created.url.lastPathComponent)]]\n"
-                appendMarkdownSnippet(embedLine)
-                foundation.activateCompanion(created)
-            }
-        }
-    }
-
-    private var outlinePopover: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(headings.enumerated()), id: \.element.id) { idx, heading in
-                        Button {
-                            foundation.closeInspector()
-                            if mode != .read {
-                                setMode(.read)
-                            }
-                            scrollToHeadingID = idx
-                        } label: {
-                            HStack(spacing: 8) {
-                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                    .fill(heading.level == 1 ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.45))
-                                    .frame(width: 3, height: heading.level == 1 ? 16 : 12)
-
-                                Text(heading.title)
-                                    .font(heading.level == 1 ? .subheadline.weight(.semibold) : .subheadline)
-                                    .foregroundStyle(appearance.theme.ink)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.leading, CGFloat(max(0, heading.level - 1)) * 14)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget, alignment: .leading)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(12)
-            }
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Outline"))
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .adaptivePopoverFrame(width: 300, height: 380)
-    }
-
-    private var readerSurface: some View {
-        IPadEditorialMarkdownReader(
-            markdown: document.draft,
-            sourceURL: url,
-            scrollToHeadingID: $scrollToHeadingID,
-            onToggleTaskOccurrence: { index in
-                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
-                    document.updateDraft(updated)
-                }
-            },
-            onOpenLeafnote: { targetDoc in
-                workspace.selectedDocument = targetDoc
-            },
-            onSplitLeafnote: { targetDoc in
-                foundation.activateCompanion(targetDoc)
-            },
-            onExpand: {
-                expandedRichBlock = $0
-            }
-        )
-        .environment(
-            \.openURL,
-            OpenURLAction { link in
-                if onOpenLink?(link) == true {
-                    return .handled
-                }
-                if openInternalNoteLink(link) {
-                    return .handled
-                }
-                return .systemAction
-            }
-        )
-        .overlay {
-            if isCitationDropTargeted {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .padding(8)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: String.self) { items, _ in
-            handleDroppedCitation(items)
-        } isTargeted: { targeted in
-            isCitationDropTargeted = targeted
-        }
-    }
-
-    private func handleDroppedCitation(_ items: [String]) -> Bool {
-        guard loadedURL == url, !loadFailed else { return false }
-        let merged = items
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("leafspan-mindmap-node:") }
-            .joined(separator: "\n\n")
-        guard !merged.isEmpty else { return false }
-        let prefix = document.draft.isEmpty ? "" : (document.draft.hasSuffix("\n\n") ? "" : (document.draft.hasSuffix("\n") ? "\n" : "\n\n"))
-        appendMarkdownSnippet(prefix + merged + "\n")
-        onActivate?()
-        return true
-    }
-
-    private func openInternalNoteLink(_ link: URL) -> Bool {
-        if link.scheme == "leafspan-wikilink" {
-            let hostPart = link.host?.removingPercentEncoding ?? ""
-            let pathPart = link.path.removingPercentEncoding ?? ""
-            let combined: String
-            if !hostPart.isEmpty && !pathPart.isEmpty {
-                combined = hostPart + pathPart
-            } else {
-                combined = !hostPart.isEmpty ? hostPart : pathPart
-            }
-            let targetName = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-            guard !targetName.isEmpty else { return false }
-            let matchedByRelativePath: LeafspanDocument? = {
-                guard targetName.contains("/") else { return nil }
-                let normalizedTarget = targetName.lowercased()
-                return workspace.flattenedOpenableDocuments.first { doc in
-                    let stdPath = doc.url.standardizedFileURL.path.lowercased()
-                    return stdPath.hasSuffix("/" + normalizedTarget)
-                        || stdPath.hasSuffix("/" + normalizedTarget + ".md")
-                        || stdPath.hasSuffix("/" + normalizedTarget + ".markdown")
-                        || stdPath.hasSuffix("/" + normalizedTarget + ".pdf")
-                        || stdPath.hasSuffix("/" + normalizedTarget + ".leafnote")
-                }
-            }()
-            if let match = matchedByRelativePath ?? workspace.flattenedOpenableDocuments.first(where: {
-                $0.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
-                    || $0.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
-            }) {
-                if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
-                    foundation.updateSession(document: match) { session in
-                        session.viewport.page = max(1, nav.page)
-                    }
-                } else if match.kind == .handwritten, let page = leafnotePageNumber(from: link) {
-                    foundation.updateSession(document: match) { session in
-                        session.viewport.page = page
-                    }
-                }
-                workspace.selectedDocument = match
-                return true
-            }
-            return false
-        }
-        if link.isFileURL || link.scheme == nil {
-            let cleanPath = link.path
-            let candidate = url.deletingLastPathComponent().appendingPathComponent(cleanPath).standardizedFileURL
-            let rootResolved: URL? = workspace.root.flatMap { root in
-                let rel = cleanPath.hasPrefix("/") ? String(cleanPath.dropFirst()) : cleanPath
-                return root.appendingPathComponent(rel).standardizedFileURL
-            }
-            let matchedDoc = workspace.document(at: candidate) ?? rootResolved.flatMap { workspace.document(at: $0) }
-            if let match = matchedDoc {
-                if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
-                    foundation.updateSession(document: match) { session in
-                        session.viewport.page = max(1, nav.page)
-                    }
-                } else if match.kind == .handwritten, let page = leafnotePageNumber(from: link) {
-                    foundation.updateSession(document: match) { session in
-                        session.viewport.page = page
-                    }
-                }
-                workspace.selectedDocument = match
-                return true
-            }
-        }
-        return false
-    }
-
-    private func leafnotePageNumber(from link: URL) -> Int? {
-        guard let fragment = link.fragment?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !fragment.isEmpty else {
-            return nil
-        }
-        let digits: Substring
-        if fragment.hasPrefix("page-") {
-            digits = fragment.dropFirst("page-".count)
-        } else if fragment.hasPrefix("page=") {
-            digits = fragment.dropFirst("page=".count)
-        } else {
-            return nil
-        }
-        guard let page = Int(digits), page > 0 else { return nil }
-        return page
-    }
-
-    private var documentCommandActions: IPadDocumentCommandActions {
-        commandTarget.save = save
-        commandTarget.toggleEditing = toggleEditingMode
-        commandTarget.toggleSplit = toggleSplitMode
-        commandTarget.toggleMindMap = toggleMindMapMode
-        return IPadDocumentCommandActions(
-            target: commandTarget,
-            canSave: document.isDirty && !loadFailed
-        )
-    }
-
-    private func setMode(_ newMode: IPadMarkdownMode) {
-        guard !loadFailed else { return }
-        onActivate?()
-        expandedRichBlock = nil
-        mode = newMode
-        onPresentationModeChange?(newMode.sharedMode)
-    }
-
-    private func toggleEditingMode() {
-        setMode(mode == .edit ? .read : .edit)
-    }
-
-    private func toggleSplitMode() {
-        setMode(mode == .split ? .read : .split)
-    }
-
-    private func toggleMindMapMode() {
-        setMode(mode == .mindMap ? .read : .mindMap)
-    }
-
-    private func configureMindMapUndoTarget() {
-        mindMapUndoTarget.apply = { transaction in
-            document.updateDraft(transaction.afterSource)
-            mindMapSelectionRequest = transaction.afterSelectionID
-        }
-    }
-
-    private func commitMindMapTransaction(
-        _ transaction: LeafspanMindMapEditTransaction
-    ) {
-        mindMapUndoTarget.registerUndo(
-            for: transaction,
-            undoManager: undoManager,
-            actionName: mindMapUndoActionName(transaction.action)
-        )
-        document.updateDraft(transaction.afterSource)
-        mindMapSelectionRequest = transaction.afterSelectionID
-    }
-
-    private func mindMapUndoActionName(
-        _ action: LeafspanMindMapEditAction
-    ) -> String {
-        switch action {
-        case .createMap:
-            return String(localized: "Create Mind Map")
-        case .addChild, .addSibling:
-            return String(localized: "Add Mind Map Node")
-        case .rename:
-            return String(localized: "Rename Mind Map Node")
-        case .move:
-            return String(localized: "Move Mind Map Node")
-        case .promote, .demote:
-            return String(localized: "Change Mind Map Level")
-        case .deleteNode:
-            return String(localized: "Delete Mind Map Node")
-        case .deleteBranch:
-            return String(localized: "Delete Mind Map Branch")
-        case .edit:
-            return String(localized: "Edit Mind Map")
-        }
-    }
-
-    private func applyPendingReference() {
-        guard loadedURL == url, !loadFailed,
-              let insertionRequest,
-              let reference = insertionRequest.wrappedValue,
-              !reference.isEmpty else { return }
-
-        let separator: String
-        if document.draft.isEmpty {
-            separator = ""
-        } else if document.draft.hasSuffix("\n\n") {
-            separator = ""
-        } else if document.draft.hasSuffix("\n") {
-            separator = "\n"
-        } else {
-            separator = "\n\n"
-        }
-        document.updateDraft(document.draft + separator + reference + "\n")
-        insertionRequest.wrappedValue = nil
-        setMode(.edit)
-    }
-
-    private func scheduleAutosave() {
-        autosaveTask?.cancel()
-        guard document.isDirty, !loadFailed else { return }
-
-        autosaveTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(650))
-            guard !Task.isCancelled, document.isDirty, !loadFailed else { return }
-            save()
-        }
-    }
-
-    private func save() {
-        let snapshot = document
-        let targetURL = url
-        let previousSave = saveInFlightTask
-        saveInFlightTask = Task { @MainActor in
-            await previousSave?.value
-            do {
-                let saved = try await Task.detached(priority: .utility) {
-                    try LeafspanMarkdownFileIO.save(snapshot)
-                }.value
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
-                if document.revision == snapshot.revision {
-                    document = saved
-                }
-                if let conflictURL = saved.lastConflictCopyURL {
-                    conflictCopyFilename = conflictURL.lastPathComponent
-                    workspace.refresh()
-                }
-                saveFailed = false
-            } catch {
-                saveFailed = true
-            }
-        }
-    }
-}
-
 
 private struct PDFFilePreview: View {
     let url: URL
@@ -2078,124 +987,33 @@ private struct PDFFilePreview: View {
     }
 
     private var pdfOutlinePopover: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(pdfOutlineItems) { item in
-                        Button {
-                            foundation.closeInspector()
-                            currentPage = item.pageNumber
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(item.title)
-                                    .font(item.level == 0 ? .subheadline.weight(.semibold) : .subheadline)
-                                    .foregroundStyle(appearance.theme.ink)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Spacer(minLength: 8)
-                                Text("\(item.pageNumber)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(appearance.theme.mutedInk)
-                            }
-                            .padding(.leading, CGFloat(min(item.level, 3)) * 14)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(12)
+        IPadPDFOutlineSheet(
+            items: pdfOutlineItems,
+            theme: appearance.theme,
+            onSelectPage: { page in
+                foundation.closeInspector()
+                currentPage = page
             }
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Outline"))
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .adaptivePopoverFrame(width: 320, height: 420)
+        )
     }
 
     private func pdfSearchPopover(for doc: PDFDocument) -> some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(appearance.theme.mutedInk)
-                    TextField(String(localized: "Search in PDF…"), text: $pdfSearchQuery)
-                        .textFieldStyle(.plain)
-                        .submitLabel(.search)
-                        .onSubmit {
-                            runPDFSearch(in: doc, query: pdfSearchQuery)
-                        }
-                    if !pdfSearchQuery.isEmpty {
-                        Button {
-                            pdfSearchQuery = ""
-                            pdfSearchHits = []
-                            focusedSelection = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(appearance.theme.mutedInk)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .padding(12)
-
-                Divider()
-
-                if pdfSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Spacer()
-                    Text(String(localized: "Type keywords to search this PDF"))
-                        .font(.subheadline)
-                        .foregroundStyle(appearance.theme.mutedInk)
-                    Spacer()
-                } else if pdfSearchHits.isEmpty {
-                    Spacer()
-                    Text(String(localized: "No matches found"))
-                        .font(.subheadline)
-                        .foregroundStyle(appearance.theme.mutedInk)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(pdfSearchHits) { hit in
-                                Button {
-                                    currentPage = hit.pageNumber
-                                    focusedSelection = hit.selection
-                                    showsPDFSearch = false
-                                } label: {
-                                    HStack(alignment: .top, spacing: 10) {
-                                        Text(hit.excerpt)
-                                            .font(.subheadline)
-                                            .foregroundStyle(appearance.theme.ink)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                        Spacer(minLength: 8)
-                                        Text("p.\(hit.pageNumber)")
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundStyle(appearance.theme.accent)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(appearance.theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(12)
-                    }
-                }
+        IPadPDFSearchSheet(
+            query: $pdfSearchQuery,
+            hits: pdfSearchHits,
+            theme: appearance.theme,
+            onSearch: { runPDFSearch(in: doc, query: $0) },
+            onClear: {
+                pdfSearchQuery = ""
+                pdfSearchHits = []
+                focusedSelection = nil
+            },
+            onSelectHit: { hit in
+                currentPage = hit.pageNumber
+                focusedSelection = hit.selection
+                showsPDFSearch = false
             }
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Search PDF"))
-            .navigationBarTitleDisplayMode(.inline)
-            .onChange(of: pdfSearchQuery) { _, newValue in
-                runPDFSearch(in: doc, query: newValue)
-            }
-        }
-        .adaptivePopoverFrame(width: 340, height: 420)
+        )
     }
 
     private func runPDFSearch(in doc: PDFDocument, query: String) {
@@ -2243,133 +1061,47 @@ private struct PDFFilePreview: View {
     }
 
     private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
-        NavigationStack {
-            Group {
-                if pdfHighlights.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "highlighter")
-                            .font(.system(size: 28, weight: .light))
-                            .foregroundStyle(appearance.theme.mutedInk)
-                        Text(String(localized: "No highlights yet"))
-                            .font(.subheadline)
-                            .foregroundStyle(appearance.theme.secondaryInk)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(pdfHighlights) { item in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Button {
-                                        currentPage = item.pageNumber
-                                        selectedAnnotation = IPadSelectedPDFAnnotation(
-                                            page: item.page,
-                                            annotation: item.annotation,
-                                            excerpt: item.excerpt
-                                        )
-                                        showsPDFHighlights = false
-                                    } label: {
-                                        HStack(alignment: .top, spacing: 8) {
-                                            Image(systemName: item.typeSymbolName)
-                                                .font(.system(size: 12, weight: .semibold))
-                                                .foregroundStyle(Color(uiColor: item.color).opacity(0.95))
-                                                .frame(width: 18, height: 18)
-                                                .padding(.top, 2)
-                                            VStack(alignment: .leading, spacing: 3) {
-                                                Text(item.excerpt)
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(appearance.theme.ink)
-                                                    .lineLimit(3)
-                                                    .multilineTextAlignment(.leading)
-                                                if let note = item.noteContents, !note.isEmpty {
-                                                    Text(note)
-                                                        .font(.caption)
-                                                        .foregroundStyle(appearance.theme.accent)
-                                                        .lineLimit(2)
-                                                        .multilineTextAlignment(.leading)
-                                                }
-                                                Text("p.\(item.pageNumber)")
-                                                    .font(.caption2.monospacedDigit())
-                                                    .foregroundStyle(appearance.theme.mutedInk)
-                                            }
-                                            Spacer(minLength: 4)
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        editingPDFNoteText = item.annotation.contents ?? ""
-                                        editingPDFNoteTarget = IPadPDFNoteDraft(
-                                            page: item.page,
-                                            existingAnnotation: item.annotation,
-                                            excerpt: item.excerpt
-                                        )
-                                        showsPDFHighlights = false
-                                    } label: {
-                                        Image(systemName: "note.text")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(appearance.theme.secondaryInk)
-                                            .frame(width: 28, height: 30)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Edit Note"))
-
-                                    Button {
-                                        sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber)
-                                        showsPDFHighlights = false
-                                    } label: {
-                                        Image(systemName: "quote.bubble")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(appearance.theme.accent)
-                                            .frame(width: 28, height: 30)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .draggable(formattedPDFCitation(excerpt: item.excerpt, pageNumber: item.pageNumber))
-                                    .accessibilityLabel(String(localized: "Quote to Note"))
-
-                                    Button(role: .destructive) {
-                                        item.page.removeAnnotation(item.annotation)
-                                        pushPDFUndo(.removed([(item.page, item.annotation)]))
-                                        if selectedAnnotation?.annotation === item.annotation {
-                                            selectedAnnotation = nil
-                                        }
-                                        pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
-                                        savePDFAnnotations(doc)
-                                        showPDFStatus(String(localized: "Markup removed"))
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption)
-                                            .foregroundStyle(.red.opacity(0.8))
-                                            .frame(width: 28, height: 30)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Delete"))
-                                }
-                                .padding(10)
-                                .background(appearance.theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                        }
-                        .padding(12)
-                    }
+        IPadPDFHighlightsSheet(
+            highlights: pdfHighlights,
+            theme: appearance.theme,
+            formatCitation: { formattedPDFCitation(excerpt: $0, pageNumber: $1) },
+            onSelectHighlight: { item in
+                currentPage = item.pageNumber
+                selectedAnnotation = IPadSelectedPDFAnnotation(
+                    page: item.page,
+                    annotation: item.annotation,
+                    excerpt: item.excerpt
+                )
+                showsPDFHighlights = false
+            },
+            onEditNote: { item in
+                editingPDFNoteText = item.annotation.contents ?? ""
+                editingPDFNoteTarget = IPadPDFNoteDraft(
+                    page: item.page,
+                    existingAnnotation: item.annotation,
+                    excerpt: item.excerpt
+                )
+                showsPDFHighlights = false
+            },
+            onQuoteToNote: { item in
+                sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber)
+                showsPDFHighlights = false
+            },
+            onDeleteHighlight: { item in
+                item.page.removeAnnotation(item.annotation)
+                pushPDFUndo(.removed([(item.page, item.annotation)]))
+                if selectedAnnotation?.annotation === item.annotation {
+                    selectedAnnotation = nil
                 }
+                pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
+                savePDFAnnotations(doc)
+                showPDFStatus(String(localized: "Markup removed"))
+            },
+            onCopyAll: {
+                copyAllHighlightsAsMarkdown()
+                showsPDFHighlights = false
             }
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Highlights"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !pdfHighlights.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(String(localized: "Copy All")) {
-                            copyAllHighlightsAsMarkdown()
-                            showsPDFHighlights = false
-                        }
-                        .font(.subheadline.weight(.medium))
-                    }
-                }
-            }
-        }
-        .adaptivePopoverFrame(width: 340, height: 420)
+        )
     }
 
     private func copyAllHighlightsAsMarkdown() {
@@ -2498,285 +1230,78 @@ private struct PDFFilePreview: View {
     }
 
     private func pdfInkToolbar(in doc: PDFDocument) -> some View {
-        let swatches: [(idx: Int, preview: Color)] = [
-            (0, Color(red: 0.12, green: 0.15, blue: 0.20)),
-            (1, .blue),
-            (2, .red),
-            (3, .orange),
-        ]
-        return ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                Button {
-                    pdfInkTool = .pen
-                } label: {
-                    Image(systemName: "pencil.tip")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(pdfInkTool == .pen ? appearance.theme.accent : appearance.theme.secondaryInk)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(pdfInkTool == .pen ? appearance.theme.selectionFill : Color.clear))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Pen"))
-
-                Button {
-                    pdfInkTool = .marker
-                } label: {
-                    Image(systemName: "highlighter")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(pdfInkTool == .marker ? appearance.theme.accent : appearance.theme.secondaryInk)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(pdfInkTool == .marker ? appearance.theme.selectionFill : Color.clear))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Marker"))
-
-                Button {
-                    pdfInkTool = .eraser
-                } label: {
-                    Image(systemName: "eraser")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(pdfInkTool == .eraser ? appearance.theme.accent : appearance.theme.secondaryInk)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(pdfInkTool == .eraser ? appearance.theme.selectionFill : Color.clear))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Eraser"))
-            }
-
-            if pdfInkTool != .eraser {
-                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-
-                HStack(spacing: 7) {
-                    ForEach(swatches, id: \.idx) { swatch in
-                        Button {
-                            pdfInkColorIndex = swatch.idx
-                        } label: {
-                            Circle()
-                                .fill(swatch.preview)
-                                .frame(width: 20, height: 20)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(appearance.theme.accent, lineWidth: pdfInkColorIndex == swatch.idx ? 2.2 : 0)
-                                        .padding(-2.5)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            if pdfInkTool == .pen {
-                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-                HStack(spacing: 4) {
-                    ForEach(0..<2, id: \.self) { tier in
-                        Button {
-                            pdfInkWidthTier = tier
-                        } label: {
-                            Circle()
-                                .fill(pdfInkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
-                                .frame(width: 26, height: 26)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-
-            Button {
+        IPadPDFInkToolbar(
+            tool: $pdfInkTool,
+            colorIndex: $pdfInkColorIndex,
+            widthTier: $pdfInkWidthTier,
+            pencilOnly: $pdfInkPencilOnly,
+            isPDFPaneActive: isPDFPaneActive,
+            canUndo: !pdfUndoStack.isEmpty,
+            canRedo: !pdfRedoStack.isEmpty,
+            theme: appearance.theme,
+            onTogglePencilOnly: {
                 pdfInkPencilOnly.toggle()
                 showPDFStatus(
                     pdfInkPencilOnly
                         ? String(localized: "Apple Pencil only · Finger scrolls")
                         : String(localized: "Finger drawing enabled")
                 )
-            } label: {
-                Image(systemName: pdfInkPencilOnly ? "applepencil" : "hand.draw")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(pdfInkPencilOnly ? appearance.theme.accent : appearance.theme.secondaryInk)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(pdfInkPencilOnly ? appearance.theme.selectionFill : Color.clear))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Draw with Finger"))
-
-            Button {
-                undoLastPDFAnnotation(in: doc)
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(pdfUndoStack.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .disabled(pdfUndoStack.isEmpty)
-            .conditionalKeyboardShortcut(isPDFPaneActive, "z", modifiers: .command)
-            .accessibilityLabel(String(localized: "Undo"))
-
-            Button {
-                redoLastPDFAnnotation(in: doc)
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(pdfRedoStack.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .disabled(pdfRedoStack.isEmpty)
-            .conditionalKeyboardShortcut(isPDFPaneActive, "z", modifiers: [.command, .shift])
-            .accessibilityLabel(String(localized: "Redo"))
-
-            Button {
-                clearCurrentPageInk(in: doc)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.red.opacity(0.85))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Clear Page Ink"))
-
-            Button {
+            },
+            onUndo: { undoLastPDFAnnotation(in: doc) },
+            onRedo: { redoLastPDFAnnotation(in: doc) },
+            onClearPageInk: { clearCurrentPageInk(in: doc) },
+            onDone: {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                     isPDFInkMode = false
                 }
-            } label: {
-                Text(String(localized: "Done"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(appearance.theme.accent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        }
-        .scrollDisabled(horizontalSizeClass != .compact)
-        .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
-        .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
-        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.8))
-        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
-        .padding(.horizontal, horizontalSizeClass == .compact ? 12 : 0)
+        )
     }
 
     private func pdfSelectedAnnotationBar(_ active: IPadSelectedPDFAnnotation, in doc: PDFDocument) -> some View {
         let isInk = active.annotation.type == "Ink"
         let isNote = active.annotation.type == "Text"
-        let markupSwatches: [(id: String, uiColor: UIColor, preview: Color)] = [
-            ("yellow", UIColor.systemYellow.withAlphaComponent(0.45), .yellow),
-            ("green", UIColor.systemGreen.withAlphaComponent(0.38), .green),
-            ("blue", UIColor.systemBlue.withAlphaComponent(0.32), .blue),
-            ("pink", UIColor.systemPink.withAlphaComponent(0.36), .pink),
-        ]
-        let inkSwatches: [(id: String, uiColor: UIColor, preview: Color)] = [
-            ("ink", UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0), Color(red: 0.12, green: 0.15, blue: 0.20)),
-            ("blue", .systemBlue, .blue),
-            ("red", .systemRed, .red),
-            ("orange", .systemOrange, .orange),
-        ]
-        let activeSwatches = isInk ? inkSwatches : markupSwatches
-
-        return HStack(spacing: 8) {
-            HStack(spacing: 7) {
-                ForEach(activeSwatches, id: \.id) { swatch in
-                    Button {
-                        let oldColor = active.annotation.color
-                        let targetColor = (isInk && oldColor.cgColor.alpha < 0.7)
-                            ? swatch.uiColor.withAlphaComponent(0.35)
-                            : swatch.uiColor
-                        active.annotation.color = targetColor
-                        pushPDFUndo(.colorChanged(page: active.page, annotation: active.annotation, oldColor: oldColor, newColor: targetColor))
-                        pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
-                        savePDFAnnotations(doc)
-                        showPDFStatus(String(localized: "Highlight color updated"))
-                    } label: {
-                        Circle()
-                            .fill(swatch.preview.opacity(isInk ? 0.95 : 0.75))
-                            .frame(width: 22, height: 22)
-                            .overlay(Circle().strokeBorder(appearance.theme.ink.opacity(0.25), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if isInk {
-                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-                ForEach([2.0, 4.5, 9.0], id: \.self) { width in
-                    Button {
-                        let oldW = active.annotation.border?.lineWidth ?? 2.5
-                        let border = active.annotation.border ?? PDFBorder()
-                        border.lineWidth = width
-                        active.annotation.border = border
-                        pushPDFUndo(.borderWidthChanged(page: active.page, annotation: active.annotation, oldWidth: oldW, newWidth: width))
-                        savePDFAnnotations(doc)
-                    } label: {
-                        Circle()
-                            .fill(abs((active.annotation.border?.lineWidth ?? 2.5) - width) < 0.8 ? appearance.theme.accent : appearance.theme.secondaryInk)
-                            .frame(width: width < 3 ? 6 : (width < 6 ? 9 : 12), height: width < 3 ? 6 : (width < 6 ? 9 : 12))
-                            .frame(width: 24, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if !isInk {
-                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-
-                Button {
-                    editingPDFNoteText = active.annotation.contents ?? ""
-                    editingPDFNoteTarget = IPadPDFNoteDraft(
-                        page: active.page,
-                        existingAnnotation: active.annotation,
-                        excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt)
-                    )
-                } label: {
-                    Label(String(localized: "Note"), systemImage: "note.text")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.theme.ink)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule(style: .continuous).fill(appearance.theme.canvas))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Edit Note"))
-            }
-
-            if !active.excerpt.isEmpty && !isNote {
-                Button {
-                    let pageNumber = max(1, doc.index(for: active.page) + 1)
-                    sendPDFQuoteToNote(excerpt: active.excerpt, pageNumber: pageNumber)
-                } label: {
-                    Label(String(localized: "Quote"), systemImage: "quote.bubble")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.theme.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
-                }
-                .buttonStyle(.plain)
-                .draggable(formattedPDFCitation(excerpt: active.excerpt, pageNumber: max(1, doc.index(for: active.page) + 1)))
-                .accessibilityLabel(String(localized: "Quote to Note"))
-
-                Button {
-                    platform.copyText(active.excerpt)
-                    showPDFStatus(String(localized: "Copied highlight"))
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Copy"))
-            }
-
-            Button(role: .destructive) {
+        let pageNumber = max(1, doc.index(for: active.page) + 1)
+        return IPadPDFSelectedAnnotationBar(
+            active: active,
+            pageNumber: pageNumber,
+            citationText: formattedPDFCitation(excerpt: active.excerpt, pageNumber: pageNumber),
+            theme: appearance.theme,
+            onChangeColor: { swatchColor in
+                let oldColor = active.annotation.color
+                let targetColor = (isInk && oldColor.cgColor.alpha < 0.7)
+                    ? swatchColor.withAlphaComponent(0.35)
+                    : swatchColor
+                active.annotation.color = targetColor
+                pushPDFUndo(.colorChanged(page: active.page, annotation: active.annotation, oldColor: oldColor, newColor: targetColor))
+                pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
+                savePDFAnnotations(doc)
+                showPDFStatus(String(localized: "Highlight color updated"))
+            },
+            onChangeWidth: { width in
+                let oldW = active.annotation.border?.lineWidth ?? 2.5
+                let border = active.annotation.border ?? PDFBorder()
+                border.lineWidth = width
+                active.annotation.border = border
+                pushPDFUndo(.borderWidthChanged(page: active.page, annotation: active.annotation, oldWidth: oldW, newWidth: width))
+                savePDFAnnotations(doc)
+            },
+            onEditNote: {
+                editingPDFNoteText = active.annotation.contents ?? ""
+                editingPDFNoteTarget = IPadPDFNoteDraft(
+                    page: active.page,
+                    existingAnnotation: active.annotation,
+                    excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt)
+                )
+            },
+            onQuoteToNote: {
+                sendPDFQuoteToNote(excerpt: active.excerpt, pageNumber: pageNumber)
+            },
+            onCopyExcerpt: {
+                platform.copyText(active.excerpt)
+                showPDFStatus(String(localized: "Copied highlight"))
+            },
+            onRemove: {
                 active.page.removeAnnotation(active.annotation)
                 pushPDFUndo(.removed([(active.page, active.annotation)]))
                 withAnimation(.easeInOut(duration: 0.16)) {
@@ -2785,34 +1310,13 @@ private struct PDFFilePreview: View {
                 pdfHighlights = IPadPDFHighlightItem.extract(from: doc)
                 savePDFAnnotations(doc)
                 showPDFStatus(String(localized: "Markup removed"))
-            } label: {
-                Label(String(localized: "Remove"), systemImage: "trash")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Capsule(style: .continuous).fill(Color.red.opacity(0.11)))
-            }
-            .buttonStyle(.plain)
-
-            Button {
+            },
+            onDismiss: {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     selectedAnnotation = nil
                 }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundStyle(appearance.theme.mutedInk)
-                    .frame(width: 26, height: 26)
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
-        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.8))
-        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 4)
+        )
     }
 
     private func pushPDFUndo(_ entry: IPadPDFAnnotationUndoEntry) {

@@ -340,3 +340,50 @@ struct IPadStudyNotePicker: View {
     }
 }
 
+
+enum IPadMarkdownSnippetHelper {
+    static func embedSnippet(for asset: LeafspanDocument, relativeTo noteURL: URL) -> String {
+        if asset.kind == .handwritten {
+            return "\n![[\(asset.url.lastPathComponent)]]\n"
+        }
+        let baseDir = noteURL.deletingLastPathComponent().standardizedFileURL.path
+        let assetPath = asset.url.standardizedFileURL.path
+        let prefix = baseDir.hasSuffix("/") ? baseDir : baseDir + "/"
+        let relPath = assetPath.hasPrefix(prefix)
+            ? String(assetPath.dropFirst(prefix.count))
+            : asset.url.lastPathComponent
+        let encoded = relPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? relPath
+        return "\n![\(asset.name)](\(encoded))\n"
+    }
+
+    static func insert(
+        snippet: String,
+        into current: String,
+        selectionBox: Any?
+    ) -> (updated: String, nextSelectionBox: Any?) {
+        if #available(iOS 18.0, *),
+           let selection = selectionBox as? TextSelection,
+           case .selection(let range) = selection.indices,
+           range.lowerBound >= current.startIndex,
+           range.upperBound <= current.endIndex {
+            var updated = current
+            var adjustedSnippet = snippet
+            if adjustedSnippet.hasPrefix("\n") {
+                if range.lowerBound == current.startIndex {
+                    adjustedSnippet = String(adjustedSnippet.dropFirst())
+                } else if current[current.index(before: range.lowerBound)] == "\n" {
+                    adjustedSnippet = String(adjustedSnippet.dropFirst())
+                }
+            }
+            let prefixOffset = current.distance(from: current.startIndex, to: range.lowerBound)
+            updated.replaceSubrange(range, with: adjustedSnippet)
+            let newOffset = min(updated.count, prefixOffset + adjustedSnippet.count)
+            let newIndex = updated.index(updated.startIndex, offsetBy: newOffset)
+            return (updated, TextSelection(insertionPoint: newIndex))
+        }
+        if snippet.hasPrefix("\n") && (current.isEmpty || current.hasSuffix("\n")) {
+            return (current + String(snippet.dropFirst()), selectionBox)
+        }
+        return (current + snippet, selectionBox)
+    }
+}
