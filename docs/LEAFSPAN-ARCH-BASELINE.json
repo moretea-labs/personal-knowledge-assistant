@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "9dbc0f530ab0d627535b09342814c044f1dcf02c",
+  "git_revision": "8a0bfb1b50e82a045174a907382a0af42bc809c4",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -55,8 +55,8 @@
       "code_lines": 48427
     },
     "LeafspanIPad": {
-      "files": 37,
-      "code_lines": 20465
+      "files": 42,
+      "code_lines": 20674
     },
     "pks-core": {
       "files": 2,
@@ -86,12 +86,6 @@
       "module": "LeafspanIPad",
       "kind": "view",
       "code_lines": 2956,
-      "limit": 800
-    },
-    "integrations/pks-notes-ipad/Sources/IPadLibraryHubView.swift": {
-      "module": "LeafspanIPad",
-      "kind": "view",
-      "code_lines": 1942,
       "limit": 800
     },
     "integrations/pks-notes-ipad/Sources/IPadTheme.swift": {
@@ -186,16 +180,6 @@
       "code_lines": 2566,
       "files": [
         "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift"
-      ],
-      "declarations": 1,
-      "extensions": 0
-    },
-    "LeafspanIPad::IPadLibraryHubView": {
-      "module": "LeafspanIPad",
-      "type": "IPadLibraryHubView",
-      "code_lines": 1571,
-      "files": [
-        "integrations/pks-notes-ipad/Sources/IPadLibraryHubView.swift"
       ],
       "declarations": 1,
       "extensions": 0

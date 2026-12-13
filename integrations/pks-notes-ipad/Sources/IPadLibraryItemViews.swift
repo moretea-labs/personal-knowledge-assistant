@@ -1,0 +1,418 @@
+import LeafspanShared
+import SwiftUI
+
+struct IPadLibraryDocumentContextMenu: View {
+    @Environment(\.openWindow) private var openWindow
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var platform: IPadPlatformServices
+
+    let item: LeafspanDocument
+    let isSearchActive: Bool
+    let onStartSelection: (LeafspanDocument) -> Void
+    let onRenameDocument: (LeafspanDocument) -> Void
+    let onDeleteDocument: (LeafspanDocument) -> Void
+
+    var body: some View {
+        if !isSearchActive {
+            Button {
+                onStartSelection(item)
+            } label: {
+                Label(String(localized: "Select Items"), systemImage: "checkmark.circle")
+            }
+            Divider()
+        }
+        if item.kind.opensInsideLeafspan {
+            Button {
+                openWindow(id: "document-window", value: item.url)
+            } label: {
+                Label(String(localized: "Open in New Window"), systemImage: "rectangle.badge.plus")
+            }
+            Button { workspace.toggleFavorite(item) } label: {
+                Label(workspace.isFavorite(item) ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"),
+                      systemImage: workspace.isFavorite(item) ? "star.slash" : "star")
+            }
+            Divider()
+            Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
+            Button { workspace.duplicateDocument(item) } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
+            if let rootURL = workspace.root {
+                let rootPath = rootURL.standardized.path
+                let currentParentPath = (item.id as NSString).deletingLastPathComponent
+                let folders = workspace.allFolders.filter {
+                    $0.id != currentParentPath
+                }
+                if rootPath != currentParentPath || !folders.isEmpty {
+                    Menu {
+                        if rootPath != currentParentPath {
+                            Button {
+                                workspace.moveDocument(item, toFolder: rootURL)
+                            } label: {
+                                Label(String(localized: "Workspace Root"), systemImage: "house")
+                            }
+                        }
+                        ForEach(folders) { folder in
+                            Button {
+                                workspace.moveDocument(item, toFolder: folder.url)
+                            } label: {
+                                Label(folder.name, systemImage: "folder")
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Move to Folder"), systemImage: "folder")
+                    }
+                }
+            }
+            Button { platform.share(url: item.url) } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
+            Divider()
+            Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
+        } else if item.kind == .folder {
+            Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
+            if let rootURL = workspace.root {
+                let rootPath = rootURL.standardized.path
+                let currentParentPath = (item.id as NSString).deletingLastPathComponent
+                let itemPath = item.id
+                let itemPrefix = itemPath.hasSuffix("/") ? itemPath : itemPath + "/"
+                let folders = workspace.allFolders.filter {
+                    let fPath = $0.id
+                    return fPath != currentParentPath
+                        && fPath != itemPath
+                        && !fPath.hasPrefix(itemPrefix)
+                }
+                if rootPath != currentParentPath || !folders.isEmpty {
+                    Menu {
+                        if rootPath != currentParentPath {
+                            Button {
+                                workspace.moveDocument(item, toFolder: rootURL)
+                            } label: {
+                                Label(String(localized: "Workspace Root"), systemImage: "house")
+                            }
+                        }
+                        ForEach(folders) { folder in
+                            Button {
+                                workspace.moveDocument(item, toFolder: folder.url)
+                            } label: {
+                                Label(folder.name, systemImage: "folder")
+                            }
+                        }
+                    } label: {
+                        Label(String(localized: "Move to Folder"), systemImage: "folder")
+                    }
+                }
+            }
+            Divider()
+            Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
+        }
+    }
+}
+
+struct IPadLibraryShelfCard<MenuContent: View>: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let item: LeafspanDocument
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTap: () -> Void
+    @ViewBuilder let contextMenuContent: () -> MenuContent
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 10) {
+                IPadShelfCardCover(
+                    item: item,
+                    isFavorite: item.kind.opensInsideLeafspan && workspace.isFavorite(item),
+                    badgeLabel: IPadLibraryFormatters.kindBadgeLabel(for: item.kind)
+                )
+                .overlay(alignment: .topTrailing) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                            .background(Circle().fill(appearance.theme.canvas.opacity(0.92)).padding(2))
+                            .padding(8)
+                    }
+                }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(appearance.theme.accent, lineWidth: isSelected ? 2.2 : 0)
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(IPadLibraryFormatters.subtitle(for: item, modificationDates: workspace.modificationDates))
+                        .font(.caption2)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IPadShelfCardButtonStyle())
+        .hoverEffect(.lift)
+        .accessibilityIdentifier("leafspan.library.card.\(item.url.lastPathComponent)")
+        .draggable(item.url)
+        .contextMenu { contextMenuContent() }
+    }
+}
+
+struct IPadLibraryShelfListRow<MenuContent: View>: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let item: LeafspanDocument
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTap: () -> Void
+    @ViewBuilder let contextMenuContent: () -> MenuContent
+
+    var body: some View {
+        let tint = item.kind.iPadTint(theme: appearance.theme)
+        let isFav = item.kind.opensInsideLeafspan && workspace.isFavorite(item)
+        return HStack(spacing: 12) {
+            Button(action: onTap) {
+                HStack(spacing: 12) {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                    }
+                    Image(systemName: item.kind.iPadSymbolName)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(tint)
+                        .frame(width: 34, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.11)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                        Text(IPadLibraryFormatters.subtitle(for: item, modificationDates: workspace.modificationDates)).font(.caption).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.library.row.\(item.url.lastPathComponent)")
+
+            if item.kind.opensInsideLeafspan {
+                Button {
+                    workspace.toggleFavorite(item)
+                } label: {
+                    Image(systemName: isFav ? "star.fill" : "star")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isFav ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.55))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFav ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"))
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.theme.mutedInk.opacity(0.7))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : appearance.theme.surface.opacity(0.65)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isSelected ? appearance.theme.accent.opacity(0.55) : appearance.theme.hairline.opacity(0.6), lineWidth: isSelected ? 1.2 : 0.5))
+        .hoverEffect(.highlight)
+        .draggable(item.url)
+        .contextMenu { contextMenuContent() }
+    }
+}
+
+struct IPadLibrarySearchResultsShelf: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    @Binding var searchVisibleLimit: Int
+    let onOpenDocument: (LeafspanDocument) -> Void
+
+    var body: some View {
+        if workspace.isSearching && workspace.searchResult.hits.isEmpty {
+            VStack { Spacer(); ProgressView(); Spacer() }.frame(maxWidth: .infinity)
+        } else if workspace.searchResult.hits.isEmpty {
+            VStack(spacing: 10) {
+                Spacer()
+                Image(systemName: "magnifyingglass").font(.system(size: 28, weight: .light)).foregroundStyle(appearance.theme.mutedInk)
+                Text(String(localized: "No Results")).font(.headline).foregroundStyle(appearance.theme.ink)
+                Text(String(localized: "No matching notes found.")).font(.subheadline).foregroundStyle(appearance.theme.secondaryInk)
+                Spacer()
+            }.frame(maxWidth: .infinity)
+        } else {
+            let allHits = workspace.searchResult.hits
+            let visibleHits = allHits.prefix(searchVisibleLimit)
+            let prefetchIdx = max(0, visibleHits.count - 4)
+            let hasMoreHits = searchVisibleLimit < allHits.count
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(Array(visibleHits.enumerated()), id: \.element.id) { idx, hit in
+                        Button {
+                            if let url = hit.localFileURL, let doc = workspace.document(at: url) {
+                                onOpenDocument(doc)
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(hit.title).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                                if !hit.sourceLocation.isEmpty {
+                                    Text(hit.sourceLocation).font(.caption2).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
+                                }
+                                if let snippet = hit.snippet, !snippet.isEmpty {
+                                    Text(snippet).font(.caption).foregroundStyle(appearance.theme.secondaryInk).lineLimit(2)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .onAppear {
+                            if idx >= prefetchIdx && searchVisibleLimit < allHits.count {
+                                searchVisibleLimit = min(allHits.count, searchVisibleLimit + 20)
+                            }
+                        }
+                    }
+
+                    if hasMoreHits {
+                        HStack(spacing: 12) {
+                            Text(
+                                String(
+                                    format: String(localized: "Showing %lld of %lld"),
+                                    Int64(visibleHits.count),
+                                    Int64(allHits.count)
+                                )
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(appearance.theme.mutedInk)
+
+                            Button {
+                                searchVisibleLimit = min(allHits.count, searchVisibleLimit + 20)
+                            } label: {
+                                Text(String(localized: "Load More"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 12)
+                        .onAppear {
+                            searchVisibleLimit = min(allHits.count, searchVisibleLimit + 20)
+                        }
+                    }
+                }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 16)
+            }
+        }
+    }
+}
+
+struct IPadLibraryEmptyShelfView: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let currentFolder: LeafspanDocument?
+    let selectedSection: IPadLibrarySection
+    let onSelectAll: () -> Void
+    let onCreateNote: (URL?) -> Void
+    let onCreateHandwritten: (URL?) -> Void
+    let onCreateMindMap: (URL?) -> Void
+    let onCreateStarterGuide: (URL?) -> Void
+    let onImportFile: (URL?) -> Void
+
+    private var emptyShelfTitle: String {
+        if currentFolder != nil {
+            return String(localized: "This folder is empty.")
+        }
+        switch selectedSection {
+        case .all, .notes: return String(localized: "This folder is empty.")
+        case .recent: return String(localized: "No Recent Documents")
+        case .favorites: return String(localized: "No Favorites Yet")
+        case .handwritten: return String(localized: "No Handwritten Notes Yet")
+        case .pdfs: return String(localized: "No PDFs Yet")
+        case .mindMaps: return String(localized: "No Mind Maps Yet")
+        }
+    }
+
+    private var emptyShelfSubtitle: String? {
+        guard currentFolder == nil else { return nil }
+        switch selectedSection {
+        case .favorites: return String(localized: "Long-press any document to add it to Favorites.")
+        case .handwritten: return String(localized: "Create a sketch, flowchart, or Apple Pencil notebook.")
+        case .pdfs: return String(localized: "Import PDFs to read, highlight, and study side by side.")
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            ZStack {
+                Circle()
+                    .fill(appearance.theme.surface)
+                    .frame(width: 76, height: 76)
+                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                Image(systemName: selectedSection.symbolName)
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(appearance.theme.accent.opacity(0.85))
+            }
+
+            VStack(spacing: 6) {
+                Text(emptyShelfTitle)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                if let sub = emptyShelfSubtitle {
+                    Text(sub)
+                        .font(.subheadline)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                }
+            }
+
+            HStack(spacing: 10) {
+                switch selectedSection {
+                case .handwritten:
+                    Button { onCreateHandwritten(currentFolder?.url) } label: {
+                        Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .pdfs:
+                    Button { onImportFile(currentFolder?.url) } label: {
+                        Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .mindMaps:
+                    Button { onCreateMindMap(currentFolder?.url) } label: {
+                        Label(String(localized: "New Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    .buttonStyle(.borderedProminent)
+                case .favorites:
+                    Button(action: onSelectAll) {
+                        Label(String(localized: "All Files"), systemImage: "square.grid.2x2")
+                    }
+                    .buttonStyle(.bordered)
+                case .all, .recent, .notes:
+                    Button { onCreateNote(currentFolder?.url) } label: {
+                        Label(String(localized: "New Note"), systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button { onCreateStarterGuide(currentFolder?.url) } label: {
+                        Label(String(localized: "Create Starter Guide"), systemImage: "sparkles")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.top, 4)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(32)
+    }
+}
