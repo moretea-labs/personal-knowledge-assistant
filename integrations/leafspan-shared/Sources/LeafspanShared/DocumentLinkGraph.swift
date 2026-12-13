@@ -154,59 +154,58 @@ public enum LeafspanDocumentLinkGraphBuilder {
 
         let cap = max(2, maxNodes)
         let normalizedExpanded = Set(expandedPaths.map { LeafspanWorkspaceIndex.normalizeRelativePath($0) })
-        var frontierToExpand: [String] = [centerKey]
-        for path in normalizedExpanded.sorted() where path != centerKey && index.document(at: path) != nil {
-            frontierToExpand.append(path)
-        }
-
         var hopByPath: [String: Int] = [centerKey: 0]
+        var frontier: [String] = [centerKey]
+        var next = 0
         var directedAnchors: [DirectedPair: Set<String>] = [:]
         var directedCounts: [DirectedPair: Int] = [:]
         var brokenLinks: [LeafspanResolvedLink] = []
         var ambiguousLinks: [LeafspanResolvedLink] = []
-        var expandedActual: Set<String> = [centerKey]
+        var expandedActual: Set<String> = []
 
-        for source in frontierToExpand {
+        // Follow graph distance, not filename order: a requested deep expansion
+        // becomes eligible only once an adjacent expansion makes it visible.
+        while next < frontier.count {
+            let source = frontier[next]
+            next += 1
             guard let sourceHop = hopByPath[source] else { continue }
             expandedActual.insert(source)
 
+            func reveal(_ neighbor: String) {
+                guard hopByPath[neighbor] == nil, hopByPath.count < cap else { return }
+                hopByPath[neighbor] = sourceHop + 1
+                if normalizedExpanded.contains(neighbor) {
+                    frontier.append(neighbor)
+                }
+            }
+
             for resolved in index.outgoingLinks(from: source) {
                 switch resolved.status {
-                case .resolved(let target, _):
-                    guard target != source else { continue }
-                    if hopByPath[target] == nil, hopByPath.count < cap {
-                        hopByPath[target] = sourceHop + 1
-                    }
-                    if hopByPath[target] != nil {
-                        let pair = DirectedPair(from: source, to: target)
-                        directedCounts[pair, default: 0] += 1
-                        if let anchor = resolved.link.headingAnchor, !anchor.isEmpty {
-                            directedAnchors[pair, default: []].insert(anchor)
-                        }
-                    }
+                case .resolved(let target, _): reveal(target)
                 case .broken:
-                    if source == centerKey {
-                        brokenLinks.append(resolved)
-                    }
+                    if source == centerKey { brokenLinks.append(resolved) }
                 case .ambiguous:
-                    if source == centerKey {
-                        ambiguousLinks.append(resolved)
-                    }
+                    if source == centerKey { ambiguousLinks.append(resolved) }
                 }
             }
 
             for backlink in index.backlinks(to: source) {
-                let backSource = backlink.sourceRelativePath
-                guard backSource != source else { continue }
-                if hopByPath[backSource] == nil, hopByPath.count < cap {
-                    hopByPath[backSource] = sourceHop + 1
-                }
-                if hopByPath[backSource] != nil {
-                    let pair = DirectedPair(from: backSource, to: source)
-                    directedCounts[pair, default: 0] += 1
-                    if let anchor = backlink.link.headingAnchor, !anchor.isEmpty {
-                        directedAnchors[pair, default: []].insert(anchor)
-                    }
+                reveal(backlink.sourceRelativePath)
+            }
+        }
+
+        // The source owns each occurrence. Backlinks drive traversal only; counting
+        // both projections doubles references when both endpoints are expanded.
+        for source in hopByPath.keys {
+            for resolved in index.outgoingLinks(from: source) {
+                guard case .resolved(let target, _) = resolved.status,
+                      target != source, hopByPath[target] != nil,
+                      expandedActual.contains(source) || expandedActual.contains(target)
+                else { continue }
+                let pair = DirectedPair(from: source, to: target)
+                directedCounts[pair, default: 0] += 1
+                if let anchor = resolved.link.headingAnchor, !anchor.isEmpty {
+                    directedAnchors[pair, default: []].insert(anchor)
                 }
             }
         }

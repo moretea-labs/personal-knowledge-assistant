@@ -144,6 +144,37 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertEqual(located.first?.relativePath, "c.md")
     }
 
+    func testGraphExpandsByDistanceAndCountsEachIndexedReferenceOnce() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fingerprint = LeafspanDocumentFingerprint(fileSize: 100, modifiedAt: 10)
+        index.upsertMarkdownIfChanged(relativePath: "hub.md", fingerprint: fingerprint) {
+            "# Hub\u{000A}[[z-parent#設計]] then [[z-parent#設計]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "z-parent.md", fingerprint: fingerprint) {
+            "# Parent\u{000A}## 設計\u{000A}[[hub]] and [[a-child]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "a-child.md", fingerprint: fingerprint) {
+            "# 子节点\u{000A}[[deep]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "deep.md", fingerprint: fingerprint) { "# Deep" }
+        index.upsertMarkdownIfChanged(relativePath: "disconnected.md", fingerprint: fingerprint) { "# Hidden" }
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index, centeredAt: "hub.md",
+            expandedPaths: ["z-parent.md", "a-child.md", "disconnected.md"]
+        )
+        XCTAssertEqual(graph.nodes.first(where: { $0.relativePath == "deep.md" })?.hopDistance, 3)
+        XCTAssertFalse(graph.nodes.contains(where: { $0.relativePath == "disconnected.md" }))
+        XCTAssertEqual(graph.edges.first(where: { $0.direction == .bidirectional })?.referenceCount, 3)
+        XCTAssertEqual(graph.edges.first(where: { $0.direction == .bidirectional })?.headingAnchors, ["設計"])
+
+        XCTAssertTrue(index.rename(from: "z-parent.md", to: "renamed.md"))
+        XCTAssertFalse(index.isCurrent(workspaceRootPath: graph.workspaceRootPath, revision: graph.indexRevision))
+        let renamedGraph = LeafspanDocumentLinkGraphBuilder.build(from: index, centeredAt: "hub.md")
+        XCTAssertFalse(renamedGraph.nodes.contains(where: { $0.relativePath == "z-parent.md" }))
+        XCTAssertTrue(renamedGraph.brokenLinks.contains(where: { $0.link.rawTarget.contains("z-parent") }))
+    }
+
     func testRebuildFromDiskCoversMarkdownLeafnoteAndPDF() throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanWorkspaceIndexTests-\(UUID().uuidString)", isDirectory: true)
