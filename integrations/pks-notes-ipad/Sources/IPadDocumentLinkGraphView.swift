@@ -1,0 +1,317 @@
+import LeafspanShared
+import SwiftUI
+
+/// Cross-document link graph for iPadOS popover & iPhone bottom sheet (`LINK-01` / `IOS-PHONE-04`).
+///
+/// Powered by `LeafspanWorkspaceIndex` + `LeafspanDocumentLinkGraphBuilder`:
+/// - Real cross-document references only (`.outgoing`, `.incoming`, `.bidirectional`; zero fake tag edges)
+/// - Multi-hop on-demand node expansion (`expandedPaths`)
+/// - Workspace search-to-locate (`locateQuery`)
+/// - Explicit broken-link diagnostics without fake graph nodes
+/// - Native `.presentationDetents([.medium, .large])` on compact iPhone
+struct IPadLocalGraphPopover: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    let centerURL: URL
+    let centerTitle: String
+    let markdown: String
+    let workspaceRoot: URL?
+    let markdownDocuments: [LeafspanDocument]
+    let tagIndex: LeafspanTagIndex
+    let accentColor: Color
+    let onSelectPath: (String) -> Void
+
+    @State private var workspaceIndex: LeafspanWorkspaceIndex?
+    @State private var expandedPaths: Set<String> = []
+    @State private var focusedRelativePath: String?
+    @State private var locateQuery = ""
+
+    private var activeCenterRelativePath: String? {
+        if let focusedRelativePath { return focusedRelativePath }
+        guard let workspaceRoot else { return nil }
+        let rootPath = workspaceRoot.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let centerPath = centerURL.standardizedFileURL.path
+        guard centerPath.hasPrefix(prefix) else { return nil }
+        return LeafspanWorkspaceIndex.normalizeRelativePath(String(centerPath.dropFirst(prefix.count)))
+    }
+
+    private var documentGraph: LeafspanDocumentLinkGraph? {
+        guard let workspaceIndex,
+              let workspaceRoot,
+              workspaceIndex.workspaceRootPath == workspaceRoot.standardizedFileURL.path,
+              let centerPath = activeCenterRelativePath else {
+            return nil
+        }
+        return LeafspanDocumentLinkGraphBuilder.build(
+            from: workspaceIndex,
+            centeredAt: centerPath,
+            expandedPaths: expandedPaths,
+            maxNodes: 28
+        )
+    }
+
+    private var locateHits: [LeafspanIndexSearchHit] {
+        guard let workspaceIndex else { return [] }
+        let trimmed = locateQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 8)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !locateQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        locateResultsSection
+                    } else if let graph = documentGraph, !graph.isEmpty {
+                        graphCanvas(graph)
+                            .frame(height: horizontalSizeClass == .compact ? 220 : 210)
+                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, 14)
+
+                        neighborListSection(graph)
+
+                        if !graph.brokenLinks.isEmpty {
+                            brokenLinksSection(graph.brokenLinks)
+                        }
+                    } else {
+                        ContentUnavailableView {
+                            Label(String(localized: "Link Graph"), systemImage: "circle.hexagongrid")
+                        } description: {
+                            Text(String(localized: "Link to other notes using [[Note]] or Markdown links to see connections here."))
+                        }
+                        .padding(.vertical, 24)
+                    }
+                }
+                .padding(.vertical, 12)
+            }
+            .searchable(text: $locateQuery, prompt: String(localized: "Locate workspace document"))
+            .navigationTitle(String(localized: "Link Graph"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !expandedPaths.isEmpty || focusedRelativePath != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Reset")) {
+                            expandedPaths.removeAll()
+                            focusedRelativePath = nil
+                        }
+                    }
+                }
+            }
+        }
+        .adaptivePopoverFrame(width: 360, height: 460)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(centerURL.standardizedFileURL.path)|\(markdown.hashValue)") {
+            guard let workspaceRoot else {
+                workspaceIndex = nil
+                return
+            }
+            let rootURL = workspaceRoot.standardizedFileURL
+            let rebuilt = await Task.detached(priority: .utility) {
+                LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+            }.value
+            guard !Task.isCancelled else { return }
+            workspaceIndex = rebuilt
+        }
+    }
+
+    private var locateResultsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if locateHits.isEmpty {
+                Text(String(localized: "No matching workspace documents"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(locateHits) { hit in
+                    Button {
+                        focusedRelativePath = hit.relativePath
+                        expandedPaths.removeAll()
+                        locateQuery = ""
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: iconName(for: hit.kind))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(hit.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(hit.relativePath)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "scope")
+                                .font(.caption)
+                                .foregroundStyle(accentColor)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func neighborListSection(_ graph: LeafspanDocumentLinkGraph) -> some View {
+        let nonCenterNodes = graph.nodes.filter { !$0.isCenter }
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(nonCenterNodes) { node in
+                HStack(spacing: 10) {
+                    Button {
+                        openNode(node)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(nodeColor(for: node))
+                                .frame(width: 8, height: 8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(node.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(relationSubtitle(for: node))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if node.canExpand {
+                        Button {
+                            expandedPaths.insert(node.relativePath)
+                        } label: {
+                            Image(systemName: "plus.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(accentColor)
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Expand connections"))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private func brokenLinksSection(_ broken: [LeafspanResolvedLink]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(String(localized: "Broken Links (\(broken.count))"), systemImage: "exclamationmark.triangle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 14)
+            ForEach(broken.prefix(5)) { item in
+                Text(item.link.rawTarget)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func graphCanvas(_ graph: LeafspanDocumentLinkGraph) -> some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let positionByPath = Dictionary(uniqueKeysWithValues: graph.nodes.map { node in
+                (node.relativePath, CGPoint(
+                    x: node.normalizedPosition.x * size.width,
+                    y: node.normalizedPosition.y * size.height
+                ))
+            })
+
+            ZStack {
+                Canvas { context, _ in
+                    for edge in graph.edges {
+                        guard let fromPt = positionByPath[edge.fromRelativePath],
+                              let toPt = positionByPath[edge.toRelativePath] else { continue }
+                        var path = Path()
+                        path.move(to: fromPt)
+                        path.addLine(to: toPt)
+                        context.stroke(path, with: .color(edgeColor(for: edge.direction).opacity(0.38)), lineWidth: 1.35)
+                    }
+                }
+                .allowsHitTesting(false)
+
+                ForEach(graph.nodes) { node in
+                    if let pt = positionByPath[node.relativePath] {
+                        Button {
+                            if node.isCenter { return }
+                            openNode(node)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Circle()
+                                    .fill(nodeColor(for: node))
+                                    .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
+                                Text(node.title)
+                                    .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
+                                    .foregroundStyle(node.isCenter ? .primary : .secondary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: node.isCenter ? 96 : 76)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .position(pt)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("leafspan.ipad.localGraph")
+    }
+
+    private func openNode(_ node: LeafspanDocumentLinkNode) {
+        guard let workspaceRoot else { return }
+        let fullPath = workspaceRoot.standardizedFileURL.appendingPathComponent(node.relativePath).path
+        onSelectPath(fullPath)
+    }
+
+    private func iconName(for kind: LeafspanIndexedDocumentKind) -> String {
+        switch kind {
+        case .markdown: return "doc.text"
+        case .leafnote: return "scribble.variable"
+        case .pdf: return "doc.richtext"
+        case .other: return "doc"
+        }
+    }
+
+    private func nodeColor(for node: LeafspanDocumentLinkNode) -> Color {
+        if node.isCenter { return accentColor }
+        switch node.directionFromCenter {
+        case .bidirectional: return accentColor
+        case .outgoing: return .blue
+        case .incoming: return .green
+        case nil: return .secondary
+        }
+    }
+
+    private func edgeColor(for direction: LeafspanDocumentLinkDirection) -> Color {
+        switch direction {
+        case .bidirectional: return accentColor
+        case .outgoing: return .blue
+        case .incoming: return .green
+        }
+    }
+
+    private func relationSubtitle(for node: LeafspanDocumentLinkNode) -> String {
+        switch node.directionFromCenter {
+        case .bidirectional: return String(localized: "Mutual Link")
+        case .outgoing: return String(localized: "Outgoing Link")
+        case .incoming: return String(localized: "Backlink")
+        case nil: return String(localized: "2-hop Connection")
+        }
+    }
+}

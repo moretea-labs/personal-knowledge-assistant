@@ -1,0 +1,551 @@
+import LeafspanShared
+import PencilKit
+import SwiftUI
+import UIKit
+
+struct LocalImagePreview: View {
+    let url: URL
+    var isActive: Bool = true
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var loadedImage: UIImage?
+    @State private var didFail = false
+    @State private var imageReloadToken = 0
+    @State private var isSavingAnnotation = false
+    @State private var confirmsDiscardAnnotation = false
+    @State private var scale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @GestureState private var pinchScale: CGFloat = 1
+    @GestureState private var dragDelta: CGSize = .zero
+
+    @State private var isAnnotating = false
+    @State private var drawing = PKDrawing()
+    @State private var drawingHistory: [PKDrawing] = []
+    @State private var inkToolKind = 0 // 0: pen, 1: marker, 2: eraser
+    @State private var inkColorIndex = 0
+    @State private var inkWidthTier = 0
+    @State private var canvasSize: CGSize = .zero
+    @State private var statusMessage: String?
+
+    private var effectiveScale: CGFloat {
+        isAnnotating ? 1 : min(max(scale * pinchScale, 1), 4.5)
+    }
+
+    private var activeTool: PKTool {
+        let palette: [UIColor] = [
+            .systemRed,
+            .systemYellow,
+            .systemBlue,
+            UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0)
+        ]
+        let color = palette[min(max(0, inkColorIndex), palette.count - 1)]
+        switch inkToolKind {
+        case 1:
+            return PKInkingTool(.marker, color: color.withAlphaComponent(0.38), width: 16)
+        case 2:
+            return PKEraserTool(.vector)
+        default:
+            return PKInkingTool(.pen, color: color, width: inkWidthTier == 0 ? 3.5 : 7.0)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            appearance.theme.canvas
+                .ignoresSafeArea()
+
+            if let image = loadedImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .overlay {
+                        if isAnnotating {
+                            GeometryReader { geo in
+                                IPadImageInkCanvas(
+                                    drawing: $drawing,
+                                    tool: activeTool,
+                                    onStrokeCommitted: { previous in
+                                        drawingHistory.append(previous)
+                                        if drawingHistory.count > 25 {
+                                            drawingHistory.removeFirst(drawingHistory.count - 25)
+                                        }
+                                    }
+                                )
+                                .onAppear { canvasSize = geo.size }
+                                .onChange(of: geo.size) { _, newSize in canvasSize = newSize }
+                            }
+                        }
+                    }
+                    .scaleEffect(effectiveScale)
+                    .offset(
+                        x: effectiveScale > 1.02 ? offset.width + dragDelta.width : 0,
+                        y: effectiveScale > 1.02 ? offset.height + dragDelta.height : 0
+                    )
+                    .padding(20)
+                    .gesture(
+                        MagnificationGesture()
+                            .updating($pinchScale) { value, state, _ in
+                                if !isAnnotating { state = value }
+                            }
+                            .onEnded { value in
+                                guard !isAnnotating else { return }
+                                scale = min(max(scale * value, 1), 4.5)
+                                if scale <= 1.02 {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                        scale = 1
+                                        offset = .zero
+                                    }
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture()
+                            .updating($dragDelta) { value, state, _ in
+                                if !isAnnotating && scale > 1.02 {
+                                    state = value.translation
+                                }
+                            }
+                            .onEnded { value in
+                                guard !isAnnotating, scale > 1.02 else { return }
+                                offset.width += value.translation.width
+                                offset.height += value.translation.height
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        guard !isAnnotating else { return }
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            if scale > 1.1 {
+                                scale = 1
+                                offset = .zero
+                            } else {
+                                scale = 2.2
+                            }
+                        }
+                    }
+            } else if didFail {
+                ContentUnavailableView {
+                    Label(
+                        String(localized: "Unable to Open Document"),
+                        systemImage: "exclamationmark.triangle"
+                    )
+                } description: {
+                    EmptyView()
+                } actions: {
+                    Button(String(localized: "Refresh")) {
+                        imageReloadToken &+= 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else {
+                ProgressView()
+                    .controlSize(.regular)
+            }
+
+            if loadedImage != nil {
+                VStack(spacing: 10) {
+                    Spacer()
+
+                    if let statusMessage {
+                        IPadFloatingGlassPill(cornerRadius: 16) {
+                            Text(statusMessage)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if isAnnotating {
+                        imageInkToolbar
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        IPadFloatingGlassPill(cornerRadius: 20) {
+                            HStack(spacing: 6) {
+                                Button {
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                        scale = 1
+                                        offset = .zero
+                                        drawing = PKDrawing()
+                                        drawingHistory.removeAll()
+                                        isAnnotating = true
+                                    }
+                                } label: {
+                                    Label(String(localized: "Annotate"), systemImage: "pencil.tip.crop.circle")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.ink)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                }
+                                .buttonStyle(.plain)
+
+                                if effectiveScale > 1.05 {
+                                    Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                                    Button {
+                                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                            scale = 1
+                                            offset = .zero
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Text("\(Int(round(effectiveScale * 100)))%")
+                                                .font(.caption.weight(.semibold).monospacedDigit())
+                                            Image(systemName: "arrow.counterclockwise")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .foregroundStyle(appearance.theme.accent)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 7)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .conditionalKeyboardShortcut(isActive, "0", modifiers: .command)
+                                }
+
+                                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+
+                                Button {
+                                    if let img = loadedImage {
+                                        UIPasteboard.general.image = img
+                                        showToast(String(localized: "Copied image"))
+                                    }
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(appearance.theme.ink)
+                                        .frame(width: 34, height: 34)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(String(localized: "Copy Image"))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+                .padding(.bottom, 20)
+                .padding(.horizontal, 16)
+            }
+        }
+        .clipped()
+        .confirmationDialog(
+            String(localized: "Discard Annotations?"),
+            isPresented: $confirmsDiscardAnnotation,
+            titleVisibility: .visible
+        ) {
+            Button(String(localized: "Discard"), role: .destructive) {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                    drawing = PKDrawing()
+                    drawingHistory.removeAll()
+                    isAnnotating = false
+                }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        }
+        .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)") {
+            loadedImage = nil
+            didFail = false
+            scale = 1
+            offset = .zero
+            isAnnotating = false
+            drawing = PKDrawing()
+            drawingHistory.removeAll()
+            let targetURL = url
+            let decoded = await Task.detached(priority: .userInitiated) {
+                IPadCoordinatedFileReader.loadDownsampledImage(from: targetURL)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                loadedImage = decoded
+            } else {
+                didFail = true
+            }
+        }
+    }
+
+    private var imageInkToolbar: some View {
+        let swatches: [(idx: Int, preview: Color)] = [
+            (0, .red),
+            (1, .yellow),
+            (2, .blue),
+            (3, Color(red: 0.12, green: 0.15, blue: 0.20)),
+        ]
+        return IPadFloatingGlassPill(cornerRadius: 20) {
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    toolButton(index: 0, icon: "pencil.tip", label: String(localized: "Pen"))
+                    toolButton(index: 1, icon: "highlighter", label: String(localized: "Marker"))
+                    toolButton(index: 2, icon: "eraser", label: String(localized: "Eraser"))
+                }
+
+                if inkToolKind != 2 {
+                    Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                    HStack(spacing: 7) {
+                        ForEach(swatches, id: \.idx) { swatch in
+                            Button {
+                                inkColorIndex = swatch.idx
+                            } label: {
+                                Circle()
+                                    .fill(swatch.preview)
+                                    .frame(width: 20, height: 20)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(appearance.theme.accent, lineWidth: inkColorIndex == swatch.idx ? 2.2 : 0)
+                                            .padding(-2.5)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if inkToolKind == 0 {
+                    Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                    HStack(spacing: 3) {
+                        ForEach(0..<2, id: \.self) { tier in
+                            Button {
+                                inkWidthTier = tier
+                            } label: {
+                                Circle()
+                                    .fill(inkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                    .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
+                                    .frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+
+                Button {
+                    if let prev = drawingHistory.popLast() {
+                        drawing = prev
+                    } else if !drawing.strokes.isEmpty {
+                        drawing = PKDrawing()
+                    }
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(drawing.strokes.isEmpty && drawingHistory.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
+                .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
+                .accessibilityLabel(String(localized: "Undo"))
+
+                Button {
+                    if drawing.strokes.isEmpty {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                            drawingHistory.removeAll()
+                            isAnnotating = false
+                        }
+                    } else {
+                        confirmsDiscardAnnotation = true
+                    }
+                } label: {
+                    Text(String(localized: "Cancel"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSavingAnnotation)
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    saveAnnotatedImage()
+                } label: {
+                    Text(String(localized: "Save"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func toolButton(index: Int, icon: String, label: String) -> some View {
+        Button {
+            inkToolKind = index
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(inkToolKind == index ? appearance.theme.accent : appearance.theme.secondaryInk)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(inkToolKind == index ? appearance.theme.selectionFill : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func saveAnnotatedImage() {
+        guard !isSavingAnnotation else { return }
+        let targetURL = url
+        let currentDrawing = drawing
+        let overlaySize = canvasSize
+        let fallbackImage = loadedImage
+        guard !currentDrawing.strokes.isEmpty, overlaySize.width > 1, overlaySize.height > 1 else {
+            isAnnotating = false
+            return
+        }
+        isSavingAnnotation = true
+        Task.detached(priority: .userInitiated) {
+            let baseImage = (try? IPadCoordinatedFileReader.readData(from: targetURL)).flatMap { UIImage(data: $0) } ?? fallbackImage
+            guard let baseImage else {
+                await MainActor.run {
+                    isSavingAnnotation = false
+                    showToast(String(localized: "Failed to save annotated image"))
+                }
+                return
+            }
+            let targetSize = baseImage.size
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = baseImage.scale
+            let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+            let rendered = renderer.image { _ in
+                baseImage.draw(in: CGRect(origin: .zero, size: targetSize))
+                let scaleFactor = max(targetSize.width / overlaySize.width, targetSize.height / overlaySize.height)
+                let inkImage = currentDrawing.image(
+                    from: CGRect(origin: .zero, size: overlaySize),
+                    scale: max(1.0, scaleFactor * baseImage.scale)
+                )
+                inkImage.draw(in: CGRect(origin: .zero, size: targetSize))
+            }
+            let ext = targetURL.pathExtension.lowercased()
+            let data: Data? = (ext == "jpg" || ext == "jpeg")
+                ? rendered.jpegData(compressionQuality: 0.92)
+                : rendered.pngData()
+            guard let data else {
+                await MainActor.run {
+                    isSavingAnnotation = false
+                    showToast(String(localized: "Failed to save annotated image"))
+                }
+                return
+            }
+            do {
+                let scoped = targetURL.startAccessingSecurityScopedResource()
+                defer {
+                    if scoped {
+                        targetURL.stopAccessingSecurityScopedResource()
+                    }
+                }
+                var coordinationError: NSError?
+                var writeError: Error?
+                let coordinator = NSFileCoordinator(filePresenter: nil)
+                coordinator.coordinate(
+                    writingItemAt: targetURL,
+                    options: .forReplacing,
+                    error: &coordinationError
+                ) { coordinatedURL in
+                    do {
+                        try data.write(to: coordinatedURL, options: .atomic)
+                    } catch {
+                        writeError = error
+                    }
+                }
+                if let writeError {
+                    throw writeError
+                }
+                if let coordinationError {
+                    throw coordinationError
+                }
+                await MainActor.run {
+                    isSavingAnnotation = false
+                    IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                    loadedImage = rendered
+                    drawing = PKDrawing()
+                    drawingHistory.removeAll()
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                        isAnnotating = false
+                    }
+                    showToast(String(localized: "Saved annotated image"))
+                }
+            } catch {
+                await MainActor.run {
+                    isSavingAnnotation = false
+                    showToast(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func showToast(_ message: String) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            statusMessage = message
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.0))
+            if statusMessage == message {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    statusMessage = nil
+                }
+            }
+        }
+    }
+}
+
+private struct IPadImageInkCanvas: UIViewRepresentable {
+    @Binding var drawing: PKDrawing
+    let tool: PKTool
+    let onStrokeCommitted: (PKDrawing) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(drawing: $drawing, onStrokeCommitted: onStrokeCommitted)
+    }
+
+    func makeUIView(context: Context) -> PKCanvasView {
+        let canvas = PKCanvasView()
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.isScrollEnabled = false
+        canvas.drawingPolicy = .anyInput
+        canvas.tool = tool
+        canvas.drawing = drawing
+        canvas.delegate = context.coordinator
+        return canvas
+    }
+
+    func updateUIView(_ canvas: PKCanvasView, context: Context) {
+        context.coordinator.drawing = $drawing
+        context.coordinator.onStrokeCommitted = onStrokeCommitted
+        canvas.tool = tool
+        if canvas.drawing != drawing {
+            context.coordinator.isSyncing = true
+            canvas.drawing = drawing
+            context.coordinator.isSyncing = false
+        }
+    }
+
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
+        var drawing: Binding<PKDrawing>
+        var onStrokeCommitted: (PKDrawing) -> Void
+        var isSyncing = false
+        private var lastKnownDrawing = PKDrawing()
+
+        init(drawing: Binding<PKDrawing>, onStrokeCommitted: @escaping (PKDrawing) -> Void) {
+            self.drawing = drawing
+            self.onStrokeCommitted = onStrokeCommitted
+            self.lastKnownDrawing = drawing.wrappedValue
+        }
+
+        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard !isSyncing else { return }
+            let previous = lastKnownDrawing
+            let updated = canvasView.drawing
+            lastKnownDrawing = updated
+            DispatchQueue.main.async {
+                self.onStrokeCommitted(previous)
+                self.drawing.wrappedValue = updated
+            }
+        }
+    }
+}
+

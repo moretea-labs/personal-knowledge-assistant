@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "0383f9c5822aa3e7fccb96db0f38bce29bbb499a",
+  "git_revision": "afd8eb13bba8ee3cdcc607e2364fafcae28924c1",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -47,16 +47,16 @@
   },
   "module_summary": {
     "LeafspanShared": {
-      "files": 51,
-      "code_lines": 18916
+      "files": 54,
+      "code_lines": 20066
     },
     "PKSNotes": {
       "files": 89,
-      "code_lines": 48320
+      "code_lines": 48392
     },
     "LeafspanIPad": {
-      "files": 20,
-      "code_lines": 19620
+      "files": 27,
+      "code_lines": 19874
     },
     "pks-core": {
       "files": 2,
@@ -109,7 +109,7 @@
     "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift": {
       "module": "LeafspanIPad",
       "kind": "view",
-      "code_lines": 5739,
+      "code_lines": 3779,
       "limit": 800
     },
     "integrations/pks-notes-ipad/Sources/RichBlockViews.swift": {
@@ -202,16 +202,6 @@
       "code_lines": 1571,
       "files": [
         "integrations/pks-notes-ipad/Sources/IPadLibraryHubView.swift"
-      ],
-      "declarations": 1,
-      "extensions": 0
-    },
-    "LeafspanIPad::IPadMindMapPreview": {
-      "module": "LeafspanIPad",
-      "type": "IPadMindMapPreview",
-      "code_lines": 1014,
-      "files": [
-        "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift"
       ],
       "declarations": 1,
       "extensions": 0
@@ -543,13 +533,6 @@
       "method": "IPadWorkspaceCoordinator.refresh",
       "code_lines": 126,
       "complexity": 24
-    },
-    "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::IPadMindMapPreview.canvas": {
-      "module": "LeafspanIPad",
-      "path": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
-      "method": "IPadMindMapPreview.canvas",
-      "code_lines": 368,
-      "complexity": 20
     },
     "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift::MarkdownFilePreview.openInternalNoteLink": {
       "module": "LeafspanIPad",
