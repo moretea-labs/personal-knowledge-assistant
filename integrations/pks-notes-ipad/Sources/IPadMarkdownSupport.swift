@@ -1,0 +1,342 @@
+import LeafspanShared
+import SwiftUI
+import UIKit
+
+final class IPadMindMapUndoTarget: NSObject, ObservableObject {
+    var apply: ((LeafspanMindMapEditTransaction) -> Void)?
+
+    func registerUndo(
+        for transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager?,
+        actionName: String
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { target in
+            target.perform(
+                transaction.reversed,
+                undoManager: undoManager,
+                actionName: actionName
+            )
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    private func perform(
+        _ transaction: LeafspanMindMapEditTransaction,
+        undoManager: UndoManager,
+        actionName: String
+    ) {
+        apply?(transaction)
+        registerUndo(
+            for: transaction,
+            undoManager: undoManager,
+            actionName: actionName
+        )
+    }
+}
+
+enum IPadMarkdownMode: CaseIterable, Equatable {
+    case read
+    case split
+    case edit
+    case mindMap
+
+    init(sharedMode: LeafspanDocumentPresentationMode?) {
+        switch sharedMode {
+        case .edit:
+            self = .edit
+        case .mindMap:
+            self = .mindMap
+        default:
+            self = .read
+        }
+    }
+
+    var sharedMode: LeafspanDocumentPresentationMode {
+        switch self {
+        case .read:
+            .read
+        case .split, .edit:
+            .edit
+        case .mindMap:
+            .mindMap
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .read:
+            String(localized: "Read")
+        case .split:
+            String(localized: "Split")
+        case .edit:
+            String(localized: "Edit")
+        case .mindMap:
+            String(localized: "Mind Map")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .read:
+            "book"
+        case .split:
+            "rectangle.split.2x1"
+        case .edit:
+            "square.and.pencil"
+        case .mindMap:
+            "point.3.connected.trianglepath.dotted"
+        }
+    }
+}
+
+enum IPadMarkdownPresentation {
+    case document
+    case studyNote
+}
+
+final class IPadMarkdownMemoryCache: @unchecked Sendable {
+    static let shared = IPadMarkdownMemoryCache()
+
+    private final class Box {
+        let state: LeafspanMarkdownDocumentState
+        init(_ state: LeafspanMarkdownDocumentState) { self.state = state }
+    }
+
+    private let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 16
+        c.totalCostLimit = 8 * 1024 * 1024
+        return c
+    }()
+    private let lock = NSLock()
+    private var keysByPath: [String: Set<NSString>] = [:]
+    private var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.evictAll()
+        }
+    }
+
+    private func cacheKey(for url: URL) -> NSString {
+        let path = url.standardizedFileURL.path
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtimeMs = Int64(((values?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        let size = values?.fileSize ?? 0
+        return "\(path)#\(mtimeMs)#\(size)" as NSString
+    }
+
+    func cached(for url: URL) -> LeafspanMarkdownDocumentState? {
+        cache.object(forKey: cacheKey(for: url))?.state
+    }
+
+    func store(_ state: LeafspanMarkdownDocumentState, for url: URL) {
+        let path = url.standardizedFileURL.path
+        let key = cacheKey(for: url)
+        let cost = max(1, state.draft.utf8.count)
+        cache.setObject(Box(state), forKey: key, cost: cost)
+        lock.lock()
+        keysByPath[path, default: []].insert(key)
+        lock.unlock()
+    }
+
+    func invalidate(url: URL) {
+        let path = url.standardizedFileURL.path
+        lock.lock()
+        let keys = keysByPath.removeValue(forKey: path) ?? []
+        lock.unlock()
+        for key in keys {
+            cache.removeObject(forKey: key)
+        }
+    }
+
+    func evictAll() {
+        cache.removeAllObjects()
+        lock.lock()
+        keysByPath.removeAll()
+        lock.unlock()
+    }
+}
+
+
+struct IPadMarkdownAssetPickerSheet: View {
+    let documents: [LeafspanDocument]
+    let onSelect: (LeafspanDocument, Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var search = ""
+    @State private var filter = 0 // 0: All, 1: Sketches, 2: Images
+    @State private var visibleLimit = 30
+
+    private var filtered: [LeafspanDocument] {
+        let byKind: [LeafspanDocument]
+        switch filter {
+        case 1: byKind = documents.filter { $0.kind == .handwritten }
+        case 2: byKind = documents.filter { $0.kind == .image }
+        default: byKind = documents
+        }
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return byKind }
+        return byKind.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    filterChip(title: String(localized: "All"), index: 0)
+                    filterChip(title: String(localized: "Handwritten"), index: 1)
+                    filterChip(title: String(localized: "Images"), index: 2)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if filtered.isEmpty {
+                    ContentUnavailableView(
+                        String(localized: "No Sketches or Images"),
+                        systemImage: "photo.on.rectangle.angled"
+                    )
+                } else {
+                    List {
+                        ForEach(Array(filtered.prefix(visibleLimit))) { item in
+                            HStack(spacing: 10) {
+                                Button {
+                                    onSelect(item, item.kind == .handwritten)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: item.kind.iPadSymbolName)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(item.kind.iPadTint(theme: appearance.theme))
+                                            .frame(width: 28, height: 28)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .fill(item.kind.iPadTint(theme: appearance.theme).opacity(0.12))
+                                            )
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(appearance.theme.ink)
+                                                .lineLimit(1)
+                                            Text(item.url.lastPathComponent)
+                                                .font(.caption2)
+                                                .foregroundStyle(appearance.theme.mutedInk)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    onSelect(item, false)
+                                    dismiss()
+                                } label: {
+                                    Text(String(localized: "Insert"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Capsule().fill(appearance.theme.selectionFill))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        if filtered.count > visibleLimit {
+                            Button {
+                                visibleLimit += 30
+                            } label: {
+                                Text(String(format: String(localized: "Load More (%d remaining)"), filtered.count - visibleLimit))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                }
+            }
+            .navigationTitle(String(localized: "Insert Existing Sketch / Image"))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: String(localized: "Filter sketches or images"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func filterChip(title: String, index: Int) -> some View {
+        Button {
+            filter = index
+            visibleLimit = 30
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(filter == index ? appearance.theme.accent : appearance.theme.secondaryInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(filter == index ? appearance.theme.selectionFill : appearance.theme.surface)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct IPadStudyNotePicker: View {
+    let notes: [LeafspanDocument]
+    let onSelect: (URL) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    private var filteredNotes: [LeafspanDocument] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return notes }
+        return notes.filter {
+            $0.name.localizedCaseInsensitiveContains(query) ||
+            $0.url.path.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(filteredNotes) { note in
+                Button {
+                    onSelect(note.url)
+                    dismiss()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(note.name)
+                            .foregroundStyle(.primary)
+                        Text(note.url.deletingLastPathComponent().lastPathComponent)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .navigationTitle(String(localized: "Choose Study Note"))
+            .searchable(text: $search)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Cancel")) { dismiss() }
+                }
+            }
+        }
+    }
+}
+

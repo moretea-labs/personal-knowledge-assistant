@@ -6,7 +6,15 @@
       "id": "shared.diagram-crud-and-export",
       "platform": "shared",
       "title": "Shared Excalidraw Flowchart CRUD, Layout & Mermaid Export",
-      "loop_steps": ["create", "update", "layout", "connect_reverse", "duplicate_page", "delete", "export"],
+      "loop_steps": [
+        "create",
+        "update",
+        "layout",
+        "connect_reverse",
+        "duplicate_page",
+        "delete",
+        "export"
+      ],
       "source_files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/CanvasDiagramCore.swift",
         "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift",
@@ -24,7 +32,13 @@
       "id": "shared.workspace-path-cascade",
       "platform": "shared",
       "title": "Shared Workspace Path Rebasing, Rename Safety & Backlink Scanning",
-      "loop_steps": ["create", "rename", "move", "delete", "cross_surface_sync"],
+      "loop_steps": [
+        "create",
+        "rename",
+        "move",
+        "delete",
+        "cross_surface_sync"
+      ],
       "source_files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/WorkspacePathUtilities.swift",
         "integrations/leafspan-shared/Sources/LeafspanShared/SafeFileIO.swift"
@@ -41,7 +55,13 @@
       "id": "macos.pdf-markdown-mindmap-anchor-loop",
       "platform": "macos",
       "title": "macOS PDF -> Markdown -> Mind Map -> PDF Source Anchor Loop",
-      "loop_steps": ["create", "drag_cite", "link_resolve", "anchor_jump", "persist_flush"],
+      "loop_steps": [
+        "create",
+        "drag_cite",
+        "link_resolve",
+        "anchor_jump",
+        "persist_flush"
+      ],
       "source_files": [
         "integrations/pks-notes-macos/AGENTS.md"
       ],
@@ -69,7 +89,13 @@
       "id": "macos.workspace-chrome-and-journey",
       "platform": "macos",
       "title": "macOS 3-Zone Chrome, Vault Switch Safety & Secondary Pane Navigation",
-      "loop_steps": ["open", "switch_vault", "edit", "persist_flush", "restore_session"],
+      "loop_steps": [
+        "open",
+        "switch_vault",
+        "edit",
+        "persist_flush",
+        "restore_session"
+      ],
       "source_files": [
         "integrations/pks-notes-macos/AGENTS.md"
       ],
@@ -117,7 +143,12 @@
       "id": "macos.mindmap-viewport-performance",
       "platform": "macos",
       "title": "macOS Mind Map Large-Graph Viewport Culling & Shortcuts",
-      "loop_steps": ["layout", "pan_zoom_cull", "drag_safety", "shortcuts"],
+      "loop_steps": [
+        "layout",
+        "pan_zoom_cull",
+        "drag_safety",
+        "shortcuts"
+      ],
       "source_files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/MindMapGeometry.swift"
       ],
@@ -159,7 +190,14 @@
       "id": "ipad.workspace-crud-cascade",
       "platform": "ipad",
       "title": "iPad Workspace CRUD, Folder Cascade & Foundation State Sync",
-      "loop_steps": ["create", "read", "rename", "duplicate", "delete", "cross_surface_sync"],
+      "loop_steps": [
+        "create",
+        "read",
+        "rename",
+        "duplicate",
+        "delete",
+        "cross_surface_sync"
+      ],
       "source_files": [
         "docs/LEAFSPAN-IPAD-FEATURE-CHECKLIST.md"
       ],
@@ -205,7 +243,13 @@
       "id": "ipad.pdf-annotations-and-rotation",
       "platform": "ipad",
       "title": "iPad PDF Reading, Highlight/Sticky/Ink Persistence & Orientation Stability",
-      "loop_steps": ["open", "annotate", "ink_toggle", "rotate_layout", "persist_flush"],
+      "loop_steps": [
+        "open",
+        "annotate",
+        "ink_toggle",
+        "rotate_layout",
+        "persist_flush"
+      ],
       "source_files": [
         "docs/LEAFSPAN-IPAD-FEATURE-CHECKLIST.md"
       ],
@@ -232,9 +276,15 @@
       ],
       "source_invariants": [
         {
+          "file": "integrations/pks-notes-ipad/Sources/IPadPDFSupport.swift",
+          "must_contain": [
+            "generationByPath"
+          ],
+          "must_not_contain": []
+        },
+        {
           "file": "integrations/pks-notes-ipad/Sources/LeafspanDocumentDetail.swift",
           "must_contain": [
-            "generationByPath",
             "IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)",
             "flushPendingPagePersistIfNeeded()",
             "withTaskCancellationHandler"
@@ -247,7 +297,14 @@
       "id": "ipad.handwritten-flowchart-undo-persistence",
       "platform": "ipad",
       "title": "iPad Handwritten Canvas, Flowchart Undo/Redo, Multi-Page & Disk Round-Trip",
-      "loop_steps": ["create", "edit", "undo_redo", "add_page", "persist_flush", "reopen"],
+      "loop_steps": [
+        "create",
+        "edit",
+        "undo_redo",
+        "add_page",
+        "persist_flush",
+        "reopen"
+      ],
       "source_files": [
         "docs/LEAFSPAN-IPAD-FEATURE-CHECKLIST.md"
       ],
@@ -295,7 +352,11 @@
       "id": "ipad.performance-guardrails",
       "platform": "ipad",
       "title": "iPad Workspace Scan, PDF Render & Complex Flowchart Performance Guardrails",
-      "loop_steps": ["scan_large_vault", "render_diagram", "pdf_roundtrip"],
+      "loop_steps": [
+        "scan_large_vault",
+        "render_diagram",
+        "pdf_roundtrip"
+      ],
       "source_files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/PerfSignpost.swift"
       ],
@@ -320,7 +381,12 @@
       "id": "shared.scale-performance-guardrails",
       "platform": "shared",
       "title": "Shared Kernel Scale Performance Guardrails (Markdown, Mind Map, PDF Extract & Backlinks)",
-      "loop_steps": ["classify_long_markdown", "project_large_mindmap", "extract_large_pdf", "reconcile_backlinks"],
+      "loop_steps": [
+        "classify_long_markdown",
+        "project_large_mindmap",
+        "extract_large_pdf",
+        "reconcile_backlinks"
+      ],
       "source_files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/PerfSignpost.swift"
       ],
