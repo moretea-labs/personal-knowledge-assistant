@@ -258,6 +258,7 @@ final class NotesModel: ObservableObject {
     private let libraryProvider: any LibrarySearchProviding
     private let librarySourceRegistry: EmbeddedPKSLibrarySourceRegistry
     private let workspaceTreeLoader: @Sendable (URL, Bool) -> [NoteItem]
+    private let cloudConflictChecker: @Sendable (URL) -> Bool
     private var transientExternalOpenTask: Task<Void, Never>?
     private var libraryWorkspaceOpenTask: Task<Void, Never>?
     private var libraryWorkspaceOpenToken: UUID?
@@ -621,12 +622,16 @@ final class NotesModel: ObservableObject {
         vaultRegistry: VaultRegistry = VaultRegistry(),
         workspaceTreeLoader: @escaping @Sendable (URL, Bool) -> [NoteItem] = {
             WorkspaceFiles.tree(in: $0, recursive: $1)
+        },
+        cloudConflictChecker: @escaping @Sendable (URL) -> Bool = {
+            LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: $0)
         }
     ) {
         self.libraryProvider = libraryProvider
         self.librarySourceRegistry = librarySourceRegistry
         self.anonymousDraftStore = anonymousDraftStore
         self.workspaceTreeLoader = workspaceTreeLoader
+        self.cloudConflictChecker = cloudConflictChecker
         self.vaultRegistry = vaultRegistry
         self.registeredVaults = vaultRegistry.all()
         self.savedDrafts = anonymousDraftStore.summaries()
@@ -1252,15 +1257,38 @@ final class NotesModel: ObservableObject {
         let expectedRevision = draftRevision
         externalNoteTask?.cancel()
         externalNoteTask = Task.detached(priority: .utility) { [weak self] in
-            guard let loaded = try? await WorkspaceFiles.readUTF8ForOpening(selected),
-                  !Task.isCancelled else { return }
-            let lineEnding = LeafspanLineEnding.detect(in: loaded.content)
-            let editorContent = WorkspaceFiles.editorText(loaded.content)
-            await self?.applyExternalNote(
-                editorContent, stamp: loaded.stamp, lineEnding: lineEnding,
-                note: selected, root: root, expectedRevision: expectedRevision
-            )
+            do {
+                let loaded = try await WorkspaceFiles.readUTF8ForOpening(selected)
+                guard !Task.isCancelled else { return }
+                let lineEnding = LeafspanLineEnding.detect(in: loaded.content)
+                let editorContent = WorkspaceFiles.editorText(loaded.content)
+                await self?.applyExternalNote(
+                    editorContent, stamp: loaded.stamp, lineEnding: lineEnding,
+                    note: selected, root: root, expectedRevision: expectedRevision
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                await self?.failExternalNoteRefresh(
+                    note: selected,
+                    root: root,
+                    expectedRevision: expectedRevision,
+                    reason: error.localizedDescription
+                )
+            }
         }
+    }
+
+    private func failExternalNoteRefresh(
+        note: URL,
+        root expectedRoot: URL,
+        expectedRevision: UInt64,
+        reason: String
+    ) {
+        guard root == expectedRoot, selected == note, !loadingNote,
+              !isDirty, draftRevision == expectedRevision else { return }
+        externalNoteTask = nil
+        message = "\(AppLanguage.current.text("Cannot open the note")): \(reason)"
     }
 
     private func applyExternalNote(
@@ -2914,6 +2942,7 @@ final class NotesModel: ObservableObject {
 
     private enum AsyncAutoSaveOutcome: Sendable {
         case saved(WorkspaceFileStamp)
+        case cloudConflict
         case conflict
         case failed(String)
     }
@@ -2932,11 +2961,12 @@ final class NotesModel: ObservableObject {
         let expectedBaseline = baseline
         let expectedStamp = savedFileStamp
         let lineEnding = savedLineEnding
+        let checkCloudConflicts = cloudConflictChecker
         let outcome = await Task.detached(priority: .utility) { () -> AsyncAutoSaveOutcome in
             guard WorkspaceFiles.contains(note, in: root) else { return .conflict }
             do {
-                if LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: note) {
-                    return .conflict
+                if checkCloudConflicts(note) {
+                    return .cloudConflict
                 }
                 guard let actualStamp = WorkspaceFiles.fileStamp(note) else { return .conflict }
                 if actualStamp != expectedStamp {
@@ -2966,6 +2996,10 @@ final class NotesModel: ObservableObject {
                 autoSavePending = false
             }
             return true
+        case .cloudConflict:
+            if autoSavePending { autoSavePending = false }
+            message = AppLanguage.current.text("The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.")
+            return false
         case .conflict:
             if autoSavePending { autoSavePending = false }
             message = AppLanguage.current.text("The file changed outside Leafspan. Reopen it before saving to avoid overwriting edits.")
@@ -3036,7 +3070,7 @@ final class NotesModel: ObservableObject {
         do {
             // POSIX ctime/inode/size/mtime together detect ordinary writes and atomic
             // replacement without rereading the whole Markdown file on every autosave.
-            if LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: selected) {
+            if cloudConflictChecker(selected) {
                 message = AppLanguage.current.text("The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.")
                 return
             }
@@ -3079,10 +3113,21 @@ final class NotesModel: ObservableObject {
         let parent = selected.deletingLastPathComponent()
         let folder = parent == root || WorkspaceFiles.contains(parent, in: root) ? parent : root
         let title = selected.deletingPathExtension().lastPathComponent + " (Recovered)"
-        guard let name = WorkspaceFiles.nextAvailableNoteName(basedOn: title, in: folder),
-              let created = newNote(named: name, in: folder,
-                                    initialContent: LeafspanLineEnding.apply(savedLineEnding, to: draft),
-                                    activateAfterCreation: false) else { return nil }
+        let content = LeafspanLineEnding.apply(savedLineEnding, to: draft)
+        let createdInFolder: URL? = {
+            guard let name = WorkspaceFiles.nextAvailableNoteName(basedOn: title, in: folder) else { return nil }
+            return newNote(named: name, in: folder, initialContent: content, activateAfterCreation: false)
+        }()
+        let created: URL?
+        if let createdInFolder {
+            created = createdInFolder
+        } else if folder != root,
+                  let fallbackName = WorkspaceFiles.nextAvailableNoteName(basedOn: title, in: root) {
+            created = newNote(named: fallbackName, in: root, initialContent: content, activateAfterCreation: false)
+        } else {
+            created = nil
+        }
+        guard let created else { return nil }
         message = AppLanguage.current.text("Draft saved as a separate note") + ": " + created.lastPathComponent
         return created
     }

@@ -88,6 +88,9 @@ final class DL15ScaleBaselineTests: XCTestCase {
                 + "cached_add_child_ms=\(String(format: "%.2f", editCachedMs)) nodes=\(nodes.count) "
                 + "rss_bytes=\(endRes.peakRSSBytes) cpu_user_ms=\(String(format: "%.2f", endRes.cpuUserMs - startRes.cpuUserMs))"
         )
+        print(LeafspanPerfSignpost.formatMetricLine(metric: "shared_markdown_500kb_classify", milliseconds: classifyMs, budgetMilliseconds: 500.0))
+        print(LeafspanPerfSignpost.formatMetricLine(metric: "shared_mindmap_2000_project", milliseconds: projectMs, budgetMilliseconds: 150.0))
+        print(LeafspanPerfSignpost.formatMetricLine(metric: "shared_mindmap_2000_add_child", milliseconds: editCachedMs, budgetMilliseconds: 400.0))
     }
 
     func testDL15LargePDFExtractionAndIncrementalBacklinksBaseline() throws {
@@ -171,5 +174,8 @@ final class DL15ScaleBaselineTests: XCTestCase {
                 + "search_warm_p95_ms=\(String(format: "%.2f", percentile(searchSamples, 95))) "
                 + "rss_bytes=\(endRes.peakRSSBytes)"
         )
+        print(LeafspanPerfSignpost.formatMetricLine(metric: "shared_pdf_200p_extract", milliseconds: pdfMs, budgetMilliseconds: 50.0))
+        print(LeafspanPerfSignpost.formatMetricLine(metric: "shared_backlinks_1k_cold", milliseconds: coldBacklinkMs, budgetMilliseconds: 500.0))
+        print(LeafspanPerfSignpost.formatMetricLine(metric: "shared_backlinks_1k_warm", milliseconds: warmBacklinkMs, budgetMilliseconds: 150.0))
     }
 }

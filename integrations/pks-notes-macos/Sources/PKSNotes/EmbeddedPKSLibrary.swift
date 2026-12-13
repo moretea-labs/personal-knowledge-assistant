@@ -204,6 +204,7 @@ actor EmbeddedPKSLibraryIndexer {
         let deviceID: UInt64?
         let inode: UInt64?
         let contentAvailable: Bool
+        let pdfContentEnabled: Bool
     }
 
     private static func fileIdentity(atPath path: String) -> (deviceID: UInt64, inode: UInt64)? {
@@ -219,7 +220,7 @@ actor EmbeddedPKSLibraryIndexer {
     private let core: EmbeddedPKSCore
     private let fileManager: FileManager
     private let isDataless: @Sendable (URL) -> Bool
-    private let pdfContentScope: LeafspanPDFContentScopePolicy
+    private var pdfContentScope: LeafspanPDFContentScopePolicy
     private var lastKnownStampsBySource: [String: [String: FileStamp]] = [:]
     private var lastKnownConfigFingerprint: String?
 
@@ -233,6 +234,12 @@ actor EmbeddedPKSLibraryIndexer {
         self.fileManager = fileManager
         self.isDataless = isDataless
         self.pdfContentScope = pdfContentScope
+    }
+
+    func setPDFContentScope(_ policy: LeafspanPDFContentScopePolicy) {
+        guard policy != pdfContentScope else { return }
+        pdfContentScope = policy
+        lastKnownStampsBySource.removeAll()
     }
 
     func clearStamps(forSourceID sourceID: String) {
@@ -335,7 +342,8 @@ actor EmbeddedPKSLibraryIndexer {
                prev.fileSize == byteCount,
                prev.modifiedTimeInterval == modInterval,
                prev.deviceID == identity?.deviceID,
-               prev.inode == identity?.inode {
+               prev.inode == identity?.inode,
+               prev.pdfContentEnabled == pdfContentScope.enabled {
                 nextStamps[canonical.path] = prev
                 seen.append(canonical.path)
                 scanned += 1
@@ -363,7 +371,14 @@ actor EmbeddedPKSLibraryIndexer {
                     isDataless: false
                 )
                 text = extraction.text
-                pdfIndexStatus = extraction.indexStatus.rawValue
+                switch extraction.indexStatus {
+                case .indexedNative, .indexedOCR:
+                    pdfIndexStatus = "indexed"
+                case .skippedDataless:
+                    pdfIndexStatus = "deferred"
+                case .disabledMetadataOnly, .noExtractableTextMetadataOnly, .skippedOversize, .skippedUnsafePath:
+                    pdfIndexStatus = "metadata_only"
+                }
             }
 
             let contentAvailable = text != nil
@@ -394,7 +409,8 @@ actor EmbeddedPKSLibraryIndexer {
                 fileSize: byteCount,
                 deviceID: identity?.deviceID,
                 inode: identity?.inode,
-                contentAvailable: contentAvailable
+                contentAvailable: contentAvailable,
+                pdfContentEnabled: pdfContentScope.enabled
             )
             seen.append(canonical.path)
             scanned += 1
@@ -474,9 +490,11 @@ actor EmbeddedPKSLibraryReconciler {
     static let defaultExpiredPurgeCooldown: TimeInterval = 24 * 60 * 60
 
     private let registry: EmbeddedPKSLibrarySourceRegistry
+    private let userDefaults: UserDefaults
     private var core: EmbeddedPKSCore?
     private let cooldown: TimeInterval
     private let now: @Sendable () -> Date
+    private var pdfContentScope: LeafspanPDFContentScopePolicy
     private final class WatchedSource {
         let root: URL
         let accessed: Bool
@@ -514,12 +532,25 @@ actor EmbeddedPKSLibraryReconciler {
         registry: EmbeddedPKSLibrarySourceRegistry = EmbeddedPKSLibrarySourceRegistry(),
         core: EmbeddedPKSCore? = nil,
         cooldown: TimeInterval = EmbeddedPKSLibraryReconciler.defaultCooldown,
+        userDefaults: UserDefaults = .standard,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.registry = registry
+        self.userDefaults = userDefaults
         self.core = core
         self.cooldown = cooldown
         self.now = now
+        self.pdfContentScope = Self.configuredPDFContentScope(userDefaults: userDefaults)
+    }
+
+    private static func configuredPDFContentScope(userDefaults: UserDefaults) -> LeafspanPDFContentScopePolicy {
+        let enabled = userDefaults.object(forKey: EmbeddedPKSLibrarySettingsModel.pdfContentIndexingKey) as? Bool ?? false
+        return enabled ? .nativeOnly : .disabled
+    }
+
+    func updatePDFContentScope(_ policy: LeafspanPDFContentScopePolicy) async {
+        pdfContentScope = policy
+        await indexer?.setPDFContentScope(policy)
     }
 
     nonisolated func scheduleReconcile() {
@@ -582,6 +613,9 @@ actor EmbeddedPKSLibraryReconciler {
         }
 
         guard let indexer = resolveIndexer() else { return nil }
+        let currentScope = Self.configuredPDFContentScope(userDefaults: userDefaults)
+        pdfContentScope = currentScope
+        await indexer.setPDFContentScope(currentScope)
         let activeIDs = Set(sources.map(\.id))
         await indexer.pruneStamps(keepingSourceIDs: activeIDs)
 
@@ -693,6 +727,9 @@ actor EmbeddedPKSLibraryReconciler {
               let indexer = resolveIndexer() else {
             return nil
         }
+        let currentScope = Self.configuredPDFContentScope(userDefaults: userDefaults)
+        pdfContentScope = currentScope
+        await indexer.setPDFContentScope(currentScope)
         isReconciling = true
         defer { isReconciling = false }
         let expectedEpoch = sourceEpochs[sourceID, default: 0]
@@ -721,7 +758,7 @@ actor EmbeddedPKSLibraryReconciler {
     private func resolveIndexer() -> EmbeddedPKSLibraryIndexer? {
         if let indexer { return indexer }
         guard let core = resolveOrRecoverCore() else { return nil }
-        let created = EmbeddedPKSLibraryIndexer(core: core)
+        let created = EmbeddedPKSLibraryIndexer(core: core, pdfContentScope: pdfContentScope)
         self.indexer = created
         return created
     }

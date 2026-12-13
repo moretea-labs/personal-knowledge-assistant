@@ -478,4 +478,69 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(reloadedP1Ink, page1Payload)
         XCTAssertEqual(reloadedP2Ink, page1Payload)
     }
+
+    func testWorkspaceSearchRejectsSymlinkAndOversizedLeafnoteDescriptors() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-search-leafnote-guard-\(UUID().uuidString)", isDirectory: true)
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-search-leafnote-outside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempRoot)
+            try? FileManager.default.removeItem(at: outsideDir)
+        }
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let secretDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: .init(width: 840, height: 1188)))],
+            layers: [LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: pageID)],
+            recognizedTextByPage: [pageID.rawValue: "SECRET_OUTSIDE_TOKEN"]
+        )
+        let outsideDescriptorURL = outsideDir.appendingPathComponent("secret.json")
+        try JSONEncoder().encode(secretDescriptor).write(to: outsideDescriptorURL)
+
+        let symlinkNoteURL = tempRoot.appendingPathComponent("Symlinked.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkNoteURL, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkNoteURL.appendingPathComponent("document.json"),
+            withDestinationURL: outsideDescriptorURL
+        )
+
+        let oversizedNoteURL = tempRoot.appendingPathComponent("Oversized.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: oversizedNoteURL, withIntermediateDirectories: true)
+        let largeDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: .init(width: 840, height: 1188)))],
+            layers: [LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: pageID)],
+            recognizedTextByPage: [pageID.rawValue: String(repeating: "OversizedMarker ", count: 200)]
+        )
+        try JSONEncoder().encode(largeDescriptor).write(to: oversizedNoteURL.appendingPathComponent("document.json"))
+
+        let symlinkEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: symlinkNoteURL, name: "Symlinked", isMarkdown: false),
+            insertionOrder: 0
+        )
+        let symlinkSearch = LeafspanWorkspaceSearch.search(
+            entries: [symlinkEntry],
+            root: tempRoot,
+            query: "SECRET_OUTSIDE_TOKEN"
+        )
+        XCTAssertTrue(symlinkSearch.hits.isEmpty)
+        XCTAssertEqual(symlinkSearch.coverage.skippedFiles, 1)
+        XCTAssertEqual(symlinkSearch.coverage.readFiles, 0)
+
+        let oversizedEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: oversizedNoteURL, name: "Oversized", isMarkdown: false),
+            insertionOrder: 1
+        )
+        let oversizedSearch = LeafspanWorkspaceSearch.search(
+            entries: [oversizedEntry],
+            root: tempRoot,
+            query: "OversizedMarker",
+            limits: LeafspanWorkspaceSearch.Limits(files: 10, bytesPerFile: 256, totalBytes: 4096)
+        )
+        XCTAssertTrue(oversizedSearch.hits.isEmpty)
+        XCTAssertEqual(oversizedSearch.coverage.skippedFiles, 1)
+        XCTAssertEqual(oversizedSearch.coverage.readFiles, 0)
+    }
 }

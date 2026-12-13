@@ -315,6 +315,33 @@
         "ipad_sketch_render_40_nodes": 500.0,
         "ipad_pdf_roundtrip_10_pages": 1500.0
       }
+    },
+    {
+      "id": "shared.scale-performance-guardrails",
+      "platform": "shared",
+      "title": "Shared Kernel Scale Performance Guardrails (Markdown, Mind Map, PDF Extract & Backlinks)",
+      "loop_steps": ["classify_long_markdown", "project_large_mindmap", "extract_large_pdf", "reconcile_backlinks"],
+      "source_files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/PerfSignpost.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/leafspan-shared/Tests/LeafspanSharedTests/DL15ScaleBaselineTests.swift",
+          "symbols": [
+            "testDL15LongMarkdownAndMindMapBaseline",
+            "testDL15LargePDFExtractionAndIncrementalBacklinksBaseline"
+          ]
+        }
+      ],
+      "required_accessibility_ids": [],
+      "perf_budget_ms": {
+        "shared_markdown_500kb_classify": 500.0,
+        "shared_mindmap_2000_project": 150.0,
+        "shared_mindmap_2000_add_child": 400.0,
+        "shared_pdf_200p_extract": 50.0,
+        "shared_backlinks_1k_cold": 500.0,
+        "shared_backlinks_1k_warm": 150.0
+      }
     }
   ]
 }

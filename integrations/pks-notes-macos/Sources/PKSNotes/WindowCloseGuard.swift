@@ -176,6 +176,7 @@ struct WindowCloseGuard: NSViewRepresentable {
             if let previousWindow = self.window, previousWindow.delegate === self {
                 previousWindow.delegate = downstreamDelegate
             }
+            downstreamDelegate = nil
 
             self.window = window
             if let currentDelegate = window.delegate, currentDelegate !== self {

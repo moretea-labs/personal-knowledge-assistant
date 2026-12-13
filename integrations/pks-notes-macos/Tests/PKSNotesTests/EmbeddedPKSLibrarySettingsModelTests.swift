@@ -1,4 +1,5 @@
 import LeafspanShared
+import PDFKit
 import XCTest
 @testable import PKSNotes
 
@@ -347,6 +348,87 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         let source = try XCTUnwrap(model.sources.first)
         await model.remove(source)
         XCTAssertNil(defaults.object(forKey: scopedKey))
+    }
+
+    @MainActor
+    func testPDFContentIndexingTogglePersistsAndIndexesNativePDFTextOnRefresh() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Settings-PDF-Index-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let pdfURL = root.appendingPathComponent("Guide.pdf")
+        try Self.writeSinglePagePDF(at: pdfURL, text: "LeafspanPDFSearchToken unique body text")
+
+        let suite = "Leafspan-Library-Settings-PDF-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(
+            registry: registry,
+            core: core,
+            userDefaults: defaults
+        )
+        XCTAssertFalse(model.pdfContentIndexingEnabled)
+
+        let added = await model.add(folder: root, excludingWorkspace: nil)
+        XCTAssertTrue(added)
+        let source = try XCTUnwrap(model.sources.first)
+
+        let hitsBefore = try await core.search(
+            "LeafspanPDFSearchToken",
+            mode: "fts",
+            source: source.id,
+            limit: 10
+        )
+        XCTAssertTrue(hitsBefore.isEmpty)
+
+        model.setPDFContentIndexingEnabled(true)
+        XCTAssertTrue(model.pdfContentIndexingEnabled)
+        XCTAssertTrue(defaults.bool(forKey: EmbeddedPKSLibrarySettingsModel.pdfContentIndexingKey))
+
+        let refreshed = try await model.refresh(source)
+        XCTAssertEqual(refreshed.indexedContentFiles, 1)
+        XCTAssertEqual(refreshed.metadataOnlyFiles, 0)
+
+        let hitsAfter = try await core.search(
+            "LeafspanPDFSearchToken",
+            mode: "fts",
+            source: source.id,
+            limit: 10
+        )
+        XCTAssertEqual(hitsAfter.count, 1)
+        XCTAssertEqual(hitsAfter.first?.title, "Guide.pdf")
+
+        let reloaded = EmbeddedPKSLibrarySettingsModel(
+            registry: registry,
+            core: core,
+            userDefaults: defaults
+        )
+        XCTAssertTrue(reloaded.pdfContentIndexingEnabled)
+    }
+
+    private static func writeSinglePagePDF(at url: URL, text: String) throws {
+        var mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+        guard let consumer = CGDataConsumer(url: url as CFURL),
+              let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw NSError(domain: "PDFTest", code: 1)
+        }
+        context.beginPDFPage(nil)
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [.font: NSFont.systemFont(ofSize: 14)]
+        )
+        let line = CTLineCreateWithAttributedString(attr)
+        context.textPosition = CGPoint(x: 72, y: 720)
+        CTLineDraw(line, context)
+        context.endPDFPage()
+        context.closePDF()
     }
     #endif
 }

@@ -2245,6 +2245,19 @@ struct GlobalSearchSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle(
+                    chinese ? "索引额外资料库中的 PDF 正文" : "Index PDF text in additional libraries",
+                    isOn: Binding(
+                        get: { librarySettings.pdfContentIndexingEnabled },
+                        set: { librarySettings.setPDFContentIndexingEnabled($0) }
+                    )
+                )
+                Text(chinese
+                     ? "开启后将离线提取额外资料库中 PDF 的内嵌文本以支持全文搜索（不上传内容，不执行 OCR）；更改后将在下次刷新时生效。"
+                     : "Extracts embedded text from PDFs in additional library folders locally for full-text search (no uploads, no OCR). Applies on next refresh.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 if librarySettings.sources.isEmpty {
                     Text(chinese ? "尚未添加额外资料库" : "No additional library folders")
                         .font(.caption)

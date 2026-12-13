@@ -1,0 +1,121 @@
+import AppKit
+import XCTest
+@testable import PKSNotes
+
+private final class StubWindowDelegate: NSObject, NSWindowDelegate {
+    var shouldCloseResult = true
+    var shouldCloseCallCount = 0
+    var fullScreenOptionsToReturn: NSApplication.PresentationOptions?
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        shouldCloseCallCount += 1
+        return shouldCloseResult
+    }
+
+    func window(
+        _ window: NSWindow,
+        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+    ) -> NSApplication.PresentationOptions {
+        fullScreenOptionsToReturn ?? proposedOptions
+    }
+}
+
+final class WindowCloseGuardTests: XCTestCase {
+    func testTitlebarDoubleClickActionResolvesSystemDefaultsValues() {
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: nil), .zoom)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: ""), .zoom)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Maximize"), .zoom)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Minimize"), .minimize)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: " Minimize \n"), .minimize)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "None"), .none)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: " None "), .none)
+    }
+
+    @MainActor
+    func testAttachClearsStaleDownstreamDelegateWhenSwitchingWindows() {
+        let model = NotesModel()
+        let firstDelegate = StubWindowDelegate()
+        firstDelegate.shouldCloseResult = false
+
+        let firstWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        firstWindow.delegate = firstDelegate
+
+        let secondWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        XCTAssertNil(secondWindow.delegate)
+
+        let coordinator = WindowCloseGuard.Coordinator(
+            model: model,
+            chromeColor: .windowBackgroundColor,
+            representedURL: nil,
+            isDocumentEdited: false,
+            onSwipeBack: nil,
+            onSwipeForward: nil
+        )
+
+        coordinator.attach(to: firstWindow)
+        XCTAssertTrue(firstWindow.delegate === coordinator)
+        XCTAssertFalse(coordinator.windowShouldClose(firstWindow))
+        XCTAssertEqual(firstDelegate.shouldCloseCallCount, 1)
+
+        // Switching to a second window with no delegate must restore firstWindow.delegate
+        // and clear the stale downstreamDelegate so secondWindow does not query firstDelegate.
+        coordinator.attach(to: secondWindow)
+        XCTAssertTrue(firstWindow.delegate === firstDelegate)
+        XCTAssertTrue(secondWindow.delegate === coordinator)
+        XCTAssertTrue(coordinator.windowShouldClose(secondWindow))
+        XCTAssertEqual(firstDelegate.shouldCloseCallCount, 1)
+
+        coordinator.detach()
+        XCTAssertNil(secondWindow.delegate)
+    }
+
+    @MainActor
+    func testAttachSetsRepresentedURLDocumentEditedAndStripsAutoHideToolbarInFullScreen() {
+        let model = NotesModel()
+        let downstream = StubWindowDelegate()
+        downstream.fullScreenOptionsToReturn = [.fullScreen, .autoHideToolbar, .autoHideMenuBar]
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.delegate = downstream
+
+        let sampleURL = URL(fileURLWithPath: "/tmp/leafspan-window-guard-test.md")
+        let coordinator = WindowCloseGuard.Coordinator(
+            model: model,
+            chromeColor: .windowBackgroundColor,
+            representedURL: sampleURL,
+            isDocumentEdited: true,
+            onSwipeBack: nil,
+            onSwipeForward: nil
+        )
+
+        coordinator.attach(to: window)
+        XCTAssertEqual(window.representedURL, sampleURL)
+        XCTAssertTrue(window.isDocumentEdited)
+
+        let options = coordinator.window(
+            window,
+            willUseFullScreenPresentationOptions: [.fullScreen, .autoHideToolbar]
+        )
+        XCTAssertTrue(options.contains(.fullScreen))
+        XCTAssertTrue(options.contains(.autoHideMenuBar))
+        XCTAssertFalse(options.contains(.autoHideToolbar))
+
+        coordinator.detach()
+        XCTAssertTrue(window.delegate === downstream)
+    }
+}

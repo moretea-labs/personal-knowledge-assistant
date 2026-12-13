@@ -529,7 +529,7 @@ def run_perf_benchmarks_stage(
     budgets = load_contract_perf_budgets(work_dir)
     log_texts: list[str] = []
     for rec in prior_records:
-        if rec.name in ("macos-tests", "ipad-unit-tests") and rec.log_path:
+        if rec.name in ("macos-tests", "ipad-unit-tests", "shared-kernel") and rec.log_path:
             p = Path(rec.log_path)
             if p.is_file():
                 log_texts.append(p.read_text(encoding="utf-8", errors="replace"))

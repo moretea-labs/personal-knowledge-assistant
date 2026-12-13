@@ -425,10 +425,38 @@ impl PksHandle {
             .map(|t| format!("\"{}\"", t.replace('"', "")))
             .collect::<Vec<_>>()
             .join(" OR ");
-        let mut stmt = self.db.prepare(
-            "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status,bm25(chunks_fts) AS rank FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.chunk_id JOIN documents d ON d.id=c.document_id WHERE chunks_fts MATCH ?1 AND d.deleted_at IS NULL ORDER BY rank LIMIT ?2"
-        )?;
-        let rows = stmt.query_map(params![match_expr, candidate_limit as i64], fts_sql_row)?;
+        let mut filter_clauses = vec!["d.deleted_at IS NULL".to_string()];
+        let mut filter_args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(source) = req.source.as_deref() {
+            filter_clauses.push("d.source_id = ?".to_string());
+            filter_args.push(rusqlite::types::Value::Text(source.to_string()));
+        }
+        if let Some(doc_type) = req.document_type.as_deref() {
+            filter_clauses.push("d.document_type = ?".to_string());
+            filter_args.push(rusqlite::types::Value::Text(doc_type.to_string()));
+        }
+        if let Some(date_from) = req.date_from.as_deref() {
+            filter_clauses.push("d.modified_at >= ?".to_string());
+            filter_args.push(rusqlite::types::Value::Text(date_from.to_string()));
+        }
+        if let Some(date_to) = req.date_to.as_deref() {
+            filter_clauses.push("d.modified_at <= ?".to_string());
+            filter_args.push(rusqlite::types::Value::Text(date_to.to_string()));
+        }
+        if let Some(exclude_uri) = req.exclude_uri.as_deref() {
+            filter_clauses.push("d.uri != ?".to_string());
+            filter_args.push(rusqlite::types::Value::Text(exclude_uri.to_string()));
+        }
+        let filter_sql = filter_clauses.join(" AND ");
+        let fts_sql = format!(
+            "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status,bm25(chunks_fts) AS rank FROM chunks_fts JOIN chunks c ON c.id=chunks_fts.chunk_id JOIN documents d ON d.id=c.document_id WHERE chunks_fts MATCH ? AND {filter_sql} ORDER BY rank LIMIT ?"
+        );
+        let mut fts_args = Vec::with_capacity(filter_args.len() + 2);
+        fts_args.push(rusqlite::types::Value::Text(match_expr));
+        fts_args.extend(filter_args.iter().cloned());
+        fts_args.push(rusqlite::types::Value::Integer(candidate_limit as i64));
+        let mut stmt = self.db.prepare(&fts_sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(fts_args), fts_sql_row)?;
         let mut found: Vec<(usize, usize, SearchResult)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for row in rows {
@@ -455,7 +483,16 @@ impl PksHandle {
             .filter(|part| part.chars().count() >= 2)
             .collect::<Vec<_>>();
         if found.len() < limit && !phrases.is_empty() {
-            let literal_key = format!("{}\x1f{}", phrases.join("\x1e"), candidate_limit);
+            let literal_key = format!(
+                "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                phrases.join("\u{1e}"),
+                candidate_limit,
+                req.source.as_deref().unwrap_or(""),
+                req.document_type.as_deref().unwrap_or(""),
+                req.date_from.as_deref().unwrap_or(""),
+                req.date_to.as_deref().unwrap_or(""),
+                req.exclude_uri.as_deref().unwrap_or(""),
+            );
             let literal_revision = self.semantic_revision()?;
             let cache_hit = self
                 .literal_cache
@@ -465,12 +502,13 @@ impl PksHandle {
             if !cache_hit {
                 let predicate = vec!["instr(c.text,?)>0"; phrases.len()].join(" AND ");
                 let sql = format!(
-                    "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status FROM chunks c JOIN documents d ON d.id=c.document_id WHERE {predicate} AND d.deleted_at IS NULL ORDER BY d.modified_at DESC LIMIT ?"
+                    "SELECT d.id,c.id,d.title,d.uri,d.source_type,d.source_id,d.document_type,d.modified_at,c.text,c.page,c.heading_path,d.index_status FROM chunks c JOIN documents d ON d.id=c.document_id WHERE {predicate} AND {filter_sql} ORDER BY d.modified_at DESC LIMIT ?"
                 );
                 let mut args = phrases
                     .iter()
                     .map(|phrase| rusqlite::types::Value::Text((*phrase).to_string()))
                     .collect::<Vec<_>>();
+                args.extend(filter_args);
                 args.push(rusqlite::types::Value::Integer(candidate_limit as i64));
                 let mut fallback = self.db.prepare(&sql)?;
                 let rows = fallback.query_map(rusqlite::params_from_iter(args), fts_sql_row)?;
@@ -1737,5 +1775,163 @@ mod tests {
             .expect("catalog cache should be rebuilt")
             .revision;
         assert_ne!(first_rev, new_rev);
+    }
+
+    #[test]
+    fn literal_cache_reuses_and_invalidates_on_chunk_changes() {
+        let handle = db();
+        handle
+            .db
+            .execute(
+                "INSERT INTO documents(id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json,deleted_at) VALUES('han_1','Han Note 1','/han1.md','docs','local','note','2026-12-11','indexed','[]',NULL)",
+                [],
+            )
+            .unwrap();
+        handle
+            .db
+            .execute(
+                "INSERT INTO chunks(id,document_id,text) VALUES('han_c1','han_1','英语学习基础笔记')",
+                [],
+            )
+            .unwrap();
+        let req = SearchRequest {
+            contract_version: Some(1),
+            query: "英语学习".into(),
+            mode: Some("fts".into()),
+            source: None,
+            document_type: None,
+            date_from: None,
+            date_to: None,
+            limit: Some(5),
+            exclude_uri: None,
+        };
+        let first = handle.search(&req).unwrap();
+        assert_eq!(first.results.len(), 1);
+        assert_eq!(first.results[0].document_id, "han_1");
+        let (first_ptr, first_rev) = {
+            let cache = handle.literal_cache.borrow();
+            let cache = cache.as_ref().expect("literal cache should be populated");
+            (cache.candidates.as_ptr(), cache.revision)
+        };
+
+        let second = handle.search(&req).unwrap();
+        assert_eq!(second.results.len(), 1);
+        let second_ptr = handle
+            .literal_cache
+            .borrow()
+            .as_ref()
+            .expect("literal cache should be reused")
+            .candidates
+            .as_ptr();
+        assert_eq!(first_ptr, second_ptr);
+
+        handle
+            .db
+            .execute(
+                "INSERT INTO documents(id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json,deleted_at) VALUES('han_2','Han Note 2','/han2.md','docs','local','note','2026-12-12','indexed','[]',NULL)",
+                [],
+            )
+            .unwrap();
+        handle
+            .db
+            .execute(
+                "INSERT INTO chunks(id,document_id,text) VALUES('han_c2','han_2','英语学习进阶笔记')",
+                [],
+            )
+            .unwrap();
+        let third = handle.search(&req).unwrap();
+        assert_eq!(third.results.len(), 2);
+        let new_rev = handle
+            .literal_cache
+            .borrow()
+            .as_ref()
+            .expect("literal cache should be rebuilt")
+            .revision;
+        assert_ne!(first_rev, new_rev);
+    }
+
+    #[test]
+    fn fts_and_literal_pushdown_filters_survive_crowding_by_other_sources() {
+        let handle = db();
+        for i in 0..220 {
+            let doc_id = format!("crowd_doc_{i}");
+            let chunk_id = format!("crowd_chk_{i}");
+            let uri = format!("/crowd/{i}.md");
+            let text = "crowdedtoken 英语学习测试语料";
+            handle
+                .db
+                .execute(
+                    "INSERT INTO documents(id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json,deleted_at) VALUES(?1,?2,?3,'local','local','generic','2026-12-11','indexed','[]',NULL)",
+                    params![doc_id, format!("Crowd {i}"), uri],
+                )
+                .unwrap();
+            handle
+                .db
+                .execute(
+                    "INSERT INTO chunks(id,document_id,text) VALUES(?1,?2,?3)",
+                    params![chunk_id, doc_id, text],
+                )
+                .unwrap();
+            handle
+                .db
+                .execute(
+                    "INSERT INTO chunks_fts VALUES(?1,?2,?3,?4)",
+                    params![chunk_id, doc_id, format!("Crowd {i}"), text],
+                )
+                .unwrap();
+        }
+        handle
+            .db
+            .execute(
+                "INSERT INTO documents(id,title,uri,source_id,source_type,document_type,modified_at,index_status,tags_json,deleted_at) VALUES('target_doc','Target Note','/target.md','target_src','local','book_note','2026-01-01','indexed','[]',NULL)",
+                [],
+            )
+            .unwrap();
+        handle
+            .db
+            .execute(
+                "INSERT INTO chunks(id,document_id,text) VALUES('target_chk','target_doc','crowdedtoken 英语学习目标段落')",
+                [],
+            )
+            .unwrap();
+        handle
+            .db
+            .execute(
+                "INSERT INTO chunks_fts VALUES('target_chk','target_doc','Target Note','crowdedtoken 英语学习目标段落')",
+                [],
+            )
+            .unwrap();
+
+        let fts_filtered = handle
+            .search(&SearchRequest {
+                contract_version: Some(1),
+                query: "crowdedtoken".into(),
+                mode: Some("fts".into()),
+                source: Some("target_src".into()),
+                document_type: Some("book_note".into()),
+                date_from: Some("2026-01-01".into()),
+                date_to: Some("2026-01-31".into()),
+                limit: Some(5),
+                exclude_uri: None,
+            })
+            .unwrap();
+        assert_eq!(fts_filtered.results.len(), 1);
+        assert_eq!(fts_filtered.results[0].document_id, "target_doc");
+
+        let han_filtered = handle
+            .search(&SearchRequest {
+                contract_version: Some(1),
+                query: "英语学习".into(),
+                mode: Some("fts".into()),
+                source: Some("target_src".into()),
+                document_type: Some("book_note".into()),
+                date_from: Some("2026-01-01".into()),
+                date_to: Some("2026-01-31".into()),
+                limit: Some(5),
+                exclude_uri: None,
+            })
+            .unwrap();
+        assert_eq!(han_filtered.results.len(), 1);
+        assert_eq!(han_filtered.results[0].document_id, "target_doc");
     }
 }

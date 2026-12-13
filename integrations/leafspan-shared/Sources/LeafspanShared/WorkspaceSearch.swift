@@ -291,14 +291,12 @@ public enum LeafspanWorkspaceSearch {
                     } else if attemptedFiles >= limits.files || remainingBytes <= 0 {
                         result.coverage.limited = true
                         result.coverage.skippedFiles += 1
-                    } else {
+                    } else if let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
+                        descriptorURL, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
+                    ) {
                         attemptedFiles += 1
                         let budget = min(max(0, limits.bytesPerFile), remainingBytes)
-                        let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
-                            descriptorURL, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
-                        )
-                        if let descriptorStamp,
-                           let cached = cache?.cachedText(for: descriptorPath, matching: descriptorStamp),
+                        if let cached = cache?.cachedText(for: descriptorPath, matching: descriptorStamp),
                            cached.bytes <= budget {
                             remainingBytes -= cached.bytes
                             result.coverage.readFiles += 1
@@ -307,17 +305,17 @@ public enum LeafspanWorkspaceSearch {
                             remainingBytes -= read.bytes
                             result.coverage.readFiles += 1
                             content = read.text
-                            if let descriptorStamp {
-                                cache?.store(
-                                    text: read.text,
-                                    bytes: read.bytes,
-                                    for: descriptorPath,
-                                    stamp: descriptorStamp
-                                )
-                            }
+                            cache?.store(
+                                text: read.text,
+                                bytes: read.bytes,
+                                for: descriptorPath,
+                                stamp: descriptorStamp
+                            )
                         } else {
                             result.coverage.skippedFiles += 1
                         }
+                    } else {
+                        result.coverage.skippedFiles += 1
                     }
                 } else if LeafspanSearchFileAccess.isDataless(item.url) {
                     result.coverage.skippedFiles += 1
@@ -643,13 +641,21 @@ public enum LeafspanWorkspaceSearch {
     }
 
     private static func readLeafnoteSearchableText(_ descriptorURL: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
-        guard maxBytes > 0,
-              let data = try? Data(contentsOf: descriptorURL, options: .mappedIfSafe),
-              data.count <= maxBytes,
-              let descriptor = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
+        guard maxBytes > 0 else { return nil }
+        let descriptor = Darwin.open(descriptorURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_flags & UInt32(SF_DATALESS) == 0,
+              info.st_size <= maxBytes,
+              let data = try? file.read(upToCount: maxBytes + 1), data.count <= maxBytes,
+              let decoded = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
             return nil
         }
-        return (descriptor.searchableText, data.count)
+        return (decoded.searchableText, data.count)
     }
 
     private static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {

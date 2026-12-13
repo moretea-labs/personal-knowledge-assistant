@@ -34,9 +34,11 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     @Published private(set) var maintenanceStatus: LeafspanMaintenanceStatus
     @Published private(set) var diagnosticsReport: LeafspanLocalDiagnosticsReport?
     @Published private(set) var isRunningMaintenance = false
+    @Published private(set) var pdfContentIndexingEnabled: Bool
 
     static let expiredPurgeCooldown: TimeInterval = 24 * 60 * 60
     static let autoMaintenanceKey = "leafspan.maintenance.autoEnabled"
+    nonisolated static let pdfContentIndexingKey = "leafspan.library.pdfContentIndexingEnabled"
 
     // All settings windows share the same embedded index and source registry.
     // MainActor reentrancy across awaits must not permit refresh/remove overlap.
@@ -56,10 +58,15 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         self.registry = registry
         self.userDefaults = userDefaults
         let autoEnabled = userDefaults.object(forKey: Self.autoMaintenanceKey) as? Bool ?? true
+        let pdfEnabled = userDefaults.object(forKey: Self.pdfContentIndexingKey) as? Bool ?? false
         self.maintenanceStatus = LeafspanMaintenanceStatus(autoMaintenanceEnabled: autoEnabled)
+        self.pdfContentIndexingEnabled = pdfEnabled
         self.core = core
         if let core {
-            self.indexer = EmbeddedPKSLibraryIndexer(core: core)
+            self.indexer = EmbeddedPKSLibraryIndexer(
+                core: core,
+                pdfContentScope: pdfEnabled ? .nativeOnly : .disabled
+            )
         }
     }
 
@@ -73,6 +80,17 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         userDefaults.set(enabled, forKey: Self.autoMaintenanceKey)
         maintenanceStatus.autoMaintenanceEnabled = enabled
         updateDiagnosticsReport(roots: sources.map { URL(fileURLWithPath: $0.lastKnownPath) })
+    }
+
+    func setPDFContentIndexingEnabled(_ enabled: Bool) {
+        userDefaults.set(enabled, forKey: Self.pdfContentIndexingKey)
+        pdfContentIndexingEnabled = enabled
+        let policy: LeafspanPDFContentScopePolicy = enabled ? .nativeOnly : .disabled
+        let activeIndexer = indexer
+        Task {
+            await activeIndexer?.setPDFContentScope(policy)
+            await EmbeddedPKSLibraryReconciler.shared.updatePDFContentScope(policy)
+        }
     }
 
     @discardableResult
@@ -125,6 +143,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         }
         do {
             let indexer = try ensureIndexer()
+            await indexer.setPDFContentScope(pdfContentIndexingEnabled ? .nativeOnly : .disabled)
             let sourceID = source.id
             let registry = self.registry
             let summary = try await indexer.refresh(source, shouldContinue: {
@@ -634,13 +653,19 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         do {
             let opened = try EmbeddedPKSCore(databaseURL: url)
             core = opened
-            indexer = EmbeddedPKSLibraryIndexer(core: opened)
+            indexer = EmbeddedPKSLibraryIndexer(
+                core: opened,
+                pdfContentScope: pdfContentIndexingEnabled ? .nativeOnly : .disabled
+            )
             return opened
         } catch {
             let recovery = try EmbeddedPKSCore.recoverIfCorrupt(databaseURL: url)
             let opened = try EmbeddedPKSCore(databaseURL: url)
             core = opened
-            indexer = EmbeddedPKSLibraryIndexer(core: opened)
+            indexer = EmbeddedPKSLibraryIndexer(
+                core: opened,
+                pdfContentScope: pdfContentIndexingEnabled ? .nativeOnly : .disabled
+            )
             if recovery.recovered {
                 statusIsError = false
                 statusMessage = AppLanguage.current.resolved == .simplifiedChinese

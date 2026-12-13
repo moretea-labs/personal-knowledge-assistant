@@ -174,6 +174,53 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             })
             self.assertIn("| `mindmap_culling_p95` | n/a | 5.000 | **MISSING** |", md)
 
+    def test_perf_benchmarks_stage_collects_and_enforces_shared_kernel_metrics(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            macos_log = run_dir / "macos-tests.log"
+            macos_log.write_text(
+                "[MindMapPerf] 607 nodes / 8 levels; layout 1.20 ms; viewport culling P50 0.100 ms / P95 0.420 ms; max visible nodes 12\n",
+                encoding="utf-8",
+            )
+            shared_log = run_dir / "shared-kernel.log"
+            shared_log.write_text(
+                "\n".join([
+                    "[LeafspanPerf] metric=shared_markdown_500kb_classify ms=165.940 budget_ms=500.000",
+                    "[LeafspanPerf] metric=shared_mindmap_2000_project ms=29.020 budget_ms=150.000",
+                    "[LeafspanPerf] metric=shared_mindmap_2000_add_child ms=131.900 budget_ms=400.000",
+                    "[LeafspanPerf] metric=shared_pdf_200p_extract ms=2.820 budget_ms=50.000",
+                    "[LeafspanPerf] metric=shared_backlinks_1k_cold ms=132.630 budget_ms=500.000",
+                    "[LeafspanPerf] metric=shared_backlinks_1k_warm ms=39.230 budget_ms=150.000",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            prior = [
+                nightly.StepRecord(name="macos-tests", status="passed", duration_sec=10.0, exit_code=0, log_path=str(macos_log)),
+                nightly.StepRecord(name="shared-kernel", status="passed", duration_sec=5.0, exit_code=0, log_path=str(shared_log)),
+            ]
+            rec = nightly.run_perf_benchmarks_stage(repo_root, run_dir, prior, coordinator=None, env={}, timeout=30)
+            self.assertEqual(rec.status, "passed", rec.error)
+            self.assertEqual(rec.executed_count, 7)
+            self.assertEqual(rec.failed_count, 0)
+
+            # Exceeding a shared metric budget fails perf-benchmarks.
+            shared_log.write_text(
+                "\n".join([
+                    "[LeafspanPerf] metric=shared_markdown_500kb_classify ms=620.000 budget_ms=500.000",
+                    "[LeafspanPerf] metric=shared_mindmap_2000_project ms=29.020 budget_ms=150.000",
+                    "[LeafspanPerf] metric=shared_mindmap_2000_add_child ms=131.900 budget_ms=400.000",
+                    "[LeafspanPerf] metric=shared_pdf_200p_extract ms=2.820 budget_ms=50.000",
+                    "[LeafspanPerf] metric=shared_backlinks_1k_cold ms=132.630 budget_ms=500.000",
+                    "[LeafspanPerf] metric=shared_backlinks_1k_warm ms=39.230 budget_ms=150.000",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            failed_rec = nightly.run_perf_benchmarks_stage(repo_root, run_dir, prior, coordinator=None, env={}, timeout=30)
+            self.assertEqual(failed_rec.status, "failed")
+            self.assertEqual(failed_rec.failed_count, 1)
+            self.assertIn("shared_markdown_500kb_classify", failed_rec.details["failed_items"])
+
 
 if __name__ == "__main__":
     unittest.main()
