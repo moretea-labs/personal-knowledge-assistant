@@ -493,3 +493,15 @@
 "Save & Open" = "保存并打开";
 "Saved to Quick Capture" = "已保存到快速记录";
 "More" = "更多";
+
+"2-hop Connection" = "二级关联";
+"Add Child" = "添加子节点";
+"Add Sibling" = "添加同级节点";
+"Broken Links (%d)" = "失效链接（%d）";
+"Expand connections" = "展开关联";
+"Link Graph" = "链接图谱";
+"Link to other notes using [[Note]] or Markdown links to see connections here." = "使用 [[笔记]] 或 Markdown 链接关联其他文档后，即可在此查看链接图谱。";
+"Locate workspace document" = "定位工作区文档";
+"Mind Map View" = "思维导图视图";
+"No matching workspace documents" = "没有匹配的工作区文档";
+"Reset" = "重置";

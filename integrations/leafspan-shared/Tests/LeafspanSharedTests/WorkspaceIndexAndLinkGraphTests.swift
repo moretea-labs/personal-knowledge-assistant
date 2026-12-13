@@ -206,4 +206,40 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertEqual(rebuilt.backlinks(to: "spec.pdf").map(\.sourceRelativePath), ["docs/guide.md"])
         XCTAssertEqual(rebuilt.backlinks(to: "docs/guide.md").map(\.sourceRelativePath), ["boards/sketch.leafnote"])
     }
+
+    func testSearchToPDFCitationJumpAndReturnThroughWorkspaceIndexAndLinkGraph() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanSearchJumpReturn-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("study-notes.md")
+        let pdfURL = tempRoot.appendingPathComponent("architecture.pdf")
+        try "# Study Notes\n\nKey finding on consensus latency: [Architecture Paper](architecture.pdf#page=3)\n".write(
+            to: noteURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data("%PDF-1.4".utf8).write(to: pdfURL)
+
+        // 1. Rebuild unified workspace index and locate note via content search
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: tempRoot)
+        let searchHits = index.search(query: "consensus latency")
+        XCTAssertEqual(searchHits.first?.relativePath, "study-notes.md")
+
+        // 2. Follow indexed outgoing citation link from note -> PDF#page=3
+        let outlinks = index.outgoingLinks(from: "study-notes.md")
+        let pdfCitation = try XCTUnwrap(outlinks.first(where: { $0.targetRelativePath == "architecture.pdf" }))
+        let pdfTargetURL = try XCTUnwrap(URL(string: pdfCitation.link.rawTarget))
+        XCTAssertEqual(LeafspanPDFPageReference.page(from: pdfTargetURL), 3)
+
+        // 3. Return from PDF -> source note via indexed backlinks & real link graph
+        let backlinks = index.backlinks(to: "architecture.pdf")
+        XCTAssertEqual(backlinks.map(\.sourceRelativePath), ["study-notes.md"])
+
+        let pdfCenteredGraph = LeafspanDocumentLinkGraphBuilder.build(from: index, centeredAt: "architecture.pdf")
+        XCTAssertEqual(Set(pdfCenteredGraph.nodes.map(\.relativePath)), ["architecture.pdf", "study-notes.md"])
+        XCTAssertEqual(pdfCenteredGraph.edges.count, 1)
+        XCTAssertEqual(pdfCenteredGraph.edges.first?.referenceCount, 1)
+    }
 }

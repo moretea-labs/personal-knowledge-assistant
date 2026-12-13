@@ -68,6 +68,24 @@ final class ProPurchaseHostTests: XCTestCase {
         await eventually(store, unlocked: true)
     }
 
+    func testFailedPurchaseAndEmptyRestoreKeepProLocked() async throws {
+        session.failTransactionsEnabled = true
+        defer { session.failTransactionsEnabled = false }
+
+        let store = ProPurchases()
+        await store.start()
+        XCTAssertFalse(store.unlocked)
+        XCTAssertNotNil(store.product)
+
+        await store.purchase()
+        XCTAssertFalse(store.unlocked)
+
+        session.failTransactionsEnabled = false
+        await store.restore()
+        XCTAssertFalse(store.unlocked)
+        XCTAssertEqual(store.message, "No Pro purchase found for this Apple Account.")
+    }
+
     private func eventually(_ store: ProPurchases, unlocked expected: Bool) async {
         for _ in 0..<40 {
             await store.refreshEntitlement()

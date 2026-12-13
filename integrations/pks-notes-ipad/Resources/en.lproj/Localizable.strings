@@ -493,3 +493,15 @@
 "Save & Open" = "Save & Open";
 "Saved to Quick Capture" = "Saved to Quick Capture";
 "More" = "More";
+
+"2-hop Connection" = "2-hop Connection";
+"Add Child" = "Add Child";
+"Add Sibling" = "Add Sibling";
+"Broken Links (%d)" = "Broken Links (%d)";
+"Expand connections" = "Expand connections";
+"Link Graph" = "Link Graph";
+"Link to other notes using [[Note]] or Markdown links to see connections here." = "Link to other notes using [[Note]] or Markdown links to see connections here.";
+"Locate workspace document" = "Locate workspace document";
+"Mind Map View" = "Mind Map View";
+"No matching workspace documents" = "No matching workspace documents";
+"Reset" = "Reset";

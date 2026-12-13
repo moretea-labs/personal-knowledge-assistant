@@ -209,7 +209,7 @@ struct IPadLocalGraphPopover: View {
 
     private func brokenLinksSection(_ broken: [LeafspanResolvedLink]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(String(localized: "Broken Links (\(broken.count))"), systemImage: "exclamationmark.triangle")
+            Label(String(format: String(localized: "Broken Links (%d)"), broken.count), systemImage: "exclamationmark.triangle")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 14)
