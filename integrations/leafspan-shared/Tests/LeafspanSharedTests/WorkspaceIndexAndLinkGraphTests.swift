@@ -1,0 +1,178 @@
+import XCTest
+@testable import LeafspanShared
+
+final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
+    func testIncrementalUpsertRemoveRenameAndRevisionGuard() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault-a")
+        XCTAssertEqual(index.revision, 0)
+
+        let fp1 = LeafspanDocumentFingerprint(fileSize: 100, modifiedAt: 1000)
+        var parseCount = 0
+        let changed1 = index.upsertMarkdownIfChanged(relativePath: "notes/alpha.md", fingerprint: fp1) {
+            parseCount += 1
+            return "# Alpha\n\nSee [[beta#Design]]"
+        }
+        XCTAssertTrue(changed1)
+        XCTAssertEqual(parseCount, 1)
+        XCTAssertEqual(index.revision, 1)
+
+        // Same fingerprint skips reparsing and keeps revision stable
+        let changed2 = index.upsertMarkdownIfChanged(relativePath: "notes/alpha.md", fingerprint: fp1) {
+            parseCount += 1
+            return "should not run"
+        }
+        XCTAssertFalse(changed2)
+        XCTAssertEqual(parseCount, 1)
+        XCTAssertEqual(index.revision, 1)
+
+        // Workspace isolation + stale revision guard
+        XCTAssertTrue(index.isCurrent(workspaceRootPath: "/tmp/vault-a", revision: 1))
+        XCTAssertFalse(index.isCurrent(workspaceRootPath: "/tmp/vault-b", revision: 1))
+        XCTAssertFalse(index.isCurrent(workspaceRootPath: "/tmp/vault-a", revision: 0))
+
+        // Rename preserves document and bumps revision
+        XCTAssertTrue(index.rename(from: "notes/alpha.md", to: "archive/alpha-renamed.md"))
+        XCTAssertNil(index.document(at: "notes/alpha.md"))
+        XCTAssertEqual(index.document(at: "archive/alpha-renamed.md")?.title, "Alpha")
+        XCTAssertEqual(index.revision, 2)
+
+        // Remove drops document and bumps revision
+        XCTAssertTrue(index.remove(relativePath: "archive/alpha-renamed.md"))
+        XCTAssertEqual(index.documentCount, 0)
+        XCTAssertEqual(index.revision, 3)
+    }
+
+    func testDisambiguationHeadingAnchorsBrokenLinksAndLeafnoteSearch() throws {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 64, modifiedAt: 100)
+
+        // Two same-name notes in different directories
+        index.upsertMarkdownIfChanged(relativePath: "team-a/roadmap.md", fingerprint: fp) {
+            "# Team A Roadmap\n\n## Architecture\nDetails."
+        }
+        index.upsertMarkdownIfChanged(relativePath: "team-b/roadmap.md", fingerprint: fp) {
+            "# Team B Roadmap\n\n## Milestones\nDetails."
+        }
+        // Source note testing: ambiguous basename, disambiguated path + valid heading anchor,
+        // broken heading anchor, and broken file link
+        index.upsertMarkdownIfChanged(relativePath: "index.md", fingerprint: fp) {
+            """
+            # Hub
+            - Ambiguous: [[roadmap]]
+            - Exact with valid anchor: [[team-a/roadmap#Architecture]]
+            - Exact with missing anchor: [[team-b/roadmap#Nonexistent]]
+            - Broken target: [[does-not-exist]]
+            - Code span ignored: `[[ignored-code]]`
+            """
+        }
+
+        // Whiteboard (.leafnote) containing node text + link to Team A Roadmap
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 800, height: 600)))],
+            layers: [],
+            nodes: [
+                LeafspanCanvasNode(pageID: LeafspanInkPageID(rawValue: "p1"), title: "System Diagram -> [[team-a/roadmap#Architecture]]", x: 0, y: 0)
+            ],
+            recognizedTextByPage: ["p1": "Handwritten keyword: QuantumFlux"]
+        )
+        index.upsertLeafnoteIfChanged(relativePath: "boards/architecture.leafnote", fingerprint: fp) {
+            descriptor
+        }
+
+        let outgoing = index.outgoingLinks(from: "index.md")
+        XCTAssertEqual(outgoing.count, 4, "Inline code link should be ignored")
+
+        XCTAssertTrue(outgoing[0].isAmbiguous)
+        if case .ambiguous(let candidates) = outgoing[0].status {
+            XCTAssertEqual(candidates, ["team-a/roadmap.md", "team-b/roadmap.md"])
+        } else {
+            XCTFail("Expected ambiguous status for duplicate basename")
+        }
+
+        XCTAssertEqual(outgoing[1].status, .resolved(targetRelativePath: "team-a/roadmap.md", anchorExists: true))
+        XCTAssertEqual(outgoing[2].status, .resolved(targetRelativePath: "team-b/roadmap.md", anchorExists: false))
+        XCTAssertTrue(outgoing[3].isBroken)
+
+        // Backlinks to team-a/roadmap.md include BOTH index.md AND boards/architecture.leafnote
+        let backlinks = index.backlinks(to: "team-a/roadmap.md")
+        XCTAssertEqual(Set(backlinks.map(\.sourceRelativePath)), ["index.md", "boards/architecture.leafnote"])
+
+        // Unified search finds .leafnote by node title AND recognized handwriting text
+        let boardHits = index.search(query: "QuantumFlux")
+        XCTAssertEqual(boardHits.map(\.relativePath), ["boards/architecture.leafnote"])
+        XCTAssertEqual(boardHits.first?.kind, .leafnote)
+    }
+
+    func testRealDocumentLinkGraphExcludesFakeNodesSupportsMultiHopExpansionAndLocate() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 50, modifiedAt: 10)
+
+        index.upsertMarkdownIfChanged(relativePath: "a.md", fingerprint: fp) {
+            "# Note A\n#shared-tag\nLinks to [[b#Section One]] and [[missing-note]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "b.md", fingerprint: fp) {
+            "# Note B\n## Section One\nBack to [[a]] and onward to [[c]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "c.md", fingerprint: fp) {
+            "# Note C\nLeaf node."
+        }
+        // Unlinked note sharing the same tag must NOT appear in the real link graph
+        index.upsertMarkdownIfChanged(relativePath: "unrelated.md", fingerprint: fp) {
+            "# Unrelated\n#shared-tag\nNo direct link to A."
+        }
+
+        // 1-hop graph centered at a.md
+        let graph1 = LeafspanDocumentLinkGraphBuilder.build(from: index, centeredAt: "a.md")
+        XCTAssertEqual(Set(graph1.nodes.map(\.relativePath)), ["a.md", "b.md"])
+        XCTAssertFalse(graph1.nodes.contains { $0.relativePath == "unrelated.md" }, "Shared tags must not create fake edges")
+        XCTAssertFalse(graph1.nodes.contains { $0.relativePath.contains("missing-note") }, "Broken links must not create fake nodes")
+        XCTAssertEqual(graph1.brokenLinks.count, 1)
+        XCTAssertEqual(graph1.brokenLinks.first?.link.rawTarget, "missing-note")
+
+        // Edge between a.md and b.md is bidirectional and preserves heading anchor
+        XCTAssertEqual(graph1.edges.count, 1)
+        XCTAssertEqual(graph1.edges.first?.direction, .bidirectional)
+        XCTAssertEqual(graph1.edges.first?.headingAnchors, ["Section One"])
+
+        // On-demand expansion of b.md reveals 2-hop neighbor c.md
+        let graph2 = LeafspanDocumentLinkGraphBuilder.build(from: index, centeredAt: "a.md", expandedPaths: ["b.md"])
+        XCTAssertEqual(Set(graph2.nodes.map(\.relativePath)), ["a.md", "b.md", "c.md"])
+        XCTAssertEqual(graph2.nodes.first(where: { $0.relativePath == "c.md" })?.hopDistance, 2)
+
+        // Search-to-locate finds any workspace node
+        let located = LeafspanDocumentLinkGraphBuilder.locateNodes(in: index, query: "Note C")
+        XCTAssertEqual(located.first?.relativePath, "c.md")
+    }
+
+    func testRebuildFromDiskCoversMarkdownLeafnoteAndPDF() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanWorkspaceIndexTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let subDir = tempRoot.appendingPathComponent("docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+
+        try "# Guide\nSee [Spec](../spec.pdf) and [[boards/sketch.leafnote]]".write(
+            to: subDir.appendingPathComponent("guide.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data("%PDF-1.4".utf8).write(to: tempRoot.appendingPathComponent("spec.pdf"))
+
+        let boardDir = tempRoot.appendingPathComponent("boards/sketch.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: boardDir, withIntermediateDirectories: true)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 600, height: 400)))],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: LeafspanInkPageID(rawValue: "p1"), title: "References [[docs/guide]]", x: 0, y: 0)]
+        )
+        let data = try JSONEncoder().encode(descriptor)
+        try data.write(to: boardDir.appendingPathComponent("manifest.json"))
+
+        let rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: tempRoot)
+        XCTAssertEqual(rebuilt.documentCount, 3)
+        XCTAssertEqual(rebuilt.backlinks(to: "spec.pdf").map(\.sourceRelativePath), ["docs/guide.md"])
+        XCTAssertEqual(rebuilt.backlinks(to: "docs/guide.md").map(\.sourceRelativePath), ["boards/sketch.leafnote"])
+    }
+}

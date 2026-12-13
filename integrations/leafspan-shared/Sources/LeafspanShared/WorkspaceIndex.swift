@@ -1,0 +1,562 @@
+import Foundation
+
+/// Canonical indexed record for one document in a workspace (`IDX-01`).
+///
+/// Keyed by normalized workspace-relative path (`relativePath`) so files with
+/// identical basenames in different directories remain strictly distinct.
+public struct LeafspanIndexedDocument: Identifiable, Equatable, Sendable {
+    public var id: String { relativePath }
+    public let relativePath: String
+    public let title: String
+    public let kind: LeafspanIndexedDocumentKind
+    public let fingerprint: LeafspanDocumentFingerprint
+    public let headings: [LeafspanIndexedHeading]
+    public let outgoingLinks: [LeafspanIndexedLink]
+    public let searchableText: String
+
+    public init(
+        relativePath: String,
+        title: String,
+        kind: LeafspanIndexedDocumentKind,
+        fingerprint: LeafspanDocumentFingerprint,
+        headings: [LeafspanIndexedHeading] = [],
+        outgoingLinks: [LeafspanIndexedLink] = [],
+        searchableText: String = ""
+    ) {
+        self.relativePath = LeafspanWorkspaceIndex.normalizeRelativePath(relativePath)
+        self.title = title
+        self.kind = kind
+        self.fingerprint = fingerprint
+        self.headings = headings
+        self.outgoingLinks = outgoingLinks
+        self.searchableText = searchableText
+    }
+}
+
+/// Resolution status for an outgoing link in `LeafspanWorkspaceIndex`.
+public enum LeafspanLinkResolutionStatus: Equatable, Hashable, Sendable {
+    case resolved(targetRelativePath: String, anchorExists: Bool?)
+    case ambiguous(candidates: [String])
+    case broken(rawTarget: String)
+}
+
+/// A resolved (or explicitly broken/ambiguous) link edge between workspace documents.
+public struct LeafspanResolvedLink: Identifiable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let sourceRelativePath: String
+    public let link: LeafspanIndexedLink
+    public let status: LeafspanLinkResolutionStatus
+
+    public var targetRelativePath: String? {
+        if case .resolved(let path, _) = status { return path }
+        return nil
+    }
+
+    public var isBroken: Bool {
+        if case .broken = status { return true }
+        return false
+    }
+
+    public var isAmbiguous: Bool {
+        if case .ambiguous = status { return true }
+        return false
+    }
+
+    public init(
+        sourceRelativePath: String,
+        link: LeafspanIndexedLink,
+        status: LeafspanLinkResolutionStatus
+    ) {
+        self.sourceRelativePath = sourceRelativePath
+        self.link = link
+        self.status = status
+        let targetKey: String
+        switch status {
+        case .resolved(let path, _): targetKey = path
+        case .ambiguous(let candidates): targetKey = "ambiguous:" + candidates.joined(separator: ",")
+        case .broken(let raw): targetKey = "broken:" + raw
+        }
+        self.id = "\(sourceRelativePath)#\(link.lineNumber)->\(targetKey)#\(link.headingAnchor ?? "")"
+    }
+}
+
+/// Unified search match returned by `LeafspanWorkspaceIndex`.
+public struct LeafspanIndexSearchHit: Identifiable, Equatable, Sendable {
+    public var id: String { relativePath }
+    public let relativePath: String
+    public let title: String
+    public let kind: LeafspanIndexedDocumentKind
+    public let matchedHeading: LeafspanIndexedHeading?
+    public let snippet: String
+    public let score: Int
+
+    public init(
+        relativePath: String,
+        title: String,
+        kind: LeafspanIndexedDocumentKind,
+        matchedHeading: LeafspanIndexedHeading?,
+        snippet: String,
+        score: Int
+    ) {
+        self.relativePath = relativePath
+        self.title = title
+        self.kind = kind
+        self.matchedHeading = matchedHeading
+        self.snippet = snippet
+        self.score = score
+    }
+}
+
+/// Unified, rebuildable, incremental derived workspace index (`IDX-01`).
+///
+/// Serves search, outgoing links, backlinks, broken-link diagnostics, and the
+/// cross-document link graph from a single derived projection while keeping
+/// original Markdown, `.leafnote`, and PDF files as the sole canonical truth.
+public struct LeafspanWorkspaceIndex: Equatable, Sendable {
+    public let workspaceRootPath: String
+    public private(set) var revision: UInt64
+    private var documentsByPath: [String: LeafspanIndexedDocument]
+    private var pathsByLowercasePath: [String: String]
+    private var pathsByStemLower: [String: [String]]
+
+    public var documentCount: Int { documentsByPath.count }
+    public var allDocuments: [LeafspanIndexedDocument] {
+        documentsByPath.values.sorted { $0.relativePath < $1.relativePath }
+    }
+
+    public init(workspaceRootPath: String, revision: UInt64 = 0) {
+        self.workspaceRootPath = URL(fileURLWithPath: workspaceRootPath).standardizedFileURL.path
+        self.revision = revision
+        self.documentsByPath = [:]
+        self.pathsByLowercasePath = [:]
+        self.pathsByStemLower = [:]
+    }
+
+    /// Guard for async callers so stale results from a prior workspace or revision
+    /// are never published onto the active UI state.
+    public func isCurrent(workspaceRootPath: String, revision: UInt64) -> Bool {
+        let normalized = URL(fileURLWithPath: workspaceRootPath).standardizedFileURL.path
+        return self.workspaceRootPath == normalized && self.revision == revision
+    }
+
+    public func document(at relativePath: String) -> LeafspanIndexedDocument? {
+        documentsByPath[Self.normalizeRelativePath(relativePath)]
+    }
+
+    /// Incremental upsert: skips re-indexing if the fingerprint is unchanged.
+    @discardableResult
+    public mutating func upsert(_ document: LeafspanIndexedDocument) -> Bool {
+        let key = document.relativePath
+        if let existing = documentsByPath[key], existing == document {
+            return false
+        }
+        if documentsByPath[key] != nil {
+            removeLookupEntries(for: key)
+        }
+        documentsByPath[key] = document
+        insertLookupEntries(for: key)
+        revision &+= 1
+        return true
+    }
+
+    /// Incremental markdown upsert that skips parsing if the fingerprint matches.
+    @discardableResult
+    public mutating func upsertMarkdownIfChanged(
+        relativePath: String,
+        fingerprint: LeafspanDocumentFingerprint,
+        contentProvider: () -> String
+    ) -> Bool {
+        let key = Self.normalizeRelativePath(relativePath)
+        if let existing = documentsByPath[key], existing.fingerprint == fingerprint {
+            return false
+        }
+        let fallbackTitle = URL(fileURLWithPath: key).deletingPathExtension().lastPathComponent
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(contentProvider(), fallbackTitle: fallbackTitle)
+        let doc = LeafspanIndexedDocument(
+            relativePath: key,
+            title: parsed.title,
+            kind: .markdown,
+            fingerprint: fingerprint,
+            headings: parsed.headings,
+            outgoingLinks: parsed.outgoingLinks,
+            searchableText: parsed.searchableText
+        )
+        return upsert(doc)
+    }
+
+    /// Incremental `.leafnote` upsert that skips parsing if the fingerprint matches.
+    @discardableResult
+    public mutating func upsertLeafnoteIfChanged(
+        relativePath: String,
+        fingerprint: LeafspanDocumentFingerprint,
+        descriptorProvider: () -> LeafspanInkDocumentDescriptor?
+    ) -> Bool {
+        let key = Self.normalizeRelativePath(relativePath)
+        if let existing = documentsByPath[key], existing.fingerprint == fingerprint {
+            return false
+        }
+        let fallbackTitle = URL(fileURLWithPath: key).deletingPathExtension().lastPathComponent
+        guard let descriptor = descriptorProvider() else {
+            let doc = LeafspanIndexedDocument(
+                relativePath: key,
+                title: fallbackTitle,
+                kind: .leafnote,
+                fingerprint: fingerprint
+            )
+            return upsert(doc)
+        }
+        let parsed = LeafspanWorkspaceIndexParser.parseLeafnote(descriptor: descriptor, fallbackTitle: fallbackTitle)
+        let doc = LeafspanIndexedDocument(
+            relativePath: key,
+            title: parsed.title,
+            kind: .leafnote,
+            fingerprint: fingerprint,
+            headings: [],
+            outgoingLinks: parsed.outgoingLinks,
+            searchableText: parsed.searchableText
+        )
+        return upsert(doc)
+    }
+
+    @discardableResult
+    public mutating func remove(relativePath: String) -> Bool {
+        let key = Self.normalizeRelativePath(relativePath)
+        guard documentsByPath.removeValue(forKey: key) != nil else { return false }
+        removeLookupEntries(for: key)
+        revision &+= 1
+        return true
+    }
+
+    @discardableResult
+    public mutating func rename(from oldRelativePath: String, to newRelativePath: String) -> Bool {
+        let oldKey = Self.normalizeRelativePath(oldRelativePath)
+        let newKey = Self.normalizeRelativePath(newRelativePath)
+        guard oldKey != newKey, let existing = documentsByPath.removeValue(forKey: oldKey) else {
+            return false
+        }
+        removeLookupEntries(for: oldKey)
+        let moved = LeafspanIndexedDocument(
+            relativePath: newKey,
+            title: existing.title,
+            kind: existing.kind,
+            fingerprint: existing.fingerprint,
+            headings: existing.headings,
+            outgoingLinks: existing.outgoingLinks,
+            searchableText: existing.searchableText
+        )
+        documentsByPath[newKey] = moved
+        insertLookupEntries(for: newKey)
+        revision &+= 1
+        return true
+    }
+
+    /// Rebuilds the index completely from a workspace directory on disk.
+    public static func rebuild(workspaceRoot: URL, fileManager: FileManager = .default) -> LeafspanWorkspaceIndex {
+        let root = workspaceRoot.standardizedFileURL
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: root.path, revision: 0)
+        guard let enumerator = fileManager.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return index
+        }
+
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        while let item = enumerator.nextObject() as? URL {
+            let standardized = item.standardizedFileURL
+            guard standardized.path.hasPrefix(rootPrefix) else { continue }
+            let relative = String(standardized.path.dropFirst(rootPrefix.count))
+            let ext = standardized.pathExtension.lowercased()
+            let kind = LeafspanIndexedDocumentKind.from(pathExtension: ext)
+
+            if ext == "leafnote" {
+                enumerator.skipDescendants()
+                let manifestURL = standardized.appendingPathComponent("manifest.json")
+                let fp = fileFingerprint(at: manifestURL, fileManager: fileManager)
+                index.upsertLeafnoteIfChanged(relativePath: relative, fingerprint: fp) {
+                    guard let data = try? Data(contentsOf: manifestURL) else { return nil }
+                    return try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+                }
+                continue
+            }
+
+            let values = try? standardized.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+            if values?.isDirectory == true { continue }
+
+            let fp = LeafspanDocumentFingerprint(
+                fileSize: Int64(values?.fileSize ?? 0),
+                modifiedAt: values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            )
+            switch kind {
+            case .markdown:
+                index.upsertMarkdownIfChanged(relativePath: relative, fingerprint: fp) {
+                    (try? String(contentsOf: standardized, encoding: .utf8)) ?? ""
+                }
+            case .pdf:
+                let title = standardized.deletingPathExtension().lastPathComponent
+                index.upsert(LeafspanIndexedDocument(
+                    relativePath: relative,
+                    title: title,
+                    kind: .pdf,
+                    fingerprint: fp
+                ))
+            case .leafnote, .other:
+                break
+            }
+        }
+        return index
+    }
+
+    /// Outgoing links resolved from one workspace document.
+    public func outgoingLinks(from relativePath: String) -> [LeafspanResolvedLink] {
+        let key = Self.normalizeRelativePath(relativePath)
+        guard let doc = documentsByPath[key] else { return [] }
+        return doc.outgoingLinks.map { link in
+            LeafspanResolvedLink(
+                sourceRelativePath: key,
+                link: link,
+                status: resolve(link: link, fromRelativePath: key)
+            )
+        }
+    }
+
+    /// Incoming backlinks pointing to one workspace document (excluding self-links).
+    public func backlinks(to relativePath: String) -> [LeafspanResolvedLink] {
+        let targetKey = Self.normalizeRelativePath(relativePath)
+        var incoming: [LeafspanResolvedLink] = []
+        for sourcePath in documentsByPath.keys.sorted() where sourcePath != targetKey {
+            guard let doc = documentsByPath[sourcePath] else { continue }
+            for link in doc.outgoingLinks {
+                let status = resolve(link: link, fromRelativePath: sourcePath)
+                if case .resolved(let resolvedTarget, _) = status, resolvedTarget == targetKey {
+                    incoming.append(LeafspanResolvedLink(
+                        sourceRelativePath: sourcePath,
+                        link: link,
+                        status: status
+                    ))
+                }
+            }
+        }
+        return incoming
+    }
+
+    /// Broken links across one document or the entire workspace.
+    public func brokenLinks(in relativePath: String? = nil) -> [LeafspanResolvedLink] {
+        if let relativePath {
+            return outgoingLinks(from: relativePath).filter(\.isBroken)
+        }
+        var results: [LeafspanResolvedLink] = []
+        for path in documentsByPath.keys.sorted() {
+            results.append(contentsOf: outgoingLinks(from: path).filter(\.isBroken))
+        }
+        return results
+    }
+
+    /// Unified search over titles, relative paths, headings, and bounded document text
+    /// covering both Markdown and `.leafnote` documents.
+    public func search(query: String, limit: Int = 30) -> [LeafspanIndexSearchHit] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        let foldedQuery = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let tokens = foldedQuery.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !tokens.isEmpty else { return [] }
+
+        var hits: [LeafspanIndexSearchHit] = []
+        for doc in documentsByPath.values {
+            if let hit = scoreDocument(doc, foldedQuery: foldedQuery, tokens: tokens) {
+                hits.append(hit)
+            }
+        }
+
+        hits.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.relativePath < rhs.relativePath
+        }
+        return Array(hits.prefix(limit))
+    }
+
+    // MARK: - Resolution & Normalization
+
+    public static func normalizeRelativePath(_ path: String) -> String {
+        var cleaned = path.replacingOccurrences(of: "\\", with: "/")
+        while cleaned.hasPrefix("./") { cleaned.removeFirst(2) }
+        while cleaned.hasPrefix("/") { cleaned.removeFirst() }
+        var components: [String] = []
+        for part in cleaned.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                if !components.isEmpty { components.removeLast() }
+            } else {
+                components.append(String(part))
+            }
+        }
+        return components.joined(separator: "/")
+    }
+
+    private func resolve(link: LeafspanIndexedLink, fromRelativePath sourcePath: String) -> LeafspanLinkResolutionStatus {
+        let raw = link.targetPathComponent.replacingOccurrences(of: "\\", with: "/")
+        let sourceDir = (sourcePath as NSString).deletingLastPathComponent
+
+        // 1. Explicit root-relative (`/a/b`) or relative (`./a`, `../b`) or nested path (`dir/note`)
+        if raw.hasPrefix("/") {
+            let rootCandidate = Self.normalizeRelativePath(String(raw.dropFirst()))
+            if let resolved = lookupExactOrWithExtension(rootCandidate) {
+                return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
+            }
+            return .broken(rawTarget: link.rawTarget)
+        }
+
+        if raw.hasPrefix("./") || raw.hasPrefix("../") || raw.contains("/") {
+            let combined = sourceDir.isEmpty ? raw : sourceDir + "/" + raw
+            let relativeCandidate = Self.normalizeRelativePath(combined)
+            if let resolved = lookupExactOrWithExtension(relativeCandidate) {
+                return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
+            }
+            let vaultCandidate = Self.normalizeRelativePath(raw)
+            if let resolved = lookupExactOrWithExtension(vaultCandidate) {
+                return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
+            }
+            return .broken(rawTarget: link.rawTarget)
+        }
+
+        // 2. Same-directory exact match takes precedence over vault-wide stem match
+        let siblingCandidate = sourceDir.isEmpty ? raw : sourceDir + "/" + raw
+        if let resolved = lookupExactOrWithExtension(Self.normalizeRelativePath(siblingCandidate)) {
+            return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
+        }
+
+        // 3. Vault-wide exact path or stem match with strict same-name disambiguation
+        if let resolved = lookupExactOrWithExtension(Self.normalizeRelativePath(raw)) {
+            return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
+        }
+
+        let stemKey = Self.stemLowercase(raw)
+        if let candidates = pathsByStemLower[stemKey], !candidates.isEmpty {
+            let sorted = candidates.sorted()
+            if sorted.count == 1 {
+                let target = sorted[0]
+                return .resolved(targetRelativePath: target, anchorExists: verifyAnchor(link.headingAnchor, in: target))
+            }
+            return .ambiguous(candidates: sorted)
+        }
+
+        return .broken(rawTarget: link.rawTarget)
+    }
+
+    private func lookupExactOrWithExtension(_ candidate: String) -> String? {
+        let lower = candidate.lowercased()
+        if let exact = pathsByLowercasePath[lower] { return exact }
+        for ext in [".md", ".markdown", ".leafnote", ".pdf"] {
+            if let matched = pathsByLowercasePath[lower + ext] {
+                return matched
+            }
+        }
+        return nil
+    }
+
+    private func verifyAnchor(_ anchor: String?, in targetRelativePath: String) -> Bool? {
+        guard let anchor, !anchor.isEmpty else { return nil }
+        guard let doc = documentsByPath[targetRelativePath], doc.kind == .markdown else {
+            return nil
+        }
+        let targetSlug = LeafspanWorkspaceIndexParser.headingSlug(anchor)
+        return doc.headings.contains { $0.slug == targetSlug }
+    }
+
+    private func scoreDocument(
+        _ doc: LeafspanIndexedDocument,
+        foldedQuery: String,
+        tokens: [String]
+    ) -> LeafspanIndexSearchHit? {
+        let foldedTitle = doc.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let foldedPath = doc.relativePath.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let foldedBody = doc.searchableText.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+
+        var score = 0
+        if foldedTitle == foldedQuery { score += 120 }
+        else if foldedTitle.contains(foldedQuery) { score += 80 }
+        if foldedPath.contains(foldedQuery) { score += 50 }
+
+        var matchedHeading: LeafspanIndexedHeading?
+        for heading in doc.headings {
+            let foldedHeading = heading.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            if foldedHeading.contains(foldedQuery) {
+                matchedHeading = heading
+                score += 65
+                break
+            }
+        }
+
+        var snippet = ""
+        if foldedBody.contains(foldedQuery) {
+            score += 40
+            snippet = extractSnippet(from: doc.searchableText, matching: tokens.first ?? foldedQuery)
+        } else if tokens.count > 1 && tokens.allSatisfy({ foldedTitle.contains($0) || foldedPath.contains($0) || foldedBody.contains($0) }) {
+            score += 30
+            snippet = extractSnippet(from: doc.searchableText, matching: tokens[0])
+        }
+
+        guard score > 0 else { return nil }
+        if snippet.isEmpty {
+            snippet = matchedHeading?.text ?? doc.relativePath
+        }
+        return LeafspanIndexSearchHit(
+            relativePath: doc.relativePath,
+            title: doc.title,
+            kind: doc.kind,
+            matchedHeading: matchedHeading,
+            snippet: snippet,
+            score: score
+        )
+    }
+
+    private func extractSnippet(from text: String, matching token: String) -> String {
+        guard let range = text.range(of: token, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return String(text.prefix(120)).replacingOccurrences(of: "\n", with: " ")
+        }
+        let start = text.index(range.lowerBound, offsetBy: -40, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(range.upperBound, offsetBy: 80, limitedBy: text.endIndex) ?? text.endIndex
+        return String(text[start..<end])
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private mutating func insertLookupEntries(for key: String) {
+        pathsByLowercasePath[key.lowercased()] = key
+        let stem = Self.stemLowercase(key)
+        var list = pathsByStemLower[stem] ?? []
+        if !list.contains(key) {
+            list.append(key)
+            pathsByStemLower[stem] = list
+        }
+    }
+
+    private mutating func removeLookupEntries(for key: String) {
+        pathsByLowercasePath.removeValue(forKey: key.lowercased())
+        let stem = Self.stemLowercase(key)
+        if var list = pathsByStemLower[stem] {
+            list.removeAll { $0 == key }
+            if list.isEmpty {
+                pathsByStemLower.removeValue(forKey: stem)
+            } else {
+                pathsByStemLower[stem] = list
+            }
+        }
+    }
+
+    private static func stemLowercase(_ path: String) -> String {
+        let filename = (path as NSString).lastPathComponent
+        let stem = (filename as NSString).deletingPathExtension
+        return (stem.isEmpty ? filename : stem).lowercased()
+    }
+
+    private static func fileFingerprint(at url: URL, fileManager: FileManager) -> LeafspanDocumentFingerprint {
+        guard let attrs = try? fileManager.attributesOfItem(atPath: url.path) else {
+            return LeafspanDocumentFingerprint(fileSize: 0, modifiedAt: 0)
+        }
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        let mod = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return LeafspanDocumentFingerprint(fileSize: size, modifiedAt: mod)
+    }
+}
