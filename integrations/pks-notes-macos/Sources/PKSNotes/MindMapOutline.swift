@@ -799,12 +799,12 @@ extension MindMapOutline {
         for match in wikiLinkRegex.matches(in: title, range: fullRange) {
             let start = match.range.location
             guard !isEscaped(at: start, in: units),
-                  (start == 0 || includeImages || nsTitle.character(at: start - 1) != 33),
                   !codeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
                   let labelRange = Range(match.range(at: 1), in: title) else { continue }
             let raw = String(title[labelRange])
             let parts = raw.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
             let target = String(parts[0]).trimmingCharacters(in: .whitespaces)
+            guard start == 0 || includeImages || nsTitle.character(at: start - 1) != 33 || (target.split(separator: "#", maxSplits: 1).first?.lowercased().hasSuffix(".leafnote") == true) else { continue }
             let label = parts.count == 2 ? String(parts[1]) : target
             guard !target.isEmpty else { continue }
             let leading = String(parts[0]).prefix(while: { $0.isWhitespace }).utf16.count

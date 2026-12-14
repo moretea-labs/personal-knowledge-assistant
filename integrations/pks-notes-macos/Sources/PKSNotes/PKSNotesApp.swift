@@ -66,7 +66,8 @@ final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         GlobalSearchController.shared.install()
-        markdownKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        markdownKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if MarkdownSlashCommandHandler.handleKeyDown(event, model: self?.notesModel) { return nil }
             guard let command = MarkdownShortcut.command(for: event),
                   MarkdownNativeCommand.perform(command) else { return event }
             return nil
@@ -8639,6 +8640,9 @@ struct NotesWindow: View {
                             showsScrollOutlineRail: primaryShowsScrollOutlineRail,
                             cache: $previewCache)
             .environment(\.openInSecondarySplitPane) { openInSplitPane($0) }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanOpenInSecondarySplitPane)) { note in
+                if let url = note.object as? URL { openInSplitPane(url) }
+            }
             .id(model.documentIdentity)
     }
 

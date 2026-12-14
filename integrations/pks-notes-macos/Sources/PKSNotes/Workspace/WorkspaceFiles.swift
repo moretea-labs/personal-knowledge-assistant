@@ -700,7 +700,14 @@ enum WorkspaceFiles {
             return resolve(link, from: note, in: root) == target
         }
         guard let localPath = localLinkPath(rawTarget) else { return false }
-        return localPathCandidates(localPath, from: note, in: root).contains { $0 == target }
+        if localPathCandidates(localPath, from: note, in: root).contains(where: { $0 == target }) {
+            return true
+        }
+        let targetExt = target.pathExtension.lowercased()
+        if (targetExt == "leafnote" || targetExt == "pdf"), !localPath.contains("/") {
+            return localPath.caseInsensitiveCompare(target.lastPathComponent) == .orderedSame
+        }
+        return false
     }
 
     /// Deterministic collision-safe suggestion; O_EXCL remains the final writer guard.
