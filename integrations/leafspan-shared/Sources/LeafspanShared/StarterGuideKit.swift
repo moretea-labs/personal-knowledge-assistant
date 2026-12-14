@@ -147,7 +147,7 @@ public enum LeafspanStarterGuideKit {
             return """
             # 欢迎使用 Leafspan
 
-            Leafspan 是一个以**本地纯文件**为核心的知识工作台：所有 Markdown 笔记、思维导图、PDF 批注引文与手绘白板都直接保存在你自己的文件夹中，零云端锁定，可配合 iCloud Drive 在 Mac 与 iPad 之间自然流转。
+            Leafspan 是一个以**本地纯文件**为核心的知识工作台：所有 Markdown 笔记、思维导图、PDF 批注引文与手绘白板都直接保存在你自己的文件夹中，零云端锁定，可配合 iCloud Drive 或系统云盘在 Mac、iPad 与 iPhone 三端之间自然流转。
 
             ## 1. 一键体验：Markdown 秒变思维导图
             - 点击顶部工具栏的**思维导图图标**，这篇文档会立刻展开为可交互思维导图。
@@ -183,7 +183,8 @@ public enum LeafspanStarterGuideKit {
                 B <--> D[无限画布白板]
             ```
 
-            - 使用 `[[笔记名]]` 建立双向链接，在右侧检查器（Inspector）可随时查看**反向链接（Backlinks）**与文档大纲。
+            - 在编辑器输入 `/flow`、`/seq`、`/arch`、`/canvas` 或 `/link` 可快速插入流程图模板、交互画布与跨文档双链；在 Mermaid 卡片点击 **转为交互式流程图画布（Pro）** 可一键生成可拖拽 `.leafnote` 白板。
+            - 使用 `[[笔记名]]` 建立双向链接，三端均支持图形化管理 YAML 标签，并在检查器查看**反向链接**与**局部知识图谱**。
             - 文件重命名或移动目录时，Leafspan 会自动维护工作区内的双链引用。
 
             ## 4. 统一分栏与无限画布白板
@@ -210,7 +211,7 @@ public enum LeafspanStarterGuideKit {
         return """
         # Welcome to Leafspan
 
-        Leafspan is a **local-first** knowledge workspace: every Markdown note, mind map, PDF annotation, and infinite-canvas whiteboard lives directly in your own folders with zero vendor lock-in—syncing naturally across Mac and iPad via iCloud Drive.
+        Leafspan is a **local-first** knowledge workspace: every Markdown note, mind map, PDF annotation, and infinite-canvas whiteboard lives directly in your own folders with zero vendor lock-in—syncing naturally across Mac, iPad, and iPhone via iCloud Drive or system File Providers.
 
         ## 1. One Click: Markdown to Mind Map
         - Click the **Mind Map** icon in the toolbar to project this note into an interactive mind map.
@@ -246,7 +247,8 @@ public enum LeafspanStarterGuideKit {
             B <--> D[Whiteboard Canvas]
         ```
 
-        - Link notes with `[[Note Name]]` and inspect incoming **Backlinks** and live outline in the Inspector.
+        - Type `/flow`, `/seq`, `/arch`, `/canvas`, or `/link` in Markdown for instant templates and cross-document links, or convert any Mermaid diagram into a draggable `.leafnote` canvas (Pro).
+        - Link notes with `[[Note Name]]`, manage YAML tags visually across Mac, iPad & iPhone, and inspect **Backlinks** and the **Local Graph**.
         - Renaming or moving files automatically keeps workspace links intact.
 
         ## 4. Unified Split View & Infinite Whiteboard

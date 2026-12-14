@@ -123,6 +123,9 @@ struct LeafspanHelpCenterView: View {
                     ShortcutEntry(title: isChinese ? "行内代码" : "Inline Code", keys: "⌘E", detail: nil),
                     ShortcutEntry(title: isChinese ? "插入链接" : "Insert Link", keys: "⌘K", detail: nil),
                     ShortcutEntry(title: isChinese ? "显式保存" : "Save Note", keys: "⌘S", detail: nil),
+                    ShortcutEntry(title: isChinese ? "斜杠快捷插入（流程图/画布/双链）" : "Slash Commands (Flowchart / Canvas / Link)", keys: "/flow · /canvas · /link", detail: isChinese ? "在行首输入 / 弹出实时过滤浮窗，支持 ↑↓ 选型与 Tab/回车插入" : "Type / at line start for live-filtered templates, canvases, and links"),
+                    ShortcutEntry(title: isChinese ? "图形化 YAML 标签管理" : "Visual YAML Tag Editor", keys: isChinese ? "右键笔记 → 管理标签…" : "Right-Click → Manage Tags…", detail: isChinese ? "直接写入原 Markdown 文件顶部 Frontmatter，三端同步生效" : "Writes tags straight into Markdown YAML frontmatter across all devices"),
+                    ShortcutEntry(title: isChinese ? "Mermaid 转交互式流程图画布（Pro）" : "Mermaid → Interactive Canvas (Pro)", keys: isChinese ? "Mermaid 工具栏按钮" : "Mermaid Toolbar", detail: isChinese ? "一键将 Mermaid 流程图转为可拖拽 .leafnote 白板并分屏编辑" : "Convert a Mermaid flowchart block into an editable .leafnote canvas"),
                 ]
             ),
             ShortcutGroup(
@@ -169,57 +172,8 @@ struct LeafspanHelpCenterView: View {
         }
     }
 
-    private var featureCards: [FeatureCard] {
-        [
-            FeatureCard(
-                id: "local",
-                icon: "folder",
-                title: isChinese ? "本地目录即工作区" : "Local Folder as Workspace",
-                summary: isChinese
-                    ? "直接打开任意本地文件夹管理 Markdown、PDF、图片与白板，标准纯文件零锁定，支持多工作区随时切换。"
-                    : "Open any local folder to manage Markdown, PDFs, images, and whiteboards as plain files with zero vendor lock-in."
-            ),
-            FeatureCard(
-                id: "mindmap",
-                icon: "point.3.connected.trianglepath.dotted",
-                title: isChinese ? "Markdown ↔ 思维导图实时同步" : "Live Markdown ↔ Mind Map",
-                summary: isChinese
-                    ? "任意 Markdown 笔记可一键切换为思维导图，增删节点直接写回标题层级，无需维护两份文件。"
-                    : "Turn any Markdown note into an interactive mind map in one click—edits stay synced with the same Markdown source."
-            ),
-            FeatureCard(
-                id: "flowchart",
-                icon: "infinity",
-                title: isChinese ? "无限画布流程图白板" : "Infinite-Canvas Flowchart",
-                summary: isChinese
-                    ? "内置 11 种标准流程图与架构形状、4 套整体视觉风格一键切换、四向拖拽连线，并支持一键复制 Mermaid 或导出 PNG/PDF。"
-                    : "11 flowchart & architecture shapes, 4 whole-diagram style presets, drag-to-connect handles, and Mermaid / PNG / PDF export."
-            ),
-            FeatureCard(
-                id: "pdf",
-                icon: "doc.richtext",
-                title: isChinese ? "PDF 批注、拖拽引文与双向回跳" : "PDF Annotations & Evidence Citations",
-                summary: isChinese
-                    ? "支持 4 色高亮、文字批注与批注抽屉管理；选中文本可直接拖拽或添加到 Markdown 笔记生成 [p.N] 回跳锚点，并支持 Pro 一键汇总导出。"
-                    : "4-color highlights, study comments, drag-to-cite into Markdown with [p.N] click-back anchors, and one-click Pro highlights export."
-            ),
-            FeatureCard(
-                id: "split",
-                icon: "rectangle.split.2x1",
-                title: isChinese ? "统一分栏与富媒体 Markdown" : "Unified Split & Rich Markdown",
-                summary: isChinese
-                    ? "按 ⌘\\ 快速开启编辑+预览、导图+源码或 PDF 边读边记（侧栏 ⌥+点击并排打开）；原生离线渲染 KaTeX 公式、Mermaid 图表与社区阅读主题 v2。"
-                    : "Press ⌘\\ for Edit+Preview, Mind Map+Source, or PDF study (⌥+Click in sidebar to open beside), with offline KaTeX, Mermaid, and Community Themes."
-            ),
-            FeatureCard(
-                id: "search",
-                icon: "magnifyingglass",
-                title: isChinese ? "极速检索、扩展知识库与双向链接" : "Instant Search, Libraries & Backlinks",
-                summary: isChinese
-                    ? "支持中文全文检索（⌘P / ⌘⇧F）、笔记大纲与双向反向链接，文件移动/重命名自动修复链接；Pro 支持添加额外本地目录到嵌入式 Rust 索引。"
-                    : "Fast full-text & CJK search (⌘P / ⌘⇧F), live outline, automatic backlink maintenance, and extra local indexed libraries in Pro."
-            ),
-        ]
+    private var featureCards: [LeafspanFeatureGuideCard] {
+        LeafspanFeatureGuideCatalog.cards
     }
 
     var body: some View {
@@ -351,9 +305,22 @@ struct LeafspanHelpCenterView: View {
                                             .fill(Color.accentColor.opacity(0.11))
                                     )
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(card.title)
-                                        .font(.system(size: 13, weight: .semibold))
-                                    Text(card.summary)
+                                    HStack(spacing: 6) {
+                                        Text(card.title(chinese: isChinese))
+                                            .font(.system(size: 13, weight: .semibold))
+                                        if let badge = card.badge(chinese: isChinese) {
+                                            Text(badge)
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(Color.accentColor)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                        }
+                                        if card.isPro {
+                                            LeafspanProBadge(compact: true)
+                                        }
+                                    }
+                                    Text(card.summary(chinese: isChinese))
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)

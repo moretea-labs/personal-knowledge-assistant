@@ -14,6 +14,7 @@ struct IPadLibraryCategoryRail: View {
     let onSelectSection: (IPadLibrarySection) -> Void
     let onSelectTag: (String) -> Void
     let onShowProPaywall: () -> Void
+    var onShowFeatureGuide: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -62,6 +63,27 @@ struct IPadLibraryCategoryRail: View {
 
             Spacer(minLength: 0)
             Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+            if let onShowFeatureGuide {
+                Button {
+                    onShowFeatureGuide()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "questionmark.circle")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                        Text(String(localized: "Feature Guide"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(appearance.theme.ink)
+                        Spacer(minLength: 4)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+            }
 
             Button {
                 onShowProPaywall()

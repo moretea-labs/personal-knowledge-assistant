@@ -109,6 +109,7 @@ struct IPadLibraryCompactMoreMenu: View {
     let size: CGFloat
     @Binding var showsAppearancePopover: Bool
     let onShowProPaywall: () -> Void
+    var onShowFeatureGuide: (() -> Void)? = nil
 
     var body: some View {
         Menu {
@@ -129,6 +130,11 @@ struct IPadLibraryCompactMoreMenu: View {
                 Label(String(localized: "Settings"), systemImage: "gearshape")
             }
             Divider()
+            if let onShowFeatureGuide {
+                Button { onShowFeatureGuide() } label: {
+                    Label(String(localized: "Feature Guide"), systemImage: "questionmark.circle")
+                }
+            }
             Button { onShowProPaywall() } label: {
                 Label(
                     purchases.unlocked ? String(localized: "Pro Unlocked") : String(localized: "Leafspan Pro"),

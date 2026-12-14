@@ -75,4 +75,18 @@ final class StarterGuideKitTests: XCTestCase {
         XCTAssertTrue(studyText.contains("02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=1"))
         XCTAssertTrue(studyText.contains("02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=2"))
     }
+
+    func testFeatureGuideCatalogCoversV14BilingualCards() {
+        let cards = LeafspanFeatureGuideCatalog.cards
+        XCTAssertGreaterThanOrEqual(cards.count, 7)
+        for card in cards {
+            XCTAssertFalse(card.title(chinese: true).isEmpty)
+            XCTAssertFalse(card.title(chinese: false).isEmpty)
+            XCTAssertFalse(card.summary(chinese: true).isEmpty)
+            XCTAssertFalse(card.summary(chinese: false).isEmpty)
+        }
+        XCTAssertTrue(cards.contains { $0.badge(chinese: true) == "v1.4 新增" })
+        XCTAssertTrue(cards.contains { $0.isPro })
+        XCTAssertTrue(cards.contains { !$0.isPro })
+    }
 }

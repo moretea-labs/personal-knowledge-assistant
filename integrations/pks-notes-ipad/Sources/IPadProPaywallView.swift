@@ -263,3 +263,107 @@ struct IPadProPaywallView: View {
         }
     }
 }
+
+
+struct IPadFeatureGuideView: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var purchases: LeafspanProPurchases
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+
+    let onCreateStarterGuide: () -> Void
+    let onShowProPaywall: () -> Void
+
+    private var chinese: Bool {
+        locale.identifier.lowercased().hasPrefix("zh")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(LeafspanFeatureGuideCatalog.cards) { card in
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: card.icon)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(appearance.theme.accent)
+                                .frame(width: 30, height: 30)
+                                .background(
+                                    appearance.theme.accent.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(card.title(chinese: chinese))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.ink)
+                                    if let badge = card.badge(chinese: chinese) {
+                                        Text(badge)
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(appearance.theme.accent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(appearance.theme.accent.opacity(0.14), in: Capsule())
+                                    }
+                                    if card.isPro && !purchases.unlocked {
+                                        LeafspanProBadge(compact: true)
+                                    }
+                                }
+                                Text(card.summary(chinese: chinese))
+                                    .font(.caption)
+                                    .foregroundStyle(appearance.theme.secondaryInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    }
+                }
+                .padding(20)
+            }
+            .background(appearance.theme.canvas.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    Button {
+                        dismiss()
+                        onCreateStarterGuide()
+                    } label: {
+                        Label(String(localized: "Create Starter Guide"), systemImage: "book.pages")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+
+                    Spacer()
+
+                    Button {
+                        dismiss()
+                        onShowProPaywall()
+                    } label: {
+                        Label(
+                            purchases.unlocked ? String(localized: "Pro Unlocked") : String(localized: "Leafspan Pro"),
+                            systemImage: purchases.unlocked ? "checkmark.seal.fill" : "sparkles"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appearance.theme.accent)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(appearance.theme.sidebarCanvas.ignoresSafeArea(edges: .bottom))
+                .overlay(alignment: .top) {
+                    Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+                }
+            }
+            .navigationTitle(String(localized: "Feature Guide"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Close")) { dismiss() }
+                }
+            }
+        }
+    }
+}

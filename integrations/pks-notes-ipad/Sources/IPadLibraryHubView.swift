@@ -24,6 +24,7 @@ struct IPadLibraryHubView: View {
     @State private var showsAppearancePopover = false
     @State private var showsQuickCaptureSheet = false
     @State private var tagEditorTarget: LeafspanDocument? = nil
+    @State private var showsFeatureGuide = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
     @State private var searchVisibleLimit: Int = 20
@@ -294,6 +295,13 @@ struct IPadLibraryHubView: View {
             )
             .environmentObject(appearance)
         }
+        .sheet(isPresented: $showsFeatureGuide) {
+            IPadFeatureGuideView(
+                onCreateStarterGuide: { onCreateStarterGuide(currentFolder?.url) },
+                onShowProPaywall: onShowProPaywall
+            )
+            .environmentObject(appearance)
+        }
         .sheet(item: $tagEditorTarget) { target in
             IPadFileTagEditorSheet(
                 fileURL: target.url,
@@ -362,7 +370,8 @@ struct IPadLibraryHubView: View {
             showsAppearancePopover: $showsAppearancePopover,
             onSelectSection: selectSection,
             onSelectTag: selectTag,
-            onShowProPaywall: onShowProPaywall
+            onShowProPaywall: onShowProPaywall,
+            onShowFeatureGuide: { showsFeatureGuide = true }
         )
     }
 
@@ -675,7 +684,8 @@ struct IPadLibraryHubView: View {
         IPadLibraryCompactMoreMenu(
             size: size,
             showsAppearancePopover: $showsAppearancePopover,
-            onShowProPaywall: onShowProPaywall
+            onShowProPaywall: onShowProPaywall,
+            onShowFeatureGuide: { showsFeatureGuide = true }
         )
     }
 
