@@ -89,6 +89,18 @@ struct LeafspanDiagramSurface: View {
                     )
                 }
 
+                Button {
+                    NotificationCenter.default.post(
+                        name: .leafspanConvertMermaidToCanvas,
+                        object: source
+                    )
+                } label: {
+                    Label(
+                        isChinese ? "转为交互式流程图画布" : "Convert to Interactive Canvas",
+                        systemImage: "arrow.triangle.swap"
+                    )
+                }
+
                 Divider()
 
                 Button {

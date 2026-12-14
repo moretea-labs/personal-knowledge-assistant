@@ -8639,10 +8639,7 @@ struct NotesWindow: View {
                             },
                             showsScrollOutlineRail: primaryShowsScrollOutlineRail,
                             cache: $previewCache)
-            .environment(\.openInSecondarySplitPane) { openInSplitPane($0) }
-            .onReceive(NotificationCenter.default.publisher(for: .leafspanOpenInSecondarySplitPane)) { note in
-                if let url = note.object as? URL { openInSplitPane(url) }
-            }
+            .modifier(LeafspanFlowchartBridgeModifier(model: model, language: language, onOpenInSplitPane: { openInSplitPane($0) }))
             .id(model.documentIdentity)
     }
 

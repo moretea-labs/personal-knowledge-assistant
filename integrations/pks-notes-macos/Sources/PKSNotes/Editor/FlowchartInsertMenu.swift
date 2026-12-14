@@ -155,3 +155,47 @@ extension EnvironmentValues {
         set { self[OpenInSecondarySplitPaneKey.self] = newValue }
     }
 }
+
+extension Notification.Name {
+    static let leafspanConvertMermaidToCanvas = Notification.Name("LeafspanConvertMermaidToCanvas")
+}
+
+struct LeafspanFlowchartBridgeModifier: ViewModifier {
+    let model: NotesModel
+    let language: AppLanguage
+    let onOpenInSplitPane: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openInSecondarySplitPane, onOpenInSplitPane)
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanOpenInSecondarySplitPane)) { note in
+                if let url = note.object as? URL {
+                    onOpenInSplitPane(url)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanConvertMermaidToCanvas)) { note in
+                guard let mermaidSource = note.object as? String,
+                      let root = model.root else { return }
+                let isChinese = language.resolved == .simplifiedChinese
+                let dir = model.selected?.deletingLastPathComponent() ?? root
+                let stem = model.selected?.deletingPathExtension().lastPathComponent
+                let title = (stem?.isEmpty == false)
+                    ? (isChinese ? "\(stem!) 流程图" : "\(stem!) Flowchart")
+                    : (isChinese ? "流程图画布" : "Flowchart Canvas")
+                Task { @MainActor in
+                    do {
+                        let created = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+                            fromMermaid: mermaidSource,
+                            baseTitle: title,
+                            in: dir,
+                            chinese: isChinese
+                        )
+                        model.refresh()
+                        onOpenInSplitPane(created)
+                    } catch {
+                        model.message = error.localizedDescription
+                    }
+                }
+            }
+    }
+}
