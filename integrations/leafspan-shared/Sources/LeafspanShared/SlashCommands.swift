@@ -109,3 +109,114 @@ public enum LeafspanSlashCommandParser {
         return LeafspanSlashCommandMatch(command: command, tokenRangeUTF16: range, rawToken: token)
     }
 }
+
+extension LeafspanSlashCommand: Identifiable {
+    public var id: String { rawValue }
+
+    public var primaryToken: String {
+        switch self {
+        case .flowchart: return "/flow"
+        case .sequence: return "/seq"
+        case .architecture: return "/arch"
+        case .state: return "/state"
+        case .mindmap: return "/mindmap"
+        case .interactiveCanvas: return "/canvas"
+        case .wikilink: return "/link"
+        }
+    }
+
+    public var symbolName: String {
+        if let template = mermaidTemplate {
+            return template.symbolName
+        }
+        switch self {
+        case .interactiveCanvas: return "plus.rectangle.on.rectangle"
+        case .wikilink: return "link"
+        default: return "sparkles"
+        }
+    }
+
+    public func localizedTitle(chinese: Bool) -> String {
+        if let template = mermaidTemplate {
+            return template.localizedTitle(chinese: chinese)
+        }
+        switch self {
+        case .interactiveCanvas:
+            return chinese ? "新建并嵌入交互式流程图画布" : "New Interactive Flowchart Canvas"
+        case .wikilink:
+            return chinese ? "插入跨文档双链 [[]]" : "Insert Cross-Document Link [[]]"
+        default:
+            return primaryToken
+        }
+    }
+
+    public var searchableAliases: [String] {
+        switch self {
+        case .flowchart: return ["/flow", "/flowchart", "/mermaid"]
+        case .sequence: return ["/seq", "/sequence"]
+        case .architecture: return ["/arch", "/architecture"]
+        case .state: return ["/state"]
+        case .mindmap: return ["/mindmap", "/mind"]
+        case .interactiveCanvas: return ["/canvas", "/leafnote", "/draw"]
+        case .wikilink: return ["/link", "/wiki"]
+        }
+    }
+
+    public static func suggestions(matchingPrefix rawPrefix: String) -> [LeafspanSlashCommand] {
+        let lower = rawPrefix.lowercased()
+        guard lower.hasPrefix("/") else { return [] }
+        if lower == "/" {
+            return Self.allCases
+        }
+        return Self.allCases.filter { cmd in
+            cmd.searchableAliases.contains(where: { $0.hasPrefix(lower) })
+        }
+    }
+}
+
+public struct LeafspanSlashPrefixQuery: Sendable, Equatable {
+    public let prefix: String
+    public let tokenRangeUTF16: NSRange
+    public let suggestions: [LeafspanSlashCommand]
+
+    public init(prefix: String, tokenRangeUTF16: NSRange, suggestions: [LeafspanSlashCommand]) {
+        self.prefix = prefix
+        self.tokenRangeUTF16 = tokenRangeUTF16
+        self.suggestions = suggestions
+    }
+}
+
+public extension LeafspanSlashCommandParser {
+    /// Detects an in-progress `/` slash query immediately preceding `caretUTF16Offset`
+    /// (including bare `/`) for live autocomplete popover presentation.
+    static func activePrefixQuery(
+        in text: String,
+        caretUTF16Offset: Int
+    ) -> LeafspanSlashPrefixQuery? {
+        let ns = text as NSString
+        guard caretUTF16Offset >= 1, caretUTF16Offset <= ns.length else { return nil }
+
+        let lineRange = ns.lineRange(for: NSRange(location: caretUTF16Offset, length: 0))
+        let prefixLength = caretUTF16Offset - lineRange.location
+        guard prefixLength >= 1 else { return nil }
+
+        let linePrefix = ns.substring(with: NSRange(location: lineRange.location, length: prefixLength))
+        var tokenStartInPrefix = linePrefix.endIndex
+        while tokenStartInPrefix > linePrefix.startIndex {
+            let prev = linePrefix.index(before: tokenStartInPrefix)
+            if linePrefix[prev].isWhitespace {
+                break
+            }
+            tokenStartInPrefix = prev
+        }
+
+        let token = String(linePrefix[tokenStartInPrefix..<linePrefix.endIndex])
+        guard token.hasPrefix("/") else { return nil }
+        let suggestions = LeafspanSlashCommand.suggestions(matchingPrefix: token)
+        guard !suggestions.isEmpty else { return nil }
+
+        let tokenUTF16Len = (token as NSString).length
+        let range = NSRange(location: caretUTF16Offset - tokenUTF16Len, length: tokenUTF16Len)
+        return LeafspanSlashPrefixQuery(prefix: token, tokenRangeUTF16: range, suggestions: suggestions)
+    }
+}

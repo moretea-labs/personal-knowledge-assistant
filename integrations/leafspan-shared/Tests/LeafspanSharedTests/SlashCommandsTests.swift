@@ -29,4 +29,21 @@ final class SlashCommandsTests: XCTestCase {
         let pathText = "docs/mindmap"
         XCTAssertNil(LeafspanSlashCommandParser.match(in: pathText, caretUTF16Offset: (pathText as NSString).length))
     }
+
+    func testActivePrefixQueryListsAllForBareSlashAndFiltersByPrefix() {
+        let bare = "/"
+        let bareQuery = LeafspanSlashCommandParser.activePrefixQuery(in: bare, caretUTF16Offset: 1)
+        XCTAssertEqual(bareQuery?.suggestions.count, LeafspanSlashCommand.allCases.count)
+
+        let filtered = "Note /ca"
+        let filteredQuery = LeafspanSlashCommandParser.activePrefixQuery(
+            in: filtered,
+            caretUTF16Offset: (filtered as NSString).length
+        )
+        XCTAssertEqual(filteredQuery?.suggestions, [.interactiveCanvas])
+        XCTAssertEqual(filteredQuery?.tokenRangeUTF16, NSRange(location: 5, length: 3))
+
+        let urlText = "https://example.com/c"
+        XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: urlText, caretUTF16Offset: (urlText as NSString).length))
+    }
 }

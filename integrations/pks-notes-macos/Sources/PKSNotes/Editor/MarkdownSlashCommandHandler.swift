@@ -7,43 +7,61 @@ extension Notification.Name {
 }
 
 /// Expands inline slash commands (`/flow`, `/seq`, `/arch`, `/state`, `/mindmap`,
-/// `/canvas`, `/link`) when the user presses Tab or Return in the Markdown editor.
+/// `/canvas`, `/link`) and drives the non-activating caret suggestion popover.
 @MainActor
 enum MarkdownSlashCommandHandler {
     static func handleKeyDown(_ event: NSEvent, model: NotesModel?) -> Bool {
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers.isEmpty else { return false }
-        // Tab (48) or Return (36)
-        guard event.keyCode == 48 || event.keyCode == 36 else { return false }
-        guard let textView = MarkdownNativeCommand.activeTextView(),
-              !textView.hasMarkedText() else { return false }
-
-        let selection = textView.selectedRange()
-        guard selection.length == 0 else { return false }
-
-        let currentText = textView.string
-        guard let match = LeafspanSlashCommandParser.match(
-            in: currentText,
-            caretUTF16Offset: selection.location
-        ) else {
-            return false
+        if SlashCommandPopoverController.shared.handleNavigationKeyDown(event) {
+            return true
         }
 
-        let isChinese = AppLanguage.current.resolved == .simplifiedChinese
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers.isEmpty && (event.keyCode == 48 || event.keyCode == 36),
+           let textView = MarkdownNativeCommand.activeTextView(),
+           !textView.hasMarkedText(),
+           textView.selectedRange().length == 0,
+           let match = LeafspanSlashCommandParser.match(
+               in: textView.string,
+               caretUTF16Offset: textView.selectedRange().location
+           ) {
+            SlashCommandPopoverController.shared.dismiss()
+            return execute(match.command, replacing: match.tokenRangeUTF16, in: textView, model: model)
+        }
 
-        if match.command == .interactiveCanvas {
+        // Refresh or dismiss the live slash popover right after normal typing/backspace.
+        if modifiers.isEmpty || modifiers == .shift {
+            SlashCommandPopoverController.shared.scheduleRefresh(for: model)
+        } else {
+            SlashCommandPopoverController.shared.dismiss()
+        }
+        return false
+    }
+
+    @discardableResult
+    static func execute(
+        _ command: LeafspanSlashCommand,
+        replacing tokenRange: NSRange,
+        in textView: NSTextView,
+        model: NotesModel?
+    ) -> Bool {
+        let isChinese = AppLanguage.current.resolved == .simplifiedChinese
+        if command == .interactiveCanvas {
             return expandInteractiveCanvas(
-                replacing: match.tokenRangeUTF16,
+                replacing: tokenRange,
                 in: textView,
                 model: model,
                 isChinese: isChinese
             )
         }
-
-        guard let snippet = match.command.expansionSnippet(chinese: isChinese) else {
+        guard let snippet = command.expansionSnippet(chinese: isChinese) else {
             return false
         }
-        replaceToken(match.tokenRangeUTF16, with: snippet, in: textView, placeCaretInsideWikilink: match.command == .wikilink)
+        replaceToken(
+            tokenRange,
+            with: snippet,
+            in: textView,
+            placeCaretInsideWikilink: command == .wikilink
+        )
         return true
     }
 
