@@ -275,19 +275,8 @@ struct IPadDocumentInfoView: View {
                 let fm = FileManager.default
                 let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
                 var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
-                if targetKind == .handwritten,
-                   let enumerator = fm.enumerator(
-                       at: targetURL,
-                       includingPropertiesForKeys: [.fileSizeKey],
-                       options: [.skipsHiddenFiles]
-                   ) {
-                    var bundleSum: Int64 = 0
-                    for case let fileURL as URL in enumerator {
-                        if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-                           let size = values.fileSize {
-                            bundleSum += Int64(size)
-                        }
-                    }
+                if targetKind == .handwritten {
+                    let bundleSum = leafspanBundleByteSize(at: targetURL)
                     if bundleSum > 0 { totalBytes = bundleSum }
                 }
                 let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
@@ -481,4 +470,20 @@ struct IPadCompanionDocumentPicker: View {
             }
         }
     }
+}
+
+
+private func leafspanBundleByteSize(at url: URL) -> Int64 {
+    guard let enumerator = FileManager.default.enumerator(
+        at: url,
+        includingPropertiesForKeys: [.fileSizeKey],
+        options: [.skipsHiddenFiles]
+    ) else { return 0 }
+    var sum: Int64 = 0
+    for case let fileURL as URL in enumerator {
+        if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+            sum += Int64(size)
+        }
+    }
+    return sum
 }

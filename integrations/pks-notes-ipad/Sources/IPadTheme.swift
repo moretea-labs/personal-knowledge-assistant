@@ -409,11 +409,11 @@ final class IPadAppearanceStore: ObservableObject {
 
     init() {
         let store = communityStore
-        Task.detached(priority: .utility) { [weak self] in
-            let loaded = store.installed()
-            await MainActor.run {
-                self?.installedCommunityThemes = loaded
-            }
+        Task { @MainActor [weak self] in
+            let loaded = await Task.detached(priority: .utility) {
+                store.installed()
+            }.value
+            self?.installedCommunityThemes = loaded
         }
     }
 

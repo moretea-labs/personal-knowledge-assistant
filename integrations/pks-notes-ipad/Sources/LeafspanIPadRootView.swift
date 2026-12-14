@@ -253,7 +253,7 @@ struct LeafspanIPadRootView: View {
                 }
             )
         )
-        .task {
+        .task { [foundation] in
             workspace.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
                 foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
             }

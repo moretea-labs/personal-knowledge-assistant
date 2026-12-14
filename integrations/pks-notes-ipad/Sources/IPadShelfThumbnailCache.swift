@@ -380,9 +380,9 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         Task.detached(priority: .background) { [weak self] in
             defer {
                 if let self {
-                    self.stateLock.lock()
-                    self.isDiskTrimRunning = false
-                    self.stateLock.unlock()
+                    self.stateLock.withLock {
+                        self.isDiskTrimRunning = false
+                    }
                 }
             }
             let fm = FileManager.default
