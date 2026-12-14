@@ -68,8 +68,9 @@ final class CommunityThemeTests: XCTestCase {
         }
         XCTAssertThrowsError(try CommunityThemeStore.decode(Data(repeating: 65, count: 65_537)))
         XCTAssertNil(CommunityThemeStore(directory: FileManager.default.temporaryDirectory).load(id: "../escape"))
-        XCTAssertEqual(NotesTheme.restored("community:missing-package"), .system)
-        XCTAssertEqual(NotesTheme.allCases.count, 10)
+        XCTAssertEqual(NotesTheme.restored("community:missing-package"), .leafspan)
+        XCTAssertEqual(NotesTheme.allCases.count, 11)
+        XCTAssertEqual(NotesTheme.allCases.first, .leafspan)
     }
 
     func testRejectsSymbolicLinkAndDirectoryInputs() throws {

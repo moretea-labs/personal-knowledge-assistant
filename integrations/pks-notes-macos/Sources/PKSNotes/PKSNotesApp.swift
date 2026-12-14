@@ -497,7 +497,7 @@ struct NotesWindow: View {
     @State private var pendingMindMapSelectionUTF16Offset: Int?
     @State private var pendingMarkdownReveal: MarkdownEditorRevealRequest?
     @State private var modeBeforeMindMap: ReadingMode = .read
-    @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.system.rawValue
+    @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.leafspan.rawValue
     @AppStorage("PKSNotesFontAdjustment") private var fontAdjustment = 0.0
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0

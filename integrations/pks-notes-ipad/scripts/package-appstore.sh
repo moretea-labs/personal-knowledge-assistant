@@ -9,10 +9,14 @@ ARCHIVE_PATH="${ARCHIVE_PATH:-${IPAD_DIR}/.build/appstore/LeafspanIPad.xcarchive
 EXPORT_PATH="${EXPORT_PATH:-${IPAD_DIR}/.build/appstore/export}"
 DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-K848A29AJ5}"
 DO_EXPORT=0
+SKIP_AUTO_TAG="${SKIP_AUTO_TAG:-0}"
+AUTO_TAG_PUSH="${AUTO_TAG_PUSH:-0}"
 
 for arg in "$@"; do
   case "$arg" in
     --export) DO_EXPORT=1 ;;
+    --skip-tag) SKIP_AUTO_TAG=1 ;;
+    --push-tag) AUTO_TAG_PUSH=1 ;;
     *) echo "Unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -96,4 +100,21 @@ EOF
     -allowProvisioningUpdates
 
   echo "==> Export completed: ${EXPORT_PATH}"
+fi
+
+if [[ "${SKIP_AUTO_TAG}" != "1" ]]; then
+  TAG_ARGS=(--platform ios --version "${SHORT_VER}" --build "${BUILD_VER}")
+  if [[ "${AUTO_TAG_PUSH}" == "1" ]]; then
+    TAG_ARGS+=(--push)
+  fi
+  if [[ "${AUTO_TAG_ALLOW_DIRTY:-0}" == "1" ]]; then
+    TAG_ARGS+=(--allow-dirty)
+  fi
+  if python3 "${REPO_ROOT}/scripts/auto_release_tag.py" "${TAG_ARGS[@]}"; then
+    true
+  elif [[ "${AUTO_TAG_STRICT:-0}" == "1" ]]; then
+    exit 12
+  else
+    echo "Warning: auto release tag skipped (set AUTO_TAG_STRICT=1 to fail on dirty tree or tag conflict)." >&2
+  fi
 fi

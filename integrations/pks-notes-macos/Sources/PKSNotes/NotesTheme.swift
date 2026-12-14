@@ -4,6 +4,7 @@ import AppKit
 /// Whole-app presentation theme covering content canvas, workspace chrome harmony,
 /// and lexical code syntax highlighting. Notes remain plain Markdown on disk.
 enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
+    case leafspan
     case system
     case paper
     case warm
@@ -17,11 +18,12 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     case community(CommunityReadingTheme)
 
     static var allCases: [NotesTheme] {
-        [.system, .paper, .warm, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized]
+        [.leafspan, .system, .paper, .warm, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian, .solarized]
     }
 
     init?(rawValue: String) {
         switch rawValue {
+        case "leafspan": self = .leafspan
         case "system": self = .system
         case "paper": self = .paper
         case "warm": self = .warm
@@ -42,6 +44,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var rawValue: String {
         switch self {
+        case .leafspan: "leafspan"
         case .system: "system"
         case .paper: "paper"
         case .warm: "warm"
@@ -60,6 +63,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var name: String {
         switch self {
+        case .leafspan: "Leafspan"
         case .system: "System"
         case .paper: "Paper"
         case .warm: "Warm"
@@ -76,6 +80,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var symbol: String {
         switch self {
+        case .leafspan: "leaf"
         case .system: "laptopcomputer"
         case .paper: "doc.text"
         case .warm: "sun.max"
@@ -111,6 +116,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var canvas: Color {
         switch self {
+        case .leafspan: Self.pair("#F7F3EE", "#1F1B18")
         case .system: Color(nsColor: .textBackgroundColor)
         case .paper: Self.pair("#FFFEFD", "#1B1D20")
         case .warm: Self.pair("#F8F2E6", "#221D17")
@@ -127,6 +133,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var ink: Color {
         switch self {
+        case .leafspan: Self.pair("#2E2620", "#EFE7DF")
         case .system: .primary
         case .paper: Self.pair("#29303B", "#E8EBF0")
         case .warm: Self.pair("#474036", "#EDE0C9")
@@ -143,6 +150,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var codeBackground: Color {
         switch self {
+        case .leafspan: Self.pair("#EFE7DF", "#2A241F")
         case .system: Color(nsColor: .controlBackgroundColor)
         case .paper: Self.pair("#F3F5F7", "#272B30")
         case .warm: Self.pair("#EBE2D3", "#342B22")
@@ -159,6 +167,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
 
     var linkColor: Color {
         switch self {
+        case .leafspan: Self.pair("#A65E33", "#E8B18C")
         case .system: .accentColor
         case .paper: Self.pair("#2E5C94", "#78B3F5")
         case .warm: Self.pair("#7A4A24", "#D99952")
@@ -179,6 +188,8 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
             return chrome.toolbarSurface.color()
         }
         switch self {
+        case .leafspan:
+            return colorScheme == .dark ? Color(red: 0.153, green: 0.133, blue: 0.118) : Color(red: 0.937, green: 0.914, blue: 0.886)
         case .system, .paper:
             return colorScheme == .dark ? Color(red: 0.145, green: 0.148, blue: 0.155) : Color(red: 0.969, green: 0.970, blue: 0.974)
         case .warm:
@@ -208,6 +219,8 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
             return chrome.glassTint.color().opacity(colorScheme == .dark ? 0.12 : 0.10)
         }
         switch self {
+        case .leafspan:
+            return colorScheme == .dark ? Color(red: 0.302, green: 0.208, blue: 0.149).opacity(0.16) : Color(red: 0.910, green: 0.776, blue: 0.682).opacity(0.16)
         case .system, .paper:
             return colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.10)
         case .warm:
@@ -239,6 +252,16 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
             return syntax.resolved(plain: ink)
         }
         switch self {
+        case .leafspan:
+            return SyntaxColorPalette(
+                keyword: Self.pair("#9E4F28", "#F1BD99"),
+                string: Self.pair("#4F7345", "#9EC28E"),
+                comment: Self.pair("#8E7F74", "#8C7E73"),
+                type: Self.pair("#3A6B78", "#8AC0CC"),
+                number: Self.pair("#A35762", "#E5A0AA"),
+                function: Self.pair("#7A5638", "#DFB37A"),
+                plain: ink
+            )
         case .nord:
             return SyntaxColorPalette(
                 keyword: Self.pair("#5E81AC", "#81A1C1"),
@@ -315,7 +338,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     var readingFont: Font.Design {
         switch self {
         case .warm, .solarized: .serif
-        case .system, .paper, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: .default
+        case .leafspan, .system, .paper, .midnight, .graphite, .nord, .catppuccin, .tokyoNight, .obsidian: .default
         case .community(let package): package.typography.design
         }
     }
@@ -342,7 +365,7 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     }
 
     static func restored(_ value: String) -> NotesTheme {
-        NotesTheme(rawValue: value) ?? .system
+        NotesTheme(rawValue: value) ?? .leafspan
     }
 
     /// Exports any built-in or community theme as a valid v2 `.leafspan-theme` JSON package
@@ -393,6 +416,12 @@ enum NotesTheme: RawRepresentable, CaseIterable, Identifiable, Equatable {
     ) {
         typealias CP = CommunityReadingTheme.ColorPair
         switch theme {
+        case .leafspan:
+            return (
+                .init(canvas: CP(light: "#F7F3EE", dark: "#1F1B18"), ink: CP(light: "#2E2620", dark: "#EFE7DF"), codeBackground: CP(light: "#EFE7DF", dark: "#2A241F"), link: CP(light: "#A65E33", dark: "#E8B18C")),
+                .init(toolbarSurface: CP(light: "#EFE9E2", dark: "#27221E"), glassTint: CP(light: "#E8C6AE", dark: "#4D3526"), accent: CP(light: "#A65E33", dark: "#E8B18C")),
+                .init(keyword: CP(light: "#9E4F28", dark: "#F1BD99"), string: CP(light: "#4F7345", dark: "#9EC28E"), comment: CP(light: "#8E7F74", dark: "#8C7E73"), type: CP(light: "#3A6B78", dark: "#8AC0CC"), number: CP(light: "#A35762", dark: "#E5A0AA"), function: CP(light: "#7A5638", dark: "#DFB37A"))
+            )
         case .nord:
             return (
                 .init(canvas: CP(light: "#ECEFF4", dark: "#2E3440"), ink: CP(light: "#2E3440", dark: "#ECEFF4"), codeBackground: CP(light: "#E5E9F0", dark: "#3B4252"), link: CP(light: "#5E81AC", dark: "#88C0D0")),
@@ -461,6 +490,15 @@ struct ReadingTypography {
 extension NotesTheme {
     var typography: ReadingTypography {
         switch self {
+        case .leafspan:
+            ReadingTypography(
+                design: .default, bodySize: 17,
+                heading1: 2.16, heading2: 1.52, heading3: 1.17,
+                headingWeight: .semibold, lineSpacing: 0.40,
+                paragraphSpacing: 1.30, headingSpacing: 1.72,
+                pageWidth: 725, quoteInset: 14, codePadding: 16,
+                codeCorner: 9, listSpacing: 0.34
+            )
         case .system:
             ReadingTypography(
                 design: .default, bodySize: 17,
@@ -510,7 +548,7 @@ extension NotesTheme {
         }
     }
 
-    var headingDesign: Font.Design { self == .system ? .serif : typography.design }
+    var headingDesign: Font.Design { self == .system || self == .leafspan ? .serif : typography.design }
     var quoteRuleWidth: CGFloat {
         if case .community(let package) = self { return CGFloat(package.blocks.quoteRuleWidth) }
         return self == .warm ? 2 : 2.5

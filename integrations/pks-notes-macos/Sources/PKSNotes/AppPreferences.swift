@@ -102,6 +102,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Export Theme…": "导出主题…",
         "Remove Theme": "删除主题",
         "Remove Theme?": "确定删除这个主题？",
+        "Revert to Default Theme": "恢复默认主题",
         "Revert to System Theme": "恢复系统主题",
         "Choose a regular .leafspan-theme file smaller than 64 KB.": "请选择小于 64 KB 的普通 .leafspan-theme 文件。",
         "This theme package is invalid, incompatible or has unreadable colors.": "主题文件无效、版本不兼容或配色无法正确读取。",

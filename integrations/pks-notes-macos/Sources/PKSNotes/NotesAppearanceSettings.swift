@@ -7,7 +7,7 @@ struct NotesAppearanceSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(AppAppearance.defaultsKey) private var appearanceID = AppAppearance.system.rawValue
     @AppStorage(AppLanguage.defaultsKey) private var languageID = AppLanguage.system.rawValue
-    @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.system.rawValue
+    @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.leafspan.rawValue
     @AppStorage("PKSNotesFontAdjustment") private var fontAdjustment = 0.0
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
@@ -121,8 +121,8 @@ struct NotesAppearanceSettings: View {
                     .padding(.vertical, 4)
                 }
                 if case .community = theme {
-                    Button(language.text("Revert to System Theme")) {
-                        themeID = NotesTheme.system.rawValue
+                    Button(language.text("Revert to Default Theme")) {
+                        themeID = NotesTheme.leafspan.rawValue
                     }
                     .buttonStyle(.link)
                 }
@@ -236,7 +236,7 @@ struct NotesAppearanceSettings: View {
         do {
             try CommunityThemeStore.application.delete(id: package.id)
             if themeID == NotesTheme.community(package).rawValue {
-                themeID = NotesTheme.system.rawValue
+                themeID = NotesTheme.leafspan.rawValue
             }
             installedThemes = CommunityThemeStore.application.installed()
             themeMessage = nil

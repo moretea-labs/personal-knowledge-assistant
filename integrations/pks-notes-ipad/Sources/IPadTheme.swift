@@ -4,6 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
+    case leafspan
     case paper
     case warm
     case system
@@ -19,6 +20,7 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
 
     var displayName: String {
         switch self {
+        case .leafspan: String(localized: "Leafspan")
         case .paper: String(localized: "Paper")
         case .warm: String(localized: "Warm")
         case .system: String(localized: "System")
@@ -34,6 +36,7 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
 
     var symbolName: String {
         switch self {
+        case .leafspan: "leaf"
         case .paper: "doc.text"
         case .warm: "sun.max"
         case .system: "ipad"
@@ -112,6 +115,14 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     }
 
     private static let palettes: [IPadThemePreset: Palette] = [
+        .leafspan: makePalette(
+            canvas: pair("#F7F3EE", "#1F1B18"),
+            sidebarCanvas: pair("#EFE9E2", "#181512"),
+            surface: pair("#ECE4DC", "#2A2420"),
+            codeBackground: pair("#EFE7DF", "#2A241F"),
+            ink: pair("#2E2620", "#EFE7DF"),
+            accent: pair("#A65E33", "#E8B18C")
+        ),
         .system: makePalette(
             canvas: Color(uiColor: .systemBackground),
             sidebarCanvas: Color(uiColor: .secondarySystemBackground),
@@ -195,7 +206,7 @@ enum IPadThemePreset: String, CaseIterable, Identifiable, Equatable {
     ]
 
     private var palette: Palette {
-        Self.palettes[self] ?? Self.palettes[.paper]!
+        Self.palettes[self] ?? Self.palettes[.leafspan]!
     }
 
     var canvas: Color { palette.canvas }
@@ -339,7 +350,7 @@ struct IPadActiveTheme: Equatable {
         )
     }
 
-    static func from(community: LeafspanCommunityTheme, fallback: IPadThemePreset = .paper) -> IPadActiveTheme {
+    static func from(community: LeafspanCommunityTheme, fallback: IPadThemePreset = .leafspan) -> IPadActiveTheme {
         let canvas = IPadThemePreset.pair(community.colors.canvas.light, community.colors.canvas.dark)
         let ink = IPadThemePreset.pair(community.colors.ink.light, community.colors.ink.dark)
         let codeBackground = IPadThemePreset.pair(community.colors.codeBackground.light, community.colors.codeBackground.dark)
@@ -377,7 +388,7 @@ struct IPadActiveTheme: Equatable {
 
 @MainActor
 final class IPadAppearanceStore: ObservableObject {
-    @AppStorage("leafspan.ipad.themePreset") private var storedTheme = IPadThemePreset.paper.rawValue {
+    @AppStorage("leafspan.ipad.themePreset") private var storedTheme = IPadThemePreset.leafspan.rawValue {
         didSet { objectWillChange.send() }
     }
     @AppStorage("leafspan.ipad.communityThemeID") private var storedCommunityThemeID = "" {
@@ -414,7 +425,7 @@ final class IPadAppearanceStore: ObservableObject {
     var preferredColorScheme: ColorScheme? { colorSchemePreference.colorScheme }
 
     var themePreset: IPadThemePreset {
-        get { IPadThemePreset(rawValue: storedTheme) ?? .paper }
+        get { IPadThemePreset(rawValue: storedTheme) ?? .leafspan }
         set {
             storedTheme = newValue.rawValue
             storedCommunityThemeID = ""

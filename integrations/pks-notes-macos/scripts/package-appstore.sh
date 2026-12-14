@@ -145,3 +145,21 @@ productbuild --sign "$PKS_NOTES_INSTALLER_SIGN_IDENTITY" --component "$app" /App
 echo "Mac App Store artifact: $pkg"
 echo "Bundle: $bundle_id $version ($build)"
 echo "Team: $profile_team"
+
+if [[ "${SKIP_AUTO_TAG:-0}" != "1" ]]; then
+  repo_root="$(cd "$root/../.." && pwd)"
+  tag_args=(--platform macos --version "$version" --build "$build")
+  if [[ "${AUTO_TAG_PUSH:-0}" == "1" ]]; then
+    tag_args+=(--push)
+  fi
+  if [[ "${AUTO_TAG_ALLOW_DIRTY:-0}" == "1" ]]; then
+    tag_args+=(--allow-dirty)
+  fi
+  if python3 "$repo_root/scripts/auto_release_tag.py" "${tag_args[@]}"; then
+    true
+  elif [[ "${AUTO_TAG_STRICT:-0}" == "1" ]]; then
+    exit 12
+  else
+    echo "Warning: auto release tag skipped (set AUTO_TAG_STRICT=1 to fail on dirty tree or tag conflict)." >&2
+  fi
+fi
