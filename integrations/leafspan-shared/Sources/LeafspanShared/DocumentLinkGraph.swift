@@ -335,3 +335,114 @@ public enum LeafspanDocumentLinkGraphBuilder {
         return CGPoint(x: x, y: y)
     }
 }
+
+
+/// Safely creates a missing Markdown note from a broken wikilink or relative
+/// Markdown link inside the active workspace without overwriting existing files
+/// or allowing path traversal outside the workspace root.
+public enum LeafspanBrokenLinkNoteCreator: Sendable {
+    public enum Failure: LocalizedError, Equatable, Sendable {
+        case invalidTarget(String)
+        case outsideWorkspace(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidTarget(let target):
+                return "Cannot create a Markdown note from link target \"\(target)\"."
+            case .outsideWorkspace(let target):
+                return "Link target \"\(target)\" resolves outside the active workspace."
+            }
+        }
+    }
+
+    /// Computes the canonical Markdown file URL for a broken link target, or
+    /// returns `nil` for web URLs, empty targets, non-Markdown files, or paths
+    /// that escape `workspaceRoot`.
+    public static func proposedNoteURL(
+        for rawTarget: String,
+        relativeTo sourceURL: URL,
+        workspaceRoot: URL
+    ) -> URL? {
+        var cleaned = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("[[") && cleaned.hasSuffix("]]") {
+            cleaned = String(cleaned.dropFirst(2).dropLast(2))
+        }
+        if let pipeIndex = cleaned.firstIndex(of: "|") {
+            cleaned = String(cleaned[..<pipeIndex])
+        }
+        if let hashIndex = cleaned.firstIndex(of: "#") {
+            cleaned = String(cleaned[..<hashIndex])
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+
+        let lowered = cleaned.lowercased()
+        if lowered.hasPrefix("http://")
+            || lowered.hasPrefix("https://")
+            || lowered.hasPrefix("mailto:")
+            || lowered.hasPrefix("file://") {
+            return nil
+        }
+
+        let components = cleaned.split(separator: "/").map(String.init)
+        guard !components.isEmpty,
+              !components.contains(where: { $0 == "." || $0 == ".." || $0.contains(":") }) else {
+            return nil
+        }
+
+        let isRootRelative = cleaned.hasPrefix("/")
+        let relativeSubpath = components.joined(separator: "/")
+        let ext = URL(fileURLWithPath: relativeSubpath).pathExtension.lowercased()
+        let finalSubpath: String
+        if ext.isEmpty {
+            finalSubpath = relativeSubpath + ".md"
+        } else if ext == "md" || ext == "markdown" {
+            finalSubpath = relativeSubpath
+        } else {
+            return nil
+        }
+
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let baseDir = isRootRelative
+            ? canonicalRoot
+            : sourceURL.standardizedFileURL.deletingLastPathComponent().resolvingSymlinksInPath()
+        let candidate = baseDir.appendingPathComponent(finalSubpath).standardizedFileURL
+
+        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        guard candidate.path.hasPrefix(rootPrefix),
+              candidate.path != canonicalRoot.path else {
+            return nil
+        }
+        return candidate
+    }
+
+    /// Creates a new Markdown note with a level-1 title heading using
+    /// `LeafspanCoordinatedFileIO` (cloud-drive safe). If the file already
+    /// exists, returns its URL without modifying existing content.
+    @discardableResult
+    public static func createMissingNote(
+        for rawTarget: String,
+        relativeTo sourceURL: URL,
+        workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        guard let targetURL = proposedNoteURL(
+            for: rawTarget,
+            relativeTo: sourceURL,
+            workspaceRoot: workspaceRoot
+        ) else {
+            throw Failure.invalidTarget(rawTarget)
+        }
+        if fileManager.fileExists(atPath: targetURL.path) {
+            return targetURL
+        }
+        let title = targetURL.deletingPathExtension().lastPathComponent
+        let starterContent = "# \(title)\n\n"
+        try LeafspanCoordinatedFileIO.coordinatedWrite(
+            Data(starterContent.utf8),
+            to: targetURL,
+            fileManager: fileManager
+        )
+        return targetURL
+    }
+}

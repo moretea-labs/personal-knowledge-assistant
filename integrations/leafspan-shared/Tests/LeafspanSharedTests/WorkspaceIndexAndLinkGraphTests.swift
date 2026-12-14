@@ -242,4 +242,46 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertEqual(pdfCenteredGraph.edges.count, 1)
         XCTAssertEqual(pdfCenteredGraph.edges.first?.referenceCount, 1)
     }
+
+    func testBrokenLinkNoteCreatorCreatesMarkdownSafelyAndIdempotently() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-broken-link-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let source = root.appendingPathComponent("Index.md")
+        try Data("# Index\n[[Linear Algebra#Eigenvalues|LA]]\n".utf8).write(to: source)
+
+        let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "[[Linear Algebra#Eigenvalues|LA]]",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(created.lastPathComponent, "Linear Algebra.md")
+        XCTAssertEqual(try String(contentsOf: created, encoding: .utf8), "# Linear Algebra\n\n")
+
+        // Idempotent: never overwrite existing content
+        try Data("# Linear Algebra\nCustom notes\n".utf8).write(to: created)
+        let second = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "Linear Algebra",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(second.standardizedFileURL, created.standardizedFileURL)
+        XCTAssertEqual(try String(contentsOf: created, encoding: .utf8), "# Linear Algebra\nCustom notes\n")
+
+        // Nested subfolder creation
+        let nested = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "Lectures/Week 1",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(nested.lastPathComponent, "Week 1.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: nested.path))
+
+        // Rejects traversal, web URLs, and non-Markdown targets
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "../../etc/passwd", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "https://example.com/doc", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "slides.pdf", relativeTo: source, workspaceRoot: root))
+    }
 }

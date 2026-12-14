@@ -347,11 +347,40 @@ struct LocalRelationshipGraphView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
-            ForEach(broken.prefix(3)) { item in
-                Text(item.link.rawTarget)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+            ForEach(broken.prefix(5)) { item in
+                if let root, let centerURL,
+                   LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                       for: item.link.rawTarget,
+                       relativeTo: centerURL,
+                       workspaceRoot: root
+                   ) != nil {
+                    Button {
+                        if let created = try? LeafspanBrokenLinkNoteCreator.createMissingNote(
+                            for: item.link.rawTarget,
+                            relativeTo: centerURL,
+                            workspaceRoot: root
+                        ) {
+                            onOpenPath(created.path)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(theme.brandAccent)
+                            Text(item.link.rawTarget)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(isChinese ? "新建并打开「\(item.link.rawTarget)」" : "Create and open \"\(item.link.rawTarget)\"")
+                } else {
+                    Text(item.link.rawTarget)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
             }
         }
         .accessibilityIdentifier("pks-inspector-graph-broken-links")

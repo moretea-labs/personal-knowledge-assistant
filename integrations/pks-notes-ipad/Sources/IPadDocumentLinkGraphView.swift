@@ -214,11 +214,45 @@ struct IPadLocalGraphPopover: View {
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 14)
             ForEach(broken.prefix(5)) { item in
-                Text(item.link.rawTarget)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .lineLimit(1)
+                if let workspaceRoot,
+                   LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                       for: item.link.rawTarget,
+                       relativeTo: centerURL,
+                       workspaceRoot: workspaceRoot
+                   ) != nil {
+                    Button {
+                        if let created = try? LeafspanBrokenLinkNoteCreator.createMissingNote(
+                            for: item.link.rawTarget,
+                            relativeTo: centerURL,
+                            workspaceRoot: workspaceRoot
+                        ) {
+                            onSelectPath(created.path)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.badge.plus")
+                                .font(.caption)
+                                .foregroundStyle(accentColor)
+                            Text(item.link.rawTarget)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(String(localized: "Create"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(item.link.rawTarget)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.top, 4)
