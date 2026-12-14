@@ -8414,15 +8414,12 @@ struct NotesWindow: View {
 
     private var markdownInsertMenu: some View {
         Menu {
-            Button(language.text("Insert Table"), systemImage: "tablecells") {
-                applyMarkdownFormatting("table")
-            }
-            Button(language.text("Choose Image…"), systemImage: "photo.on.rectangle") {
-                chooseImageFile()
-            }
-            Button(language.text("Paste Image from Clipboard"), systemImage: "photo") {
-                pasteImageFromClipboard()
-            }
+            Button(language.text("Insert Table"), systemImage: "tablecells") { applyMarkdownFormatting("table") }
+            Button(language.text("Choose Image…"), systemImage: "photo.on.rectangle") { chooseImageFile() }
+            Button(language.text("Paste Image from Clipboard"), systemImage: "photo") { pasteImageFromClipboard() }
+            FlowchartAndLinkageInsertMenuSection(model: model, language: language, onInsertMarkdown: { snippet in
+                if let tv = markdownTextView(in: NSApp.keyWindow?.contentView) { _ = MarkdownNativeCommand.replaceSelection(snippet, in: tv) }
+            }, onOpenInSplitPane: { openInSplitPane($0) })
             pdfCitationInsertMenuSection
         } label: {
             LeafspanHoverContainer { isHovered in
