@@ -30,6 +30,30 @@ public struct LeafspanProBenefit: Identifiable, Equatable, Sendable {
     public let titleZH: String
     public let detailEN: String
     public let detailZH: String
+    public let badgeEN: String?
+    public let badgeZH: String?
+
+    public init(
+        id: String,
+        feature: LeafspanProFeature,
+        symbol: String,
+        titleEN: String,
+        titleZH: String,
+        detailEN: String,
+        detailZH: String,
+        badgeEN: String? = nil,
+        badgeZH: String? = nil
+    ) {
+        self.id = id
+        self.feature = feature
+        self.symbol = symbol
+        self.titleEN = titleEN
+        self.titleZH = titleZH
+        self.detailEN = detailEN
+        self.detailZH = detailZH
+        self.badgeEN = badgeEN
+        self.badgeZH = badgeZH
+    }
 
     public func title(chinese: Bool) -> String {
         chinese ? titleZH : titleEN
@@ -38,6 +62,36 @@ public struct LeafspanProBenefit: Identifiable, Equatable, Sendable {
     public func detail(chinese: Bool) -> String {
         chinese ? detailZH : detailEN
     }
+
+    public func badge(chinese: Bool) -> String? {
+        chinese ? badgeZH : badgeEN
+    }
+}
+
+public struct LeafspanProTrustHighlight: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let symbol: String
+    public let titleEN: String
+    public let titleZH: String
+
+    public func title(chinese: Bool) -> String {
+        chinese ? titleZH : titleEN
+    }
+}
+
+public struct LeafspanProComparisonRow: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let capabilityEN: String
+    public let capabilityZH: String
+    public let freeTierEN: String
+    public let freeTierZH: String
+    public let proTierEN: String
+    public let proTierZH: String
+    public let includedInFree: Bool
+
+    public func capability(chinese: Bool) -> String { chinese ? capabilityZH : capabilityEN }
+    public func freeTier(chinese: Bool) -> String { chinese ? freeTierZH : freeTierEN }
+    public func proTier(chinese: Bool) -> String { chinese ? proTierZH : proTierEN }
 }
 
 public enum LeafspanProAccess {
@@ -60,51 +114,139 @@ public enum LeafspanProAccess {
         !allows(feature, unlocked: unlocked, isLocalQA: isLocalQA)
     }
 
+    public static let trustHighlights: [LeafspanProTrustHighlight] = [
+        LeafspanProTrustHighlight(
+            id: "oneTime",
+            symbol: "checkmark.seal.fill",
+            titleEN: "One-Time Purchase",
+            titleZH: "一次买断 · 绝无订阅"
+        ),
+        LeafspanProTrustHighlight(
+            id: "universal",
+            symbol: "macbook.and.ipad",
+            titleEN: "Mac · iPad · iPhone",
+            titleZH: "Mac · iPad · iPhone 三端共享"
+        ),
+        LeafspanProTrustHighlight(
+            id: "localFirst",
+            symbol: "folder.fill",
+            titleEN: "100% Plain Local Files",
+            titleZH: "原文件永久本地归属"
+        )
+    ]
+
     public static let benefits: [LeafspanProBenefit] = [
         LeafspanProBenefit(
-            id: "mindMap",
-            feature: .mindMap,
-            symbol: "point.3.connected.trianglepath.dotted",
-            titleEN: "Editable Mind Maps & Interchange",
-            titleZH: "可编辑思维导图与导入导出",
-            detailEN: "Create, edit, and import/export MindNode, XMind, and OPML outlines.",
-            detailZH: "创建与编辑思维导图，支持 MindNode、XMind 与 OPML 导入导出。"
+            id: "whiteboardStudio",
+            feature: .whiteboardStudio,
+            symbol: "flowchart",
+            titleEN: "Interactive Flowchart Canvas, Mermaid-to-Canvas & OCR",
+            titleZH: "交互式流程图白板、Mermaid 转画布与手写 OCR",
+            detailEN: "Convert Mermaid flowcharts into draggable .leafnote canvases in one click, recognize handwriting to Markdown, and export HD PNG/PDF.",
+            detailZH: "一键将 Mermaid 流程图转为可拖拽交互式 .leafnote 画布，支持手写识别转 Markdown 与高清 PNG/PDF 导出。",
+            badgeEN: "v1.4 New",
+            badgeZH: "v1.4 新增"
         ),
         LeafspanProBenefit(
             id: "relationships",
             feature: .relationships,
-            symbol: "link",
-            titleEN: "Backlinks & Knowledge Relationships",
-            titleZH: "反向链接与关联知识网络",
-            detailEN: "Inspect incoming backlinks, outgoing references, and related notes.",
-            detailZH: "查看双向反链、引用关系与相关知识推荐。"
+            symbol: "circle.hexagongrid",
+            titleEN: "Backlinks, Local Knowledge Graph & Cross-Doc Linkage",
+            titleZH: "双向反链、局部知识图谱与跨文档联编",
+            detailEN: "Track cross-folder Markdown, .leafnote whiteboard, and PDF backlinks, inspect local graphs, and edit embedded canvases side by side.",
+            detailZH: "自动追踪 Markdown、.leafnote 白板与 PDF 的跨文件夹反链、局部知识图谱与嵌入式白板分屏联编。",
+            badgeEN: "v1.4 New",
+            badgeZH: "v1.4 新增"
         ),
         LeafspanProBenefit(
-            id: "whiteboardStudio",
-            feature: .whiteboardStudio,
-            symbol: "pencil.and.scribble",
-            titleEN: "Whiteboard Flowcharts, OCR & Export",
-            titleZH: "流程图白板、手写 OCR 与导出",
-            detailEN: "Create Excalidraw-style whiteboards, convert handwriting to Markdown, and export PNG/PDF.",
-            detailZH: "新建手绘风流程图白板、手写识别转笔记并导出高清 PNG/PDF。"
+            id: "mindMap",
+            feature: .mindMap,
+            symbol: "point.3.connected.trianglepath.dotted",
+            titleEN: "Editable Mind Maps & Multi-Format Interchange",
+            titleZH: "可编辑思维导图与多格式无损互通",
+            detailEN: "Edit Markdown outlines directly on a live mind map canvas, and import/export MindNode, XMind, and OPML.",
+            detailZH: "在思维导图画布上实时双向编辑 Markdown 大纲，支持 MindNode、XMind 与 OPML 导入导出。"
         ),
         LeafspanProBenefit(
             id: "pdfStudyExport",
             feature: .pdfStudyExport,
             symbol: "doc.text.magnifyingglass",
-            titleEN: "PDF Study Highlights Export",
-            titleZH: "PDF 批注汇总导出",
-            detailEN: "Compile PDF highlights and study annotations into linked Markdown notes.",
-            detailZH: "一键将 PDF 高亮与学习批注汇总导出为带页码引用的 Markdown 笔记。"
+            titleEN: "PDF Study Highlights & Citation Export",
+            titleZH: "PDF 学习批注与页码引用汇总导出",
+            detailEN: "Compile PDF highlights and study annotations into structured Markdown notes with deep page links.",
+            detailZH: "一键将 PDF 高亮与学习批注汇总导出为带精准页码跳转链接的结构化 Markdown 笔记。"
         ),
         LeafspanProBenefit(
             id: "indexedLibraries",
             feature: .indexedLibraries,
             symbol: "folder.badge.magnifyingglass",
-            titleEN: "Additional Indexed Libraries",
-            titleZH: "扩展本地知识库全文索引",
-            detailEN: "Index extra local folders into embedded full-text global search on Mac.",
-            detailZH: "在 Mac 端将更多本地资料目录纳入嵌入式全文全局检索。"
+            titleEN: "Multi-Folder Local Full-Text Search (Mac)",
+            titleZH: "多目录扩展本地全文检索（Mac）",
+            detailEN: "Index additional local folders into Leafspan's embedded instant full-text search on macOS.",
+            detailZH: "在 Mac 端将更多本地资料库目录纳入嵌入式全文索引，毫秒级跨库检索。"
+        )
+    ]
+
+    public static let tierComparisonRows: [LeafspanProComparisonRow] = [
+        LeafspanProComparisonRow(
+            id: "markdownWriting",
+            capabilityEN: "Markdown editing, /slash commands, YAML tag editor & Mermaid preview",
+            capabilityZH: "Markdown 写作、/斜杠快捷命令、YAML 标签管理与 Mermaid 预览",
+            freeTierEN: "Free Forever",
+            freeTierZH: "永久免费",
+            proTierEN: "Included",
+            proTierZH: "已包含",
+            includedInFree: true
+        ),
+        LeafspanProComparisonRow(
+            id: "localFiles",
+            capabilityEN: "Native local / iCloud / File Provider storage, basic handwriting & PDF reading",
+            capabilityZH: "本地 / iCloud / 系统云盘原文件读写、基础手写与 PDF 阅读",
+            freeTierEN: "Free Forever",
+            freeTierZH: "永久免费",
+            proTierEN: "Included",
+            proTierZH: "已包含",
+            includedInFree: true
+        ),
+        LeafspanProComparisonRow(
+            id: "flowchartStudio",
+            capabilityEN: "Mermaid-to-Interactive Canvas, Whiteboard Studio, Handwriting OCR & Export",
+            capabilityZH: "Mermaid 一键转交互式画布、流程图白板工作室、手写 OCR 与高清导出",
+            freeTierEN: "—",
+            freeTierZH: "—",
+            proTierEN: "Pro",
+            proTierZH: "Pro 解锁",
+            includedInFree: false
+        ),
+        LeafspanProComparisonRow(
+            id: "knowledgeGraph",
+            capabilityEN: "Backlinks, Local Knowledge Graph & Cross-Document .leafnote Split Editing",
+            capabilityZH: "双向反链、局部知识图谱与跨文档 .leafnote 分屏联编",
+            freeTierEN: "—",
+            freeTierZH: "—",
+            proTierEN: "Pro",
+            proTierZH: "Pro 解锁",
+            includedInFree: false
+        ),
+        LeafspanProComparisonRow(
+            id: "mindMapInterchange",
+            capabilityEN: "Editable Mind Maps & MindNode / XMind / OPML Interchange",
+            capabilityZH: "可编辑思维导图与 MindNode / XMind / OPML 互通",
+            freeTierEN: "Preview",
+            freeTierZH: "仅预览",
+            proTierEN: "Full Edit",
+            proTierZH: "完整编辑",
+            includedInFree: false
+        ),
+        LeafspanProComparisonRow(
+            id: "pdfAndLibraries",
+            capabilityEN: "PDF Study Highlights Export & Mac Multi-Folder Full-Text Search",
+            capabilityZH: "PDF 批注汇总导出与 Mac 多目录扩展全文检索",
+            freeTierEN: "—",
+            freeTierZH: "—",
+            proTierEN: "Pro",
+            proTierZH: "Pro 解锁",
+            includedInFree: false
         )
     ]
 }

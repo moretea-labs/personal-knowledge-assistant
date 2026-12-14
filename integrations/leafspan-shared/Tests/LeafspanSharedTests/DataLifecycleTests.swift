@@ -167,6 +167,11 @@ final class DataLifecycleTests: XCTestCase {
     func testProAccessFeatureGatingAndBadgeVisibility() {
         XCTAssertEqual(LeafspanProAccess.productID, "com.moretea.pks.notes.pro")
         XCTAssertEqual(Set(LeafspanProAccess.benefits.map(\.feature)), Set(LeafspanProFeature.allCases))
+        XCTAssertEqual(LeafspanProAccess.trustHighlights.count, 3)
+        XCTAssertGreaterThanOrEqual(LeafspanProAccess.tierComparisonRows.count, 6)
+        XCTAssertTrue(LeafspanProAccess.tierComparisonRows.contains { $0.includedInFree })
+        XCTAssertTrue(LeafspanProAccess.tierComparisonRows.contains { !$0.includedInFree })
+        XCTAssertTrue(LeafspanProAccess.benefits.contains { $0.badge(chinese: true) != nil })
 
         for feature in LeafspanProFeature.allCases {
             XCTAssertFalse(LeafspanProAccess.allows(feature, unlocked: false, isLocalQA: false))

@@ -440,14 +440,21 @@ struct IPadMarkdownLoadOverlay: View {
 struct IPadMarkdownV14SheetsModifier: ViewModifier {
     let fileURL: URL
     @Binding var showsTagEditor: Bool
+    @Binding var showsProPaywall: Bool
     @Binding var mermaidError: String?
     let onTagsSaved: () -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var purchases: LeafspanProPurchases
 
     func body(content: Content) -> some View {
         content
+            .sheet(isPresented: $showsProPaywall) {
+                IPadProPaywallView()
+                    .environmentObject(purchases)
+                    .environmentObject(appearance)
+            }
             .sheet(isPresented: $showsTagEditor) {
                 IPadFileTagEditorSheet(
                     fileURL: fileURL,

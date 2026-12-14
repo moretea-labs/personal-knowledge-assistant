@@ -18,6 +18,7 @@ struct MarkdownFilePreview: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var purchases: LeafspanProPurchases
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @StateObject private var commandTarget = IPadDocumentCommandTarget()
     @State private var markdownUndoStack: [String] = []
@@ -41,6 +42,7 @@ struct MarkdownFilePreview: View {
     @State private var showsAssetPicker = false
     @State private var showsLocalGraph = false
     @State private var showsTagEditor = false
+    @State private var showsProPaywall = false
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
     @State private var isCitationDropTargeted = false
@@ -378,6 +380,7 @@ struct MarkdownFilePreview: View {
             IPadMarkdownV14SheetsModifier(
                 fileURL: url,
                 showsTagEditor: $showsTagEditor,
+                showsProPaywall: $showsProPaywall,
                 mermaidError: $mermaidConversionError,
                 onTagsSaved: {
                     IPadMarkdownMemoryCache.shared.invalidate(url: url)
@@ -603,22 +606,12 @@ struct MarkdownFilePreview: View {
     }
 
     private func convertMermaidToInteractiveCanvas(_ mermaidSource: String) {
+        guard purchases.allows(.whiteboardStudio) else { showsProPaywall = true; return }
         Task { @MainActor in
             do {
-                let targetDoc = try await IPadMermaidCanvasBridge.convert(
-                    mermaidSource: mermaidSource,
-                    sourceMarkdownURL: url,
-                    workspace: workspace,
-                    appendSnippet: { appendMarkdownSnippet($0) }
-                )
-                if horizontalSizeClass == .compact {
-                    workspace.selectedDocument = targetDoc
-                } else {
-                    foundation.activateCompanion(targetDoc)
-                }
-            } catch {
-                mermaidConversionError = error.localizedDescription
-            }
+                let doc = try await IPadMermaidCanvasBridge.convert(mermaidSource: mermaidSource, sourceMarkdownURL: url, workspace: workspace, appendSnippet: { appendMarkdownSnippet($0) })
+                if horizontalSizeClass == .compact { workspace.selectedDocument = doc } else { foundation.activateCompanion(doc) }
+            } catch { mermaidConversionError = error.localizedDescription }
         }
     }
 

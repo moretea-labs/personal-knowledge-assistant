@@ -161,6 +161,8 @@ extension Notification.Name {
 }
 
 struct LeafspanFlowchartBridgeModifier: ViewModifier {
+    @EnvironmentObject private var purchases: ProPurchases
+    @State private var showsProPaywall = false
     let model: NotesModel
     let language: AppLanguage
     let onOpenInSplitPane: (URL) -> Void
@@ -168,6 +170,11 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.openInSecondarySplitPane, onOpenInSplitPane)
+            .sheet(isPresented: $showsProPaywall) {
+                ProSettingsView()
+                    .environmentObject(purchases)
+                    .environment(\.notesLanguage, language)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .leafspanOpenInSecondarySplitPane)) { note in
                 if let url = note.object as? URL {
                     onOpenInSplitPane(url)
@@ -176,6 +183,10 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .leafspanConvertMermaidToCanvas)) { note in
                 guard let mermaidSource = note.object as? String,
                       let root = model.root else { return }
+                guard purchases.allows(.whiteboardStudio) else {
+                    showsProPaywall = true
+                    return
+                }
                 let isChinese = language.resolved == .simplifiedChinese
                 let dir = model.selected?.deletingLastPathComponent() ?? root
                 let stem = model.selected?.deletingPathExtension().lastPathComponent
