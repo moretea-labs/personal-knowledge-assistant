@@ -1240,7 +1240,7 @@ struct NotesWindow: View {
                         .help(language.text("Saving Markdown automatically…"))
                         .accessibilityIdentifier("pks-autosave-progress")
                 } else {
-                    Color.clear
+                    WorkspaceCloudStatusBadgeView(url: model.selected, language: language)
                 }
             }
         }

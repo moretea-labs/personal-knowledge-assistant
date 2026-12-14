@@ -213,6 +213,7 @@ struct MarkdownFilePreview: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(appearance.theme.ink)
                         .lineLimit(1)
+                    IPadCloudStatusBadge(url: url)
                     Spacer(minLength: 4)
                     modeSegmentedPill(compact: true)
                     if document.isDirty {

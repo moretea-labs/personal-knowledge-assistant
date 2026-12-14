@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 import LeafspanShared
 import PDFKit
+import SwiftUI
 import UIKit
 
 /// Fast direct-first file reader for iPadOS with automatic iCloud Drive /
@@ -147,5 +148,148 @@ enum IPadCoordinatedFileReader {
 
     static func scanWorkspace(root: URL, recursive: Bool = true) throws -> [LeafspanDocument] {
         try LeafspanWorkspaceScanner.scan(root: root, recursive: recursive)
+    }
+}
+
+
+/// Compact cloud/File Provider status indicator for iPadOS/iOS documents.
+/// Uses `LeafspanCloudFileInspector` and live `LeafspanDocumentFilePresenter`
+/// notifications; stays hidden for local-only files.
+struct IPadCloudStatusBadge: View {
+    let url: URL
+    @State private var status: LeafspanCloudFileStatus = .local
+    @State private var presenter: LeafspanDocumentFilePresenter?
+
+    var body: some View {
+        Group {
+            if let badge = descriptor(for: status) {
+                Image(systemName: badge.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(badge.color)
+                    .accessibilityLabel(badge.label)
+            }
+        }
+        .task(id: url) {
+            presenter?.stop()
+            presenter = nil
+            let target = url.standardizedFileURL
+            let detected = await Task.detached(priority: .utility) {
+                LeafspanCloudFileInspector.status(for: target)
+            }.value
+            guard !Task.isCancelled else { return }
+            status = detected
+            if detected != .local {
+                let filePresenter = LeafspanDocumentFilePresenter(url: target) { _ in
+                    Task { @MainActor in
+                        let refreshed = await Task.detached(priority: .utility) {
+                            LeafspanCloudFileInspector.status(for: target)
+                        }.value
+                        status = refreshed
+                    }
+                }
+                presenter = filePresenter
+                filePresenter.start()
+            }
+        }
+        .onDisappear {
+            presenter?.stop()
+            presenter = nil
+        }
+    }
+
+    private struct BadgeDescriptor {
+        let symbol: String
+        let color: Color
+        let label: String
+    }
+
+    private func descriptor(for status: LeafspanCloudFileStatus) -> BadgeDescriptor? {
+        switch status {
+        case .local:
+            return nil
+        case .downloaded:
+            return BadgeDescriptor(symbol: "icloud", color: .secondary, label: String(localized: "Cloud synced"))
+        case .metadataOnly:
+            return BadgeDescriptor(symbol: "icloud.and.arrow.down", color: .orange, label: String(localized: "Cloud placeholder"))
+        case .downloading:
+            return BadgeDescriptor(symbol: "arrow.triangle.2.circlepath.icloud", color: .accentColor, label: String(localized: "Downloading from cloud"))
+        case .conflict:
+            return BadgeDescriptor(symbol: "exclamationmark.icloud", color: .red, label: String(localized: "Cloud conflict detected"))
+        case .permissionRevoked:
+            return BadgeDescriptor(symbol: "lock.icloud", color: .red, label: String(localized: "Cloud permission needed"))
+        case .providerSyncUnknown:
+            return BadgeDescriptor(symbol: "externaldrive.badge.icloud", color: .secondary, label: String(localized: "Saved locally"))
+        }
+    }
+}
+
+/// Non-blocking top banner shown when a `.leafnote` package has missing,
+/// evicted, or conflicting ink layers after a partial cloud sync.
+struct IPadLeafnoteIntegrityBanner: View {
+    let report: LeafspanInkPackageIntegrityReport
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.icloud")
+                .foregroundStyle(.orange)
+            Text(summaryText)
+                .font(.caption)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button(String(localized: "Refresh"), action: onRetry)
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+    }
+
+    private var summaryText: String {
+        if report.hasUnresolvedConflicts {
+            return String(localized: "Cloud conflict detected in handwritten layers. Refresh after sync completes.")
+        }
+        if !report.evictedLayerIDs.isEmpty {
+            return String(localized: "Some handwritten layers are still in the cloud and not yet downloaded.")
+        }
+        return String(localized: "Some handwritten layers are missing from this package. Wait for cloud sync and refresh.")
+    }
+}
+
+
+/// Shared load-error and `.leafnote` cloud-integrity overlay for handwritten notes.
+struct IPadHandwrittenLoadStatusOverlay: View {
+    let descriptorPresent: Bool
+    let loadErrorMessage: String?
+    let integrityReport: LeafspanInkPackageIntegrityReport?
+    let canvasColor: Color
+    let onRefresh: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if !descriptorPresent, let loadErrorMessage {
+                ZStack {
+                    canvasColor
+                    ContentUnavailableView {
+                        Label(
+                            String(localized: "Unable to Open Document"),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        Text(loadErrorMessage)
+                    } actions: {
+                        Button(String(localized: "Refresh"), action: onRefresh)
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            } else if let report = integrityReport, !report.isComplete {
+                IPadLeafnoteIntegrityBanner(report: report, onRetry: onRefresh)
+            }
+        }
     }
 }

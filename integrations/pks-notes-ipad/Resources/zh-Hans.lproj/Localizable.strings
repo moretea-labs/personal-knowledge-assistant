@@ -506,3 +506,12 @@
 "Mind Map View" = "思维导图视图";
 "No matching workspace documents" = "没有匹配的工作区文档";
 "Reset" = "重置";
+"Cloud synced" = "云盘已同步";
+"Cloud placeholder" = "云端占位文件";
+"Downloading from cloud" = "正在从云端下载";
+"Cloud conflict detected" = "检测到云端冲突";
+"Cloud permission needed" = "需要云盘访问权限";
+"Saved locally" = "已本地保存";
+"Cloud conflict detected in handwritten layers. Refresh after sync completes." = "手写图层检测到云端冲突，请在同步完成后刷新。";
+"Some handwritten layers are still in the cloud and not yet downloaded." = "部分手写图层仍在云端，尚未下载到本地。";
+"Some handwritten layers are missing from this package. Wait for cloud sync and refresh." = "此手写笔记包缺少部分图层，请等待云盘同步完成后刷新。";

@@ -77,6 +77,7 @@ struct IPadHandwrittenNoteView: View {
     /// Bumped by `loadPackage` so a debounced save can tell the document was reloaded.
     @State private var packageGeneration = 0
     @State private var loadErrorMessage: String?
+    @State private var packageIntegrityReport: LeafspanInkPackageIntegrityReport?
     @State private var packageReloadToken = 0
     @State private var statusMessage: String?
     @State private var isExporting = false
@@ -369,24 +370,12 @@ struct IPadHandwrittenNoteView: View {
             }
         }
         .overlay {
-            if descriptor == nil, let loadErrorMessage {
-                ZStack {
-                    appearance.theme.canvas
-                    ContentUnavailableView {
-                        Label(
-                            String(localized: "Unable to Open Document"),
-                            systemImage: "exclamationmark.triangle"
-                        )
-                    } description: {
-                        Text(loadErrorMessage)
-                    } actions: {
-                        Button(String(localized: "Refresh")) {
-                            packageReloadToken &+= 1
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-            }
+            IPadHandwrittenLoadStatusOverlay(
+                descriptorPresent: descriptor != nil,
+                loadErrorMessage: loadErrorMessage,
+                integrityReport: packageIntegrityReport,
+                canvasColor: appearance.theme.canvas
+            ) { packageReloadToken &+= 1 }
         }
         .toolbar {
             if horizontalSizeClass != .compact {
@@ -2110,6 +2099,7 @@ struct IPadHandwrittenNoteView: View {
         do {
             if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
                 descriptor = existing
+                packageIntegrityReport = try? await packageStore.verifyPackageIntegrity()
             } else {
                 let pageID = LeafspanInkPageID(rawValue: "page-1")
                 let initial = LeafspanInkDocumentDescriptor(

@@ -506,3 +506,12 @@
 "Mind Map View" = "Mind Map View";
 "No matching workspace documents" = "No matching workspace documents";
 "Reset" = "Reset";
+"Cloud synced" = "Cloud synced";
+"Cloud placeholder" = "Cloud placeholder";
+"Downloading from cloud" = "Downloading from cloud";
+"Cloud conflict detected" = "Cloud conflict detected";
+"Cloud permission needed" = "Cloud permission needed";
+"Saved locally" = "Saved locally";
+"Cloud conflict detected in handwritten layers. Refresh after sync completes." = "Cloud conflict detected in handwritten layers. Refresh after sync completes.";
+"Some handwritten layers are still in the cloud and not yet downloaded." = "Some handwritten layers are still in the cloud and not yet downloaded.";
+"Some handwritten layers are missing from this package. Wait for cloud sync and refresh." = "Some handwritten layers are missing from this package. Wait for cloud sync and refresh.";
