@@ -5,6 +5,7 @@ struct WorkspaceSwitcher: View {
     let currentPath: String?
     let onOpen: (RegisteredVault) -> Bool
     let onAdd: () -> Void
+    var onOpenCloudDrive: ((URL) -> Void)? = nil
     let onManage: () -> Void
     let onReveal: () -> Void
     let onRefresh: () -> Void
@@ -12,6 +13,7 @@ struct WorkspaceSwitcher: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var cloudDrives: [DetectedCloudDrive] = WorkspaceCloudDriveDiscovery.detectedDrives()
 
     private var matches: [RegisteredVault] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,9 +60,16 @@ struct WorkspaceSwitcher: View {
                                     if onOpen(vault) { dismiss() }
                                 } label: {
                                     HStack(spacing: 8) {
-                                        LeafspanIcon(.folder, size: 15)
-                                            .foregroundStyle(current ? Color.accentColor : Color.primary.opacity(0.65))
-                                            .frame(width: 18)
+                                        if WorkspaceCloudDriveDiscovery.providerName(for: vault.path) != nil {
+                                            Image(systemName: "icloud")
+                                                .font(.system(size: 13, weight: .medium))
+                                                .foregroundStyle(current ? Color.accentColor : Color.primary.opacity(0.65))
+                                                .frame(width: 18)
+                                        } else {
+                                            LeafspanIcon(.folder, size: 15)
+                                                .foregroundStyle(current ? Color.accentColor : Color.primary.opacity(0.65))
+                                                .frame(width: 18)
+                                        }
                                         Text(vault.name)
                                             .font(.system(size: 12.5, weight: .medium))
                                             .foregroundStyle(current ? .primary : Color.primary.opacity(0.88))
@@ -89,6 +98,52 @@ struct WorkspaceSwitcher: View {
                     .scrollIndicators(.hidden)
                     .frame(height: min(220, CGFloat(matches.count) * 38 + 12))
                 }
+                Rectangle()
+                    .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                    .frame(height: 0.5)
+            }
+
+            if let onOpenCloudDrive, !cloudDrives.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(language.resolved == .simplifiedChinese ? "云盘工作区" : "Cloud Drives")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
+                        .padding(.bottom, 2)
+
+                    ForEach(cloudDrives) { drive in
+                        Button {
+                            dismiss()
+                            onOpenCloudDrive(drive.url)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: drive.symbolName)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Color.primary.opacity(0.68))
+                                    .frame(width: 18)
+                                Text(drive.displayName)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color.primary.opacity(0.88))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 9)
+                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(WorkspaceChoiceStyle(selected: false))
+                        .help(drive.url.path)
+                        .accessibilityIdentifier("pks-workspace-cloud-\(drive.providerName.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
+
                 Rectangle()
                     .fill(NotesGeometry.chromeHairline(for: colorScheme))
                     .frame(height: 0.5)

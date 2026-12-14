@@ -182,7 +182,7 @@ enum ReadingMode: String, CaseIterable {
     var symbol: String {
         switch self {
         case .edit: "square.and.pencil"
-        case .split: "rectangle.split.2x1"
+        case .split: "rectangle.lefthalf.inset.filled"
         case .read: "book"
         }
     }

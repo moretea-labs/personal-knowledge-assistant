@@ -666,14 +666,14 @@ final class NotesModel: ObservableObject {
         }
     }
 
-    func chooseWorkspace() {
+    func chooseWorkspace(initialDirectory: URL? = nil) {
         cancelPendingLibraryWorkspaceOpen()
         let panel = NSOpenPanel()
         panel.message = AppLanguage.current.text("Choose the existing Markdown directory (no import or duplication)")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = (root ?? WorkspaceFiles.defaultVault()).deletingLastPathComponent()
+        panel.directoryURL = initialDirectory ?? (root ?? WorkspaceFiles.defaultVault()).deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         // Keep the old scope and bookmark until the user accepts the navigation.

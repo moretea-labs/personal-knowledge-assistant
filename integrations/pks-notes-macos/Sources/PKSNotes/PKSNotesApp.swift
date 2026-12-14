@@ -2477,7 +2477,7 @@ struct NotesWindow: View {
                 items.append(.init(
                     id: .splitMode,
                     title: language.text("Switch to Split"),
-                    symbol: "rectangle.split.2x1",
+                    symbol: "rectangle.lefthalf.inset.filled",
                     shortcut: "⌘2",
                     keywords: ["split", "editor preview", "side by side", "分屏", "并排"]
                 ))
@@ -2514,7 +2514,7 @@ struct NotesWindow: View {
                 items.append(.init(
                     id: .outline,
                     title: language.text(showingMindMap ? "Toggle Node Details" : "Toggle Document Outline"),
-                    symbol: showingMindMap ? "sidebar.right" : "list.bullet.indent",
+                    symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
                     shortcut: "⇧⌘O",
                     keywords: ["outline", "document outline", "node details", "大纲", "节点详情"]
                 ))
@@ -4507,10 +4507,8 @@ struct NotesWindow: View {
                     }
                     return model.openRegisteredVault(vault)
                 },
-                onAdd: {
-                    sidebarTab = .notes
-                    model.chooseWorkspace()
-                },
+                onAdd: { sidebarTab = .notes; model.chooseWorkspace() },
+                onOpenCloudDrive: { url in sidebarTab = .notes; model.chooseWorkspace(initialDirectory: url) },
                 onManage: { showingVaultManager = true },
                 onReveal: { if let root = model.root { model.revealInFinder(root) } },
                 onRefresh: { model.refresh() }
@@ -4824,7 +4822,7 @@ struct NotesWindow: View {
                                 } label: {
                                     Label(
                                         language.text("Edit + Preview"),
-                                        systemImage: (!showingMindMap && mode == .split) ? "checkmark" : "rectangle.split.2x1"
+                                        systemImage: (!showingMindMap && mode == .split) ? "checkmark" : "rectangle.lefthalf.inset.filled"
                                     )
                                 }
                                 Button {
@@ -4989,7 +4987,7 @@ struct NotesWindow: View {
                     && model.externalBody == nil {
                     let primaryInspectorAvailable = hasPrimaryInspectorContent
                     LeafspanHoverIconButton(
-                        symbol: showingMindMap ? "sidebar.right" : "list.bullet.indent",
+                        symbol: showingMindMap ? "info.circle" : "list.bullet.indent",
                         isActive: showingOutline
                     ) {
                         toggleOutline()
