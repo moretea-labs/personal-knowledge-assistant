@@ -9,6 +9,7 @@ struct IPadEditorialMarkdownReader: View {
     var onToggleTaskOccurrence: ((Int) -> Void)? = nil
     var onOpenLeafnote: ((LeafspanDocument) -> Void)? = nil
     var onSplitLeafnote: ((LeafspanDocument) -> Void)? = nil
+    var onConvertMermaidToCanvas: ((String) -> Void)? = nil
     let onExpand: (IPadExpandedRichBlock) -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -138,6 +139,7 @@ struct IPadEditorialMarkdownReader: View {
                             case .rich(let block):
                                 IPadRichBlockSurface(
                                     block: block,
+                                    onConvertMermaidToCanvas: onConvertMermaidToCanvas,
                                     onExpand: {
                                         onExpand(
                                             .init(

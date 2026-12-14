@@ -10,6 +10,7 @@ struct IPadExpandedRichBlock: Equatable {
 
 struct IPadRichBlockSurface: View {
     let block: LeafspanMarkdownRichBlock
+    var onConvertMermaidToCanvas: ((String) -> Void)? = nil
     let onExpand: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -72,6 +73,17 @@ struct IPadRichBlockSurface: View {
 
                     if !showingSource && block.kind == .mermaid {
                         Divider()
+
+                        if let onConvertMermaidToCanvas {
+                            Button {
+                                onConvertMermaidToCanvas(block.source)
+                            } label: {
+                                Label(
+                                    String(localized: "Convert to Interactive Canvas"),
+                                    systemImage: "flowchart"
+                                )
+                            }
+                        }
 
                         Button {
                             copyRenderedImage()

@@ -387,3 +387,122 @@ enum IPadMarkdownSnippetHelper {
         return (current + snippet, selectionBox)
     }
 }
+
+
+struct IPadCompactTagToolbarButton: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "tag")
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(appearance.theme.ink)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(appearance.theme.surface))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Manage Tags"))
+    }
+}
+
+struct IPadMarkdownLoadOverlay: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    let isLoading: Bool
+    let loadFailed: Bool
+    let errorDetail: String?
+    let onRefresh: () -> Void
+
+    var body: some View {
+        if isLoading {
+            ZStack {
+                appearance.theme.canvas
+                ProgressView().controlSize(.regular)
+            }
+        } else if loadFailed {
+            ZStack {
+                appearance.theme.canvas
+                ContentUnavailableView {
+                    Label(String(localized: "Unable to Open Document"), systemImage: "exclamationmark.triangle")
+                } description: {
+                    if let errorDetail, !errorDetail.isEmpty {
+                        Text(errorDetail)
+                    }
+                } actions: {
+                    Button(String(localized: "Refresh"), action: onRefresh)
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+}
+
+struct IPadMarkdownV14SheetsModifier: ViewModifier {
+    let fileURL: URL
+    @Binding var showsTagEditor: Bool
+    @Binding var mermaidError: String?
+    let onTagsSaved: () -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showsTagEditor) {
+                IPadFileTagEditorSheet(
+                    fileURL: fileURL,
+                    suggestedWorkspaceTags: workspace.tagIndex.tags.map(\.name),
+                    onSaved: { _ in onTagsSaved() }
+                )
+                .environmentObject(appearance)
+                .presentationDetents([.medium, .large])
+            }
+            .alert(
+                String(localized: "Action Failed"),
+                isPresented: Binding(
+                    get: { mermaidError != nil },
+                    set: { if !$0 { mermaidError = nil } }
+                )
+            ) {
+                Button(String(localized: "OK"), role: .cancel) { mermaidError = nil }
+            } message: {
+                Text(mermaidError ?? "")
+            }
+    }
+}
+
+enum IPadMermaidCanvasBridge {
+    @MainActor
+    static func convert(
+        mermaidSource: String,
+        sourceMarkdownURL: URL,
+        workspace: IPadWorkspaceCoordinator,
+        appendSnippet: (String) -> Void
+    ) async throws -> LeafspanDocument {
+        let baseTitle = sourceMarkdownURL.deletingPathExtension().lastPathComponent
+        let folder = sourceMarkdownURL.deletingLastPathComponent()
+        let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let createdURL = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+            fromMermaid: mermaidSource,
+            baseTitle: baseTitle,
+            in: folder,
+            chinese: isChinese
+        )
+        appendSnippet("\n![[\(createdURL.lastPathComponent)]]\n")
+        workspace.refresh()
+        return LeafspanDocument(url: createdURL, kind: .handwritten)
+    }
+
+    static func mindMapUndoActionName(_ action: LeafspanMindMapEditAction) -> String {
+        switch action {
+        case .createMap: return String(localized: "Create Mind Map")
+        case .addChild, .addSibling: return String(localized: "Add Mind Map Node")
+        case .rename: return String(localized: "Rename Mind Map Node")
+        case .move: return String(localized: "Move Mind Map Node")
+        case .promote, .demote: return String(localized: "Change Mind Map Level")
+        case .deleteNode: return String(localized: "Delete Mind Map Node")
+        case .deleteBranch: return String(localized: "Delete Mind Map Branch")
+        case .edit: return String(localized: "Edit Mind Map")
+        }
+    }
+}

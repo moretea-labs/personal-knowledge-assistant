@@ -23,6 +23,7 @@ struct IPadLibraryHubView: View {
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
     @State private var showsQuickCaptureSheet = false
+    @State private var tagEditorTarget: LeafspanDocument? = nil
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
     @State private var searchVisibleLimit: Int = 20
@@ -292,6 +293,19 @@ struct IPadLibraryHubView: View {
                 }
             )
             .environmentObject(appearance)
+        }
+        .sheet(item: $tagEditorTarget) { target in
+            IPadFileTagEditorSheet(
+                fileURL: target.url,
+                suggestedWorkspaceTags: workspace.tagIndex.tags.map(\.name),
+                onSaved: { _ in
+                    IPadMarkdownMemoryCache.shared.invalidate(url: target.url)
+                    workspace.refresh()
+                    showShelfToast(String(localized: "Tags updated"))
+                }
+            )
+            .environmentObject(appearance)
+            .presentationDetents([.medium, .large])
         }
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
@@ -789,7 +803,8 @@ struct IPadLibraryHubView: View {
                 }
             },
             onRenameDocument: onRenameDocument,
-            onDeleteDocument: onDeleteDocument
+            onDeleteDocument: onDeleteDocument,
+            onEditTags: { tagEditorTarget = $0 }
         )
     }
 }

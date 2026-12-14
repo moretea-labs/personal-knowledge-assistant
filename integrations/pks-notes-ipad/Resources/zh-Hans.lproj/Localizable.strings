@@ -515,3 +515,14 @@
 "Cloud conflict detected in handwritten layers. Refresh after sync completes." = "手写图层检测到云端冲突，请在同步完成后刷新。";
 "Some handwritten layers are still in the cloud and not yet downloaded." = "部分手写图层仍在云端，尚未下载到本地。";
 "Some handwritten layers are missing from this package. Wait for cloud sync and refresh." = "此手写笔记包缺少部分图层，请等待云盘同步完成后刷新。";
+"Manage Tags…" = "管理标签…";
+"Manage Tags" = "管理标签";
+"Save Tags" = "保存标签";
+"Tags are saved directly into the Markdown file's YAML frontmatter." = "标签将直接写入原 Markdown 文件顶部的 YAML Frontmatter。";
+"Add tag (comma-separated)…" = "输入标签（支持逗号分隔）…";
+"Add" = "添加";
+"Current Tags" = "当前标签";
+"No tags yet" = "暂无标签";
+"Workspace Tags (tap to add)" = "工作区已有标签（点击添加）";
+"Tags updated" = "标签已更新";
+"Convert to Interactive Canvas" = "转为交互式流程图画布";

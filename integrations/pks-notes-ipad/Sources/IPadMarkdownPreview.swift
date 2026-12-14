@@ -40,6 +40,8 @@ struct MarkdownFilePreview: View {
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
     @State private var showsAssetPicker = false
     @State private var showsLocalGraph = false
+    @State private var showsTagEditor = false
+    @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
     @State private var isCitationDropTargeted = false
 
@@ -113,32 +115,12 @@ struct MarkdownFilePreview: View {
         }
         .background(appearance.theme.canvas)
         .overlay {
-            if isLoadingDocument {
-                ZStack {
-                    appearance.theme.canvas
-                    ProgressView()
-                        .controlSize(.regular)
-                }
-            } else if loadFailed {
-                ZStack {
-                    appearance.theme.canvas
-                    ContentUnavailableView {
-                        Label(
-                            String(localized: "Unable to Open Document"),
-                            systemImage: "exclamationmark.triangle"
-                        )
-                    } description: {
-                        if let loadErrorDetail, !loadErrorDetail.isEmpty {
-                            Text(loadErrorDetail)
-                        }
-                    } actions: {
-                        Button(String(localized: "Refresh")) {
-                            reloadToken &+= 1
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-            }
+            IPadMarkdownLoadOverlay(
+                isLoading: isLoadingDocument,
+                loadFailed: loadFailed,
+                errorDetail: loadErrorDetail,
+                onRefresh: { reloadToken &+= 1 }
+            )
         }
         .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
             let spinnerTask = Task { @MainActor in
@@ -269,6 +251,8 @@ struct MarkdownFilePreview: View {
                         }
                     }
 
+                    IPadCompactTagToolbarButton { showsTagEditor = true }
+
                     Button {
                         showsLocalGraph.toggle()
                     } label: {
@@ -340,6 +324,15 @@ struct MarkdownFilePreview: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        showsTagEditor = true
+                    } label: {
+                        Image(systemName: "tag")
+                    }
+                    .accessibilityLabel(String(localized: "Manage Tags"))
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
                         showsLocalGraph.toggle()
                     } label: {
                         Image(systemName: "circle.hexagongrid")
@@ -381,6 +374,18 @@ struct MarkdownFilePreview: View {
         .onChange(of: document.revision) { _, _ in
             scheduleAutosave()
         }
+        .modifier(
+            IPadMarkdownV14SheetsModifier(
+                fileURL: url,
+                showsTagEditor: $showsTagEditor,
+                mermaidError: $mermaidConversionError,
+                onTagsSaved: {
+                    IPadMarkdownMemoryCache.shared.invalidate(url: url)
+                    reloadToken &+= 1
+                    workspace.refresh()
+                }
+            )
+        )
         .alert(
             String(localized: "Unable to Save Document"),
             isPresented: $saveFailed
@@ -597,6 +602,26 @@ struct MarkdownFilePreview: View {
         }
     }
 
+    private func convertMermaidToInteractiveCanvas(_ mermaidSource: String) {
+        Task { @MainActor in
+            do {
+                let targetDoc = try await IPadMermaidCanvasBridge.convert(
+                    mermaidSource: mermaidSource,
+                    sourceMarkdownURL: url,
+                    workspace: workspace,
+                    appendSnippet: { appendMarkdownSnippet($0) }
+                )
+                if horizontalSizeClass == .compact {
+                    workspace.selectedDocument = targetDoc
+                } else {
+                    foundation.activateCompanion(targetDoc)
+                }
+            } catch {
+                mermaidConversionError = error.localizedDescription
+            }
+        }
+    }
+
     private var outlinePopover: some View {
         IPadMarkdownOutlineSheet(
             headings: headings,
@@ -626,6 +651,9 @@ struct MarkdownFilePreview: View {
             },
             onSplitLeafnote: { targetDoc in
                 foundation.activateCompanion(targetDoc)
+            },
+            onConvertMermaidToCanvas: { mermaidSource in
+                convertMermaidToInteractiveCanvas(mermaidSource)
             },
             onExpand: {
                 expandedRichBlock = $0
@@ -737,34 +765,13 @@ struct MarkdownFilePreview: View {
         mindMapUndoTarget.registerUndo(
             for: transaction,
             undoManager: undoManager,
-            actionName: mindMapUndoActionName(transaction.action)
+            actionName: IPadMermaidCanvasBridge.mindMapUndoActionName(transaction.action)
         )
         document.updateDraft(transaction.afterSource)
         mindMapSelectionRequest = transaction.afterSelectionID
     }
 
-    private func mindMapUndoActionName(
-        _ action: LeafspanMindMapEditAction
-    ) -> String {
-        switch action {
-        case .createMap:
-            return String(localized: "Create Mind Map")
-        case .addChild, .addSibling:
-            return String(localized: "Add Mind Map Node")
-        case .rename:
-            return String(localized: "Rename Mind Map Node")
-        case .move:
-            return String(localized: "Move Mind Map Node")
-        case .promote, .demote:
-            return String(localized: "Change Mind Map Level")
-        case .deleteNode:
-            return String(localized: "Delete Mind Map Node")
-        case .deleteBranch:
-            return String(localized: "Delete Mind Map Branch")
-        case .edit:
-            return String(localized: "Edit Mind Map")
-        }
-    }
+
 
     private func applyPendingReference() {
         guard loadedURL == url, !loadFailed,

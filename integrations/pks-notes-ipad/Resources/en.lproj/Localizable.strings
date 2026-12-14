@@ -515,3 +515,14 @@
 "Cloud conflict detected in handwritten layers. Refresh after sync completes." = "Cloud conflict detected in handwritten layers. Refresh after sync completes.";
 "Some handwritten layers are still in the cloud and not yet downloaded." = "Some handwritten layers are still in the cloud and not yet downloaded.";
 "Some handwritten layers are missing from this package. Wait for cloud sync and refresh." = "Some handwritten layers are missing from this package. Wait for cloud sync and refresh.";
+"Manage Tags…" = "Manage Tags…";
+"Manage Tags" = "Manage Tags";
+"Save Tags" = "Save Tags";
+"Tags are saved directly into the Markdown file's YAML frontmatter." = "Tags are saved directly into the Markdown file's YAML frontmatter.";
+"Add tag (comma-separated)…" = "Add tag (comma-separated)…";
+"Add" = "Add";
+"Current Tags" = "Current Tags";
+"No tags yet" = "No tags yet";
+"Workspace Tags (tap to add)" = "Workspace Tags (tap to add)";
+"Tags updated" = "Tags updated";
+"Convert to Interactive Canvas" = "Convert to Interactive Canvas";
