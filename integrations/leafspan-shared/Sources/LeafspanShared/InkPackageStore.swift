@@ -1,5 +1,34 @@
 import Foundation
 
+/// Integrity check result for a `.leafnote` package directory, detecting torn
+/// file-by-file cloud sync states (e.g., manifest present while layer payloads
+/// are missing or evicted).
+public struct LeafspanInkPackageIntegrityReport: Equatable, Sendable {
+    public let manifestPresent: Bool
+    public let missingLayerIDs: [LeafspanInkLayerID]
+    public let evictedLayerIDs: [LeafspanInkLayerID]
+    public let hasUnresolvedConflicts: Bool
+
+    public var isComplete: Bool {
+        manifestPresent
+            && missingLayerIDs.isEmpty
+            && evictedLayerIDs.isEmpty
+            && !hasUnresolvedConflicts
+    }
+
+    public init(
+        manifestPresent: Bool,
+        missingLayerIDs: [LeafspanInkLayerID],
+        evictedLayerIDs: [LeafspanInkLayerID],
+        hasUnresolvedConflicts: Bool
+    ) {
+        self.manifestPresent = manifestPresent
+        self.missingLayerIDs = missingLayerIDs
+        self.evictedLayerIDs = evictedLayerIDs
+        self.hasUnresolvedConflicts = hasUnresolvedConflicts
+    }
+}
+
 /// File-based persistence for one Ink document package.
 ///
 /// The package owns a small JSON manifest plus opaque layer payloads and optional
@@ -64,7 +93,7 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(descriptor)
-        try data.write(to: manifestURL, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: manifestURL, fileManager: fileManager)
     }
 
     public func loadPayload(
@@ -83,7 +112,7 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
     ) async throws {
         try ensurePackageDirectories()
         let url = try payloadURL(for: layer)
-        try payload.write(to: url, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(payload, to: url, fileManager: fileManager)
     }
 
     public func deletePayload(
@@ -112,7 +141,56 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
     ) throws {
         try ensurePackageDirectories()
         let url = try previewURL(pageID: pageID, format: format)
-        try data.write(to: url, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url, fileManager: fileManager)
+    }
+
+    public func verifyPackageIntegrity() throws -> LeafspanInkPackageIntegrityReport {
+        guard fileManager.fileExists(atPath: manifestURL.path) else {
+            return LeafspanInkPackageIntegrityReport(
+                manifestPresent: false,
+                missingLayerIDs: [],
+                evictedLayerIDs: [],
+                hasUnresolvedConflicts: false
+            )
+        }
+
+        var hasConflicts = LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: manifestURL)
+        let descriptor = try loadDocument()
+        guard let descriptor else {
+            return LeafspanInkPackageIntegrityReport(
+                manifestPresent: false,
+                missingLayerIDs: [],
+                evictedLayerIDs: [],
+                hasUnresolvedConflicts: hasConflicts
+            )
+        }
+
+        var missing: [LeafspanInkLayerID] = []
+        var evicted: [LeafspanInkLayerID] = []
+        for layer in descriptor.layers {
+            let url = try payloadURL(for: layer)
+            if LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: url) {
+                hasConflicts = true
+            }
+            if LeafspanCloudFileInspector.isDataless(url) {
+                evicted.append(layer.id)
+            } else if !fileManager.fileExists(atPath: url.path) {
+                let hiddenPlaceholder = url.deletingLastPathComponent()
+                    .appendingPathComponent(".\(url.lastPathComponent).icloud")
+                if fileManager.fileExists(atPath: hiddenPlaceholder.path) {
+                    evicted.append(layer.id)
+                } else {
+                    missing.append(layer.id)
+                }
+            }
+        }
+
+        return LeafspanInkPackageIntegrityReport(
+            manifestPresent: true,
+            missingLayerIDs: missing,
+            evictedLayerIDs: evicted,
+            hasUnresolvedConflicts: hasConflicts
+        )
     }
 
     private var manifestURL: URL {

@@ -56,7 +56,7 @@ enum DocumentSessionPersistence {
         let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
         return await Task.detached(priority: .utility) {
             do {
-                try diskText.write(to: url, atomically: true, encoding: .utf8)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(Data(diskText.utf8), to: url)
                 return nil
             } catch {
                 return error.localizedDescription

@@ -1,0 +1,138 @@
+import Foundation
+import XCTest
+@testable import LeafspanShared
+
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var triggered = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            guard !triggered else { return false }
+            triggered = true
+            return true
+        }
+    }
+}
+
+final class CloudWorkspaceCoordinatorTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cloud-coord-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    func testCoordinatedWriteAndReadRoundTrip() throws {
+        let dir = try makeTempDir()
+        let file = dir.appendingPathComponent("note.md")
+        let payload = Data("# Cloud Coordinated\nHello Leafspan\n".utf8)
+
+        try LeafspanCoordinatedFileIO.coordinatedWrite(
+            payload,
+            to: file,
+            forceCoordination: true
+        )
+        let readBack = try LeafspanCoordinatedFileIO.coordinatedRead(
+            from: file,
+            forceCoordination: true
+        )
+
+        XCTAssertEqual(readBack, payload)
+        XCTAssertEqual(LeafspanCloudFileInspector.status(for: file), .local)
+    }
+
+    func testFilePresenterReceivesExternalCoordinatedChange() throws {
+        let dir = try makeTempDir()
+        let file = dir.appendingPathComponent("live.md")
+        try Data("initial".utf8).write(to: file)
+
+        let expectation = expectation(description: "NSFilePresenter receives external change")
+        let once = OnceFlag()
+
+        let presenter = LeafspanDocumentFilePresenter(url: file) { event in
+            if case .didChange(let changedURL) = event,
+               changedURL.standardizedFileURL == file.standardizedFileURL,
+               once.claim() {
+                expectation.fulfill()
+            }
+        }
+        presenter.start()
+        defer { presenter.stop() }
+
+        try LeafspanCoordinatedFileIO.coordinatedWrite(
+            Data("updated remotely".utf8),
+            to: file,
+            forceCoordination: true
+        )
+
+        wait(for: [expectation], timeout: 3.0)
+    }
+
+    func testCloudInspectorClassifiesPlaceholdersConflictsAndThirdPartyPaths() throws {
+        let dir = try makeTempDir()
+
+        let placeholder = dir.appendingPathComponent(".notes.md.icloud")
+        try Data().write(to: placeholder)
+        XCTAssertEqual(LeafspanCloudFileInspector.status(for: placeholder), .metadataOnly)
+
+        let conflictCopy = dir.appendingPathComponent("notes (Conflict 2026-12-14 12-00-00).md")
+        try Data("conflict".utf8).write(to: conflictCopy)
+        XCTAssertEqual(LeafspanCloudFileInspector.status(for: conflictCopy), .conflict(unresolvedVersions: 1))
+
+        let gdriveURL = URL(fileURLWithPath: "/Users/example/Library/CloudStorage/GoogleDrive-user/My Drive/Leafspan/note.md")
+        XCTAssertTrue(LeafspanCloudFileInspector.isThirdPartyFileProviderURL(gdriveURL))
+        XCTAssertTrue(LeafspanCloudFileInspector.isCloudBackedURL(gdriveURL))
+    }
+
+    func testInkPackageIntegrityDetectsCompleteMissingAndEvictedLayers() async throws {
+        let dir = try makeTempDir()
+        let packageURL = dir.appendingPathComponent("Study.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: packageURL)
+
+        let emptyReport = try await store.verifyPackageIntegrity()
+        XCTAssertFalse(emptyReport.manifestPresent)
+        XCTAssertFalse(emptyReport.isComplete)
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer1 = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-1"),
+            pageID: pageID
+        )
+        let layer2 = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-2"),
+            pageID: pageID
+        )
+        let doc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 612, height: 792)
+                    )
+                )
+            ],
+            layers: [layer1, layer2]
+        )
+
+        try await store.saveDocument(doc)
+        try await store.savePayload(Data([1, 2, 3]), for: layer1)
+
+        // layer-2 missing -> torn sync detected
+        let tornReport = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(tornReport.manifestPresent)
+        XCTAssertFalse(tornReport.isComplete)
+        XCTAssertEqual(tornReport.missingLayerIDs, [layer2.id])
+        XCTAssertTrue(tornReport.evictedLayerIDs.isEmpty)
+
+        // Complete layer-2 -> integrity passes
+        try await store.savePayload(Data([4, 5, 6]), for: layer2)
+        let completeReport = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(completeReport.isComplete)
+        XCTAssertTrue(completeReport.missingLayerIDs.isEmpty)
+        XCTAssertTrue(completeReport.evictedLayerIDs.isEmpty)
+    }
+}

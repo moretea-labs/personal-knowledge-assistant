@@ -13,6 +13,7 @@ public enum LeafspanSafeFileWriter: Sendable {
         expectedModifiedAt: Date?,
         expectedSHA256: String? = nil,
         now: Date = Date(),
+        filePresenter: NSFilePresenter? = nil,
         fileManager: FileManager = .default
     ) throws -> LeafspanSafeWriteOutcome {
         let target = url.standardizedFileURL
@@ -36,7 +37,7 @@ public enum LeafspanSafeFileWriter: Sendable {
                 let diskText = try? String(contentsOf: target, encoding: .utf8)
                 if diskText != text || hasUnresolvedCloudVersions {
                     let conflictURL = uniqueConflictURL(for: target, now: now, fileManager: fileManager)
-                    try Data(text.utf8).write(to: conflictURL, options: [.atomic])
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: conflictURL, filePresenter: filePresenter, fileManager: fileManager)
                     return .conflictSaved(conflictURL: conflictURL, modifiedAt: diskModified)
                 }
             }
@@ -46,7 +47,7 @@ public enum LeafspanSafeFileWriter: Sendable {
         if !fileManager.fileExists(atPath: parent.path) {
             try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         }
-        try Data(text.utf8).write(to: target, options: [.atomic])
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: target, filePresenter: filePresenter, fileManager: fileManager)
         let updatedModified = (try? fileManager.attributesOfItem(atPath: target.path)[.modificationDate]) as? Date
         return .written(modifiedAt: updatedModified)
     }

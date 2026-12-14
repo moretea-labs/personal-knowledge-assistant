@@ -76,7 +76,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
                 }
             }
             let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
-            try diskText.write(to: note, atomically: true, encoding: .utf8)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(diskText.utf8), to: note)
             guard let updatedStamp = WorkspaceFiles.fileStamp(note) else {
                 throw CocoaError(.fileReadUnknown)
             }
