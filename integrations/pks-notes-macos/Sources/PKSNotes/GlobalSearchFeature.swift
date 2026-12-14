@@ -985,6 +985,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var panel: NSPanel?
+    private var panelExpanded = false
     private var keyMonitor: Any?
     private let results = GlobalSearchResults()
 
@@ -1128,30 +1129,11 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         // Recreate the view when a previously hidden panel is invoked again.
         dismiss()
         results.start()
-        let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 520),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isFloatingPanel = true
-        window.level = .floating
-        window.isReleasedWhenClosed = false
+        panelExpanded = !results.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || results.directoryScope != nil
+        let initialSize = panelExpanded ? GlobalSearchPanelLayout.expandedSize : GlobalSearchPanelLayout.compactSize
+        let window = NSPanel(contentRect: NSRect(origin: .zero, size: initialSize), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         window.delegate = self
-        window.hidesOnDeactivate = true
-        window.isMovableByWindowBackground = true
-        window.collectionBehavior = [.transient, .fullScreenAuxiliary]
-        window.standardWindowButton(.closeButton)?.isHidden = true
-        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        window.standardWindowButton(.zoomButton)?.isHidden = true
-        window.contentView = NSHostingView(rootView: GlobalSearchPalette(results: results))
-        if let screen = NSScreen.main {
-            let frame = screen.visibleFrame
-            window.setFrameOrigin(NSPoint(x: frame.midX - 390, y: frame.maxY - 590))
-        } else {
-            window.center()
-        }
+        GlobalSearchPanelLayout.configureFloatingPanel(window, contentView: NSHostingView(rootView: GlobalSearchPalette(results: results)), initialSize: initialSize)
         panel = window
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self,
@@ -1204,6 +1186,12 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func setPanelExpanded(_ expanded: Bool) {
+        guard let panel, expanded != panelExpanded else { return }
+        panelExpanded = expanded
+        GlobalSearchPanelLayout.animateExpansion(of: panel, expanded: expanded)
     }
 
     func dismiss() {
@@ -1439,22 +1427,34 @@ private struct GlobalSearchPalette: View {
         (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
     }
 
+    private var isExpanded: Bool {
+        !trimmedQuery.isEmpty || results.directoryScope != nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             searchHeader
-            filterBar
-            Divider().opacity(0.55)
-            resultBody
-            footer
+            if isExpanded {
+                filterBar
+                    .transition(.opacity)
+                Divider().opacity(0.55)
+                resultBody
+                    .transition(.opacity)
+                footer
+                    .transition(.opacity)
+            }
         }
+        .modifier(GlobalSearchGlassSurfaceModifier(isExpanded: isExpanded))
         .onAppear {
+            GlobalSearchController.shared.setPanelExpanded(isExpanded)
             DispatchQueue.main.async { searchFocused = true }
+        }
+        .onChange(of: isExpanded) { _, expanded in
+            GlobalSearchController.shared.setPanelExpanded(expanded)
         }
         .task(id: results.selected?.id) {
             await loadPreviewForSelectedItem()
         }
-        .frame(width: 780, height: 520)
-        .background(.regularMaterial)
     }
 
     private var searchHeader: some View {
@@ -1501,26 +1501,15 @@ private struct GlobalSearchPalette: View {
                 .accessibilityIdentifier("leafspan-global-search-clear-query")
             }
 
-            scopeSegmentedControl
-
-            Button {
-                GlobalSearchController.shared.dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Color.primary.opacity(0.05), in: Circle())
-                    .contentShape(Circle())
+            if isExpanded {
+                scopeSegmentedControl
+                GlobalSearchCloseCircleButton(chinese: chinese) { GlobalSearchController.shared.dismiss() }
+            } else {
+                GlobalSearchCompactEscBadge()
             }
-            .buttonStyle(.plain)
-            .help(chinese ? "关闭 (Esc)" : "Close (Esc)")
-            .accessibilityLabel(chinese ? "关闭全局搜索" : "Close global search")
-            .accessibilityIdentifier("leafspan-global-search-cancel")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 18)
+        .frame(height: 60)
     }
 
     private var scopeSegmentedControl: some View {

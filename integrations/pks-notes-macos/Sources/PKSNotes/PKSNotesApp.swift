@@ -6029,17 +6029,7 @@ struct NotesWindow: View {
                 }
                 .accessibilityIdentifier("pks-save-draft-copy")
             }
-            if let root = model.root,
-               ["md", "markdown"].contains(url.pathExtension.lowercased()),
-               WorkspaceFiles.contains(url, in: root) {
-                Button(
-                    language.text(model.favoriteNotes.contains(url.standardizedFileURL)
-                        ? "Remove from Favorites" : "Add to Favorites"),
-                    systemImage: model.favoriteNotes.contains(url.standardizedFileURL) ? "star.slash" : "star"
-                ) {
-                    model.toggleFavorite(url)
-                }
-            }
+            MarkdownFileContextActionsView(url: url, model: model, language: language)
             if canManage {
                 Divider()
                 Button(language.text("Rename…"), systemImage: "pencil") {
