@@ -212,6 +212,7 @@ private struct LocalAttachmentImage: View {
 
 private struct LocalLeafnoteEmbedPreview: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.openInSecondarySplitPane) private var openInSecondarySplitPane
     let file: URL
     let pageIndex: Int
 
@@ -219,6 +220,11 @@ private struct LocalLeafnoteEmbedPreview: View {
     @State private var pageCount: Int = 1
     @State private var nodeCount: Int = 0
     @State private var loadFailed = false
+    @State private var refreshNonce = 0
+
+    private var isChinese: Bool {
+        AppLanguage.current.resolved == .simplifiedChinese
+    }
 
     private var displayTitle: String {
         file.deletingPathExtension().lastPathComponent
@@ -278,13 +284,37 @@ private struct LocalLeafnoteEmbedPreview: View {
                 }
                 Spacer(minLength: 8)
                 Button {
+                    refreshNonce += 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(isChinese ? "刷新流程图预览" : "Refresh flowchart preview")
+
+                if let openInSecondarySplitPane {
+                    Button {
+                        openInSecondarySplitPane(file)
+                    } label: {
+                        Label(
+                            isChinese ? "分屏编辑" : "Edit Side by Side",
+                            systemImage: "rectangle.split.2x1"
+                        )
+                        .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                }
+
+                Button {
                     openURL(file)
                 } label: {
                     Label(AppLanguage.current.text("Open"), systemImage: "arrow.up.right.square")
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -297,7 +327,7 @@ private struct LocalLeafnoteEmbedPreview: View {
         )
         .frame(maxWidth: 760, alignment: .leading)
         .padding(.vertical, 4)
-        .task(id: "\(file.path)#\(pageIndex)") {
+        .task(id: "\(file.path)#\(pageIndex)#\(refreshNonce)") {
             await loadPreview()
         }
     }

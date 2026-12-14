@@ -68,6 +68,24 @@ struct IPadMarkdownQuickInsertBar: View {
                         } label: {
                             Label(String(localized: "Blank"), systemImage: "pencil.and.scribble")
                         }
+                        Menu {
+                            ForEach(LeafspanMermaidTemplate.allCases) { template in
+                                Button {
+                                    let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+                                    onInsertSnippet("\n\(template.markdownSnippet(chinese: chinese))\n")
+                                } label: {
+                                    let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+                                    Label(template.localizedTitle(chinese: chinese), systemImage: template.symbolName)
+                                }
+                            }
+                        } label: {
+                            Label(
+                                (Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
+                                    ? "Mermaid 流程图模板"
+                                    : "Mermaid Diagram Templates",
+                                systemImage: "rectangle.3.group"
+                            )
+                        }
                         Divider()
                         Button(action: onShowAssetPicker) {
                             Label(String(localized: "Insert Existing Sketch / Image…"), systemImage: "photo.on.rectangle.angled")

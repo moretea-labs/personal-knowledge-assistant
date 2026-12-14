@@ -8638,7 +8638,7 @@ struct NotesWindow: View {
                             },
                             showsScrollOutlineRail: primaryShowsScrollOutlineRail,
                             cache: $previewCache)
-            // A different note must never briefly display another file's parsed document.
+            .environment(\.openInSecondarySplitPane) { openInSplitPane($0) }
             .id(model.documentIdentity)
     }
 

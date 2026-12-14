@@ -144,3 +144,14 @@ struct FlowchartAndLinkageInsertMenuSection: View {
         }
     }
 }
+
+private struct OpenInSecondarySplitPaneKey: EnvironmentKey {
+    static let defaultValue: ((URL) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var openInSecondarySplitPane: ((URL) -> Void)? {
+        get { self[OpenInSecondarySplitPaneKey.self] }
+        set { self[OpenInSecondarySplitPaneKey.self] = newValue }
+    }
+}
