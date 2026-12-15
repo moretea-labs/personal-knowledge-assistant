@@ -46,4 +46,17 @@ final class SlashCommandsTests: XCTestCase {
         let urlText = "https://example.com/c"
         XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: urlText, caretUTF16Offset: (urlText as NSString).length))
     }
+
+    func testMatchesTableAndMathSlashCommands() {
+        let tableText = "/table"
+        let tableMatch = LeafspanSlashCommandParser.match(in: tableText, caretUTF16Offset: (tableText as NSString).length)
+        XCTAssertEqual(tableMatch?.command, .table)
+        XCTAssertTrue(tableMatch?.command.expansionSnippet(chinese: false)?.contains("| Column 1 |") == true)
+        XCTAssertTrue(tableMatch?.command.expansionSnippet(chinese: true)?.contains("| 列 1 |") == true)
+
+        let mathText = "Formula /math"
+        let mathMatch = LeafspanSlashCommandParser.match(in: mathText, caretUTF16Offset: (mathText as NSString).length)
+        XCTAssertEqual(mathMatch?.command, .mathBlock)
+        XCTAssertEqual(mathMatch?.command.expansionSnippet(chinese: false), "$$\nE = mc^2\n$$")
+    }
 }

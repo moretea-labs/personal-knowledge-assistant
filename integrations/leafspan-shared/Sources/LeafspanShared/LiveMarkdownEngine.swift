@@ -53,6 +53,7 @@ public enum LeafspanLiveMarkdownInlineSpan: Equatable, Sendable {
     case strikethrough(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case highlight(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case inlineCode(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
+    case inlineMath(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case image(altRange: NSRange, path: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case link(labelRange: NSRange, urlString: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case wikiLink(labelRange: NSRange, target: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
@@ -519,6 +520,7 @@ public enum LeafspanLiveMarkdownEngine {
     // MARK: - Private Line & Inline Parsing
 
     private static let inlineCodeRegex = try? NSRegularExpression(pattern: #"`([^`\n]+)`"#)
+    private static let inlineMathRegex = try? NSRegularExpression(pattern: #"(?<!\\)(?<!\$)\$(?!\$)(?=\S)([^$\n]+?)(?<=\S)(?<!\\)\$(?!\$)(?!\d)"#)
     private static let markdownImageRegex = try? NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(([^)\n]+)\)"#)
     private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)"#)
     private static let wikiLinkRegex = try? NSRegularExpression(pattern: #"\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]"#)
@@ -627,6 +629,7 @@ public enum LeafspanLiveMarkdownEngine {
         var spans: [LeafspanLiveMarkdownInlineSpan] = []
         var occupied = IndexSet()
         collectInlineCodeAndLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, occupied: &occupied, into: &spans)
+        collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, occupied: &occupied, into: &spans)
         collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, occupied: &occupied, into: &spans)
         return spans
     }
@@ -699,6 +702,28 @@ public enum LeafspanLiveMarkdownEngine {
                     trailingSyntax: shift(NSRange(location: NSMaxRange(visibleRange), length: NSMaxRange(full) - NSMaxRange(visibleRange)), by: lineOrigin)
                 ))
             }
+        }
+    }
+
+    private static func collectInlineMath(
+        in content: String,
+        ns: NSString,
+        searchRange: NSRange,
+        lineOrigin: Int,
+        occupied: inout IndexSet,
+        into spans: inout [LeafspanLiveMarkdownInlineSpan]
+    ) {
+        guard let mathRegex = Self.inlineMathRegex else { return }
+        for m in mathRegex.matches(in: content, range: searchRange) {
+            let full = m.range
+            let inner = m.range(at: 1)
+            guard canClaim(full, length: ns.length, occupied: occupied), inner.length > 0 else { continue }
+            claim(full, in: &occupied)
+            spans.append(.inlineMath(
+                contentRange: shift(inner, by: lineOrigin),
+                leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
+                trailingSyntax: shift(NSRange(location: NSMaxRange(full) - 1, length: 1), by: lineOrigin)
+            ))
         }
     }
 

@@ -268,6 +268,9 @@ enum IPadLiveMarkdownStyler {
         case .inlineCode(let content, let lead, let trail):
             storage.addAttributes([.font: monoFont, .foregroundColor: theme.codeTextColor, .backgroundColor: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
+        case .inlineMath(let content, let lead, let trail):
+            storage.addAttributes([.font: monoFont, .foregroundColor: theme.accentColor, .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
+            styleMarker(lead); styleMarker(trail)
         case .image(let alt, _, let lead, let trail):
             if alt.length > 0 {
                 storage.addAttributes([
@@ -285,8 +288,13 @@ enum IPadLiveMarkdownStyler {
             if let url = URL(string: urlString) { attrs[.link] = url }
             storage.addAttributes(attrs, range: label)
             styleMarker(lead); styleMarker(trail)
-        case .wikiLink(let label, _, let lead, let trail):
-            storage.addAttributes([.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue], range: label)
+        case .wikiLink(let label, let target, let lead, let trail):
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
+            if let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+               let url = URL(string: "leafspan-wikilink://\(encoded)") {
+                attrs[.link] = url
+            }
+            storage.addAttributes(attrs, range: label)
             styleMarker(lead); styleMarker(trail)
         }
     }

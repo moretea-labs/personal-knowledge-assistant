@@ -210,4 +210,16 @@ struct LiveMarkdownEngineTests {
         #expect(updatedMD.contains("Intro"))
         #expect(updatedMD.contains("Outro"))
     }
+
+    @Test("Parses inline LaTeX math while ignoring currency amounts")
+    func parsesInlineMathWithoutCurrencyFalsePositives() {
+        let md = "Energy $E = mc^2$ costs $10 and $20."
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let spans = doc.lines.first?.inlineSpans ?? []
+        let mathSpans = spans.compactMap { span -> String? in
+            guard case .inlineMath(let content, _, _) = span else { return nil }
+            return (md as NSString).substring(with: content)
+        }
+        #expect(mathSpans == ["E = mc^2"])
+    }
 }

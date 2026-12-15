@@ -10,6 +10,8 @@ public enum LeafspanSlashCommand: String, CaseIterable, Sendable, Equatable {
     case state
     case mindmap
     case interactiveCanvas
+    case table
+    case mathBlock
     case wikilink
 
     public var mermaidTemplate: LeafspanMermaidTemplate? {
@@ -19,7 +21,7 @@ public enum LeafspanSlashCommand: String, CaseIterable, Sendable, Equatable {
         case .architecture: return .architecture
         case .state: return .state
         case .mindmap: return .mindmap
-        case .interactiveCanvas, .wikilink: return nil
+        case .interactiveCanvas, .table, .mathBlock, .wikilink: return nil
         }
     }
 
@@ -37,6 +39,10 @@ public enum LeafspanSlashCommand: String, CaseIterable, Sendable, Equatable {
             return .mindmap
         case "/canvas", "/leafnote", "/draw":
             return .interactiveCanvas
+        case "/table", "/tbl":
+            return .table
+        case "/math", "/latex", "/tex":
+            return .mathBlock
         case "/link", "/wiki":
             return .wikilink
         default:
@@ -49,6 +55,12 @@ public enum LeafspanSlashCommand: String, CaseIterable, Sendable, Equatable {
             return template.markdownSnippet(chinese: chinese)
         }
         switch self {
+        case .table:
+            return chinese
+                ? "| 列 1 | 列 2 | 列 3 |\n| :--- | :--- | :--- |\n|  |  |  |"
+                : "| Column 1 | Column 2 | Column 3 |\n| :--- | :--- | :--- |\n|  |  |  |"
+        case .mathBlock:
+            return "$$\nE = mc^2\n$$"
         case .wikilink:
             return "[[]]"
         case .interactiveCanvas:
@@ -121,6 +133,8 @@ extension LeafspanSlashCommand: Identifiable {
         case .state: return "/state"
         case .mindmap: return "/mindmap"
         case .interactiveCanvas: return "/canvas"
+        case .table: return "/table"
+        case .mathBlock: return "/math"
         case .wikilink: return "/link"
         }
     }
@@ -131,6 +145,8 @@ extension LeafspanSlashCommand: Identifiable {
         }
         switch self {
         case .interactiveCanvas: return "plus.rectangle.on.rectangle"
+        case .table: return "tablecells"
+        case .mathBlock: return "x.squareroot"
         case .wikilink: return "link"
         default: return "sparkles"
         }
@@ -143,6 +159,10 @@ extension LeafspanSlashCommand: Identifiable {
         switch self {
         case .interactiveCanvas:
             return chinese ? "新建并嵌入交互式流程图画布" : "New Interactive Flowchart Canvas"
+        case .table:
+            return chinese ? "插入表格 (3×2)" : "Insert Table (3×2)"
+        case .mathBlock:
+            return chinese ? "插入 LaTeX 公式块" : "Insert LaTeX Math Block"
         case .wikilink:
             return chinese ? "插入跨文档双链 [[]]" : "Insert Cross-Document Link [[]]"
         default:
@@ -158,6 +178,8 @@ extension LeafspanSlashCommand: Identifiable {
         case .state: return ["/state"]
         case .mindmap: return ["/mindmap", "/mind"]
         case .interactiveCanvas: return ["/canvas", "/leafnote", "/draw"]
+        case .table: return ["/table", "/tbl"]
+        case .mathBlock: return ["/math", "/latex", "/tex"]
         case .wikilink: return ["/link", "/wiki"]
         }
     }
