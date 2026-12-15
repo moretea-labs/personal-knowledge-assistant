@@ -53,22 +53,12 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         AppLanguage(rawValue: value) ?? .system
     }
 
-    private static let resolvedSystemLanguage: AppLanguage = {
-        let preferred = Locale.preferredLanguages.first?.lowercased() ?? ""
-        return preferred.hasPrefix("zh") ? .simplifiedChinese : .english
-    }()
+    private static let resolvedSystemLanguage: AppLanguage =
+        (Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true) ? .simplifiedChinese : .english
 
-    var resolved: AppLanguage {
-        self == .system ? Self.resolvedSystemLanguage : self
-    }
-
-    var locale: Locale {
-        Locale(identifier: resolved == .simplifiedChinese ? "zh-Hans" : "en")
-    }
-
-    static var current: AppLanguage {
-        restored(UserDefaults.standard.string(forKey: defaultsKey) ?? AppLanguage.system.rawValue)
-    }
+    var resolved: AppLanguage { self == .system ? Self.resolvedSystemLanguage : self }
+    var locale: Locale { Locale(identifier: resolved == .simplifiedChinese ? "zh-Hans" : "en") }
+    static var current: AppLanguage { restored(UserDefaults.standard.string(forKey: defaultsKey) ?? AppLanguage.system.rawValue) }
 
     func text(_ english: String) -> String {
         guard resolved == .simplifiedChinese else { return english }

@@ -437,7 +437,9 @@ struct MarkdownFilePreview: View {
             selectionBox: $editorSelectionBox,
             appearance: appearance,
             onOpenTags: { showsTagEditor = true },
-            onOpenLink: onOpenLink
+            onOpenLink: onOpenLink,
+            workspaceRoot: workspace.root,
+            currentNoteURL: url
         )
     }
 

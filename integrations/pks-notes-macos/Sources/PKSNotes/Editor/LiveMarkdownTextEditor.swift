@@ -166,6 +166,11 @@ struct LiveMarkdownTextEditor: View {
     let onOpenLink: ((URL) -> Bool)?
     let onConfigureTextView: ((NSTextView, NSScrollView) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
+    var workspaceRoot: URL? = nil
+    var currentNoteURL: URL? = nil
+
+    @State private var selectionRange = NSRange(location: 0, length: 0)
+    @State private var requestedFocusRange: NSRange?
 
     private var frontmatter: LeafspanLiveFrontmatterSummary? {
         LeafspanLiveMarkdownEngine.extractFrontmatter(in: text)
@@ -184,12 +189,24 @@ struct LiveMarkdownTextEditor: View {
             }
             LiveMarkdownNSTextViewRepresentable(
                 text: $text,
+                selectionRange: $selectionRange,
+                requestedFocusRange: $requestedFocusRange,
                 theme: theme,
                 fontSize: fontSize,
                 lineSpacing: lineSpacing,
                 onOpenLink: onOpenLink,
                 onConfigureTextView: onConfigureTextView,
                 onResolveDroppedFileURLs: onResolveDroppedFileURLs
+            )
+            LiveMarkdownRichBlockTray(
+                text: $text,
+                selection: selectionRange,
+                theme: theme,
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL,
+                onFocusRange: { range in
+                    requestedFocusRange = NSRange(location: range.location, length: 0)
+                }
             )
         }
     }
@@ -242,6 +259,8 @@ private struct LiveMarkdownTagCapsuleBar: View {
 
 private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     @Binding var text: String
+    @Binding var selectionRange: NSRange
+    @Binding var requestedFocusRange: NSRange?
     let theme: NotesTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -309,6 +328,21 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         } else if !textView.hasMarkedText() {
             context.coordinator.restyleIfThemeChanged(textView)
         }
+
+        if let focusRange = requestedFocusRange {
+            let maxLen = (textView.string as NSString).length
+            let safeLoc = min(max(0, focusRange.location), maxLen)
+            let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
+            let clamped = NSRange(location: safeLoc, length: safeLen)
+            textView.window?.makeFirstResponder(textView)
+            textView.setSelectedRange(clamped)
+            textView.scrollRangeToVisible(clamped)
+            context.coordinator.restyle(textView)
+            DispatchQueue.main.async {
+                selectionRange = clamped
+                requestedFocusRange = nil
+            }
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -352,6 +386,12 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                   let tv = notification.object as? LiveMarkdownNSTextView else { return }
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else {
                 return
+            }
+            let sel = tv.selectedRange()
+            if parent.selectionRange != sel {
+                DispatchQueue.main.async {
+                    self.parent.selectionRange = sel
+                }
             }
             restyle(tv)
         }
@@ -470,7 +510,9 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 onOpenTags: onOpenTags,
                 onOpenLink: onOpenLink,
                 onConfigureTextView: onConfigureTextView,
-                onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) }
+                onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL
             )
         } else {
             TextEditor(text: $text)

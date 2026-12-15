@@ -63,6 +63,11 @@ struct IPadLiveMarkdownEditor: View {
     let useSerifFont: Bool
     let onOpenTags: (() -> Void)?
     let onOpenLink: ((URL) -> Bool)?
+    var workspaceRoot: URL? = nil
+    var currentNoteURL: URL? = nil
+
+    @State private var selectionRange = NSRange(location: 0, length: 0)
+    @State private var requestedFocusRange: NSRange?
 
     private var frontmatter: LeafspanLiveFrontmatterSummary? {
         LeafspanLiveMarkdownEngine.extractFrontmatter(in: text)
@@ -80,11 +85,23 @@ struct IPadLiveMarkdownEditor: View {
             IPadLiveMarkdownUITextViewRepresentable(
                 text: $text,
                 selectionBox: $selectionBox,
+                selectionRange: $selectionRange,
+                requestedFocusRange: $requestedFocusRange,
                 theme: theme,
                 fontSize: fontSize,
                 lineSpacing: lineSpacing,
                 useSerifFont: useSerifFont,
                 onOpenLink: onOpenLink
+            )
+            IPadLiveRichBlockTray(
+                text: $text,
+                selection: selectionRange,
+                theme: theme,
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL,
+                onFocusRange: { range in
+                    requestedFocusRange = NSRange(location: range.location, length: 0)
+                }
             )
         }
     }
@@ -138,6 +155,8 @@ private struct IPadLiveMarkdownTagCapsuleBar: View {
 private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     @Binding var text: String
     @Binding var selectionBox: Any?
+    @Binding var selectionRange: NSRange
+    @Binding var requestedFocusRange: NSRange?
     let theme: IPadActiveTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -200,6 +219,21 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             context.coordinator.restyle(textView)
         } else if textView.markedTextRange == nil && !textView.isScribbleWriting {
             context.coordinator.restyleIfThemeChanged(textView)
+        }
+
+        if let focusRange = requestedFocusRange {
+            let maxLen = ((textView.text ?? "") as NSString).length
+            let safeLoc = min(max(0, focusRange.location), maxLen)
+            let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
+            let clamped = NSRange(location: safeLoc, length: safeLen)
+            textView.becomeFirstResponder()
+            textView.selectedRange = clamped
+            textView.scrollRangeToVisible(clamped)
+            context.coordinator.restyle(textView)
+            DispatchQueue.main.async {
+                selectionRange = clamped
+                requestedFocusRange = nil
+            }
         }
     }
 
@@ -302,8 +336,14 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             ) else {
                 return
             }
+            let sel = tv.selectedRange
+            if parent.selectionRange != sel {
+                DispatchQueue.main.async {
+                    self.parent.selectionRange = sel
+                }
+            }
             parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
-                for: tv.selectedRange,
+                for: sel,
                 in: tv.text ?? "",
                 fallback: parent.selectionBox
             )
@@ -416,6 +456,8 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     let appearance: IPadAppearanceStore
     let onOpenTags: () -> Void
     let onOpenLink: ((URL) -> Bool)?
+    var workspaceRoot: URL? = nil
+    var currentNoteURL: URL? = nil
 
     private var isLive: Bool {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
@@ -431,7 +473,9 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 lineSpacing: max(2, (appearance.readingScale.lineSpacing - 1) * 4),
                 useSerifFont: appearance.fontStyle == .serif,
                 onOpenTags: onOpenTags,
-                onOpenLink: onOpenLink
+                onOpenLink: onOpenLink,
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL
             )
         } else if #available(iOS 18.0, *) {
             let selectionBinding = Binding<TextSelection?>(

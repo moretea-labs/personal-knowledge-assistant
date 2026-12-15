@@ -125,6 +125,34 @@ enum IPadLiveMarkdownStyler {
                 .backgroundColor: theme.codeBackgroundColor,
                 .paragraphStyle: p
             ], range: line.lineRange)
+        case .mathBlockDelimiter:
+            storage.addAttributes([
+                .font: monoFont,
+                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.32),
+                .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)
+            ], range: line.lineRange)
+        case .mathBlockBody:
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = max(2, theme.lineSpacing * 0.5)
+            p.firstLineHeadIndent = 12
+            p.headIndent = 12
+            let mathFont = makeBodyFont(size: theme.bodyFontSize, serif: true, bold: false, italic: true)
+            storage.addAttributes([
+                .font: mathFont,
+                .foregroundColor: theme.accentColor,
+                .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.45),
+                .paragraphStyle: p
+            ], range: line.lineRange)
+        case .tableRow(let isSeparator):
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = max(2, theme.lineSpacing * 0.4)
+            p.paragraphSpacing = 2
+            storage.addAttributes([
+                .font: monoFont,
+                .foregroundColor: (isSeparator && !isActive) ? theme.mutedInkColor.withAlphaComponent(0.35) : theme.inkColor,
+                .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(isSeparator ? 0.35 : 0.2),
+                .paragraphStyle: p
+            ], range: line.lineRange)
         case .horizontalRule:
             storage.addAttribute(.foregroundColor, value: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.35), range: line.lineRange)
         }
@@ -240,6 +268,18 @@ enum IPadLiveMarkdownStyler {
         case .inlineCode(let content, let lead, let trail):
             storage.addAttributes([.font: monoFont, .foregroundColor: theme.codeTextColor, .backgroundColor: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
+        case .image(let alt, _, let lead, let trail):
+            if alt.length > 0 {
+                storage.addAttributes([
+                    .foregroundColor: theme.accentColor,
+                    .backgroundColor: theme.accentColor.withAlphaComponent(0.10),
+                    .underlineStyle: NSUnderlineStyle.single.rawValue
+                ], range: alt)
+                styleMarker(lead); styleMarker(trail)
+            } else {
+                storage.addAttributes([.font: monoFont, .foregroundColor: theme.accentColor], range: lead)
+                storage.addAttributes([.font: monoFont, .foregroundColor: isActiveLine ? theme.syntaxRevealColor : theme.mutedInkColor], range: trail)
+            }
         case .link(let label, let urlString, let lead, let trail):
             var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
             if let url = URL(string: urlString) { attrs[.link] = url }

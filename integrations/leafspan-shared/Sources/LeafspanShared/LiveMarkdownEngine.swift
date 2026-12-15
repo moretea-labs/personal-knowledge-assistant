@@ -39,6 +39,9 @@ public enum LeafspanLiveMarkdownLineKind: Equatable, Sendable {
     case blockquote
     case codeFence(isOpening: Bool)
     case codeBlockBody
+    case mathBlockDelimiter(isOpening: Bool)
+    case mathBlockBody
+    case tableRow(isSeparator: Bool)
     case horizontalRule
     case paragraph
 }
@@ -50,8 +53,181 @@ public enum LeafspanLiveMarkdownInlineSpan: Equatable, Sendable {
     case strikethrough(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case highlight(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case inlineCode(contentRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
+    case image(altRange: NSRange, path: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case link(labelRange: NSRange, urlString: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case wikiLink(labelRange: NSRange, target: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
+}
+
+public enum LeafspanTableAlignment: String, Codable, Equatable, Sendable {
+    case none
+    case left
+    case center
+    case right
+
+    public var markdownSeparator: String {
+        switch self {
+        case .none: "---"
+        case .left: ":---"
+        case .center: ":---:"
+        case .right: "---:"
+        }
+    }
+
+    public var next: LeafspanTableAlignment {
+        switch self {
+        case .none: .left
+        case .left: .center
+        case .center: .right
+        case .right: .none
+        }
+    }
+}
+
+public struct LeafspanLiveMarkdownTable: Equatable, Sendable {
+    public let range: NSRange
+    public let headers: [String]
+    public let alignments: [LeafspanTableAlignment]
+    public let rows: [[String]]
+
+    public init(
+        range: NSRange,
+        headers: [String],
+        alignments: [LeafspanTableAlignment],
+        rows: [[String]]
+    ) {
+        self.range = range
+        self.headers = headers
+        self.alignments = alignments
+        self.rows = rows
+    }
+
+    public func updatingHeader(at column: Int, to value: String) -> LeafspanLiveMarkdownTable {
+        guard headers.indices.contains(column) else { return self }
+        var nextHeaders = headers
+        nextHeaders[column] = value
+        return LeafspanLiveMarkdownTable(range: range, headers: nextHeaders, alignments: alignments, rows: rows)
+    }
+
+    public func updatingCell(row: Int, column: Int, to value: String) -> LeafspanLiveMarkdownTable {
+        guard rows.indices.contains(row), headers.indices.contains(column) else { return self }
+        var nextRows = rows
+        var targetRow = nextRows[row]
+        while targetRow.count < headers.count { targetRow.append("") }
+        targetRow[column] = value
+        nextRows[row] = targetRow
+        return LeafspanLiveMarkdownTable(range: range, headers: headers, alignments: alignments, rows: nextRows)
+    }
+
+    public func addingRow() -> LeafspanLiveMarkdownTable {
+        let emptyRow = Array(repeating: "", count: max(1, headers.count))
+        return LeafspanLiveMarkdownTable(range: range, headers: headers, alignments: alignments, rows: rows + [emptyRow])
+    }
+
+    public func removingRow(at row: Int) -> LeafspanLiveMarkdownTable {
+        guard rows.indices.contains(row) else { return self }
+        var nextRows = rows
+        nextRows.remove(at: row)
+        return LeafspanLiveMarkdownTable(range: range, headers: headers, alignments: alignments, rows: nextRows)
+    }
+
+    public func addingColumn(title: String = "Column") -> LeafspanLiveMarkdownTable {
+        let nextHeaders = headers + [title]
+        let nextAlignments = alignments + [.none]
+        let nextRows = rows.map { row in
+            var padded = row
+            while padded.count < headers.count { padded.append("") }
+            return padded + [""]
+        }
+        return LeafspanLiveMarkdownTable(range: range, headers: nextHeaders, alignments: nextAlignments, rows: nextRows)
+    }
+
+    public func removingColumn(at column: Int) -> LeafspanLiveMarkdownTable {
+        guard headers.count > 1, headers.indices.contains(column) else { return self }
+        var nextHeaders = headers
+        nextHeaders.remove(at: column)
+        var nextAlignments = alignments
+        if nextAlignments.indices.contains(column) {
+            nextAlignments.remove(at: column)
+        }
+        let nextRows = rows.map { row in
+            var copy = row
+            if copy.indices.contains(column) { copy.remove(at: column) }
+            return copy
+        }
+        return LeafspanLiveMarkdownTable(range: range, headers: nextHeaders, alignments: nextAlignments, rows: nextRows)
+    }
+
+    public func cyclingAlignment(at column: Int) -> LeafspanLiveMarkdownTable {
+        guard headers.indices.contains(column) else { return self }
+        var nextAlignments = alignments
+        while nextAlignments.count < headers.count { nextAlignments.append(.none) }
+        nextAlignments[column] = nextAlignments[column].next
+        return LeafspanLiveMarkdownTable(range: range, headers: headers, alignments: nextAlignments, rows: rows)
+    }
+
+    public func serializedMarkdown() -> String {
+        let colCount = max(1, headers.count)
+        func escapedCell(_ raw: String) -> String {
+            raw.replacingOccurrences(of: "|", with: "\\|")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespaces)
+        }
+        let headerLine = "| " + (0..<colCount).map { i in
+            let cell = headers.indices.contains(i) ? escapedCell(headers[i]) : ""
+            return cell.isEmpty ? " " : cell
+        }.joined(separator: " | ") + " |"
+
+        let separatorLine = "| " + (0..<colCount).map { i in
+            let align = alignments.indices.contains(i) ? alignments[i] : .none
+            return align.markdownSeparator
+        }.joined(separator: " | ") + " |"
+
+        let bodyLines = rows.map { row in
+            "| " + (0..<colCount).map { i in
+                let cell = row.indices.contains(i) ? escapedCell(row[i]) : ""
+                return cell.isEmpty ? " " : cell
+            }.joined(separator: " | ") + " |"
+        }
+
+        return ([headerLine, separatorLine] + bodyLines).joined(separator: "\n")
+    }
+
+    public func replacing(in source: String) -> String {
+        let ns = source as NSString
+        let safeLoc = min(max(0, range.location), ns.length)
+        let safeLen = min(max(0, range.length), ns.length - safeLoc)
+        return ns.replacingCharacters(in: NSRange(location: safeLoc, length: safeLen), with: serializedMarkdown())
+    }
+}
+
+public enum LeafspanLiveRichBlockKind: Equatable, Sendable {
+    case image(alt: String, path: String)
+    case math(source: String)
+    case mermaid(source: String)
+    case table(LeafspanLiveMarkdownTable)
+}
+
+public struct LeafspanLiveRichBlock: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let range: NSRange
+    public let kind: LeafspanLiveRichBlockKind
+
+    public init(id: String, range: NSRange, kind: LeafspanLiveRichBlockKind) {
+        self.id = id
+        self.range = range
+        self.kind = kind
+    }
+
+    public func isActive(selection: NSRange) -> Bool {
+        let selStart = selection.location
+        let selEnd = selection.location + selection.length
+        let rStart = range.location
+        let rEnd = NSMaxRange(range)
+        if selection.length == 0 {
+            return selStart >= rStart && selStart <= rEnd
+        }
+        return selStart <= rEnd && selEnd >= rStart
+    }
 }
 
 public struct LeafspanLiveMarkdownLine: Equatable, Sendable {
@@ -92,15 +268,18 @@ public struct LeafspanLiveMarkdownDocument: Equatable, Sendable {
     public let source: String
     public let frontmatter: LeafspanLiveFrontmatterSummary?
     public let lines: [LeafspanLiveMarkdownLine]
+    public let richBlocks: [LeafspanLiveRichBlock]
 
     public init(
         source: String,
         frontmatter: LeafspanLiveFrontmatterSummary?,
-        lines: [LeafspanLiveMarkdownLine]
+        lines: [LeafspanLiveMarkdownLine],
+        richBlocks: [LeafspanLiveRichBlock] = []
     ) {
         self.source = source
         self.frontmatter = frontmatter
         self.lines = lines
+        self.richBlocks = richBlocks
     }
 }
 
@@ -148,97 +327,173 @@ public enum LeafspanLiveMarkdownEngine {
         let frontmatter = extractFrontmatter(in: source)
         let frontmatterEnd = frontmatter.map { NSMaxRange($0.range) } ?? 0
 
-        var lines: [LeafspanLiveMarkdownLine] = []
+        var state = ParseState()
         var cursor = 0
-        var inCodeFence = false
-        var activeFenceChar: Character = "`"
-        var activeFenceCount = 3
 
         while cursor < totalLength {
             let fullLineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
-            let rawLine = ns.substring(with: fullLineRange)
-            let content = strippingLineEnding(rawLine)
+            let content = strippingLineEnding(ns.substring(with: fullLineRange))
             let lineRange = NSRange(location: fullLineRange.location, length: (content as NSString).length)
 
             if fullLineRange.location < frontmatterEnd {
-                lines.append(
-                    LeafspanLiveMarkdownLine(
-                        lineRange: lineRange,
-                        fullLineRange: fullLineRange,
-                        kind: .frontmatter,
-                        syntaxPrefixRange: nil,
-                        inlineSpans: []
-                    )
-                )
+                state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .frontmatter, syntaxPrefixRange: nil, inlineSpans: []))
                 cursor = NSMaxRange(fullLineRange)
                 continue
             }
 
-            if let fence = parseCodeFence(content) {
-                if !inCodeFence {
-                    inCodeFence = true
-                    activeFenceChar = fence.char
-                    activeFenceCount = fence.count
-                    lines.append(
-                        LeafspanLiveMarkdownLine(
-                            lineRange: lineRange,
-                            fullLineRange: fullLineRange,
-                            kind: .codeFence(isOpening: true),
-                            syntaxPrefixRange: lineRange,
-                            inlineSpans: []
-                        )
-                    )
-                    cursor = NSMaxRange(fullLineRange)
-                    continue
-                } else if fence.char == activeFenceChar && fence.count >= activeFenceCount && fence.infoIsEmpty {
-                    inCodeFence = false
-                    lines.append(
-                        LeafspanLiveMarkdownLine(
-                            lineRange: lineRange,
-                            fullLineRange: fullLineRange,
-                            kind: .codeFence(isOpening: false),
-                            syntaxPrefixRange: lineRange,
-                            inlineSpans: []
-                        )
-                    )
-                    cursor = NSMaxRange(fullLineRange)
-                    continue
-                }
-            }
-
-            if inCodeFence {
-                lines.append(
-                    LeafspanLiveMarkdownLine(
-                        lineRange: lineRange,
-                        fullLineRange: fullLineRange,
-                        kind: .codeBlockBody,
-                        syntaxPrefixRange: nil,
-                        inlineSpans: []
-                    )
-                )
+            if !state.inMathBlock, handleCodeFenceStep(content: content, lineRange: lineRange, fullLineRange: fullLineRange, state: &state) {
                 cursor = NSMaxRange(fullLineRange)
                 continue
             }
 
-            let classified = classifyLine(content, lineOrigin: lineRange.location)
-            let inlineSpans = parseInlineSpans(in: content, lineOrigin: lineRange.location, prefixLength: classified.inlineStartOffset)
-            lines.append(
-                LeafspanLiveMarkdownLine(
-                    lineRange: lineRange,
-                    fullLineRange: fullLineRange,
-                    kind: classified.kind,
-                    syntaxPrefixRange: classified.syntaxPrefixRange,
-                    inlineSpans: inlineSpans
+            if handleMathBlockStep(ns: ns, content: content, lineRange: lineRange, fullLineRange: fullLineRange, state: &state) {
+                cursor = NSMaxRange(fullLineRange)
+                continue
+            }
+
+            if let tableMatch = parsePipeTable(
+                in: ns,
+                firstLine: content,
+                firstLineRange: lineRange,
+                firstFullLineRange: fullLineRange,
+                totalLength: totalLength
+            ) {
+                state.lines.append(contentsOf: tableMatch.lines)
+                state.richBlocks.append(
+                    LeafspanLiveRichBlock(
+                        id: "table-\(tableMatch.table.range.location)-\(tableMatch.table.range.length)",
+                        range: tableMatch.table.range,
+                        kind: .table(tableMatch.table)
+                    )
                 )
-            )
+                cursor = tableMatch.nextCursor
+                continue
+            }
+
+            appendRegularLine(ns: ns, content: content, lineRange: lineRange, fullLineRange: fullLineRange, state: &state)
             cursor = NSMaxRange(fullLineRange)
         }
 
         return LeafspanLiveMarkdownDocument(
             source: source,
             frontmatter: frontmatter,
-            lines: lines
+            lines: state.lines,
+            richBlocks: state.richBlocks
         )
+    }
+
+    private struct ParseState {
+        var lines: [LeafspanLiveMarkdownLine] = []
+        var richBlocks: [LeafspanLiveRichBlock] = []
+        var inCodeFence = false
+        var activeFenceChar: Character = "`"
+        var activeFenceCount = 3
+        var activeFenceLanguage = ""
+        var activeFenceOrigin = 0
+        var activeFenceBody: [String] = []
+        var inMathBlock = false
+        var mathBlockOrigin = 0
+        var mathBlockBody: [String] = []
+    }
+
+    private static func handleCodeFenceStep(
+        content: String,
+        lineRange: NSRange,
+        fullLineRange: NSRange,
+        state: inout ParseState
+    ) -> Bool {
+        if let fence = parseCodeFence(content) {
+            if !state.inCodeFence {
+                state.inCodeFence = true
+                state.activeFenceChar = fence.char
+                state.activeFenceCount = fence.count
+                state.activeFenceLanguage = fence.language.lowercased()
+                state.activeFenceOrigin = lineRange.location
+                state.activeFenceBody.removeAll(keepingCapacity: true)
+                state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .codeFence(isOpening: true), syntaxPrefixRange: lineRange, inlineSpans: []))
+                return true
+            } else if fence.char == state.activeFenceChar && fence.count >= state.activeFenceCount && fence.infoIsEmpty {
+                state.inCodeFence = false
+                state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .codeFence(isOpening: false), syntaxPrefixRange: lineRange, inlineSpans: []))
+                if state.activeFenceLanguage == "mermaid" {
+                    let blockRange = NSRange(location: state.activeFenceOrigin, length: NSMaxRange(lineRange) - state.activeFenceOrigin)
+                    state.richBlocks.append(LeafspanLiveRichBlock(id: "mermaid-\(blockRange.location)-\(blockRange.length)", range: blockRange, kind: .mermaid(source: state.activeFenceBody.joined(separator: "\n"))))
+                }
+                state.activeFenceLanguage = ""
+                state.activeFenceBody.removeAll(keepingCapacity: true)
+                return true
+            }
+        }
+
+        if state.inCodeFence {
+            state.activeFenceBody.append(content)
+            state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .codeBlockBody, syntaxPrefixRange: nil, inlineSpans: []))
+            return true
+        }
+        return false
+    }
+
+    private static func handleMathBlockStep(
+        ns: NSString,
+        content: String,
+        lineRange: NSRange,
+        fullLineRange: NSRange,
+        state: inout ParseState
+    ) -> Bool {
+        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        if trimmed == "$$" {
+            if !state.inMathBlock {
+                if hasClosingMathDelimiter(in: ns, startingAt: NSMaxRange(fullLineRange)) {
+                    state.inMathBlock = true
+                    state.mathBlockOrigin = lineRange.location
+                    state.mathBlockBody.removeAll(keepingCapacity: true)
+                    state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .mathBlockDelimiter(isOpening: true), syntaxPrefixRange: lineRange, inlineSpans: []))
+                    return true
+                }
+            } else {
+                state.inMathBlock = false
+                state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .mathBlockDelimiter(isOpening: false), syntaxPrefixRange: lineRange, inlineSpans: []))
+                let blockRange = NSRange(location: state.mathBlockOrigin, length: NSMaxRange(lineRange) - state.mathBlockOrigin)
+                state.richBlocks.append(LeafspanLiveRichBlock(id: "math-\(blockRange.location)-\(blockRange.length)", range: blockRange, kind: .math(source: state.mathBlockBody.joined(separator: "\n"))))
+                state.mathBlockBody.removeAll(keepingCapacity: true)
+                return true
+            }
+        }
+
+        if state.inMathBlock {
+            state.mathBlockBody.append(content)
+            state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .mathBlockBody, syntaxPrefixRange: nil, inlineSpans: []))
+            return true
+        }
+
+        if trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$"), trimmed.count > 4 {
+            let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
+            if !inner.isEmpty {
+                state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .mathBlockBody, syntaxPrefixRange: nil, inlineSpans: []))
+                state.richBlocks.append(LeafspanLiveRichBlock(id: "math-\(lineRange.location)-\(lineRange.length)", range: lineRange, kind: .math(source: inner)))
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func appendRegularLine(
+        ns: NSString,
+        content: String,
+        lineRange: NSRange,
+        fullLineRange: NSRange,
+        state: inout ParseState
+    ) {
+        let classified = classifyLine(content, lineOrigin: lineRange.location)
+        let inlineSpans = parseInlineSpans(in: content, lineOrigin: lineRange.location, prefixLength: classified.inlineStartOffset)
+        for span in inlineSpans {
+            if case .image(let altRange, let path, let leading, let trailing) = span {
+                let altText = altRange.length > 0 ? ns.substring(with: altRange) : ""
+                let fullImageRange = NSRange(location: leading.location, length: NSMaxRange(trailing) - leading.location)
+                state.richBlocks.append(LeafspanLiveRichBlock(id: "img-\(fullImageRange.location)-\(fullImageRange.length)", range: fullImageRange, kind: .image(alt: altText, path: path)))
+            }
+        }
+        state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: classified.kind, syntaxPrefixRange: classified.syntaxPrefixRange, inlineSpans: inlineSpans))
     }
 
     /// Checks whether a click/tap at `utf16Index` hit a task checkbox `[ ]` / `[x]`
@@ -264,6 +519,7 @@ public enum LeafspanLiveMarkdownEngine {
     // MARK: - Private Line & Inline Parsing
 
     private static let inlineCodeRegex = try? NSRegularExpression(pattern: #"`([^`\n]+)`"#)
+    private static let markdownImageRegex = try? NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(([^)\n]+)\)"#)
     private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)"#)
     private static let wikiLinkRegex = try? NSRegularExpression(pattern: #"\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]"#)
     private static let boldItalicRegex = try? NSRegularExpression(pattern: #"(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1"#)
@@ -396,6 +652,23 @@ public enum LeafspanLiveMarkdownEngine {
                 ))
             }
         }
+        if let imageRegex = Self.markdownImageRegex {
+            for m in imageRegex.matches(in: content, range: searchRange) {
+                let full = m.range
+                let alt = m.range(at: 1)
+                let pathRange = m.range(at: 2)
+                guard canClaim(full, length: ns.length, occupied: occupied), pathRange.length > 0 else { continue }
+                claim(full, in: &occupied)
+                let leadLen = alt.location - full.location // `![`
+                let trailStart = NSMaxRange(alt)
+                spans.append(.image(
+                    altRange: shift(alt, by: lineOrigin),
+                    path: ns.substring(with: pathRange).trimmingCharacters(in: .whitespaces),
+                    leadingSyntax: shift(NSRange(location: full.location, length: leadLen), by: lineOrigin),
+                    trailingSyntax: shift(NSRange(location: trailStart, length: NSMaxRange(full) - trailStart), by: lineOrigin)
+                ))
+            }
+        }
         if let linkRegex = Self.markdownLinkRegex {
             for m in linkRegex.matches(in: content, range: searchRange) {
                 let full = m.range
@@ -470,6 +743,7 @@ public enum LeafspanLiveMarkdownEngine {
     private struct CodeFenceInfo {
         let char: Character
         let count: Int
+        let language: String
         let infoIsEmpty: Bool
     }
 
@@ -479,7 +753,165 @@ public enum LeafspanLiveMarkdownEngine {
         let fence = trimmed.prefix { $0 == first }
         guard fence.count >= 3 else { return nil }
         let rest = trimmed.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
-        return CodeFenceInfo(char: first, count: fence.count, infoIsEmpty: rest.isEmpty)
+        let langToken = rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+        return CodeFenceInfo(char: first, count: fence.count, language: langToken, infoIsEmpty: rest.isEmpty)
+    }
+
+    private static func hasClosingMathDelimiter(in ns: NSString, startingAt start: Int) -> Bool {
+        var cursor = start
+        while cursor < ns.length {
+            let lr = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let raw = strippingLineEnding(ns.substring(with: lr))
+            if raw.trimmingCharacters(in: .whitespaces) == "$$" {
+                return true
+            }
+            cursor = NSMaxRange(lr)
+        }
+        return false
+    }
+
+    private struct PipeTableMatch {
+        let lines: [LeafspanLiveMarkdownLine]
+        let table: LeafspanLiveMarkdownTable
+        let nextCursor: Int
+    }
+
+    private static func parsePipeTable(
+        in ns: NSString,
+        firstLine: String,
+        firstLineRange: NSRange,
+        firstFullLineRange: NSRange,
+        totalLength: Int
+    ) -> PipeTableMatch? {
+        guard firstLine.contains("|"),
+              let headers = splitPipeCells(firstLine),
+              !headers.isEmpty else {
+            return nil
+        }
+        let secondCursor = NSMaxRange(firstFullLineRange)
+        guard secondCursor < totalLength else { return nil }
+
+        let sepFullRange = ns.lineRange(for: NSRange(location: secondCursor, length: 0))
+        let sepContent = strippingLineEnding(ns.substring(with: sepFullRange))
+        let sepLineRange = NSRange(location: sepFullRange.location, length: (sepContent as NSString).length)
+        guard sepContent.contains("|"),
+              let alignments = parseTableSeparatorAlignments(sepContent),
+              alignments.count == headers.count else {
+            return nil
+        }
+
+        let headerSpans = parseInlineSpans(in: firstLine, lineOrigin: firstLineRange.location, prefixLength: 0)
+        var tableLines: [LeafspanLiveMarkdownLine] = [
+            LeafspanLiveMarkdownLine(
+                lineRange: firstLineRange,
+                fullLineRange: firstFullLineRange,
+                kind: .tableRow(isSeparator: false),
+                syntaxPrefixRange: nil,
+                inlineSpans: headerSpans
+            ),
+            LeafspanLiveMarkdownLine(
+                lineRange: sepLineRange,
+                fullLineRange: sepFullRange,
+                kind: .tableRow(isSeparator: true),
+                syntaxPrefixRange: nil,
+                inlineSpans: []
+            )
+        ]
+
+        var rows: [[String]] = []
+        var cursor = NSMaxRange(sepFullRange)
+        var lastLineRange = sepLineRange
+
+        while cursor < totalLength {
+            let rowFullRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let rowContent = strippingLineEnding(ns.substring(with: rowFullRange))
+            let trimmedRow = rowContent.trimmingCharacters(in: .whitespaces)
+            guard !trimmedRow.isEmpty,
+                  rowContent.contains("|"),
+                  !trimmedRow.hasPrefix("#"),
+                  parseCodeFence(rowContent) == nil,
+                  trimmedRow != "$$",
+                  let rowCells = splitPipeCells(rowContent) else {
+                break
+            }
+
+            let rowLineRange = NSRange(location: rowFullRange.location, length: (rowContent as NSString).length)
+            var padded = rowCells
+            if padded.count < headers.count {
+                padded.append(contentsOf: Array(repeating: "", count: headers.count - padded.count))
+            } else if padded.count > headers.count {
+                padded = Array(padded.prefix(headers.count))
+            }
+            rows.append(padded)
+
+            let rowSpans = parseInlineSpans(in: rowContent, lineOrigin: rowLineRange.location, prefixLength: 0)
+            tableLines.append(
+                LeafspanLiveMarkdownLine(
+                    lineRange: rowLineRange,
+                    fullLineRange: rowFullRange,
+                    kind: .tableRow(isSeparator: false),
+                    syntaxPrefixRange: nil,
+                    inlineSpans: rowSpans
+                )
+            )
+            lastLineRange = rowLineRange
+            cursor = NSMaxRange(rowFullRange)
+        }
+
+        let tableRange = NSRange(location: firstLineRange.location, length: NSMaxRange(lastLineRange) - firstLineRange.location)
+        let table = LeafspanLiveMarkdownTable(
+            range: tableRange,
+            headers: headers,
+            alignments: alignments,
+            rows: rows
+        )
+        return PipeTableMatch(lines: tableLines, table: table, nextCursor: cursor)
+    }
+
+    private static func splitPipeCells(_ line: String) -> [String]? {
+        var trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.contains("|") else { return nil }
+        if trimmed.hasPrefix("|") { trimmed.removeFirst() }
+        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+
+        var cells: [String] = []
+        var current = ""
+        var escaping = false
+        for ch in trimmed {
+            if escaping {
+                current.append(ch)
+                escaping = false
+            } else if ch == "\\" {
+                escaping = true
+            } else if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current.removeAll(keepingCapacity: true)
+            } else {
+                current.append(ch)
+            }
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func parseTableSeparatorAlignments(_ line: String) -> [LeafspanTableAlignment]? {
+        guard let rawCells = splitPipeCells(line), !rawCells.isEmpty else { return nil }
+        var alignments: [LeafspanTableAlignment] = []
+        for raw in rawCells {
+            let cell = raw.trimmingCharacters(in: .whitespaces)
+            guard !cell.isEmpty else { return nil }
+            let startsColon = cell.hasPrefix(":")
+            let endsColon = cell.hasSuffix(":")
+            let middle = cell.dropFirst(startsColon ? 1 : 0).dropLast(endsColon ? 1 : 0)
+            guard !middle.isEmpty, middle.allSatisfy({ $0 == "-" }) else { return nil }
+            switch (startsColon, endsColon) {
+            case (true, true): alignments.append(.center)
+            case (true, false): alignments.append(.left)
+            case (false, true): alignments.append(.right)
+            case (false, false): alignments.append(.none)
+            }
+        }
+        return alignments
     }
 
     private static func isHorizontalRule(_ trimmed: String) -> Bool {

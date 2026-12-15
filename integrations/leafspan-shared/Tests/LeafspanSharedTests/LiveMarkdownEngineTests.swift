@@ -119,4 +119,95 @@ struct LiveMarkdownEngineTests {
         #expect(doc.lines[1].isActive(selection: sel))
         #expect(doc.lines[1].inlineSpans.contains { if case .bold = $0 { return true }; return false })
     }
+
+    @Test("Parses inline images, LaTeX math blocks, Mermaid fences, and GFM pipe tables")
+    func parsesRichBlocksForPhase2() {
+        let md = """
+        # Study Notes
+        ![Architecture](assets/arch.png)
+
+        $$
+        E = mc^2
+        $$
+
+        ```mermaid
+        graph TD
+          A --> B
+        ```
+
+        | Name | Score |
+        | :--- | ---: |
+        | Alpha | 98 |
+        | Beta | 95 |
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        #expect(doc.richBlocks.count == 4)
+
+        if case .image(let alt, let path) = doc.richBlocks[0].kind {
+            #expect(alt == "Architecture")
+            #expect(path == "assets/arch.png")
+        } else {
+            Issue.record("Expected image rich block")
+        }
+
+        if case .math(let source) = doc.richBlocks[1].kind {
+            #expect(source == "E = mc^2")
+        } else {
+            Issue.record("Expected math rich block")
+        }
+
+        if case .mermaid(let source) = doc.richBlocks[2].kind {
+            #expect(source.contains("A --> B"))
+        } else {
+            Issue.record("Expected mermaid rich block")
+        }
+
+        if case .table(let table) = doc.richBlocks[3].kind {
+            #expect(table.headers == ["Name", "Score"])
+            #expect(table.alignments == [.left, .right])
+            #expect(table.rows == [["Alpha", "98"], ["Beta", "95"]])
+        } else {
+            Issue.record("Expected table rich block")
+        }
+
+        // Caret on line 0 should leave all rich blocks inactive (blurred)
+        let topCaret = NSRange(location: 2, length: 0)
+        #expect(doc.richBlocks.allSatisfy { !$0.isActive(selection: topCaret) })
+
+        // Caret inside math block should mark only math block active
+        let mathLoc = (md as NSString).range(of: "mc^2").location
+        let mathCaret = NSRange(location: mathLoc, length: 0)
+        #expect(!doc.richBlocks[0].isActive(selection: mathCaret))
+        #expect(doc.richBlocks[1].isActive(selection: mathCaret))
+        #expect(!doc.richBlocks[2].isActive(selection: mathCaret))
+        #expect(!doc.richBlocks[3].isActive(selection: mathCaret))
+    }
+
+    @Test("Supports visual table editing with lossless Markdown round-trip")
+    func editsTableLosslessly() {
+        let md = """
+        Intro
+
+        | Item | Qty |
+        | --- | :---: |
+        | Apple | 2 |
+
+        Outro
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        guard case .table(let table) = doc.richBlocks.first?.kind else {
+            Issue.record("Expected table block")
+            return
+        }
+        let edited = table
+            .updatingCell(row: 0, column: 1, to: "5")
+            .addingRow()
+            .updatingCell(row: 1, column: 0, to: "Pear")
+            .updatingCell(row: 1, column: 1, to: "3")
+        let updatedMD = edited.replacing(in: md)
+        #expect(updatedMD.contains("| Apple | 5 |"))
+        #expect(updatedMD.contains("| Pear | 3 |"))
+        #expect(updatedMD.contains("Intro"))
+        #expect(updatedMD.contains("Outro"))
+    }
 }

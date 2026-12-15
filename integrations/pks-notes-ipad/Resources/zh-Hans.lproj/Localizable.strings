@@ -595,3 +595,11 @@
 "Release to Save Instantly…" = "松开立即保存…";
 "Speak your summary or study takeaway…" = "口述你的要点或阅读总结…";
 "Open Side by Side" = "并排打开";
+
+"Live Blocks" = "实时块预览";
+"Edit Table" = "编辑表格";
+"Edit Source" = "定位到源码";
+"Visual Table Editor" = "可视化表格编辑器";
+"Add Column" = "加一列";
+"Add Row" = "加一行";
+"Column" = "列";
