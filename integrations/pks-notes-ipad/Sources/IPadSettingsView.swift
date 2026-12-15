@@ -15,6 +15,7 @@ struct IPadSettingsView: View {
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = false
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
     @State private var showingThemeImporter = false
     @State private var showingProPaywall = false
@@ -37,6 +38,7 @@ struct IPadSettingsView: View {
         NavigationStack {
             List {
                 appearanceSection
+                markdownEditorSection
                 communityThemesSection
                 pdfReadingSection
                 handwritingSection
@@ -216,6 +218,22 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Delete"), systemImage: "trash")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var markdownEditorSection: some View {
+        Section(String(localized: "Markdown Editor")) {
+            Picker(
+                String(localized: "Editor Engine"),
+                selection: $editorEngineModeRaw
+            ) {
+                Text(String(localized: "Live Preview (Default)"))
+                    .tag(LeafspanMarkdownEditorEngineMode.livePreview.rawValue)
+                Text(String(localized: "Classic Source & Split"))
+                    .tag(LeafspanMarkdownEditorEngineMode.classicSource.rawValue)
+            }
+            .pickerStyle(.segmented)
         }
     }
 

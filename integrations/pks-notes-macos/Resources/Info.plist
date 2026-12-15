@@ -38,5 +38,9 @@
 	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Leafspan uses the microphone to record voice notes and transcribe them locally.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Leafspan uses speech recognition to transcribe your voice notes into Markdown.</string>
 </dict>
 </plist>

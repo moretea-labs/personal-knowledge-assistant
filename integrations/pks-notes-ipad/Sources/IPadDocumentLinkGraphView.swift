@@ -20,6 +20,7 @@ struct IPadLocalGraphPopover: View {
     let tagIndex: LeafspanTagIndex
     let accentColor: Color
     let onSelectPath: (String) -> Void
+    var onOpenSideBySide: ((String) -> Void)? = nil
 
     @State private var workspaceIndex: LeafspanWorkspaceIndex?
     @State private var expandedPaths: Set<String> = []
@@ -187,6 +188,20 @@ struct IPadLocalGraphPopover: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    if horizontalSizeClass != .compact, let onOpenSideBySide, let workspaceRoot {
+                        Button {
+                            let target = workspaceRoot.appendingPathComponent(node.relativePath).standardizedFileURL.path
+                            onOpenSideBySide(target)
+                        } label: {
+                            Image(systemName: "rectangle.split.2x1")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 30, height: 32)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Open Side by Side"))
+                    }
 
                     if node.canExpand {
                         Button {

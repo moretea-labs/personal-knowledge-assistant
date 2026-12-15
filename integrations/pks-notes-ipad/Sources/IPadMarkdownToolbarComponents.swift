@@ -328,6 +328,9 @@ struct IPadMarkdownKeyboardAccessory: View {
     let canRedo: Bool
     let onUndo: () -> Void
     let onRedo: () -> Void
+    let onApplyCommand: (MarkdownEditCommand) -> Void
+    let onSmartPaste: () -> Void
+    let onIndent: (Bool) -> Void
     let onInsertSnippet: (String) -> Void
     let onInsertSketch: () -> Void
     let onShowAssetPicker: () -> Void
@@ -339,14 +342,17 @@ struct IPadMarkdownKeyboardAccessory: View {
                     .disabled(!canUndo)
                 Button(action: onRedo) { Image(systemName: "arrow.uturn.forward") }
                     .disabled(!canRedo)
+                Button(action: onSmartPaste) { Image(systemName: "doc.on.clipboard") }
                 Divider().frame(height: 16)
-                Button("H2") { onInsertSnippet("\n## ") }
+                Button("H2") { onApplyCommand(.heading(2)) }
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
-                Button { onInsertSnippet("**text**") } label: { Image(systemName: "bold") }
-                Button { onInsertSnippet("*text*") } label: { Image(systemName: "italic") }
-                Button { onInsertSnippet("\n- [ ] ") } label: { Image(systemName: "checklist") }
-                Button { onInsertSnippet("\n> ") } label: { Image(systemName: "text.quote") }
-                Button { onInsertSnippet("`code`") } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
+                Button { onApplyCommand(.bold) } label: { Image(systemName: "bold") }
+                Button { onApplyCommand(.italic) } label: { Image(systemName: "italic") }
+                Button { onApplyCommand(.task) } label: { Image(systemName: "checklist") }
+                Button { onIndent(false) } label: { Image(systemName: "increase.indent") }
+                Button { onIndent(true) } label: { Image(systemName: "decrease.indent") }
+                Button { onApplyCommand(.quote) } label: { Image(systemName: "text.quote") }
+                Button { onApplyCommand(.inlineCode) } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
                 Button { onInsertSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
                 Button(action: onInsertSketch) { Image(systemName: "pencil.and.scribble") }
                 Button(action: onShowAssetPicker) { Image(systemName: "photo.on.rectangle.angled") }

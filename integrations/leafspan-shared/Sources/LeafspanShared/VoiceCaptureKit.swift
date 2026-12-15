@@ -1,0 +1,332 @@
+import Foundation
+
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+#if canImport(Speech)
+import Speech
+#endif
+
+public enum LeafspanVoiceCaptureDestination: String, Codable, CaseIterable, Sendable {
+    case dailyNote
+    case shortNote
+    case cursorInsert
+    case documentSummary
+}
+
+/// Pure text formatting & CJK/English mixed-language normalization for voice transcripts.
+public enum LeafspanVoiceCaptureFormatting {
+    private static let cjkTrailingPunctuation: Set<Character> = ["，", "。", "！", "？", "；", "：", "、", "）", "》", "」"]
+
+    public static func normalizeTranscript(_ raw: String) -> String {
+        let collapsed = raw
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return "" }
+
+        // Remove accidental space before CJK punctuation (e.g. "测试 ，" -> "测试，")
+        var result = ""
+        result.reserveCapacity(collapsed.count)
+        let chars = Array(collapsed)
+        for i in chars.indices {
+            let ch = chars[i]
+            if ch == " ", i + 1 < chars.count, cjkTrailingPunctuation.contains(chars[i + 1]) {
+                continue
+            }
+            result.append(ch)
+        }
+        return result
+    }
+
+    public static func appendTranscript(_ spoken: String, to existing: String) -> String {
+        let cleanSpoken = normalizeTranscript(spoken)
+        let cleanExisting = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSpoken.isEmpty else { return cleanExisting }
+        guard !cleanExisting.isEmpty else { return cleanSpoken }
+        return cleanExisting + "\n" + cleanSpoken
+    }
+
+    public static func formatDailyNoteEntry(
+        _ spoken: String,
+        timestamp: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        let clean = normalizeTranscript(spoken)
+        guard !clean.isEmpty else { return "" }
+        let comps = calendar.dateComponents([.hour, .minute], from: timestamp)
+        let hh = String(format: "%02d", comps.hour ?? 0)
+        let mm = String(format: "%02d", comps.minute ?? 0)
+        return "- \(hh):\(mm) \(clean)"
+    }
+
+    public static func formatDictationSummary(
+        _ spoken: String,
+        sourceTitle: String? = nil,
+        pageNumber: Int? = nil
+    ) -> String {
+        let clean = normalizeTranscript(spoken)
+        guard !clean.isEmpty else { return "" }
+        var metaParts: [String] = []
+        if let sourceTitle, !sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            metaParts.append(sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if let pageNumber, pageNumber > 0 {
+            metaParts.append("p.\(pageNumber)")
+        }
+        if metaParts.isEmpty {
+            return "> **Voice Summary**: \(clean)"
+        }
+        return "> **Voice Summary** (\(metaParts.joined(separator: " · "))): \(clean)"
+    }
+}
+
+#if canImport(Speech) && canImport(AVFoundation) && (os(macOS) || os(iOS))
+/// Shared offline-first voice transcription engine across macOS, iPadOS, and iPhone.
+/// Prefers on-device `SFSpeechRecognizer` with automatic punctuation and CJK/English support.
+@MainActor
+public final class LeafspanVoiceCaptureEngine: ObservableObject {
+    public enum CaptureState: Equatable {
+        case idle
+        case requestingPermission
+        case recording
+        case error(String)
+    }
+
+    @Published public private(set) var state: CaptureState = .idle
+    @Published public private(set) var liveTranscript: String = ""
+    @Published public private(set) var audioLevel: CGFloat = 0
+
+    public var isRecording: Bool { state == .recording }
+
+    private var audioEngine: AVAudioEngine?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var recognizer: SFSpeechRecognizer?
+    private var baseTranscriptPrefix: String = ""
+    private var sessionToken: UInt64 = 0
+    private var isFinalResultReceived: Bool = false
+
+    public init() {}
+
+    public func toggleRecording(
+        existingText: String,
+        onTranscriptUpdate: @escaping (String) -> Void
+    ) {
+        if isRecording || state == .requestingPermission {
+            stopRecording()
+        } else {
+            Task {
+                await startRecording(existingText: existingText, onTranscriptUpdate: onTranscriptUpdate)
+            }
+        }
+    }
+
+    public func startRecording(
+        existingText: String,
+        onTranscriptUpdate: @escaping (String) -> Void
+    ) async {
+        guard !isRecording, state != .requestingPermission else { return }
+        sessionToken &+= 1
+        let activeToken = sessionToken
+        isFinalResultReceived = false
+        state = .requestingPermission
+        baseTranscriptPrefix = existingText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let speechStatus = await requestSpeechAuthorization()
+        guard sessionToken == activeToken else { return }
+        guard speechStatus == .authorized else {
+            state = .error(permissionDeniedMessage(for: speechStatus))
+            return
+        }
+
+        let micGranted = await requestMicrophonePermission()
+        guard sessionToken == activeToken else { return }
+        guard micGranted else {
+            state = .error("Microphone access is required for voice capture.")
+            return
+        }
+
+        beginAudioSessionAndRecognition(activeToken: activeToken, onTranscriptUpdate: onTranscriptUpdate)
+    }
+
+    /// Gracefully ends audio capture and waits briefly for the recognizer's final flush
+    /// before tearing down, preventing trailing words from being truncated on Hold-to-Talk release.
+    public func finishRecording(gracePeriodMs: UInt64 = 320) async {
+        guard isRecording else {
+            stopRecording()
+            return
+        }
+        let activeToken = sessionToken
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        audioEngine = nil
+        audioLevel = 0
+        recognitionRequest?.endAudio()
+
+        let stepNs: UInt64 = 40_000_000
+        let deadlineNs = gracePeriodMs * 1_000_000
+        var elapsedNs: UInt64 = 0
+        while elapsedNs < deadlineNs && !isFinalResultReceived && sessionToken == activeToken {
+            try? await Task.sleep(nanoseconds: stepNs)
+            elapsedNs += stepNs
+        }
+        if sessionToken == activeToken {
+            stopRecording()
+        }
+    }
+
+    public func stopRecording() {
+        sessionToken &+= 1
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        audioEngine = nil
+        recognitionRequest = nil
+        recognitionTask = nil
+        audioLevel = 0
+        switch state {
+        case .recording, .requestingPermission:
+            state = .idle
+        case .idle, .error:
+            break
+        }
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    private func beginAudioSessionAndRecognition(
+        activeToken: UInt64,
+        onTranscriptUpdate: @escaping (String) -> Void
+    ) {
+        guard sessionToken == activeToken else { return }
+        let locale = preferredSpeechLocale()
+        guard let speechRecognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(),
+              speechRecognizer.isAvailable else {
+            state = .error("Speech recognition is currently unavailable.")
+            return
+        }
+        recognizer = speechRecognizer
+
+        do {
+            #if os(iOS)
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            #endif
+
+            let engine = AVAudioEngine()
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.shouldReportPartialResults = true
+            request.addsPunctuation = true
+            if speechRecognizer.supportsOnDeviceRecognition {
+                request.requiresOnDeviceRecognition = true
+            }
+
+            let inputNode = engine.inputNode
+            let recordingFormat = inputNode.outputFormat(forBus: 0)
+            guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
+                state = .error("No valid microphone input format is available.")
+                stopRecording()
+                return
+            }
+            inputNode.removeTap(onBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
+                request.append(buffer)
+                let level = Self.computeNormalizedLevel(from: buffer)
+                Task { @MainActor [weak self] in
+                    self?.audioLevel = level
+                }
+            }
+
+            engine.prepare()
+            try engine.start()
+
+            audioEngine = engine
+            recognitionRequest = request
+            state = .recording
+
+            recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
+                Task { @MainActor [weak self] in
+                    guard let self, self.sessionToken == activeToken else { return }
+                    if let result {
+                        let spoken = LeafspanVoiceCaptureFormatting.normalizeTranscript(
+                            result.bestTranscription.formattedString
+                        )
+                        self.liveTranscript = spoken
+                        let combined = LeafspanVoiceCaptureFormatting.appendTranscript(
+                            spoken,
+                            to: self.baseTranscriptPrefix
+                        )
+                        onTranscriptUpdate(combined)
+                        if result.isFinal {
+                            self.isFinalResultReceived = true
+                            self.stopRecording()
+                        }
+                    } else if let error {
+                        if self.isRecording {
+                            self.state = .error(error.localizedDescription)
+                            self.stopRecording()
+                        }
+                    }
+                }
+            }
+        } catch {
+            state = .error(error.localizedDescription)
+            stopRecording()
+        }
+    }
+
+    private func preferredSpeechLocale() -> Locale {
+        if let preferred = Locale.preferredLanguages.first {
+            return Locale(identifier: preferred)
+        }
+        return Locale.current
+    }
+
+    private func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    private func requestMicrophonePermission() async -> Bool {
+        #if os(iOS)
+        return await AVAudioApplication.requestRecordPermission()
+        #elseif os(macOS)
+        return await AVCaptureDevice.requestAccess(for: .audio)
+        #endif
+    }
+
+    private func permissionDeniedMessage(for status: SFSpeechRecognizerAuthorizationStatus) -> String {
+        switch status {
+        case .denied:
+            return "Speech recognition permission was denied."
+        case .restricted:
+            return "Speech recognition is restricted on this device."
+        case .notDetermined:
+            return "Speech recognition permission has not been granted yet."
+        case .authorized:
+            return ""
+        @unknown default:
+            return "Speech recognition is unavailable."
+        }
+    }
+
+    private static func computeNormalizedLevel(from buffer: AVAudioPCMBuffer) -> CGFloat {
+        guard let channelData = buffer.floatChannelData?[0] else { return 0 }
+        let frameLength = Int(buffer.frameLength)
+        guard frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<frameLength {
+            let sample = channelData[i]
+            sum += sample * sample
+        }
+        let rms = sqrt(sum / Float(frameLength))
+        return CGFloat(min(max(rms * 8.5, 0), 1))
+    }
+}
+#endif

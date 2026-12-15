@@ -1,3 +1,4 @@
+import LeafspanShared
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
@@ -83,6 +84,57 @@ enum MarkdownNativeCommand {
         let result = MarkdownEditing.insert(value, into: original, selection: textView.selectedRange())
         apply(result, from: original, in: textView)
         return true
+    }
+
+    @discardableResult
+    static func smartPaste(_ value: String, in textView: NSTextView) -> Bool {
+        guard textView.isEditable, !textView.isFieldEditor,
+              !textView.hasMarkedText(), !value.isEmpty else { return false }
+        let original = textView.string
+        let result = MarkdownSmartEditing.smartPaste(value, into: original, selection: textView.selectedRange())
+        apply(result, from: original, in: textView)
+        return true
+    }
+
+    @discardableResult
+    static func handleSmartEditingKey(_ event: NSEvent) -> Bool {
+        guard let textView = activeTextView(), !textView.hasMarkedText() else { return false }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let original = textView.string
+        let selection = textView.selectedRange()
+
+        // Return / Keypad Enter: auto-continue or exit Markdown lists & quotes.
+        if (event.keyCode == 36 || event.keyCode == 76) && modifiers.isEmpty {
+            guard let result = MarkdownSmartEditing.continueLineOnReturn(in: original, selection: selection) else {
+                return false
+            }
+            apply(result, from: original, in: textView)
+            return true
+        }
+
+        // Command+Return on a Markdown task line toggles `- [ ]` <-> `- [x]`.
+        if (event.keyCode == 36 || event.keyCode == 76) && modifiers == .command {
+            guard let result = MarkdownSmartEditing.toggleTaskCompletion(in: original, selection: selection) else {
+                return false
+            }
+            apply(result, from: original, in: textView)
+            return true
+        }
+
+        // Tab / Shift+Tab on Markdown list lines indents or outdents cleanly.
+        if event.keyCode == 48 && (modifiers.isEmpty || modifiers == .shift) {
+            guard let result = MarkdownSmartEditing.indentListLines(
+                in: original,
+                selection: selection,
+                outdent: modifiers == .shift
+            ) else {
+                return false
+            }
+            apply(result, from: original, in: textView)
+            return true
+        }
+
+        return false
     }
 
     @discardableResult

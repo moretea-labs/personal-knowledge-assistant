@@ -1093,6 +1093,8 @@ struct NativePDFPreview: View {
     @FocusState private var pdfSearchFocused: Bool
     @State private var copiedPage: Int?
     @State private var copiedSelectionQuote = false
+    @State private var isRegionExcerptMode = false
+    @State private var copiedRegionExcerpt = false
     private struct QuickNoteDraft {
         let page: Int
         let quote: String
@@ -1173,7 +1175,14 @@ struct NativePDFPreview: View {
                                 NSPasteboard.general.setString(citation, forType: .string)
                             }
                         },
-                        onJumpToCitedNote: onJumpToCitedNote
+                        onJumpToCitedNote: onJumpToCitedNote,
+                        isRegionExcerptMode: isRegionExcerptMode,
+                        onCaptureRegionExcerpt: { image, pageNumber in
+                            handleMacRegionExcerpt(image: image, pageNumber: pageNumber)
+                        },
+                        onCancelRegionExcerpt: {
+                            isRegionExcerptMode = false
+                        }
                     )
                     .colorInvert(enabled: pdfDarkFilterEnabled)
                     .opacity(pdfDarkFilterEnabled ? 0.90 : 1.0)
@@ -1211,6 +1220,7 @@ struct NativePDFPreview: View {
             pageText = "1"
             copiedPage = nil
             showingCompactSearch = false
+            isRegionExcerptMode = false
         }
         .onChange(of: controller.currentPageIndex) { _, page in
             pageText = String(page + 1)
@@ -1485,6 +1495,8 @@ struct NativePDFPreview: View {
                                     : "Copy PDF page link"))
                 .accessibilityIdentifier("pks-pdf-copy-page-link")
             }
+
+            MacPDFRegionExcerptButton(isRegionExcerptMode: $isRegionExcerptMode, copiedRegionExcerpt: copiedRegionExcerpt, disabled: root == nil || controller.pageCount == 0, language: language)
 
             if let onToggleAnnotations {
                 let isChinese = language.resolved == .simplifiedChinese
@@ -1965,143 +1977,20 @@ struct NativePDFPreview: View {
         copiedPage = page - 1
     }
 
+    private func handleMacRegionExcerpt(image: NSImage, pageNumber: Int) {
+        isRegionExcerptMode = false
+        guard MacPDFRegionExcerptRenderer.persistAndInsert(image: image, pageNumber: pageNumber, pdfURL: url, root: root) else { return }
+        copiedRegionExcerpt = true
+        Task { try? await Task.sleep(for: .milliseconds(1200)); copiedRegionExcerpt = false }
+    }
+
     private var unavailableView: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.richtext")
-                .font(.system(size: 27, weight: .ultraLight))
-                .foregroundStyle(.tertiary)
-            Text(language.text("Cannot preview this PDF"))
-                .font(.title3.weight(.medium))
-            Text(language.text(loadFailure?.message ?? "The original file may be unavailable or damaged."))
-                .accessibilityIdentifier("pks-pdf-load-failure")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Button(language.text("Reload PDF"), action: onReload)
-                .padding(.top, 6)
-            Button(language.text("Open with Default App")) {
-                NSWorkspace.shared.open(url)
-            }
-            .padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        MacPDFUnavailableView(url: url, loadFailureMessage: loadFailure?.message, language: language, onReload: onReload)
     }
 }
 
 /// Preserve PDFKit's native copy/search menu and add a direct path to the
 /// active Markdown note only when the current PDF contains a text selection.
-final class StudyPDFView: PDFView {
-    var quoteTitle = "Add to Study Note"
-    var copyCitationTitle = "Copy Quote with Source"
-    var onQuoteToCurrentNote: (() -> Void)?
-    var onCopySelectedCitation: (() -> Void)?
-    var citedRegions: [PDFCitedRegion] = []
-    var onJumpToCitedNote: ((URL, Int) -> Void)?
-    private var pendingMenuCitedRegion: PDFCitedRegion?
-
-    private func citedRegion(at windowPoint: NSPoint) -> PDFCitedRegion? {
-        let viewPoint = convert(windowPoint, from: nil)
-        guard let page = page(for: viewPoint, nearest: false),
-              let doc = document else { return nil }
-        let pageNumber = doc.index(for: page) + 1
-        let pagePoint = convert(viewPoint, to: page)
-        let pageBounds = page.bounds(for: .cropBox)
-        for region in citedRegions where region.anchor.page == pageNumber {
-            if region.anchor.rects(in: pageBounds).contains(where: { $0.insetBy(dx: -4, dy: -4).contains(pagePoint) }) {
-                return region
-            }
-        }
-        return nil
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.option),
-           let region = citedRegion(at: event.locationInWindow),
-           let onJumpToCitedNote {
-            onJumpToCitedNote(region.sourceNote, region.lineIndex)
-            return
-        }
-        super.mouseDown(with: event)
-    }
-
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions = super.accessibilityCustomActions() ?? []
-        guard hasNonEmptySelection else { return actions.isEmpty ? nil : actions }
-
-        if onQuoteToCurrentNote != nil {
-            actions.append(NSAccessibilityCustomAction(name: quoteTitle) { [weak self] in
-                guard let self, self.hasNonEmptySelection,
-                      let action = self.onQuoteToCurrentNote else { return false }
-                action()
-                return true
-            })
-        }
-        if onCopySelectedCitation != nil {
-            actions.append(NSAccessibilityCustomAction(name: copyCitationTitle) { [weak self] in
-                guard let self, self.hasNonEmptySelection,
-                      let action = self.onCopySelectedCitation else { return false }
-                action()
-                return true
-            })
-        }
-        return actions.isEmpty ? nil : actions
-    }
-
-    private var hasNonEmptySelection: Bool {
-        guard let selectedText = currentSelection?.string else { return false }
-        return !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let standard = super.menu(for: event)
-        let hitRegion = citedRegion(at: event.locationInWindow)
-        let hasSelection = (currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        let wantsQuoteActions = (onQuoteToCurrentNote != nil || onCopySelectedCitation != nil) && hasSelection
-        guard hitRegion != nil || wantsQuoteActions else {
-            return standard
-        }
-        let menu = (standard?.copy() as? NSMenu) ?? NSMenu()
-        if let hitRegion, onJumpToCitedNote != nil {
-            pendingMenuCitedRegion = hitRegion
-            let isChinese = AppLanguage.current.resolved == .simplifiedChinese
-            let title = isChinese
-                ? "跳回引用笔记「\(hitRegion.sourceTitle)」L\(hitRegion.lineIndex + 1)"
-                : "Jump to Citing Note \"\(hitRegion.sourceTitle)\" L\(hitRegion.lineIndex + 1)"
-            let jumpItem = NSMenuItem(title: title, action: #selector(jumpToCitedNoteAction(_:)), keyEquivalent: "")
-            jumpItem.target = self
-            menu.insertItem(NSMenuItem.separator(), at: 0)
-            menu.insertItem(jumpItem, at: 0)
-        }
-        guard wantsQuoteActions else { return menu }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        if onQuoteToCurrentNote != nil {
-            let item = NSMenuItem(title: quoteTitle,
-                                  action: #selector(quoteSelection(_:)), keyEquivalent: "")
-            item.target = self
-            menu.addItem(item)
-        }
-        if onCopySelectedCitation != nil {
-            let item = NSMenuItem(title: copyCitationTitle,
-                                  action: #selector(copySelectedCitation(_:)), keyEquivalent: "")
-            item.target = self
-            menu.addItem(item)
-        }
-        return menu
-    }
-
-    @objc private func quoteSelection(_ sender: NSMenuItem) {
-        onQuoteToCurrentNote?()
-    }
-
-    @objc private func copySelectedCitation(_ sender: NSMenuItem) {
-        onCopySelectedCitation?()
-    }
-
-    @objc private func jumpToCitedNoteAction(_ sender: NSMenuItem) {
-        guard let region = pendingMenuCitedRegion else { return }
-        onJumpToCitedNote?(region.sourceNote, region.lineIndex)
-    }
-}
-
 /// Hit-test individual text-line bounds instead of the union rectangle for a
 /// multi-line selection. The union includes whitespace that should remain usable
 /// for native PDFView scrolling rather than starting a citation drag.
@@ -2147,6 +2036,9 @@ private struct PDFCanvas: NSViewRepresentable {
     let onQuoteToCurrentNote: (() -> Void)?
     let onCopySelectedCitation: (() -> Void)?
     let onJumpToCitedNote: ((URL, Int) -> Void)?
+    let isRegionExcerptMode: Bool
+    let onCaptureRegionExcerpt: ((NSImage, Int) -> Void)?
+    let onCancelRegionExcerpt: (() -> Void)?
 
     @MainActor
     final class Coordinator: NSObject, NSGestureRecognizerDelegate, NSDraggingSource {
@@ -2219,6 +2111,9 @@ private struct PDFCanvas: NSViewRepresentable {
         view.onQuoteToCurrentNote = onQuoteToCurrentNote
         view.onCopySelectedCitation = onCopySelectedCitation
         view.onJumpToCitedNote = onJumpToCitedNote
+        view.isRegionExcerptMode = isRegionExcerptMode
+        view.onCaptureRegionExcerpt = onCaptureRegionExcerpt
+        view.onCancelRegionExcerpt = onCancelRegionExcerpt
         context.coordinator.view = view
         context.coordinator.pdf = url
         context.coordinator.root = root
@@ -2244,6 +2139,9 @@ private struct PDFCanvas: NSViewRepresentable {
             view.onQuoteToCurrentNote = onQuoteToCurrentNote
             view.onCopySelectedCitation = onCopySelectedCitation
             view.onJumpToCitedNote = onJumpToCitedNote
+            view.isRegionExcerptMode = isRegionExcerptMode
+            view.onCaptureRegionExcerpt = onCaptureRegionExcerpt
+            view.onCancelRegionExcerpt = onCancelRegionExcerpt
         }
         context.coordinator.pdf = url
         context.coordinator.root = root

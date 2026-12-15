@@ -560,7 +560,7 @@ final class PKSNotesTests: XCTestCase {
 
     func testTypographyThemesChangeLayoutNotOnlyBackgrounds() {
         let profiles = NotesTheme.allCases.map(\.typography)
-        XCTAssertEqual(profiles.count, 10)
+        XCTAssertEqual(profiles.count, 11)
         XCTAssertGreaterThanOrEqual(Set(profiles.map(\.bodySize)).count, 4)
         XCTAssertGreaterThanOrEqual(Set(profiles.map(\.heading1)).count, 4)
         XCTAssertGreaterThanOrEqual(Set(profiles.map(\.paragraphSpacing)).count, 4)
@@ -691,8 +691,8 @@ final class PKSNotesTests: XCTestCase {
 
     func testReadingThemeDefaultsAndParsedPreviewCacheIdentity() {
         XCTAssertEqual(NotesTheme.allCases.map(\.rawValue),
-                       ["system", "paper", "warm", "midnight", "graphite", "nord", "catppuccin", "tokyo-night", "obsidian", "solarized"])
-        XCTAssertEqual(NotesTheme.restored("nonexistent"), .system)
+                       ["leafspan", "system", "paper", "warm", "midnight", "graphite", "nord", "catppuccin", "tokyo-night", "obsidian", "solarized"])
+        XCTAssertEqual(NotesTheme.restored("nonexistent"), .leafspan)
         XCTAssertEqual(NotesTheme.restored("warm"), .warm)
         XCTAssertEqual(NotesTheme.restored("graphite"), .graphite)
         XCTAssertEqual(NotesTheme.graphite.readingFont, .default)

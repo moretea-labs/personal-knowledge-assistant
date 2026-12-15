@@ -41,6 +41,16 @@ enum IPadMarkdownMode: CaseIterable, Equatable {
     case edit
     case mindMap
 
+    static func resolvedDefault(sharedMode: LeafspanDocumentPresentationMode?) -> IPadMarkdownMode {
+        if let sharedMode {
+            return IPadMarkdownMode(sharedMode: sharedMode)
+        }
+        let engine = LeafspanMarkdownEditorEngineMode.restored(
+            from: UserDefaults.standard.string(forKey: LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+        )
+        return engine == .livePreview ? .edit : .read
+    }
+
     init(sharedMode: LeafspanDocumentPresentationMode?) {
         switch sharedMode {
         case .edit:
@@ -511,5 +521,72 @@ enum IPadMermaidCanvasBridge {
         case .deleteBranch: return String(localized: "Delete Mind Map Branch")
         case .edit: return String(localized: "Edit Mind Map")
         }
+    }
+}
+
+extension IPadMarkdownSnippetHelper {
+    static func nsRange(in text: String, selectionBox: Any?) -> NSRange {
+        let ns = text as NSString
+        if #available(iOS 18.0, *),
+           let selection = selectionBox as? TextSelection,
+           case .selection(let range) = selection.indices,
+           range.lowerBound >= text.startIndex,
+           range.upperBound <= text.endIndex {
+            return NSRange(range, in: text)
+        }
+        return NSRange(location: ns.length, length: 0)
+    }
+
+    static func selectionBox(for nsRange: NSRange, in text: String, fallback: Any?) -> Any? {
+        if #available(iOS 18.0, *), let swiftRange = Range(nsRange, in: text) {
+            return TextSelection(range: swiftRange)
+        }
+        return fallback
+    }
+
+    struct EditOutput {
+        let updated: String
+        let nextSelectionBox: Any?
+    }
+
+    static func applyCommand(
+        _ command: MarkdownEditCommand,
+        to current: String,
+        selectionBox: Any?
+    ) -> EditOutput {
+        let range = nsRange(in: current, selectionBox: selectionBox)
+        let result = MarkdownEditing.apply(command, to: current, selection: range)
+        return EditOutput(
+            updated: result.text,
+            nextSelectionBox: Self.selectionBox(for: result.selection, in: result.text, fallback: selectionBox)
+        )
+    }
+
+    static func smartPaste(
+        _ pasted: String,
+        into current: String,
+        selectionBox: Any?
+    ) -> EditOutput {
+        let range = nsRange(in: current, selectionBox: selectionBox)
+        let result = MarkdownSmartEditing.smartPaste(pasted, into: current, selection: range)
+        return EditOutput(
+            updated: result.text,
+            nextSelectionBox: Self.selectionBox(for: result.selection, in: result.text, fallback: selectionBox)
+        )
+    }
+
+    static func indentList(
+        in current: String,
+        selectionBox: Any?,
+        outdent: Bool
+    ) -> EditOutput? {
+        let range = nsRange(in: current, selectionBox: selectionBox)
+        guard let result = MarkdownSmartEditing.indentListLines(in: current, selection: range, outdent: outdent) else {
+            return nil
+        }
+        return EditOutput(
+            updated: result.text,
+            nextSelectionBox: Self.selectionBox(for: result.selection, in: result.text, fallback: selectionBox)
+        )
     }
 }

@@ -113,6 +113,7 @@ final class PDFSourceAnchorControllerTests: XCTestCase {
         ))
         view.currentSelection = selection
         NotificationCenter.default.post(name: .PDFViewSelectionChanged, object: view)
+        try await Task.sleep(for: .milliseconds(120))
         for _ in 0..<6 { await Task.yield() }
 
         XCTAssertEqual(controller.currentPageIndex, 1)

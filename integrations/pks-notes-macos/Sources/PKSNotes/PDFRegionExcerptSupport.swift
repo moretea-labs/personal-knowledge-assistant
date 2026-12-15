@@ -1,0 +1,331 @@
+import AppKit
+import LeafspanShared
+import PDFKit
+import SwiftUI
+
+struct MacPDFRegionExcerptButton: View {
+    @Binding var isRegionExcerptMode: Bool
+    let copiedRegionExcerpt: Bool
+    let disabled: Bool
+    let language: AppLanguage
+
+    var body: some View {
+        Button {
+            isRegionExcerptMode.toggle()
+        } label: {
+            Image(systemName: copiedRegionExcerpt ? "checkmark" : (isRegionExcerptMode ? "crop.rotate" : "crop"))
+                .foregroundStyle(isRegionExcerptMode || copiedRegionExcerpt ? Color.accentColor : Color.secondary)
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("e", modifiers: [.command, .shift])
+        .disabled(disabled)
+        .help(language.resolved == .simplifiedChinese
+              ? "区域框选摘录并带页码回链 (⌘⇧E)"
+              : "Box Excerpt with Page Backlink (⌘⇧E)")
+        .accessibilityLabel(language.resolved == .simplifiedChinese ? "区域框选摘录" : "Box Excerpt")
+        .accessibilityIdentifier("pks-pdf-region-excerpt")
+    }
+}
+
+@MainActor
+enum MacPDFRegionExcerptRenderer {
+    static func makeSelectionLayer() -> CAShapeLayer {
+        let shape = CAShapeLayer()
+        shape.strokeColor = NSColor.controlAccentColor.cgColor
+        shape.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
+        shape.lineWidth = 1.5
+        shape.lineDashPattern = [5, 3]
+        shape.zPosition = 999
+        return shape
+    }
+
+    static func rect(from start: NSPoint, to current: NSPoint) -> CGRect {
+        CGRect(
+            x: min(start.x, current.x),
+            y: min(start.y, current.y),
+            width: abs(current.x - start.x),
+            height: abs(current.y - start.y)
+        )
+    }
+
+    static func renderCroppedImage(viewRect: CGRect, in pdfView: PDFView) -> (NSImage, Int)? {
+        guard viewRect.width >= 16, viewRect.height >= 16,
+              let page = pdfView.page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true),
+              let doc = pdfView.document else {
+            return nil
+        }
+        let pageRect = pdfView.convert(viewRect, to: page)
+        let cropBounds = pageRect.intersection(page.bounds(for: .cropBox))
+        let displayRect = cropBounds.applying(page.transform(for: .cropBox)).standardized
+        guard displayRect.width >= 8, displayRect.height >= 8 else { return nil }
+
+        let scale: CGFloat = 2.0
+        let pixelW = max(1, Int((displayRect.width * scale).rounded()))
+        let pixelH = max(1, Int((displayRect.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ), let graphicsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+            return nil
+        }
+        rep.size = displayRect.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = graphicsCtx
+        let cg = graphicsCtx.cgContext
+        cg.setFillColor(NSColor.white.cgColor)
+        cg.fill(CGRect(origin: .zero, size: displayRect.size))
+        cg.translateBy(x: -displayRect.minX, y: -displayRect.minY)
+        page.draw(with: .cropBox, to: cg)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: displayRect.size)
+        image.addRepresentation(rep)
+        return (image, doc.index(for: page) + 1)
+    }
+
+    static func persistAndInsert(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?) -> Bool {
+        guard let root,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let pngData = rep.representation(using: .png, properties: [:]) else {
+            return false
+        }
+        guard let markdown = try? LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            pngData,
+            pdfURL: pdfURL,
+            page: pageNumber,
+            targetDirectory: pdfURL.deletingLastPathComponent(),
+            root: root
+        ) else { return false }
+
+        if let textView = MarkdownNativeCommand.activeTextView() {
+            _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
+        } else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(markdown, forType: .string)
+        }
+        return true
+    }
+}
+
+
+struct MacPDFUnavailableView: View {
+    let url: URL
+    let loadFailureMessage: String?
+    let language: AppLanguage
+    let onReload: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.richtext")
+                .font(.system(size: 27, weight: .ultraLight))
+                .foregroundStyle(.tertiary)
+            Text(language.text("Cannot preview this PDF"))
+                .font(.title3.weight(.medium))
+            Text(language.text(loadFailureMessage ?? "The original file may be unavailable or damaged."))
+                .accessibilityIdentifier("pks-pdf-load-failure")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button(language.text("Reload PDF"), action: onReload)
+                .padding(.top, 6)
+            Button(language.text("Open with Default App")) {
+                NSWorkspace.shared.open(url)
+            }
+            .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+final class StudyPDFView: PDFView {
+    var quoteTitle = "Add to Study Note"
+    var copyCitationTitle = "Copy Quote with Source"
+    var onQuoteToCurrentNote: (() -> Void)?
+    var onCopySelectedCitation: (() -> Void)?
+    var citedRegions: [PDFCitedRegion] = []
+    var onJumpToCitedNote: ((URL, Int) -> Void)?
+    var isRegionExcerptMode = false {
+        didSet {
+            if !isRegionExcerptMode {
+                clearRegionSelectionBox()
+            }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    var onCaptureRegionExcerpt: ((NSImage, Int) -> Void)?
+    var onCancelRegionExcerpt: (() -> Void)?
+    private var pendingMenuCitedRegion: PDFCitedRegion?
+    private var regionDragStartPoint: NSPoint?
+    private var regionSelectionLayer: CAShapeLayer?
+
+    private func ensureRegionSelectionLayer() -> CAShapeLayer {
+        wantsLayer = true
+        if let existing = regionSelectionLayer { return existing }
+        let shape = MacPDFRegionExcerptRenderer.makeSelectionLayer()
+        layer?.addSublayer(shape); regionSelectionLayer = shape; return shape
+    }
+
+    private func clearRegionSelectionBox() {
+        regionDragStartPoint = nil
+        regionSelectionLayer?.isHidden = true
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isRegionExcerptMode {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isRegionExcerptMode && event.keyCode == 53 { // Escape
+            isRegionExcerptMode = false
+            onCancelRegionExcerpt?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private func citedRegion(at windowPoint: NSPoint) -> PDFCitedRegion? {
+        let viewPoint = convert(windowPoint, from: nil)
+        guard let page = page(for: viewPoint, nearest: false),
+              let doc = document else { return nil }
+        let pageNumber = doc.index(for: page) + 1
+        let pagePoint = convert(viewPoint, to: page)
+        let pageBounds = page.bounds(for: .cropBox)
+        for region in citedRegions where region.anchor.page == pageNumber {
+            if region.anchor.rects(in: pageBounds).contains(where: { $0.insetBy(dx: -4, dy: -4).contains(pagePoint) }) {
+                return region
+            }
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if isRegionExcerptMode {
+            let pt = convert(event.locationInWindow, from: nil)
+            regionDragStartPoint = pt
+            let shape = ensureRegionSelectionLayer()
+            shape.path = CGPath(rect: CGRect(origin: pt, size: .zero), transform: nil)
+            shape.isHidden = false
+            return
+        }
+        if event.modifierFlags.contains(.option),
+           let region = citedRegion(at: event.locationInWindow),
+           let onJumpToCitedNote {
+            onJumpToCitedNote(region.sourceNote, region.lineIndex)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if isRegionExcerptMode, let start = regionDragStartPoint {
+            let rect = MacPDFRegionExcerptRenderer.rect(from: start, to: convert(event.locationInWindow, from: nil))
+            ensureRegionSelectionLayer().path = CGPath(roundedRect: rect, cornerWidth: 4, cornerHeight: 4, transform: nil)
+            return
+        }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isRegionExcerptMode, let start = regionDragStartPoint {
+            let viewRect = MacPDFRegionExcerptRenderer.rect(from: start, to: convert(event.locationInWindow, from: nil))
+            clearRegionSelectionBox()
+            isRegionExcerptMode = false
+            if let (image, pageNumber) = MacPDFRegionExcerptRenderer.renderCroppedImage(viewRect: viewRect, in: self) {
+                onCaptureRegionExcerpt?(image, pageNumber)
+            } else {
+                onCancelRegionExcerpt?()
+            }
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        var actions = super.accessibilityCustomActions() ?? []
+        guard hasNonEmptySelection else { return actions.isEmpty ? nil : actions }
+
+        if onQuoteToCurrentNote != nil {
+            actions.append(NSAccessibilityCustomAction(name: quoteTitle) { [weak self] in
+                guard let self, self.hasNonEmptySelection,
+                      let action = self.onQuoteToCurrentNote else { return false }
+                action()
+                return true
+            })
+        }
+        if onCopySelectedCitation != nil {
+            actions.append(NSAccessibilityCustomAction(name: copyCitationTitle) { [weak self] in
+                guard let self, self.hasNonEmptySelection,
+                      let action = self.onCopySelectedCitation else { return false }
+                action()
+                return true
+            })
+        }
+        return actions.isEmpty ? nil : actions
+    }
+
+    private var hasNonEmptySelection: Bool {
+        guard let selectedText = currentSelection?.string else { return false }
+        return !selectedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let standard = super.menu(for: event)
+        let hitRegion = citedRegion(at: event.locationInWindow)
+        let hasSelection = (currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        let wantsQuoteActions = (onQuoteToCurrentNote != nil || onCopySelectedCitation != nil) && hasSelection
+        guard hitRegion != nil || wantsQuoteActions else {
+            return standard
+        }
+        let menu = (standard?.copy() as? NSMenu) ?? NSMenu()
+        if let hitRegion, onJumpToCitedNote != nil {
+            pendingMenuCitedRegion = hitRegion
+            let isChinese = AppLanguage.current.resolved == .simplifiedChinese
+            let title = isChinese
+                ? "跳回引用笔记「\(hitRegion.sourceTitle)」L\(hitRegion.lineIndex + 1)"
+                : "Jump to Citing Note \"\(hitRegion.sourceTitle)\" L\(hitRegion.lineIndex + 1)"
+            let jumpItem = NSMenuItem(title: title, action: #selector(jumpToCitedNoteAction(_:)), keyEquivalent: "")
+            jumpItem.target = self
+            menu.insertItem(NSMenuItem.separator(), at: 0)
+            menu.insertItem(jumpItem, at: 0)
+        }
+        guard wantsQuoteActions else { return menu }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        if onQuoteToCurrentNote != nil {
+            let item = NSMenuItem(title: quoteTitle,
+                                  action: #selector(quoteSelection(_:)), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        if onCopySelectedCitation != nil {
+            let item = NSMenuItem(title: copyCitationTitle,
+                                  action: #selector(copySelectedCitation(_:)), keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func quoteSelection(_ sender: NSMenuItem) {
+        onQuoteToCurrentNote?()
+    }
+
+    @objc private func copySelectedCitation(_ sender: NSMenuItem) {
+        onCopySelectedCitation?()
+    }
+
+    @objc private func jumpToCitedNoteAction(_ sender: NSMenuItem) {
+        guard let region = pendingMenuCitedRegion else { return }
+        onJumpToCitedNote?(region.sourceNote, region.lineIndex)
+    }
+}

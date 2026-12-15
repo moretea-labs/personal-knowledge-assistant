@@ -1,3 +1,4 @@
+import LeafspanShared
 import SwiftUI
 import MarkdownUI
 
@@ -64,6 +65,11 @@ struct SecondaryNotePaneView: View {
     @StateObject private var headingLocationStore = MarkdownHeadingLocationStore()
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
     @StateObject private var editorFocusObserver = SecondaryEditorFocusObserver()
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+
+    private var editorEngineMode: LeafspanMarkdownEditorEngineMode {
+        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw)
+    }
 
     private var scrollHeadings: [MarkdownOutlineHeading] {
         MarkdownOutline.scrollHeadings(from: outlineHeadings)
@@ -251,34 +257,57 @@ struct SecondaryNotePaneView: View {
                 preferredWidth: theme.typography.pageWidth + widthAdjustment,
                 horizontalInset: horizontalInset
             )
-            TextEditor(text: draftBinding)
-                .font(.system(
-                    size: theme.typography.bodySize + fontAdjustment,
-                    design: theme.typography.design
-                ))
-                .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
-                .foregroundColor(theme.ink)
-                .tint(theme.linkColor)
-                .scrollContentBackground(.hidden)
+            Group {
+                if editorEngineMode == .livePreview {
+                    LiveMarkdownTextEditor(
+                        text: draftBinding,
+                        theme: theme,
+                        fontSize: theme.typography.bodySize + fontAdjustment,
+                        lineSpacing: CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9),
+                        onOpenTags: nil,
+                        onOpenLink: nil,
+                        onConfigureTextView: { textView, scrollView in
+                            NotesGeometry.configureMarkdownEditorTextView(textView)
+                            LeafspanScrollChrome.apply(to: scrollView)
+                            let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
+                            editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
+                            editorPositionTracker.attach(to: textView, identity: identity)
+                            editorFocusObserver.attach(to: textView) {
+                                onActivate?()
+                            }
+                        }
+                    )
+                } else {
+                    TextEditor(text: draftBinding)
+                        .font(.system(
+                            size: theme.typography.bodySize + fontAdjustment,
+                            design: theme.typography.design
+                        ))
+                        .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
+                        .foregroundColor(theme.ink)
+                        .tint(theme.linkColor)
+                        .scrollContentBackground(.hidden)
+                        .background {
+                            EditorTextViewProbe { textView, scrollView in
+                                NotesGeometry.configureMarkdownEditorTextView(textView)
+                                LeafspanScrollChrome.apply(to: scrollView)
+                                let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
+                                editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
+                                editorPositionTracker.attach(to: textView, identity: identity)
+                                editorFocusObserver.attach(to: textView) {
+                                    onActivate?()
+                                }
+                            }
+                            .frame(width: 0, height: 0)
+                        }
+                }
+            }
                 .frame(maxWidth: contentWidth)
                 .padding(.leading, horizontalInset)
                 .padding(.trailing, max(horizontalInset, 28))
                 .padding(.vertical, NotesGeometry.documentInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.canvas)
-                .background {
-                    EditorTextViewProbe { textView, scrollView in
-                        NotesGeometry.configureMarkdownEditorTextView(textView)
-                        LeafspanScrollChrome.apply(to: scrollView)
-                        let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
-                        editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
-                        editorPositionTracker.attach(to: textView, identity: identity)
-                        editorFocusObserver.attach(to: textView) {
-                            onActivate?()
-                        }
-                    }
-                    .frame(width: 0, height: 0)
-                }
                 .overlay(alignment: .trailing) {
                     if showsScrollOutlineRail, !scrollHeadings.isEmpty {
                         MarkdownEditorScrollOutline(

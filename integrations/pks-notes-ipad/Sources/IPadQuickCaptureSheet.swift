@@ -1,0 +1,350 @@
+import LeafspanShared
+import SwiftUI
+import UIKit
+
+struct IPadQuickCaptureSheet: View {
+    let suggestedTags: [String]
+    var initialVoiceMode: Bool = false
+    let onCapture: (_ text: String, _ title: String, _ tags: [String], _ openAfterSave: Bool, _ source: String?) -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var voiceEngine = IPadVoiceCaptureEngine()
+
+    @State private var titleText = ""
+    @State private var bodyText = ""
+    @State private var selectedTags: Set<String> = []
+    @State private var showsTagPicker = false
+    @State private var usedVoice = false
+    @State private var isHoldToTalkActive = false
+    @FocusState private var bodyFocused: Bool
+
+    private var canSave: Bool {
+        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField(String(localized: "Optional Title (blank saves as Short Note)"), text: $titleText)
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+
+                if showsTagPicker, !suggestedTags.isEmpty {
+                    tagStrip
+                }
+
+                editorArea
+
+                if case .error(let msg) = voiceEngine.state {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                if voiceEngine.isRecording {
+                    voiceRecordingBanner
+                }
+
+                thumbActionBar
+            }
+            .padding(16)
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Quick Capture"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel")) {
+                        voiceEngine.stopRecording()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            if initialVoiceMode {
+                usedVoice = true
+                Task {
+                    await voiceEngine.startRecording(existingText: bodyText) { updated in
+                        bodyText = updated
+                    }
+                }
+            } else {
+                bodyFocused = true
+            }
+        }
+        .onDisappear {
+            voiceEngine.stopRecording()
+        }
+    }
+
+    private var tagStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(suggestedTags, id: \.self) { tag in
+                    let active = selectedTags.contains(tag)
+                    Button {
+                        if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
+                    } label: {
+                        Text("#\(tag)")
+                            .font(.caption.weight(active ? .semibold : .medium))
+                            .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule(style: .continuous).fill(active ? appearance.theme.accent : appearance.theme.surface))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var editorArea: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $bodyText)
+                .font(.body)
+                .focused($bodyFocused)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+
+            if bodyText.isEmpty {
+                Text(voiceEngine.isRecording ? String(localized: "Listening… speak naturally") : String(localized: "Capture a quick thought, quote, or link…"))
+                    .font(.body)
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 16)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(minHeight: 140)
+    }
+
+    private var voiceRecordingBanner: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color.red)
+                .frame(width: 8, height: 8)
+            Text(String(localized: "Recording"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.theme.ink)
+            HStack(spacing: 3) {
+                ForEach(0..<10, id: \.self) { idx in
+                    let scale = max(0.25, min(1.0, voiceEngine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
+                    Capsule()
+                        .fill(appearance.theme.accent)
+                        .frame(width: 3, height: 14 * scale)
+                }
+            }
+            Spacer()
+            Button(String(localized: "Stop")) {
+                voiceEngine.stopRecording()
+            }
+            .font(.caption.weight(.semibold))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.selectionFill))
+    }
+
+    private var thumbActionBar: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+            Button {
+                usedVoice = true
+                voiceEngine.toggleRecording(existingText: bodyText) { updated in
+                    bodyText = updated
+                }
+            } label: {
+                Image(systemName: voiceEngine.isRecording ? "stop.circle.fill" : "mic.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(voiceEngine.isRecording ? Color.red : appearance.theme.ink)
+                    .frame(width: 44, height: 42)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Voice Capture"))
+
+            if !suggestedTags.isEmpty {
+                Button {
+                    showsTagPicker.toggle()
+                } label: {
+                    Image(systemName: selectedTags.isEmpty ? "number" : "number.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(selectedTags.isEmpty ? appearance.theme.ink : appearance.theme.accent)
+                        .frame(width: 44, height: 42)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Tags"))
+            }
+
+            Button {
+                saveAndDismiss(openAfterSave: false)
+            } label: {
+                Text(String(localized: "Save"))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(canSave ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.3)))
+                    .foregroundStyle(Color.white)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSave)
+
+            Button {
+                saveAndDismiss(openAfterSave: true)
+            } label: {
+                Text(String(localized: "Open"))
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(height: 42)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    .foregroundStyle(canSave ? appearance.theme.ink : appearance.theme.mutedInk)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSave)
+            }
+            holdToTalkBar
+        }
+    }
+
+    private var holdToTalkBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: isHoldToTalkActive ? "waveform.circle.fill" : "mic.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+            Text(
+                isHoldToTalkActive
+                    ? String(localized: "Release to Save Instantly…")
+                    : String(localized: "Hold to Speak & Save")
+            )
+            .font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(isHoldToTalkActive ? Color.white : appearance.theme.accent)
+        .frame(maxWidth: .infinity)
+        .frame(height: 44)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isHoldToTalkActive ? Color.red : appearance.theme.accent.opacity(0.12))
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !isHoldToTalkActive else { return }
+                    isHoldToTalkActive = true
+                    usedVoice = true
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    Task {
+                        await voiceEngine.startRecording(existingText: bodyText) { updated in
+                            bodyText = updated
+                        }
+                    }
+                }
+                .onEnded { _ in
+                    guard isHoldToTalkActive else { return }
+                    isHoldToTalkActive = false
+                    Task { @MainActor in
+                        await voiceEngine.finishRecording()
+                        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            saveAndDismiss(openAfterSave: false)
+                        }
+                    }
+                }
+        )
+        .accessibilityLabel(String(localized: "Hold to Speak and Save"))
+        .accessibilityIdentifier("leafspan.quickCapture.holdToTalk")
+    }
+
+    private func saveAndDismiss(openAfterSave: Bool) {
+        voiceEngine.stopRecording()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onCapture(
+            bodyText,
+            titleText,
+            Array(selectedTags).sorted(),
+            openAfterSave,
+            usedVoice ? "voice" : "quick-capture"
+        )
+        dismiss()
+    }
+}
+
+
+struct IPadLibraryQuickCaptureFAB: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let onQuickNote: () -> Void
+    let onVoiceNote: () -> Void
+    let onNewLongNote: () -> Void
+    let onNewHandwritten: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onVoiceNote) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(
+                        Circle()
+                            .fill(appearance.theme.surface)
+                            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Voice Note"))
+            .accessibilityIdentifier("leafspan.library.voiceCaptureFAB")
+
+            Button(action: onQuickNote) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(String(localized: "Quick Capture"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(appearance.theme.accent)
+                        .shadow(color: appearance.theme.accent.opacity(0.32), radius: 10, y: 4)
+                )
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button(action: onVoiceNote) {
+                    Label(String(localized: "Voice Note"), systemImage: "mic.fill")
+                }
+                Button(action: onQuickNote) {
+                    Label(String(localized: "Quick Short Note"), systemImage: "bolt.fill")
+                }
+                Divider()
+                Button(action: onNewLongNote) {
+                    Label(String(localized: "New Long Note"), systemImage: "doc.badge.plus")
+                }
+                Button(action: onNewHandwritten) {
+                    Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                }
+            }
+            .accessibilityIdentifier("leafspan.library.quickCaptureFAB")
+        }
+        .padding(.trailing, 16)
+        .padding(.bottom, 16)
+    }
+}

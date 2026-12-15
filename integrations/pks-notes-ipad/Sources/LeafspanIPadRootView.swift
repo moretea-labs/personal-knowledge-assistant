@@ -60,6 +60,7 @@ struct LeafspanIPadRootView: View {
     @State private var showingProPaywall = false
     @State private var deletingDocument: LeafspanDocument?
     @State private var pendingInitialDocumentURL: URL?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
         var body: some View {
             contentStack
@@ -87,8 +88,10 @@ struct LeafspanIPadRootView: View {
                         onOpenWorkspace: { platform.requestWorkspacePicker() }
                     )
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            appearanceToolbarButton
+                        if horizontalSizeClass != .compact {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                appearanceToolbarButton
+                            }
                         }
                     }
                 }
@@ -116,8 +119,9 @@ struct LeafspanIPadRootView: View {
                         }
                     },
                     onCreateNote: { parentURL in
-                        textPromptInput = ""
-                        activeTextPrompt = .newNote(parentURL: parentURL)
+                        if let created = workspace.createNewNote(inDirectory: parentURL) {
+                            foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                        }
                     },
                     onCreateHandwritten: { parentURL in
                         newFolderParentURL = parentURL
@@ -232,6 +236,20 @@ struct LeafspanIPadRootView: View {
                 workspace.selectDocument(at: match.url)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDeepLink)) { note in
+            guard let action = note.object as? LeafspanDeepLinkAction else { return }
+            switch action {
+            case .openDocument(let relativePath):
+                if let root = workspace.root {
+                    let target = root.appendingPathComponent(relativePath)
+                    if let doc = workspace.document(at: target) {
+                        workspace.selectedDocument = doc
+                    }
+                }
+            case .quickCapture, .voiceCapture, .shortNotes:
+                workspace.selectedDocument = nil
+            }
+        }
         .onChange(of: platform.isNewNoteRequested) { _, requested in
             guard requested else { return }
             platform.isNewNoteRequested = false
@@ -239,8 +257,9 @@ struct LeafspanIPadRootView: View {
                 platform.requestWorkspacePicker()
                 return
             }
-            textPromptInput = ""
-            activeTextPrompt = .newNote(parentURL: nil)
+            if let created = workspace.createNewNote(inDirectory: nil) {
+                foundation.updateSession(document: created) { $0.presentationMode = .edit }
+            }
         }
         .modifier(
             IPadKeyboardShortcutBridge(

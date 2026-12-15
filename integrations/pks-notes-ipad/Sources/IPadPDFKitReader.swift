@@ -15,8 +15,10 @@ struct PDFKitReader: UIViewRepresentable {
     var inkColor: UIColor = .label
     var inkLineWidth: CGFloat = 2.5
     var pencilOnly: Bool = false
+    var isRegionExcerptMode: Bool = false
     var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)? = nil
     var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)? = nil
+    var onCaptureRegionExcerpt: ((UIImage, Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -39,6 +41,8 @@ struct PDFKitReader: UIViewRepresentable {
         context.coordinator.currentPage = $currentPage
         context.coordinator.onSelectAnnotation = onSelectAnnotation
         context.coordinator.onDidAnnotate = onDidAnnotate
+        context.coordinator.onCaptureRegionExcerpt = onCaptureRegionExcerpt
+        context.coordinator.updateRegionExcerptMode(isRegionExcerptMode)
         context.coordinator.updateInkOverlay(
             enabled: isInkMode,
             tool: inkTool,
@@ -169,9 +173,13 @@ struct PDFKitReader: UIViewRepresentable {
         var currentPage: Binding<Int>
         var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?
         var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)?
+        var onCaptureRegionExcerpt: ((UIImage, Int) -> Void)?
         private weak var view: PDFView?
         private var token: NSObjectProtocol?
         private var tapRecognizer: UITapGestureRecognizer?
+        private var regionPanRecognizer: UIPanGestureRecognizer?
+        private var regionStartPoint: CGPoint?
+        private var regionBoxLayer: CAShapeLayer?
         private var inkOverlay: IPadPDFInkCanvasView?
         private var selectionBoxLayer: CAShapeLayer?
         private var isInkModeEnabled = false
@@ -226,6 +234,97 @@ struct PDFKitReader: UIViewRepresentable {
             selLayer.isHidden = true
             view.layer.addSublayer(selLayer)
             self.selectionBoxLayer = selLayer
+
+            let regionPan = UIPanGestureRecognizer(target: self, action: #selector(handleRegionPan(_:)))
+            regionPan.isEnabled = false
+            regionPan.maximumNumberOfTouches = 1
+            regionPan.cancelsTouchesInView = true
+            regionPan.delegate = self
+            view.addGestureRecognizer(regionPan)
+            self.regionPanRecognizer = regionPan
+
+            let regLayer = CAShapeLayer()
+            regLayer.fillColor = UIColor.systemOrange.withAlphaComponent(0.12).cgColor
+            regLayer.strokeColor = UIColor.systemOrange.withAlphaComponent(0.9).cgColor
+            regLayer.lineWidth = 2.0
+            regLayer.lineDashPattern = [5, 3]
+            regLayer.isHidden = true
+            view.layer.addSublayer(regLayer)
+            self.regionBoxLayer = regLayer
+        }
+
+        func updateRegionExcerptMode(_ enabled: Bool) {
+            regionPanRecognizer?.isEnabled = enabled
+            if let pdfView = view {
+                for subview in pdfView.subviews {
+                    if let scrollView = subview as? UIScrollView {
+                        scrollView.isScrollEnabled = !enabled
+                    }
+                }
+            }
+            if !enabled {
+                regionBoxLayer?.isHidden = true
+                regionStartPoint = nil
+            }
+        }
+
+        @objc private func handleRegionPan(_ gesture: UIPanGestureRecognizer) {
+            guard let pdfView = view else { return }
+            let pt = gesture.location(in: pdfView)
+            switch gesture.state {
+            case .began:
+                regionStartPoint = pt
+                regionBoxLayer?.path = UIBezierPath(rect: CGRect(origin: pt, size: .zero)).cgPath
+                regionBoxLayer?.isHidden = false
+            case .changed:
+                guard let start = regionStartPoint else { return }
+                let rect = CGRect(
+                    x: min(start.x, pt.x),
+                    y: min(start.y, pt.y),
+                    width: abs(pt.x - start.x),
+                    height: abs(pt.y - start.y)
+                )
+                regionBoxLayer?.path = UIBezierPath(roundedRect: rect, cornerRadius: 4).cgPath
+            case .ended, .cancelled:
+                defer {
+                    regionBoxLayer?.isHidden = true
+                    regionStartPoint = nil
+                }
+                guard gesture.state == .ended,
+                      let start = regionStartPoint else { return }
+                let viewRect = CGRect(
+                    x: min(start.x, pt.x),
+                    y: min(start.y, pt.y),
+                    width: abs(pt.x - start.x),
+                    height: abs(pt.y - start.y)
+                )
+                guard viewRect.width >= 16, viewRect.height >= 16,
+                      let page = pdfView.page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true),
+                      let document = pdfView.document else { return }
+                let pageRect = pdfView.convert(viewRect, to: page)
+                let cropBounds = pageRect.intersection(page.bounds(for: .cropBox))
+                guard cropBounds.width >= 8, cropBounds.height >= 8 else { return }
+                let pageTransform = page.transform(for: .cropBox)
+                let displayRect = cropBounds.applying(pageTransform).standardized
+                guard displayRect.width >= 8, displayRect.height >= 8 else { return }
+                let scale: CGFloat = 2.0
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = scale
+                format.opaque = true
+                let rendered = UIGraphicsImageRenderer(size: displayRect.size, format: format).image { ctx in
+                    UIColor.white.setFill()
+                    ctx.fill(CGRect(origin: .zero, size: displayRect.size))
+                    ctx.cgContext.saveGState()
+                    ctx.cgContext.translateBy(x: -displayRect.minX, y: displayRect.maxY)
+                    ctx.cgContext.scaleBy(x: 1.0, y: -1.0)
+                    page.draw(with: .cropBox, to: ctx.cgContext)
+                    ctx.cgContext.restoreGState()
+                }
+                let pageNumber = document.index(for: page) + 1
+                onCaptureRegionExcerpt?(rendered, pageNumber)
+            default:
+                break
+            }
         }
 
         func updateSelectionHighlight(_ target: (PDFPage, CGRect)?) {
@@ -275,6 +374,12 @@ struct PDFKitReader: UIViewRepresentable {
             if let tapRecognizer, let view {
                 view.removeGestureRecognizer(tapRecognizer)
             }
+            if let regionPanRecognizer, let view {
+                view.removeGestureRecognizer(regionPanRecognizer)
+            }
+            regionBoxLayer?.removeFromSuperlayer()
+            regionBoxLayer = nil
+            regionPanRecognizer = nil
             selectionBoxLayer?.removeFromSuperlayer()
             selectionBoxLayer = nil
             inkOverlay?.delegate = nil

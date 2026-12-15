@@ -10,6 +10,7 @@ struct IPadLibraryNewDocumentMenu: View {
     let currentFolderURL: URL?
     let onCreateNote: (URL?) -> Void
     let onQuickCapture: () -> Void
+    var onVoiceCapture: (() -> Void)? = nil
     let onCreateHandwritten: (URL?) -> Void
     let onCreateMindMap: (URL?) -> Void
     let onCreateFolder: (URL?) -> Void
@@ -18,10 +19,41 @@ struct IPadLibraryNewDocumentMenu: View {
     let onOpenDocument: (LeafspanDocument) -> Void
     let onShowToast: (String) -> Void
 
+    @State private var showsDailyNotesSheet = false
+
     var body: some View {
         Menu {
+            if isCompact, let onVoiceCapture {
+                Button { onVoiceCapture() } label: {
+                    Label(String(localized: "Voice Note"), systemImage: "mic.fill")
+                }
+                .accessibilityIdentifier("leafspan.library.voiceCapture")
+                Button { onQuickCapture() } label: {
+                    Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
+                }
+                .accessibilityIdentifier("leafspan.library.quickCapture")
+                Divider()
+            }
+            Button {
+                guard let root = workspace.root else { return }
+                let preferChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+                if let result = try? LeafspanDailyNotesStore.openOrCreateDailyNote(
+                    for: Date(), in: root, preferChinese: preferChinese, carryOverUnfinishedTasks: true
+                ) {
+                    let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
+                    if result.created { workspace.refresh(selecting: result.url) }
+                    onOpenDocument(doc)
+                }
+            } label: {
+                Label(String(localized: "Today's Daily Note"), systemImage: "calendar.badge.plus")
+            }
+            .accessibilityIdentifier("leafspan.library.todayDailyNote")
+            Button { showsDailyNotesSheet = true } label: {
+                Label(String(localized: "Daily Notes & Tasks"), systemImage: "checklist")
+            }
+            .accessibilityIdentifier("leafspan.library.dailyNotesAndTasks")
             Button { onCreateNote(currentFolderURL) } label: {
-                Label(String(localized: "New Text Note"), systemImage: "doc.badge.plus")
+                Label(String(localized: "New Note"), systemImage: "doc.badge.plus")
             }
             .accessibilityIdentifier("leafspan.library.newTextNote")
             Menu {
@@ -59,7 +91,7 @@ struct IPadLibraryNewDocumentMenu: View {
             }
             .accessibilityIdentifier("leafspan.library.quickCapture")
             Button { onCreateHandwritten(currentFolderURL) } label: {
-                Label(String(localized: "New Handwritten Note"), systemImage: "pencil.and.scribble")
+                Label(String(localized: "Handwritten Canvas"), systemImage: "pencil.and.scribble")
             }
             .accessibilityIdentifier("leafspan.library.newHandwrittenNote")
             Button { onCreateMindMap(currentFolderURL) } label: {
@@ -95,6 +127,9 @@ struct IPadLibraryNewDocumentMenu: View {
             )
         }
         .accessibilityIdentifier("leafspan.library.newMenu")
+        .sheet(isPresented: $showsDailyNotesSheet) {
+            IPadDailyNotesSheet(onOpenDocument: onOpenDocument)
+        }
     }
 
 
@@ -105,6 +140,7 @@ struct IPadLibraryCompactMoreMenu: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var purchases: LeafspanProPurchases
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let size: CGFloat
     @Binding var showsAppearancePopover: Bool
@@ -120,8 +156,10 @@ struct IPadLibraryCompactMoreMenu: View {
                 Label(String(localized: "Refresh"), systemImage: "arrow.clockwise")
             }
             Divider()
-            Button { showsAppearancePopover = true } label: {
-                Label(String(localized: "Appearance"), systemImage: "textformat.size")
+            if horizontalSizeClass != .compact {
+                Button { showsAppearancePopover = true } label: {
+                    Label(String(localized: "Appearance"), systemImage: "textformat.size")
+                }
             }
             Button { platform.requestWorkspacePicker() } label: {
                 Label(String(localized: "Switch Workspace…"), systemImage: "folder.badge.gearshape")

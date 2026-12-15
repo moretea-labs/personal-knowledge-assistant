@@ -27,6 +27,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var isRestoringWorkspace = false
     @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
     @Published private(set) var markdownDocuments: [LeafspanDocument] = []
+    @Published private(set) var shortNoteDocuments: [LeafspanDocument] = []
+    @Published private(set) var shortNotes: [LeafspanShortNote] = []
     @Published private(set) var handwrittenDocuments: [LeafspanDocument] = []
     @Published private(set) var pdfDocuments: [LeafspanDocument] = []
     @Published private(set) var mindMapDocuments: [LeafspanDocument] = []
@@ -384,6 +386,24 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
         self.modificationDates = summary.mtimes
         self.rebuildDerivedCollections()
+        self.refreshShortNotes()
+    }
+
+    func refreshShortNotes() {
+        let collected = IPadShortNoteService.collectShortNotes(from: markdownDocuments, workspaceRoot: root)
+        self.shortNoteDocuments = collected.documents
+        self.shortNotes = collected.notes
+        IPadShortNoteService.syncWidgetSnapshot(
+            shortNotes: collected.notes,
+            workspaceName: root?.lastPathComponent ?? "Leafspan"
+        )
+    }
+
+    func drainWidgetOutboxIfNeeded() {
+        guard let root else { return }
+        if IPadShortNoteService.drainWidgetOutbox(workspaceRoot: root) > 0 {
+            refresh()
+        }
     }
 
     private func rebuildDerivedCollections() {
@@ -446,13 +466,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             refresh()
             return
         }
-        let parentPath = doc.url.deletingLastPathComponent().standardizedFileURL.path
+        let parentURL = doc.url.deletingLastPathComponent().standardizedFileURL
+        let parentPath = parentURL.path
         let rootPath = root.standardizedFileURL.path
         let updated: [LeafspanDocument]
         if parentPath == rootPath {
             updated = Self.insertingSorted(doc, into: documents)
         } else if let patched = Self.inserting(doc, intoFolderPath: parentPath, in: documents) {
             updated = patched
+        } else if parentURL.deletingLastPathComponent().standardizedFileURL.path == rootPath {
+            let folder = LeafspanDocument(url: parentURL, kind: .folder, children: [doc], modifiedAt: Date())
+            updated = Self.insertingSorted(folder, into: documents)
         } else {
             refresh(selecting: doc.url)
             return
@@ -748,63 +772,27 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         title: String = "",
         tags: [String] = [],
         inDirectory customDir: URL? = nil,
-        openAfterSave: Bool = false
+        openAfterSave: Bool = false,
+        source: String? = nil
     ) -> LeafspanDocument? {
         let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedBody.isEmpty,
-              let root = customDir ?? creationDirectory() else { return nil }
-
-        let cleanedTags = tags
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .map { $0.hasPrefix("#") ? $0 : "#\($0)" }
-        let tagsLine = cleanedTags.isEmpty ? "" : cleanedTags.joined(separator: " ") + "\n\n"
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        let timestamp = formatter.string(from: Date())
+              let targetRoot = customDir ?? creationDirectory() else { return nil }
 
         do {
-            if !trimmedTitle.isEmpty {
-                let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
-                    trimmedTitle,
-                    fallback: String(localized: "Quick Capture")
-                )
-                let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
-                    directory: root,
-                    baseName: safeBase,
-                    pathExtension: "md"
-                )
-                let content = "# \(safeBase)\n\n\(tagsLine)\(trimmedBody)\n"
-                try content.write(to: destination, atomically: true, encoding: .utf8)
-                let created = LeafspanDocument(url: destination, kind: .markdown, modifiedAt: Date())
-                applyLocalInsert(created)
-                if openAfterSave { selectedDocument = created }
-                return created
-            } else {
-                let inboxURL = root.appendingPathComponent("Quick Capture.md")
-                let entry = "## \(timestamp)\n\n\(tagsLine)\(trimmedBody)\n"
-                let existed = FileManager.default.fileExists(atPath: inboxURL.path)
-                let updatedContent: String
-                if existed, let existing = try? String(contentsOf: inboxURL, encoding: .utf8) {
-                    let sep = existing.hasSuffix("\n\n") ? "" : (existing.hasSuffix("\n") ? "\n" : "\n\n")
-                    updatedContent = existing + sep + entry
-                } else {
-                    updatedContent = "# Quick Capture\n\n" + entry
-                }
-                try updatedContent.write(to: inboxURL, atomically: true, encoding: .utf8)
-                let doc: LeafspanDocument
-                if let existingDoc = document(at: inboxURL) {
-                    doc = existingDoc
-                    libraryRevision &+= 1
-                } else {
-                    doc = LeafspanDocument(url: inboxURL, kind: .markdown, modifiedAt: Date())
-                    applyLocalInsert(doc)
-                }
-                if openAfterSave { selectedDocument = doc }
-                return doc
-            }
+            let result = try IPadShortNoteService.createQuickCaptureDocument(
+                body: trimmedBody,
+                title: title,
+                tags: tags,
+                targetDirectory: targetRoot,
+                workspaceRoot: root,
+                source: source
+            )
+            let created = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
+            applyLocalInsert(created)
+            if result.isShortNote { refreshShortNotes() }
+            if openAfterSave { selectedDocument = created }
+            return created
         } catch {
             errorMessage = error.localizedDescription
             return nil

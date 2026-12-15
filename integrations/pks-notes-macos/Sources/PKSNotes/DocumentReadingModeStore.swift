@@ -1,15 +1,23 @@
 import Foundation
+import LeafspanShared
 
 /// Lightweight per-document UI state. Markdown remains the content authority.
 enum DocumentReadingModeStore {
     static let defaultsKey = "LeafspanReadingModeByDocumentV1"
+
+    static func defaultMode(defaults: UserDefaults = .standard) -> ReadingMode {
+        let engine = LeafspanMarkdownEditorEngineMode.restored(
+            from: defaults.string(forKey: LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+        )
+        return engine == .livePreview ? .edit : .read
+    }
 
     static func mode(for identity: String, defaults: UserDefaults = .standard) -> ReadingMode {
         let key = normalizedIdentity(identity)
         guard !key.isEmpty,
               let raw = defaults.dictionary(forKey: defaultsKey)?[key] as? String,
               let mode = ReadingMode(rawValue: raw) else {
-            return .read
+            return defaultMode(defaults: defaults)
         }
         return mode
     }
@@ -48,7 +56,7 @@ enum DocumentReadingModeStore {
         guard !key.isEmpty else { return }
 
         var values = defaults.dictionary(forKey: defaultsKey) ?? [:]
-        if mode == .read {
+        if mode == defaultMode(defaults: defaults) {
             values.removeValue(forKey: key)
         } else {
             values[key] = mode.rawValue

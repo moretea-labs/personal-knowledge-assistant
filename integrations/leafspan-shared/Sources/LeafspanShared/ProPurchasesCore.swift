@@ -190,8 +190,8 @@ public enum LeafspanProAccess {
     public static let tierComparisonRows: [LeafspanProComparisonRow] = [
         LeafspanProComparisonRow(
             id: "markdownWriting",
-            capabilityEN: "Markdown editing, /slash commands, YAML tag editor & Mermaid preview",
-            capabilityZH: "Markdown 写作、/斜杠快捷命令、YAML 标签管理与 Mermaid 预览",
+            capabilityEN: "Live WYSIWYG Markdown, Voice Quick Capture, /slash commands & YAML tags",
+            capabilityZH: "所见即所得编辑、离线语音闪记、/斜杠命令与 YAML 标签管理",
             freeTierEN: "Free Forever",
             freeTierZH: "永久免费",
             proTierEN: "Included",
@@ -240,8 +240,8 @@ public enum LeafspanProAccess {
         ),
         LeafspanProComparisonRow(
             id: "pdfAndLibraries",
-            capabilityEN: "PDF Study Highlights Export & Mac Multi-Folder Full-Text Search",
-            capabilityZH: "PDF 批注汇总导出与 Mac 多目录扩展全文检索",
+            capabilityEN: "PDF Box/Formula Excerpts, Mistake Organizer & Highlights Export",
+            capabilityZH: "PDF 框选公式摘录、错题本联动与批注汇总导出",
             freeTierEN: "—",
             freeTierZH: "—",
             proTierEN: "Pro",

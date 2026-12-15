@@ -72,7 +72,7 @@ struct MarkdownFilePreview: View {
             _document = State(initialValue: LeafspanMarkdownDocumentState())
             _loadedURL = State(initialValue: nil)
         }
-        _mode = State(initialValue: IPadMarkdownMode(sharedMode: initialPresentationMode))
+        _mode = State(initialValue: IPadMarkdownMode.resolvedDefault(sharedMode: initialPresentationMode))
     }
 
     private var headings: [LeafspanMarkdownHeading] {
@@ -167,9 +167,7 @@ struct MarkdownFilePreview: View {
                           launchArgs[spIdx + 1] == url.lastPathComponent {
                     mode = .split
                 } else {
-                    mode = IPadMarkdownMode(
-                        sharedMode: initialPresentationMode
-                    )
+                    mode = IPadMarkdownMode.resolvedDefault(sharedMode: initialPresentationMode)
                 }
                 onPresentationModeChange?(mode.sharedMode)
                 expandedRichBlock = nil
@@ -200,6 +198,10 @@ struct MarkdownFilePreview: View {
                     IPadCloudStatusBadge(url: url)
                     Spacer(minLength: 4)
                     modeSegmentedPill(compact: true)
+                    IPadDictationSummaryButton(theme: appearance.theme, compact: true) { summary in
+                        appendMarkdownSnippet(summary)
+                    }
+                    IPadEditorEngineToggleButton(theme: appearance.theme, compact: true)
                     if document.isDirty {
                         Button {
                             save()
@@ -224,6 +226,10 @@ struct MarkdownFilePreview: View {
             } else if presentation == .document && horizontalSizeClass == .compact {
                 HStack(spacing: 8) {
                     modeSegmentedPill(compact: true)
+                    IPadDictationSummaryButton(theme: appearance.theme, compact: true) { summary in
+                        appendMarkdownSnippet(summary)
+                    }
+                    IPadEditorEngineToggleButton(theme: appearance.theme, compact: true)
                     Spacer(minLength: 4)
                     if mode != .mindMap, !headings.isEmpty {
                         Button {
@@ -268,19 +274,7 @@ struct MarkdownFilePreview: View {
                     .accessibilityLabel(String(localized: "Local Graph"))
                     .accessibilityIdentifier("leafspan.markdown.localGraph")
                     .popover(isPresented: $showsLocalGraph) {
-                        IPadLocalGraphPopover(
-                            centerURL: url,
-                            centerTitle: url.deletingPathExtension().lastPathComponent,
-                            markdown: document.draft,
-                            workspaceRoot: workspace.root,
-                            markdownDocuments: workspace.markdownDocuments,
-                            tagIndex: workspace.tagIndex,
-                            accentColor: appearance.theme.accent,
-                            onSelectPath: { path in
-                                showsLocalGraph = false
-                                workspace.selectDocument(at: URL(fileURLWithPath: path))
-                            }
-                        )
+                        localGraphPopover
                     }
                 }
                 .padding(.horizontal, 14)
@@ -297,6 +291,16 @@ struct MarkdownFilePreview: View {
             if presentation == .document && horizontalSizeClass != .compact {
                 ToolbarItem(placement: .principal) {
                     modeSegmentedPill(compact: horizontalSizeClass == .compact)
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    IPadDictationSummaryButton(theme: appearance.theme, compact: false) { summary in
+                        appendMarkdownSnippet(summary)
+                    }
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    IPadEditorEngineToggleButton(theme: appearance.theme, compact: false)
                 }
 
                 if mode != .mindMap, !headings.isEmpty {
@@ -342,19 +346,7 @@ struct MarkdownFilePreview: View {
                     .accessibilityLabel(String(localized: "Local Graph"))
                     .accessibilityIdentifier("leafspan.markdown.localGraph")
                     .popover(isPresented: $showsLocalGraph) {
-                        IPadLocalGraphPopover(
-                            centerURL: url,
-                            centerTitle: url.deletingPathExtension().lastPathComponent,
-                            markdown: document.draft,
-                            workspaceRoot: workspace.root,
-                            markdownDocuments: workspace.markdownDocuments,
-                            tagIndex: workspace.tagIndex,
-                            accentColor: appearance.theme.accent,
-                            onSelectPath: { path in
-                                showsLocalGraph = false
-                                workspace.selectDocument(at: URL(fileURLWithPath: path))
-                            }
-                        )
+                        localGraphPopover
                     }
                 }
             }
@@ -439,24 +431,14 @@ struct MarkdownFilePreview: View {
         )
     }
 
-    @ViewBuilder
     private var markdownTextEditorView: some View {
-        let draftBinding = Binding(
-            get: { document.draft },
-            set: { document.updateDraft($0) }
+        IPadAdaptiveMarkdownTextEditor(
+            text: Binding(get: { document.draft }, set: { document.updateDraft($0) }),
+            selectionBox: $editorSelectionBox,
+            appearance: appearance,
+            onOpenTags: { showsTagEditor = true },
+            onOpenLink: onOpenLink
         )
-        if #available(iOS 18.0, *) {
-            let selectionBinding = Binding<TextSelection?>(
-                get: { editorSelectionBox as? TextSelection },
-                set: { newValue in
-                    guard (editorSelectionBox as? TextSelection) != newValue else { return }
-                    editorSelectionBox = newValue
-                }
-            )
-            TextEditor(text: draftBinding, selection: selectionBinding)
-        } else {
-            TextEditor(text: draftBinding)
-        }
     }
 
     private var editorSurface: some View {
@@ -481,6 +463,12 @@ struct MarkdownFilePreview: View {
                         canRedo: !markdownRedoStack.isEmpty || undoManager?.canRedo == true,
                         onUndo: { performMarkdownUndo() },
                         onRedo: { performMarkdownRedo() },
+                        onApplyCommand: { cmd in applyMarkdownTransform { IPadMarkdownSnippetHelper.applyCommand(cmd, to: $0, selectionBox: $1) } },
+                        onSmartPaste: {
+                            guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+                            applyMarkdownTransform { IPadMarkdownSnippetHelper.smartPaste(text, into: $0, selectionBox: $1) }
+                        },
+                        onIndent: { outdent in applyMarkdownTransform { IPadMarkdownSnippetHelper.indentList(in: $0, selectionBox: $1, outdent: outdent) } },
                         onInsertSnippet: { appendMarkdownSnippet($0) },
                         onInsertSketch: { insertLinkedSketch() },
                         onShowAssetPicker: { showsAssetPicker = true }
@@ -565,15 +553,27 @@ struct MarkdownFilePreview: View {
     }
 
     private func appendMarkdownSnippet(_ snippet: String) {
+        let r = IPadMarkdownSnippetHelper.insert(snippet: snippet, into: document.draft, selectionBox: editorSelectionBox)
+        applyMarkdownTransform { _, _ in IPadMarkdownSnippetHelper.EditOutput(updated: r.updated, nextSelectionBox: r.nextSelectionBox) }
+    }
+
+    private func applyMarkdownTransform(_ transform: (String, Any?) -> IPadMarkdownSnippetHelper.EditOutput?) {
         let current = document.draft
+        guard let result = transform(current, editorSelectionBox) else { return }
         pushMarkdownUndoSnapshot(current)
-        let result = IPadMarkdownSnippetHelper.insert(
-            snippet: snippet,
-            into: current,
-            selectionBox: editorSelectionBox
-        )
         document.updateDraft(result.updated)
         editorSelectionBox = result.nextSelectionBox
+    }
+
+    private var localGraphPopover: some View {
+        IPadLocalGraphPopover(
+            centerURL: url, centerTitle: url.deletingPathExtension().lastPathComponent,
+            markdown: document.draft, workspaceRoot: workspace.root,
+            markdownDocuments: workspace.markdownDocuments, tagIndex: workspace.tagIndex,
+            accentColor: appearance.theme.accent,
+            onSelectPath: { showsLocalGraph = false; workspace.selectDocument(at: URL(fileURLWithPath: $0)) },
+            onOpenSideBySide: { showsLocalGraph = false; if let doc = workspace.document(at: URL(fileURLWithPath: $0)) { foundation.activateCompanion(doc) } }
+        )
     }
 
     private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {

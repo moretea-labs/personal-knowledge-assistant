@@ -164,14 +164,29 @@ enum NotesMenuEvent {
     static let exportMarkdownHTML = Notification.Name("PKSNotesMenuExportMarkdownHTML")
     static let exportMarkdownPDF = Notification.Name("PKSNotesMenuExportMarkdownPDF")
     static let printMarkdown = Notification.Name("PKSNotesMenuPrintMarkdown")
+    static let voiceQuickCapture = Notification.Name("PKSNotesMenuVoiceQuickCapture")
 }
 
 enum SidebarTab: String, CaseIterable {
     case notes = "Notes"
+    case shortNotes = "Short Notes"
+    case dailyNotes = "Daily Notes"
     case recent = "Recent"
     case favorites = "Favorites"
     case tags = "Tags"
     case search = "Search"
+
+    func localizedTitle(language: AppLanguage) -> String {
+        switch self {
+        case .shortNotes: language.resolved == .simplifiedChinese ? "短笔记" : "Short Notes"
+        case .dailyNotes: language.resolved == .simplifiedChinese ? "每日笔记" : "Daily Notes"
+        case .tags: language.resolved == .simplifiedChinese ? "标签" : "Tags"
+        case .recent: language.text("Recent")
+        case .favorites: language.text("Favorites")
+        case .search: language.text("Search")
+        case .notes: language.text("Notes")
+        }
+    }
 }
 
 enum ReadingMode: String, CaseIterable {

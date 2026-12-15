@@ -16,9 +16,11 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
     let companion: Companion
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @AppStorage("leafspan.ipad.companionSplitRatio") private var splitRatio: Double = 0.54
     @State private var dragStartRatio: Double?
     @State private var isDraggingDivider = false
+    @State private var showsCompanionDrawer = false
 
     init(
         activePane: Binding<IPadCompanionPane>,
@@ -38,56 +40,65 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                if geometry.size.width < splitThreshold {
-                    HStack {
-                        Picker(
-                            String(localized: "Companion View"),
-                            selection: $activePane
-                        ) {
-                            Text(primaryTitle).tag(IPadCompanionPane.primary)
-                            Text(companionTitle).tag(IPadCompanionPane.companion)
+            let isLandscapeCompact = horizontalSizeClass == .compact && geometry.size.width > geometry.size.height && geometry.size.width >= 560
+            let useSideBySide = geometry.size.width >= splitThreshold || isLandscapeCompact
+
+            if useSideBySide {
+                let dividerHitWidth: CGFloat = 14
+                let availableWidth = max(1, geometry.size.width - dividerHitWidth)
+                let clampedRatio = min(max(splitRatio, 0.30), 0.72)
+                let primaryWidth = availableWidth * clampedRatio
+                let companionWidth = availableWidth - primaryWidth
+
+                HStack(spacing: 0) {
+                    primary
+                        .frame(width: primaryWidth, height: geometry.size.height)
+
+                    resizableDivider(totalWidth: availableWidth)
+
+                    companion
+                        .frame(width: companionWidth, height: geometry.size.height)
+                }
+            } else {
+                // Portrait / narrow compact: reading-first single pane, companion opens on demand as a bottom drawer.
+                primary
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottomTrailing) {
+                        Button {
+                            showsCompanionDrawer = true
+                        } label: {
+                            Label(companionTitle, systemImage: "rectangle.bottomhalf.inset.filled")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .frame(maxWidth: 160)
+                                .foregroundStyle(appearance.theme.ink)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.94)))
+                                .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                         }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 320)
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 16)
+                        .padding(.bottom, 16)
+                        .accessibilityLabel(String(localized: "Open Companion"))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(appearance.theme.sidebarCanvas)
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(appearance.theme.hairline)
-                            .frame(height: 0.5)
+                    .sheet(isPresented: $showsCompanionDrawer) {
+                        NavigationStack {
+                            companion
+                                .navigationTitle(companionTitle)
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        Button(String(localized: "Done")) {
+                                            showsCompanionDrawer = false
+                                        }
+                                    }
+                                }
+                        }
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
                     }
-                }
-
-                if geometry.size.width >= splitThreshold {
-                    let dividerHitWidth: CGFloat = 14
-                    let availableWidth = max(1, geometry.size.width - dividerHitWidth)
-                    let clampedRatio = min(max(splitRatio, 0.30), 0.72)
-                    let primaryWidth = availableWidth * clampedRatio
-                    let companionWidth = availableWidth - primaryWidth
-
-                    HStack(spacing: 0) {
-                        primary
-                            .frame(width: primaryWidth, height: geometry.size.height)
-
-                        resizableDivider(totalWidth: availableWidth)
-
-                        companion
-                            .frame(width: companionWidth, height: geometry.size.height)
-                    }
-                } else {
-                    switch activePane {
-                    case .primary:
-                        primary
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    case .companion:
-                        companion
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
             }
         }
         .background(appearance.theme.canvas)

@@ -20,6 +20,39 @@ public struct LeafspanFeatureGuideCard: Identifiable, Equatable, Sendable {
 public enum LeafspanFeatureGuideCatalog {
     public static let cards: [LeafspanFeatureGuideCard] = [
         LeafspanFeatureGuideCard(
+            id: "livePreview",
+            icon: "sparkles.rectangle.stack",
+            titleEN: "Typora Live Preview & Dual-Mode Switch",
+            titleZH: "Typora 所见即所得与经典源码切换",
+            summaryEN: "Write in clean live-rendered Markdown by default—inactive lines hide syntax, the active cursor line reveals markers, checkboxes toggle in place, and YAML folds into a tag bar. Switch to Classic Source & Split in one click.",
+            summaryZH: "默认即时所见即所得渲染：非光标行隐藏语法、光标行轻量显现、原地勾选复选框并折叠 YAML 标签栏；保留「经典源码与分栏」一键无损切换。",
+            badgeEN: "v1.5 New",
+            badgeZH: "v1.5 新增",
+            isPro: false
+        ),
+        LeafspanFeatureGuideCard(
+            id: "voiceQuickCapture",
+            icon: "mic.fill",
+            titleEN: "Offline-First Voice Quick Capture",
+            titleZH: "三端离线语音闪记与口述总结",
+            summaryEN: "Press ⌃⌥Space on Mac for a floating voice HUD, tap Dictate Summary in iPad/iPhone document & PDF toolbars, or hold to speak in iPhone Quick Capture and save in 1 second.",
+            summaryZH: "Mac 支持 ⌃⌥Space 全局悬浮语音闪记，iPad 文档/PDF 工具栏一键口述总结，iPhone 首页与小组件支持 1 秒极速按住说话直存。",
+            badgeEN: "v1.5 New",
+            badgeZH: "v1.5 新增",
+            isPro: false
+        ),
+        LeafspanFeatureGuideCard(
+            id: "pdfStudyLinkage",
+            icon: "doc.viewfinder",
+            titleEN: "PDF Study Linkage, Box Excerpt & Mistakes",
+            titleZH: "PDF 双栏研读、框选摘录与错题本",
+            summaryEN: "Read PDFs side by side with notes or .leafnote canvases, drag-box formulas or problems to insert crisp excerpts with clickable [p.N] backlinks, and collect items into a Mistake Note.",
+            summaryZH: "支持左 PDF + 右笔记/画布双栏对照，框选题目与公式自动带可点击 [p.N] 页码回链，并支持一键加入错题本复盘。",
+            badgeEN: "v1.5 New",
+            badgeZH: "v1.5 新增",
+            isPro: true
+        ),
+        LeafspanFeatureGuideCard(
             id: "slashAndTags",
             icon: "wand.and.stars",
             titleEN: "Slash Commands & Visual YAML Tag Editor",

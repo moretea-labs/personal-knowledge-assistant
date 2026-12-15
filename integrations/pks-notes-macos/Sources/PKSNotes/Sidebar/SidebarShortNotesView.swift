@@ -1,0 +1,473 @@
+import LeafspanShared
+import SwiftUI
+
+/// Self-contained macOS sidebar stream for Short Notes:
+/// instant inline capture, tag filtering, pin/promote, and multi-note merge into a long Markdown note.
+struct SidebarShortNotesView: View {
+    @Environment(\.notesLanguage) private var language
+    @Environment(\.colorScheme) private var colorScheme
+
+    let root: URL?
+    let selectedURL: URL?
+    let theme: NotesTheme
+    let onOpenFile: (URL) -> Void
+    let onPrefetchFile: (URL) -> Void
+    let onWorkspaceMutated: () -> Void
+    let onShowMessage: (String) -> Void
+
+    @State private var entries: [LeafspanShortNoteStore.Entry] = []
+    @State private var isLoading = false
+    @State private var composerText = ""
+    @State private var selectedTag: String?
+    @State private var mergeSelection: Set<URL> = []
+    @State private var isSelectingForMerge = false
+    @State private var reloadNonce = 0
+
+    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f
+    }()
+
+    private var isChinese: Bool {
+        language.resolved == .simplifiedChinese
+    }
+
+    private var allTags: [String] {
+        LeafspanFrontmatterTagEditor.normalizedTags(entries.flatMap { $0.note.tags })
+    }
+
+    private var filteredEntries: [LeafspanShortNoteStore.Entry] {
+        guard let selectedTag else { return entries }
+        return entries.filter { entry in
+            entry.note.tags.contains { $0.caseInsensitiveCompare(selectedTag) == .orderedSame }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            inlineComposer
+
+            if LeafspanShortNoteStore.hasLegacyQuickCapture(in: root) {
+                legacyMigrationBanner
+            }
+
+            if isSelectingForMerge {
+                mergeActionBar
+            }
+
+            if !allTags.isEmpty {
+                tagFilterRow
+            }
+
+            if isLoading && entries.isEmpty {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(isChinese ? "正在读取短笔记…" : "Loading short notes…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            } else if filteredEntries.isEmpty {
+                emptyState
+            } else {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(filteredEntries) { entry in
+                        shortNoteRow(entry)
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+        }
+        .padding(.vertical, 6)
+        .task(id: "\(root?.path ?? ""):\(reloadNonce)") {
+            await loadShortNotes()
+        }
+    }
+
+    private var inlineComposer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextEditor(text: $composerText)
+                .font(.system(size: 12.5))
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 54, maxHeight: 110)
+                .padding(6)
+                .background(
+                    Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(alignment: .topLeading) {
+                    if composerText.isEmpty {
+                        Text(isChinese ? "随手记一条短笔记… 支持 #标签" : "Capture a short note… #tag supported")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .allowsHitTesting(false)
+                    }
+                }
+
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        isSelectingForMerge.toggle()
+                        if !isSelectingForMerge { mergeSelection.removeAll() }
+                    }
+                } label: {
+                    Image(systemName: isSelectingForMerge ? "checkmark.circle.fill" : "doc.on.doc")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isSelectingForMerge ? theme.brandAccent : .secondary)
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge into a long note")
+
+                Button {
+                    NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil)
+                } label: {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.brandAccent)
+                        .frame(width: 24, height: 22)
+                }
+                .buttonStyle(.plain)
+                .help(isChinese ? "语音闪记（⌃⌥Space）" : "Voice Quick Capture (⌃⌥Space)")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    saveInlineShortNote()
+                } label: {
+                    Text(isChinese ? "记一笔" : "Capture")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? Color.primary.opacity(0.08)
+                                : theme.brandAccent,
+                            in: Capsule()
+                        )
+                        .foregroundStyle(
+                            composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? Color.secondary
+                                : Color.white
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(root == nil || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private var mergeActionBar: some View {
+        HStack(spacing: 6) {
+            Text(isChinese ? "已选 \(mergeSelection.count) 条" : "\(mergeSelection.count) selected")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button(isChinese ? "合并为长笔记" : "Merge to Note") {
+                mergeSelectedShortNotes()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.mini)
+            .disabled(mergeSelection.count < 2)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(theme.brandAccent.opacity(colorScheme == .dark ? 0.14 : 0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+    }
+
+    private var legacyMigrationBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.brandAccent)
+            Text(isChinese ? "发现旧版 Quick Capture.md" : "Legacy Quick Capture.md found")
+                .font(.caption)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(isChinese ? "迁移" : "Migrate") {
+                migrateLegacyQuickCapture()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+    }
+
+    private var tagFilterRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(allTags.prefix(12), id: \.self) { tag in
+                    let active = selectedTag?.caseInsensitiveCompare(tag) == .orderedSame
+                    Button {
+                        selectedTag = active ? nil : tag
+                    } label: {
+                        Text("#\(tag)")
+                            .font(.system(size: 11, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? Color.white : .secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                active ? theme.brandAccent : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private func shortNoteRow(_ entry: LeafspanShortNoteStore.Entry) -> some View {
+        let isSelected = selectedURL?.standardizedFileURL == entry.url.standardizedFileURL
+        let isChecked = mergeSelection.contains(entry.url.standardizedFileURL)
+        return LeafspanHoverContainer { isHovered in
+            Button {
+                if isSelectingForMerge {
+                    toggleMergeSelection(entry.url)
+                } else {
+                    onOpenFile(entry.url)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top, spacing: 6) {
+                        if isSelectingForMerge {
+                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 13))
+                                .foregroundStyle(isChecked ? theme.brandAccent : .secondary)
+                                .padding(.top, 1)
+                        }
+                        Text(entry.note.previewText.isEmpty ? entry.note.title : entry.note.previewText)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.primary)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    HStack(spacing: 6) {
+                        if entry.note.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(theme.brandAccent)
+                        }
+                        if entry.note.source == "voice" {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(Self.relativeDateFormatter.localizedString(for: entry.note.createdAt, relativeTo: Date()))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                        Spacer(minLength: 4)
+                        ForEach(entry.note.tags.prefix(2), id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    isSelected || isChecked
+                        ? theme.brandAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
+                        : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04) : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02)),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            entry.note.isPinned ? theme.brandAccent.opacity(0.32) : Color.primary.opacity(0.06),
+                            lineWidth: 0.5
+                        )
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                if hovering { onPrefetchFile(entry.url) }
+            }
+            .contextMenu {
+                shortNoteContextMenu(entry)
+            }
+        }
+        .pointingHandCursor()
+    }
+
+    @ViewBuilder
+    private func shortNoteContextMenu(_ entry: LeafspanShortNoteStore.Entry) -> some View {
+        Button {
+            togglePin(entry)
+        } label: {
+            Label(
+                entry.note.isPinned
+                    ? (isChinese ? "取消置顶" : "Unpin")
+                    : (isChinese ? "置顶" : "Pin"),
+                systemImage: entry.note.isPinned ? "pin.slash" : "pin"
+            )
+        }
+
+        Button {
+            promoteToLongNote(entry)
+        } label: {
+            Label(isChinese ? "转为长笔记" : "Promote to Long Note", systemImage: "arrow.up.doc")
+        }
+
+        Button {
+            isSelectingForMerge = true
+            toggleMergeSelection(entry.url)
+        } label: {
+            Label(isChinese ? "加入合并" : "Select for Merge", systemImage: "doc.on.doc")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            deleteShortNote(entry)
+        } label: {
+            Label(isChinese ? "删除" : "Delete", systemImage: "trash")
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(isChinese ? "暂无短笔记" : "No Short Notes Yet")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(isChinese
+                 ? "在上方输入框随手记录灵感，或由 iPhone/iPad 小组件与语音速记同步而来。支持随时置顶、转为长笔记或多选合并。"
+                 : "Capture fleeting thoughts above or sync from iPhone/iPad widgets and voice capture. Pin, promote, or merge into long notes anytime.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+
+    private func loadShortNotes() async {
+        guard let root else {
+            entries = []
+            return
+        }
+        isLoading = true
+        let scanned = await Task.detached(priority: .userInitiated) {
+            LeafspanShortNoteStore.scanShortNotes(in: root)
+        }.value
+        guard !Task.isCancelled else { return }
+        entries = scanned
+        isLoading = false
+    }
+
+    private func saveInlineShortNote() {
+        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let root, !trimmed.isEmpty else { return }
+        do {
+            _ = try LeafspanShortNoteStore.createShortNote(
+                body: trimmed,
+                source: "macos",
+                workspaceRoot: root
+            )
+            composerText = ""
+            reloadNonce &+= 1
+            onWorkspaceMutated()
+            onShowMessage(isChinese ? "已保存短笔记" : "Saved Short Note")
+        } catch {
+            onShowMessage(error.localizedDescription)
+        }
+    }
+
+    private func togglePin(_ entry: LeafspanShortNoteStore.Entry) {
+        do {
+            let pinned = try LeafspanShortNoteStore.togglePin(at: entry.url)
+            reloadNonce &+= 1
+            onShowMessage(pinned ? (isChinese ? "已置顶" : "Pinned") : (isChinese ? "已取消置顶" : "Unpinned"))
+        } catch {
+            onShowMessage(error.localizedDescription)
+        }
+    }
+
+    private func promoteToLongNote(_ entry: LeafspanShortNoteStore.Entry) {
+        guard let root else { return }
+        do {
+            let newURL = try LeafspanShortNoteStore.promoteToLongNote(at: entry.url, workspaceRoot: root)
+            reloadNonce &+= 1
+            onWorkspaceMutated()
+            onOpenFile(newURL)
+            onShowMessage(isChinese ? "已转为长笔记" : "Promoted to Long Note")
+        } catch {
+            onShowMessage(error.localizedDescription)
+        }
+    }
+
+    private func mergeSelectedShortNotes() {
+        guard let root, mergeSelection.count >= 2 else { return }
+        let selectedURLs = entries
+            .map(\.url)
+            .filter { mergeSelection.contains($0.standardizedFileURL) }
+        guard selectedURLs.count >= 2 else { return }
+        let defaultTitle = isChinese ? "短笔记汇编" : "Short Notes Synthesis"
+        do {
+            let mergedURL = try LeafspanShortNoteStore.mergeToLongNote(
+                urls: selectedURLs,
+                title: defaultTitle,
+                workspaceRoot: root,
+                removeOriginals: false
+            )
+            mergeSelection.removeAll()
+            isSelectingForMerge = false
+            reloadNonce &+= 1
+            onWorkspaceMutated()
+            onOpenFile(mergedURL)
+            onShowMessage(isChinese ? "已合并为长笔记" : "Merged into Long Note")
+        } catch {
+            onShowMessage(error.localizedDescription)
+        }
+    }
+
+    private func deleteShortNote(_ entry: LeafspanShortNoteStore.Entry) {
+        do {
+            try FileManager.default.trashItem(at: entry.url, resultingItemURL: nil)
+            mergeSelection.remove(entry.url.standardizedFileURL)
+            reloadNonce &+= 1
+            onWorkspaceMutated()
+            onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
+        } catch {
+            onShowMessage(error.localizedDescription)
+        }
+    }
+
+    private func migrateLegacyQuickCapture() {
+        guard let root else { return }
+        do {
+            let count = try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
+            if count > 0 {
+                reloadNonce &+= 1
+                onWorkspaceMutated()
+                onShowMessage(isChinese ? "已迁移 \(count) 条短笔记" : "Migrated \(count) short notes")
+            }
+        } catch {
+            onShowMessage(error.localizedDescription)
+        }
+    }
+
+    private func toggleMergeSelection(_ url: URL) {
+        let key = url.standardizedFileURL
+        if mergeSelection.contains(key) {
+            mergeSelection.remove(key)
+        } else {
+            mergeSelection.insert(key)
+        }
+    }
+}

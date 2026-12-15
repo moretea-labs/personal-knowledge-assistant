@@ -22,6 +22,7 @@ struct IPadDocumentHost: View {
     @State private var showingProPaywall = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
     @State private var isPDFStudyNoteActive = false
+    @State private var isCompactChromeVisible = false
 
     private var companionDocument: LeafspanDocument? {
         guard let companionID = foundation.interaction.companionDocumentID,
@@ -122,6 +123,34 @@ struct IPadDocumentHost: View {
         }
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(horizontalSizeClass == .compact && !isCompactChromeVisible ? .hidden : .visible, for: .navigationBar)
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                if horizontalSizeClass == .compact {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isCompactChromeVisible.toggle()
+                    }
+                }
+            }
+        )
+        .overlay(alignment: .topLeading) {
+            if horizontalSizeClass == .compact && !isCompactChromeVisible, let onBackToLibrary {
+                Button {
+                    onBackToLibrary()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(appearance.theme.surface.opacity(0.85)))
+                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 12)
+                .padding(.top, 8)
+                .accessibilityLabel(String(localized: "Back to Library"))
+            }
+        }
         .onChange(of: activeCompanionPane) { _, pane in
             let target: LeafspanWorkspaceFocusedPane = pane == .companion ? .companion : .primary
             if foundation.interaction.companionDocumentID != nil,
@@ -295,16 +324,18 @@ struct IPadDocumentHost: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    showsAppearancePopover.toggle()
-                } label: {
-                    Image(systemName: "textformat.size")
-                }
-                .accessibilityLabel(String(localized: "Appearance"))
-                .popover(isPresented: $showsAppearancePopover) {
-                    IPadAppearancePopover()
-                        .environmentObject(appearance)
-                        .environmentObject(platform)
+                if horizontalSizeClass != .compact {
+                    Button {
+                        showsAppearancePopover.toggle()
+                    } label: {
+                        Image(systemName: "textformat.size")
+                    }
+                    .accessibilityLabel(String(localized: "Appearance"))
+                    .popover(isPresented: $showsAppearancePopover) {
+                        IPadAppearancePopover()
+                            .environmentObject(appearance)
+                            .environmentObject(platform)
+                    }
                 }
 
                 if let document {

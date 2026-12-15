@@ -21,6 +21,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let canRedo: Bool
     let highlightsCount: Int
     let isPDFInkMode: Bool
+    let isRegionExcerptMode: Bool
     let pdfDarkComfort: Bool
     let hasStudyNote: Bool
     let showsStudyNote: Bool
@@ -37,6 +38,8 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let onClearSelection: () -> Void
     let onShowHighlights: () -> Void
     let onToggleInkMode: () -> Void
+    let onToggleRegionExcerpt: () -> Void
+    let onInsertTaskExcerpt: () -> Void
     let onToggleDarkComfort: () -> Void
     let onToggleStudyNote: () -> Void
     let onChooseStudyNote: () -> Void
@@ -44,6 +47,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let onCreateHandwrittenStudyNote: () -> Void
     let onCreateMindMapFromPDF: () -> Void
     let onInsertPageReference: () -> Void
+    let onDictateSummary: (String) -> Void
     @ViewBuilder let searchPopover: () -> SearchPopover
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let highlightsPopover: () -> HighlightsPopover
@@ -57,12 +61,19 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                         divider
                         citeButton
                     }
+                    IPadDictationSummaryButton(
+                        theme: theme,
+                        compact: true,
+                        pageNumber: currentPage,
+                        onInsertSummary: onDictateSummary
+                    )
                     divider
                     searchButton
                     if hasOutlineItems {
                         outlineButton
                     }
                     highlightMenu
+                    regionExcerptButton
                     inkModeButton
                     darkComfortButton
                     divider
@@ -267,6 +278,21 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         }
     }
 
+    private var regionExcerptButton: some View {
+        Button {
+            onToggleRegionExcerpt()
+        } label: {
+            Image(systemName: isRegionExcerptMode ? "crop.rotate" : "crop")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(isRegionExcerptMode ? theme.accent : theme.ink)
+                .frame(width: 38, height: 38)
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("e", modifiers: [.command, .shift])
+        .accessibilityLabel(String(localized: "Box Excerpt"))
+        .accessibilityIdentifier("leafspan.pdf.regionExcerpt")
+    }
+
     private var inkModeButton: some View {
         Button {
             onToggleInkMode()
@@ -327,6 +353,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 onCreateMindMapFromPDF()
             } label: {
                 Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            Button {
+                onInsertTaskExcerpt()
+            } label: {
+                Label(String(localized: "Add as Task"), systemImage: "checklist")
             }
             if hasStudyNote, hasPageReference {
                 Divider()

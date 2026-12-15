@@ -1,4 +1,5 @@
 import SwiftUI
+import LeafspanShared
 import MarkdownUI
 
 /// Native application Settings. Appearance, language and reading style use independent
@@ -12,6 +13,7 @@ struct NotesAppearanceSettings: View {
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
     @State private var installedThemes: [CommunityReadingTheme] = []
     @State private var previewTheme: NotesTheme?
     @State private var themeMessage: String?
@@ -65,6 +67,17 @@ struct NotesAppearanceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("pks-list-presentation-setting")
+            }
+
+            settingsGroup(title: language.text("Markdown Editor")) {
+                Picker(language.text("Editor Engine"), selection: $editorEngineModeRaw) {
+                    Text(language.resolved == .simplifiedChinese ? "所见即所得（默认）" : "Live Preview (Default)")
+                        .tag(LeafspanMarkdownEditorEngineMode.livePreview.rawValue)
+                    Text(language.resolved == .simplifiedChinese ? "经典源码与分栏" : "Classic Source & Split")
+                        .tag(LeafspanMarkdownEditorEngineMode.classicSource.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("pks-editor-engine-setting")
             }
 
             Divider()

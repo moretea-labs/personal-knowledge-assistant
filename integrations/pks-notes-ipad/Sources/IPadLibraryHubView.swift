@@ -23,6 +23,7 @@ struct IPadLibraryHubView: View {
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
     @State private var showsQuickCaptureSheet = false
+    @State private var quickCaptureVoiceMode = false
     @State private var tagEditorTarget: LeafspanDocument? = nil
     @State private var showsFeatureGuide = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
@@ -129,6 +130,7 @@ struct IPadLibraryHubView: View {
         case .all: return workspace.documents
         case .recent: return workspace.recentDocuments
         case .favorites: return workspace.favoriteDocuments
+        case .shortNotes: return workspace.shortNoteDocuments
         case .notes: return workspace.markdownDocuments
         case .handwritten: return workspace.handwrittenDocuments
         case .pdfs: return workspace.pdfDocuments
@@ -249,51 +251,52 @@ struct IPadLibraryHubView: View {
                 .background(appearance.theme.canvas)
                 .overlay(alignment: .bottomTrailing) {
                     if isCompact && !isSelecting {
-                        Button {
-                            showsQuickCaptureSheet = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.system(size: 14, weight: .semibold))
-                                Text(String(localized: "Quick Capture"))
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .foregroundStyle(Color.white)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(appearance.theme.accent)
-                                    .shadow(color: appearance.theme.accent.opacity(0.32), radius: 10, y: 4)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 16)
-                        .accessibilityIdentifier("leafspan.library.quickCaptureFAB")
+                        IPadLibraryQuickCaptureFAB(
+                            onQuickNote: { quickCaptureVoiceMode = false; showsQuickCaptureSheet = true },
+                            onVoiceNote: { quickCaptureVoiceMode = true; showsQuickCaptureSheet = true },
+                            onNewLongNote: { onCreateNote(currentFolder?.url) },
+                            onNewHandwritten: { onCreateHandwritten(currentFolder?.url) }
+                        )
                     }
                 }
         }
         .sheet(isPresented: $showsQuickCaptureSheet) {
             IPadQuickCaptureSheet(
                 suggestedTags: Array(workspace.tagIndex.tags.prefix(8).map(\.name)),
-                onCapture: { text, title, tags, openAfterSave in
+                initialVoiceMode: quickCaptureVoiceMode,
+                onCapture: { text, title, tags, openAfterSave, source in
                     if let doc = workspace.quickCapture(
                         text: text,
                         title: title,
                         tags: tags,
                         inDirectory: currentFolder?.url,
-                        openAfterSave: openAfterSave
+                        openAfterSave: openAfterSave,
+                        source: source
                     ) {
                         if openAfterSave {
                             onOpenDocument(doc)
                         } else {
-                            showShelfToast(String(localized: "Saved to Quick Capture"))
+                            showShelfToast(String(localized: "Saved Short Note"))
                         }
                     }
                 }
             )
             .environmentObject(appearance)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDeepLink)) { note in
+            guard let action = note.object as? LeafspanDeepLinkAction else { return }
+            switch action {
+            case .quickCapture:
+                quickCaptureVoiceMode = false
+                showsQuickCaptureSheet = true
+            case .voiceCapture:
+                quickCaptureVoiceMode = true
+                showsQuickCaptureSheet = true
+            case .shortNotes:
+                selectSection(.shortNotes)
+            case .openDocument:
+                break
+            }
         }
         .sheet(isPresented: $showsFeatureGuide) {
             IPadFeatureGuideView(
@@ -385,6 +388,16 @@ struct IPadLibraryHubView: View {
 
             if isSearchActive {
                 searchResultsShelf
+            } else if selectedSection == .shortNotes && selectedTag == nil && currentFolder == nil {
+                IPadShortNotesFeedView(
+                    isCompact: isCompact,
+                    onOpenDocument: onOpenDocument,
+                    onQuickCapture: { voice in
+                        quickCaptureVoiceMode = voice
+                        showsQuickCaptureSheet = true
+                    },
+                    onShowToast: showShelfToast
+                )
             } else if workspace.isLoadingWorkspace && cachedDisplayedItems.isEmpty {
                 VStack { Spacer(); ProgressView().controlSize(.regular); Spacer() }
                     .frame(maxWidth: .infinity)
@@ -669,7 +682,8 @@ struct IPadLibraryHubView: View {
             isCompact: isCompact,
             currentFolderURL: currentFolder?.url,
             onCreateNote: onCreateNote,
-            onQuickCapture: { showsQuickCaptureSheet = true },
+            onQuickCapture: { quickCaptureVoiceMode = false; showsQuickCaptureSheet = true },
+            onVoiceCapture: { quickCaptureVoiceMode = true; showsQuickCaptureSheet = true },
             onCreateHandwritten: onCreateHandwritten,
             onCreateMindMap: onCreateMindMap,
             onCreateFolder: onCreateFolder,

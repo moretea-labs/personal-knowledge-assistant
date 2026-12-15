@@ -1,0 +1,326 @@
+import Foundation
+
+public enum MarkdownSmartEditing {
+    /// Smart `Return` continuation for Markdown lists, task lists, ordered lists,
+    /// and blockquotes. Returns `nil` for ordinary lines so the native text view
+    /// handles standard newline insertion.
+    public static func continueLineOnReturn(in text: String, selection: NSRange) -> MarkdownEditResult? {
+        guard selection.length == 0 else { return nil }
+        let ns = text as NSString
+        let location = min(max(0, selection.location), ns.length)
+        let lineRange = ns.lineRange(for: NSRange(location: location, length: 0))
+        let rawLine = ns.substring(with: lineRange)
+        let lineEnding = detectedLineEnding(in: rawLine) ?? detectedLineEnding(in: text) ?? "\n"
+        let lineContent = strippingTrailingLineEnding(rawLine)
+        let contentEnd = lineRange.location + (lineContent as NSString).length
+        let offsetInLine = location - lineRange.location
+
+        guard let marker = parseContinuableLine(lineContent) else { return nil }
+        // Only intervene when caret is at or past the end of the marker prefix.
+        guard offsetInLine >= marker.prefixUTF16Length else { return nil }
+
+        // Pressing Return on an empty list/quote item exits the list cleanly.
+        let bodyAfterPrefix = (lineContent as NSString).substring(from: marker.prefixUTF16Length)
+        if bodyAfterPrefix.trimmingCharacters(in: .whitespaces).isEmpty && location == contentEnd {
+            let replaceRange = NSRange(location: lineRange.location, length: (lineContent as NSString).length)
+            let updated = ns.replacingCharacters(in: replaceRange, with: "")
+            return MarkdownEditResult(
+                text: updated,
+                selection: NSRange(location: lineRange.location, length: 0)
+            )
+        }
+
+        let insertion = lineEnding + marker.nextPrefix
+        let updated = ns.replacingCharacters(in: NSRange(location: location, length: 0), with: insertion)
+        let nextCaret = location + (insertion as NSString).length
+        return MarkdownEditResult(
+            text: updated,
+            selection: NSRange(location: nextCaret, length: 0)
+        )
+    }
+
+    /// Indent (`Tab`) or outdent (`Shift+Tab`) Markdown list/task lines in the
+    /// active selection. Returns `nil` when none of the covered lines is a list.
+    public static func indentListLines(
+        in text: String,
+        selection: NSRange,
+        outdent: Bool,
+        indentUnit: String = "  "
+    ) -> MarkdownEditResult? {
+        let ns = text as NSString
+        let safeLoc = min(max(0, selection.location), ns.length)
+        let safeLen = min(max(0, selection.length), ns.length - safeLoc)
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+        let blockRange = ns.lineRange(for: safeRange)
+        let block = ns.substring(with: blockRange)
+
+        var lines: [String] = []
+        var endings: [String] = []
+        var cursor = 0
+        let blockNS = block as NSString
+        while cursor < blockNS.length {
+            let lr = blockNS.lineRange(for: NSRange(location: cursor, length: 0))
+            let raw = blockNS.substring(with: lr)
+            let ending = detectedLineEnding(in: raw) ?? ""
+            lines.append(strippingTrailingLineEnding(raw))
+            endings.append(ending)
+            cursor = NSMaxRange(lr)
+        }
+        if lines.isEmpty { return nil }
+
+        let hasAnyListLine = lines.contains { parseListIndentCandidate($0) }
+        guard hasAnyListLine else { return nil }
+
+        var changed = false
+        var firstDelta = 0
+        var totalDelta = 0
+        var rebuilt = ""
+
+        for idx in lines.indices {
+            let line = lines[idx]
+            let ending = endings[idx]
+            let newLine: String
+            if outdent {
+                if line.hasPrefix("\t") {
+                    newLine = String(line.dropFirst())
+                    changed = true
+                } else if line.hasPrefix(indentUnit) {
+                    newLine = String(line.dropFirst(indentUnit.count))
+                    changed = true
+                } else if line.hasPrefix(" ") {
+                    newLine = String(line.dropFirst())
+                    changed = true
+                } else {
+                    newLine = line
+                }
+            } else {
+                newLine = indentUnit + line
+                changed = true
+            }
+            let delta = (newLine as NSString).length - (line as NSString).length
+            if idx == 0 { firstDelta = delta }
+            totalDelta += delta
+            rebuilt += newLine + ending
+        }
+
+        guard changed else { return nil }
+        let updated = ns.replacingCharacters(in: blockRange, with: rebuilt)
+        let nextSelection: NSRange
+        if safeRange.length == 0 {
+            let shifted = max(blockRange.location, safeRange.location + firstDelta)
+            nextSelection = NSRange(location: min(shifted, (updated as NSString).length), length: 0)
+        } else {
+            let newStart = max(blockRange.location, safeRange.location + firstDelta)
+            let newEnd = max(newStart, NSMaxRange(safeRange) + totalDelta)
+            nextSelection = NSRange(location: newStart, length: newEnd - newStart)
+        }
+        return MarkdownEditResult(text: updated, selection: nextSelection)
+    }
+
+    /// Toggle Markdown task checkboxes (`- [ ] ` <-> `- [x] `) on all lines
+    /// touched by the selection. Returns `nil` if no task line is covered.
+    public static func toggleTaskCompletion(in text: String, selection: NSRange) -> MarkdownEditResult? {
+        let ns = text as NSString
+        let safeLoc = min(max(0, selection.location), ns.length)
+        let safeLen = min(max(0, selection.length), ns.length - safeLoc)
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+        let blockRange = ns.lineRange(for: safeRange)
+        let block = ns.substring(with: blockRange)
+        let blockNS = block as NSString
+
+        var cursor = 0
+        var rebuilt = ""
+        var changed = false
+
+        while cursor < blockNS.length {
+            let lr = blockNS.lineRange(for: NSRange(location: cursor, length: 0))
+            let raw = blockNS.substring(with: lr)
+            let ending = detectedLineEnding(in: raw) ?? ""
+            let line = strippingTrailingLineEnding(raw)
+            if let toggled = togglingTaskMarker(in: line) {
+                rebuilt += toggled + ending
+                changed = true
+            } else {
+                rebuilt += line + ending
+            }
+            cursor = NSMaxRange(lr)
+        }
+
+        guard changed else { return nil }
+        let updated = ns.replacingCharacters(in: blockRange, with: rebuilt)
+        return MarkdownEditResult(text: updated, selection: safeRange)
+    }
+
+    /// Smart paste for Markdown: when non-empty single-line text is selected
+    /// and a valid `http://`/`https://` URL is pasted, wraps the selection as
+    /// `[selected](url)`. Otherwise inserts the pasted text verbatim.
+    public static func smartPaste(_ value: String, into text: String, selection: NSRange) -> MarkdownEditResult {
+        let ns = text as NSString
+        let safeLoc = min(max(0, selection.location), ns.length)
+        let safeLen = min(max(0, selection.length), ns.length - safeLoc)
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+
+        if safeRange.length > 0 {
+            let selected = ns.substring(with: safeRange)
+            let trimmedURL = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isWrappableWebURL(trimmedURL), isWrappableLinkLabel(selected) {
+                let replacement = "[\(selected)](\(trimmedURL))"
+                return MarkdownEditing.insert(replacement, into: text, selection: safeRange)
+            }
+        }
+        return MarkdownEditing.insert(value, into: text, selection: safeRange)
+    }
+
+    // MARK: - Private Helpers
+
+    private struct ContinuableMarker {
+        let prefixUTF16Length: Int
+        let nextPrefix: String
+    }
+
+    private static func parseContinuableLine(_ line: String) -> ContinuableMarker? {
+        let indent = leadingWhitespace(of: line)
+        let rest = String(line.dropFirst(indent.count))
+
+        // Task list: - [ ] , * [x] , + [X]
+        if rest.count >= 6 {
+            let marker = rest.first!
+            if marker == "-" || marker == "*" || marker == "+" {
+                let afterMarker = rest.dropFirst()
+                if afterMarker.hasPrefix(" [ ] ") || afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ") {
+                    let prefix = "\(indent)\(marker) [ ] "
+                    return ContinuableMarker(
+                        prefixUTF16Length: (indent as NSString).length + 6,
+                        nextPrefix: prefix
+                    )
+                }
+            }
+        }
+
+        // Unordered list: - , * , +
+        if rest.hasPrefix("- ") || rest.hasPrefix("* ") || rest.hasPrefix("+ ") {
+            let marker = rest.first!
+            return ContinuableMarker(
+                prefixUTF16Length: (indent as NSString).length + 2,
+                nextPrefix: "\(indent)\(marker) "
+            )
+        }
+
+        // Ordered list: 1. , 12)
+        var digitCount = 0
+        for ch in rest {
+            if ch.isASCII && ch.isNumber {
+                digitCount += 1
+            } else {
+                break
+            }
+        }
+        if digitCount > 0 {
+            let afterDigits = rest.dropFirst(digitCount)
+            if let delim = afterDigits.first, (delim == "." || delim == ")"),
+               afterDigits.dropFirst().hasPrefix(" "),
+               let currentNumber = Int(rest.prefix(digitCount)) {
+                let prefixLen = (indent as NSString).length + digitCount + 2
+                return ContinuableMarker(
+                    prefixUTF16Length: prefixLen,
+                    nextPrefix: "\(indent)\(currentNumber + 1)\(delim) "
+                )
+            }
+        }
+
+        // Blockquote: >
+        if rest.hasPrefix("> ") {
+            return ContinuableMarker(
+                prefixUTF16Length: (indent as NSString).length + 2,
+                nextPrefix: "\(indent)> "
+            )
+        }
+
+        return nil
+    }
+
+    private static func parseListIndentCandidate(_ line: String) -> Bool {
+        let indent = leadingWhitespace(of: line)
+        let rest = String(line.dropFirst(indent.count))
+        if rest.hasPrefix("- ") || rest.hasPrefix("* ") || rest.hasPrefix("+ ") {
+            return true
+        }
+        var digits = 0
+        for ch in rest {
+            if ch.isASCII && ch.isNumber { digits += 1 } else { break }
+        }
+        if digits > 0 {
+            let after = rest.dropFirst(digits)
+            if (after.hasPrefix(". ") || after.hasPrefix(") ")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func togglingTaskMarker(in line: String) -> String? {
+        let indent = leadingWhitespace(of: line)
+        let rest = String(line.dropFirst(indent.count))
+        guard let marker = rest.first, marker == "-" || marker == "*" || marker == "+" else {
+            return nil
+        }
+        let afterMarker = rest.dropFirst()
+        if afterMarker.hasPrefix(" [ ] ") {
+            return "\(indent)\(marker) [x] " + afterMarker.dropFirst(5)
+        }
+        if afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ") {
+            return "\(indent)\(marker) [ ] " + afterMarker.dropFirst(5)
+        }
+        return nil
+    }
+
+    private static func leadingWhitespace(of line: String) -> String {
+        var result = ""
+        for ch in line {
+            if ch == " " || ch == "\t" {
+                result.append(ch)
+            } else {
+                break
+            }
+        }
+        return result
+    }
+
+    private static func detectedLineEnding(in string: String) -> String? {
+        if string.hasSuffix("\r\n") { return "\r\n" }
+        if string.hasSuffix("\n") { return "\n" }
+        if string.hasSuffix("\r") { return "\r" }
+        if string.contains("\r\n") { return "\r\n" }
+        if string.contains("\n") { return "\n" }
+        return nil
+    }
+
+    private static func strippingTrailingLineEnding(_ line: String) -> String {
+        if line.hasSuffix("\r\n") { return String(line.dropLast(2)) }
+        if line.hasSuffix("\n") || line.hasSuffix("\r") { return String(line.dropLast()) }
+        return line
+    }
+
+    private static func isWrappableWebURL(_ value: String) -> Bool {
+        guard !value.isEmpty,
+              !value.contains(where: { $0.isWhitespace || $0.isNewline }),
+              let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host, !host.isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    private static func isWrappableLinkLabel(_ selected: String) -> Bool {
+        let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !selected.contains(where: { $0.isNewline }),
+              !selected.contains("]("),
+              !isWrappableWebURL(trimmed) else {
+            return false
+        }
+        return true
+    }
+}

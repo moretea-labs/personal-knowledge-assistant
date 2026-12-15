@@ -254,6 +254,7 @@ struct IPadLibraryCategoryRail: View {
         case .all: workspace.sectionCounts.all
         case .recent: workspace.recentDocuments.count
         case .favorites: workspace.favoriteDocuments.count
+        case .shortNotes: workspace.shortNoteDocuments.count
         case .notes: workspace.sectionCounts.markdown
         case .handwritten: workspace.sectionCounts.handwritten
         case .pdfs: workspace.sectionCounts.pdfs

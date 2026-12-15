@@ -338,6 +338,7 @@ struct IPadLibraryEmptyShelfView: View {
         }
         switch selectedSection {
         case .all, .notes: return String(localized: "This folder is empty.")
+        case .shortNotes: return String(localized: "No Short Notes Yet")
         case .recent: return String(localized: "No Recent Documents")
         case .favorites: return String(localized: "No Favorites Yet")
         case .handwritten: return String(localized: "No Handwritten Notes Yet")
@@ -404,7 +405,7 @@ struct IPadLibraryEmptyShelfView: View {
                         Label(String(localized: "All Files"), systemImage: "square.grid.2x2")
                     }
                     .buttonStyle(.bordered)
-                case .all, .recent, .notes:
+                case .all, .recent, .notes, .shortNotes:
                     Button { onCreateNote(currentFolder?.url) } label: {
                         Label(String(localized: "New Note"), systemImage: "plus")
                     }

@@ -397,3 +397,130 @@ public enum LeafspanPDFPageReference {
             .replacingOccurrences(of: "]", with: "&#93;")
     }
 }
+
+/// Shared neutral helpers for PDF study linkage: region/diagram box excerpts
+/// and task excerpts with clickable page backlinks (`#page=N`).
+public enum LeafspanPDFStudyHelper {
+    public static func formatRegionExcerptMarkdown(
+        imageRelativePath: String,
+        pdfURL: URL,
+        page: Int,
+        root: URL,
+        asTask: Bool = false
+    ) -> String? {
+        guard let pageRef = LeafspanPDFPageReference.markdown(for: pdfURL, page: page, root: root) else {
+            return nil
+        }
+        let encodedImage = imageRelativePath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? imageRelativePath
+        if asTask {
+            return "- [ ] \(pageRef)\n\n![excerpt](\(encodedImage))\n"
+        }
+        return "> \(pageRef)\n\n![excerpt](\(encodedImage))\n"
+    }
+
+    public static func formatTaskExcerptMarkdown(
+        excerptText: String?,
+        pdfURL: URL,
+        page: Int,
+        root: URL
+    ) -> String? {
+        guard let pageRef = LeafspanPDFPageReference.markdown(for: pdfURL, page: page, root: root) else {
+            return nil
+        }
+        let trimmed = excerptText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            return "- [ ] \(pageRef)\n"
+        }
+        let quoted = trimmed
+            .components(separatedBy: .newlines)
+            .map { "> \($0)" }
+            .joined(separator: "\n")
+        return "- [ ] \(pageRef)\n\(quoted)\n"
+    }
+
+    public static func saveRegionExcerptPNG(
+        _ pngData: Data,
+        pdfURL: URL,
+        page: Int,
+        targetDirectory: URL,
+        root: URL,
+        asTask: Bool = false
+    ) throws -> String? {
+        let assetsDir = targetDirectory.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let allowedChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        let rawStem = pdfURL.deletingPathExtension().lastPathComponent
+        let safeStem = String(rawStem.unicodeScalars.map { allowedChars.contains($0) ? Character($0) : "-" })
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let stemPrefix = safeStem.isEmpty ? "pdf-excerpt" : safeStem
+        let filename = "\(stemPrefix)-p\(page)-\(Int(Date().timeIntervalSince1970)).png"
+        let fileURL = assetsDir.appendingPathComponent(filename)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(pngData, to: fileURL)
+        return formatRegionExcerptMarkdown(
+            imageRelativePath: "assets/\(filename)",
+            pdfURL: pdfURL,
+            page: page,
+            root: root,
+            asTask: asTask
+        )
+    }
+}
+
+
+
+/// Formats dropped workspace files (`.leafnote`, `.md`, `.pdf`, images) into canonical
+/// Markdown embeds (`![[...]]`) or links (`[[...]]` / `[Title](relative/path)`) without
+/// leaking host-absolute paths outside the workspace root.
+public enum LeafspanDropLinkFormatter {
+    private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "svg"]
+
+    public static func formatDroppedFileLinks(
+        _ urls: [URL],
+        relativeTo currentNoteURL: URL?,
+        workspaceRoot: URL?
+    ) -> String? {
+        guard let workspaceRoot else { return nil }
+        let rootURL = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+        let baseDir = currentNoteURL?.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent() ?? rootURL
+
+        var lines: [String] = []
+        for rawURL in urls where rawURL.isFileURL {
+            let fileURL = rawURL.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
+            guard fileURL.path.hasPrefix(rootPrefix) else { continue }
+            let workspaceRel = String(fileURL.path.dropFirst(rootPrefix.count))
+            let ext = fileURL.pathExtension.lowercased()
+            let stem = fileURL.deletingPathExtension().lastPathComponent
+            if ext == "leafnote" {
+                lines.append("![[\(workspaceRel)]]")
+            } else if ext == "md" || ext == "markdown" {
+                let targetNoExt = workspaceRel.hasSuffix(".\(ext)")
+                    ? String(workspaceRel.dropLast(ext.count + 1))
+                    : workspaceRel
+                lines.append("[[\(targetNoExt)]]")
+            } else if ext == "pdf" {
+                let rel = relativePath(from: baseDir, to: fileURL) ?? workspaceRel
+                let encoded = rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel
+                lines.append("[\(stem)](\(encoded))")
+            } else if imageExtensions.contains(ext) {
+                let rel = relativePath(from: baseDir, to: fileURL) ?? workspaceRel
+                let encoded = rel.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rel
+                lines.append("![\(stem)](\(encoded))")
+            }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private static func relativePath(from baseDir: URL, to target: URL) -> String? {
+        let baseParts = baseDir.standardizedFileURL.pathComponents
+        let targetParts = target.standardizedFileURL.pathComponents
+        var common = 0
+        while common < min(baseParts.count, targetParts.count), baseParts[common] == targetParts[common] {
+            common += 1
+        }
+        guard common > 0 else { return nil }
+        let up = Array(repeating: "..", count: baseParts.count - common)
+        let down = Array(targetParts[common...])
+        return (up + down).joined(separator: "/")
+    }
+}

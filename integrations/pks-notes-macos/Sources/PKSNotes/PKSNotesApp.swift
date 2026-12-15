@@ -66,8 +66,10 @@ final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         GlobalSearchController.shared.install()
+        VoiceGlobalHotKeyRegistrar.shared.install()
         markdownKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if MarkdownSlashCommandHandler.handleKeyDown(event, model: self?.notesModel) { return nil }
+            if MarkdownNativeCommand.handleSmartEditingKey(event) { return nil }
             guard let command = MarkdownShortcut.command(for: event),
                   MarkdownNativeCommand.perform(command) else { return event }
             return nil
@@ -75,6 +77,8 @@ final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        VoiceGlobalHotKeyRegistrar.shared.uninstall()
+        VoiceQuickCapturePanelPresenter.dismiss()
         if let markdownKeyMonitor {
             NSEvent.removeMonitor(markdownKeyMonitor)
             self.markdownKeyMonitor = nil
@@ -140,6 +144,10 @@ struct PKSNotesApp: App {
                 .environment(\.notesLanguage, language)
                 .environment(\.locale, language.locale)
         }
+
+        MenuBarExtra(language.resolved == .simplifiedChinese ? "Leafspan 语音闪记" : "Leafspan Voice", systemImage: "mic.fill") {
+            VoiceMenuBarExtraContent(language: language)
+        }
         .commands {
             LeafspanUndoRedoCommands(language: language)
 
@@ -162,6 +170,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newWhiteboard, object: nil)
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
+                Button(language.resolved == .simplifiedChinese ? "悬浮语音闪记" : "Voice Flash Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut(.space, modifiers: [.control, .option])
                 Menu(language.text("Import Mind Map")) {
                     Button(language.text("Import XMind File…")) {
                         NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)
@@ -254,9 +263,13 @@ struct PKSNotesApp: App {
                 Button(language.text("Copy")) { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil) }
                     .keyboardShortcut("c", modifiers: .command)
                 Button(language.text("Paste")) {
-                    NotificationCenter.default.post(name: NotesMenuEvent.paste, object: nil)
+                    MarkdownPasteboardHelper.performMenuPaste()
                 }
                 .keyboardShortcut("v", modifiers: .command)
+                Button(MarkdownPasteboardHelper.pasteAsPlainTextTitle(language: language)) {
+                    MarkdownPasteboardHelper.performPlainTextMenuPaste()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
                 // Replacing the pasteboard group also removes the system Select All item.
                 // Route to the first responder so search, Quick Open, rename and editor
                 // text inputs retain native selection behavior (without changing focus).
@@ -519,6 +532,7 @@ struct NotesWindow: View {
     @State private var showingOutline = false
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
     @AppStorage("LeafspanShowMarkdownToolbar") private var showMarkdownToolbar = true
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
     @State private var showingProUpsell = false
     @State private var quickOpenQuery = ""
     @State private var quickOpenIndex = 0
@@ -742,6 +756,9 @@ struct NotesWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.commandPalette)) { _ in
             guard controlActiveState == .key else { return }
             showingCommandPalette = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.voiceQuickCapture)) { _ in
+            VoiceQuickCapturePanelPresenter.toggle(model: model, language: language, theme: theme)
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.quickOpen)) { _ in
             guard controlActiveState == .key else { return }
@@ -4741,6 +4758,12 @@ struct NotesWindow: View {
                 }
             }
 
+            ToolbarItem(id: "editor-engine-toggle", placement: .primaryAction) {
+                if model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewImage == nil && !model.isTransientExternalDocument {
+                    LeafspanEditorEngineToggleButton(language: language)
+                }
+            }
+
             // The Mind Map toggle changes active state when Read/Edit/Mind Map
             // changes. Keep it in a stable, fixed-size toolbar item as well.
             ToolbarItem(id: "mind-map-toggle", placement: .primaryAction) {
@@ -5389,10 +5412,7 @@ struct NotesWindow: View {
                     if sidebarTab == .notes {
                         workspaceSelector
                     } else {
-                        Text(sidebarTab == .tags
-                             ? (language.resolved == .simplifiedChinese ? "标签" : "Tags")
-                             : language.text(sidebarTab == .recent ? "Recent" :
-                                             sidebarTab == .favorites ? "Favorites" : "Search"))
+                        Text(sidebarTab.localizedTitle(language: language))
                             .font(.system(size: 15, weight: .semibold))
                             .tracking(-0.25)
                             .lineLimit(1)
@@ -5599,18 +5619,25 @@ struct NotesWindow: View {
                         VStack(alignment: .leading, spacing: 2) {
                             savedNoteRows(model.favoriteNotes, emptyMessage: language.text("No favorite notes yet."))
                         }
+                    case .shortNotes:
+                        SidebarShortNotesView(
+                            root: model.root, selectedURL: model.selected, theme: theme,
+                            onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
+                            onPrefetchFile: { model.prefetchFile($0) },
+                            onWorkspaceMutated: { model.refresh() }, onShowMessage: { model.message = $0 }
+                        )
+                    case .dailyNotes:
+                        SidebarDailyNotesView(
+                            root: model.root, selectedURL: model.selected, theme: theme,
+                            onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
+                            onPrefetchFile: { model.prefetchFile($0) },
+                            onWorkspaceMutated: { model.refresh() }, onShowMessage: { model.message = $0 }
+                        )
                     case .tags:
                         SidebarTagsBrowserView(
-                            root: model.root,
-                            selectedURL: model.selected,
-                            theme: theme,
-                            onOpenFile: { note in
-                                searchFieldFocused = false
-                                openFromSidebar(note)
-                            },
-                            onPrefetchFile: { note in
-                                model.prefetchFile(note)
-                            }
+                            root: model.root, selectedURL: model.selected, theme: theme,
+                            onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
+                            onPrefetchFile: { model.prefetchFile($0) }
                         )
                     case .notes:
                         LazyVStack(alignment: .leading, spacing: 2) {
@@ -6335,24 +6362,14 @@ struct NotesWindow: View {
     }
 
     private func handlePaste() {
-        let secondaryTargetNote: URL? = {
-            guard secondaryPane != nil && activePane == .secondary,
-                  let session = secondarySession,
-                  session.readingMode == .edit else { return nil }
-            return session.fileURL
-        }()
+        guard case .imageOnly = MarkdownPasteboardHelper.classify() else {
+            MarkdownPasteboardHelper.performMenuPaste()
+            return
+        }
+        let secondaryTargetNote: URL? = (secondaryPane != nil && activePane == .secondary && secondarySession?.readingMode == .edit) ? secondarySession?.fileURL : nil
         let canPasteToPrimary = model.selected != nil && model.externalBody == nil
         guard (secondaryTargetNote != nil || canPasteToPrimary),
               let textView = MarkdownNativeCommand.activeTextView() else {
-            NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
-            return
-        }
-
-        let pasteboard = NSPasteboard.general
-        let hasImage = pasteboard.data(forType: .png) != nil
-            || pasteboard.data(forType: .tiff) != nil
-            || NSImage(pasteboard: pasteboard) != nil
-        guard hasImage else {
             NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
             return
         }
@@ -8189,14 +8206,22 @@ struct NotesWindow: View {
                         contentWidth: contentWidth
                     )
                 }
-                TextEditor(text: primaryDraftBinding)
-                    .focused($editorFocused)
-                    .font(.system(size: theme.typography.bodySize + fontAdjustment,
-                                  design: theme.typography.design))
-                    .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
-                    .foregroundColor(theme.ink)
-                    .tint(theme.linkColor)
-                    .scrollContentBackground(.hidden)
+                LeafspanAdaptiveMarkdownEditor(
+                    text: primaryDraftBinding, editorFocused: $editorFocused, theme: theme,
+                    fontAdjustment: fontAdjustment, lineAdjustment: lineAdjustment,
+                    onOpenTags: { if let u = model.selected { FileTagEditorWindowPresenter.present(for: u, model: model, language: language) } },
+                    onOpenLink: { link in
+                        if model.openInternalLink(link, relativeTo: model.selected, openResolved: { r, _ in openURLInPane(r.standardizedFileURL, pane: .primary) }) { return true }
+                        return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? NSWorkspace.shared.open(link) : false
+                    },
+                    onConfigureTextView: { tv, sv in
+                        NotesGeometry.configureMarkdownEditorTextView(tv)
+                        if !model.documentIdentity.isEmpty, !model.loadingNote { editorPositionTracker.attach(to: tv, identity: model.documentIdentity) }
+                        syncSplitScrollEnabled(); splitScrollSynchronizer.attachEditor(sv)
+                    },
+                    workspaceRoot: model.root,
+                    currentNoteURL: model.selected
+                )
                     .frame(maxWidth: contentWidth)
                     .padding(.leading, horizontalInset)
                     .padding(.trailing, max(horizontalInset, 28))
@@ -8206,17 +8231,6 @@ struct NotesWindow: View {
                     .padding(.bottom, NotesGeometry.documentInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.canvas)
-                    .background {
-                        EditorTextViewProbe { textView, scrollView in
-                            NotesGeometry.configureMarkdownEditorTextView(textView)
-                            if !model.documentIdentity.isEmpty, !model.loadingNote {
-                                editorPositionTracker.attach(to: textView, identity: model.documentIdentity)
-                            }
-                            syncSplitScrollEnabled()
-                            splitScrollSynchronizer.attachEditor(scrollView)
-                        }
-                        .frame(width: 0, height: 0)
-                    }
                     // Only the blank 20pt page gutter toggles back to Preview.
                     // Double-clicking actual NSTextView text must still select a word.
                     .overlay(alignment: .leading) {

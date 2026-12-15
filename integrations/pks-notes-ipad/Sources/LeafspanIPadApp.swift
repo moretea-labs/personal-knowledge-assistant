@@ -27,6 +27,14 @@ struct LeafspanIPadApp: App {
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     LeafspanResourceGovernor.shared.setBackgrounded(newPhase == .background)
+                    if newPhase == .active {
+                        workspace.drainWidgetOutboxIfNeeded()
+                    }
+                }
+                .onOpenURL { url in
+                    if let action = LeafspanDeepLink.parse(url) {
+                        NotificationCenter.default.post(name: .leafspanDeepLink, object: action)
+                    }
                 }
         }
         .commands {

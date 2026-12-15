@@ -2,7 +2,7 @@ import LeafspanShared
 import SwiftUI
 
 enum IPadLibrarySection: String, CaseIterable, Identifiable {
-    case all, recent, favorites, notes, handwritten, pdfs, mindMaps
+    case all, recent, favorites, shortNotes, notes, handwritten, pdfs, mindMaps
     var id: String { rawValue }
 
     var title: String {
@@ -10,6 +10,7 @@ enum IPadLibrarySection: String, CaseIterable, Identifiable {
         case .all: String(localized: "All Files")
         case .recent: String(localized: "Recent")
         case .favorites: String(localized: "Favorites")
+        case .shortNotes: String(localized: "Short Notes")
         case .notes: String(localized: "Notes")
         case .handwritten: String(localized: "Handwritten")
         case .pdfs: String(localized: "PDFs")
@@ -22,6 +23,7 @@ enum IPadLibrarySection: String, CaseIterable, Identifiable {
         case .all: "square.grid.2x2"
         case .recent: "clock"
         case .favorites: "star"
+        case .shortNotes: "note.text"
         case .notes: "doc.text"
         case .handwritten: "pencil.and.scribble"
         case .pdfs: "doc.richtext"
@@ -30,7 +32,7 @@ enum IPadLibrarySection: String, CaseIterable, Identifiable {
     }
 
     static var primarySections: [IPadLibrarySection] { [.all, .recent, .favorites] }
-    static var typeSections: [IPadLibrarySection] { [.notes, .handwritten, .pdfs, .mindMaps] }
+    static var typeSections: [IPadLibrarySection] { [.shortNotes, .notes, .handwritten, .pdfs, .mindMaps] }
 }
 
 enum IPadLibraryDisplayMode: String {
@@ -298,139 +300,3 @@ struct IPadShelfCardButtonStyle: ButtonStyle {
     }
 }
 
-struct IPadQuickCaptureSheet: View {
-    let suggestedTags: [String]
-    let onCapture: (_ text: String, _ title: String, _ tags: [String], _ openAfterSave: Bool) -> Void
-
-    @EnvironmentObject private var appearance: IPadAppearanceStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var titleText = ""
-    @State private var bodyText = ""
-    @State private var selectedTags: Set<String> = []
-    @FocusState private var bodyFocused: Bool
-
-    private var canSave: Bool {
-        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                TextField(String(localized: "Optional Title (blank appends to Quick Capture.md)"), text: $titleText)
-                    .font(.headline)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(appearance.theme.surface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                    )
-
-                if !suggestedTags.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(suggestedTags, id: \.self) { tag in
-                                let active = selectedTags.contains(tag)
-                                Button {
-                                    if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
-                                } label: {
-                                    Text("#\(tag)")
-                                        .font(.caption.weight(active ? .semibold : .medium))
-                                        .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(
-                                            Capsule(style: .continuous)
-                                                .fill(active ? appearance.theme.accent : appearance.theme.surface)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-
-                ZStack(alignment: .topLeading) {
-                    TextEditor(text: $bodyText)
-                        .font(.body)
-                        .focused($bodyFocused)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(appearance.theme.surface)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                        )
-
-                    if bodyText.isEmpty {
-                        Text(String(localized: "Capture a quick thought, quote, or link…"))
-                            .font(.body)
-                            .foregroundStyle(appearance.theme.mutedInk)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 16)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .frame(minHeight: 150)
-
-                HStack(spacing: 10) {
-                    Button {
-                        onCapture(bodyText, titleText, Array(selectedTags).sorted(), false)
-                        dismiss()
-                    } label: {
-                        Text(String(localized: "Save"))
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(canSave ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.3))
-                            )
-                            .foregroundStyle(Color.white)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSave)
-
-                    Button {
-                        onCapture(bodyText, titleText, Array(selectedTags).sorted(), true)
-                        dismiss()
-                    } label: {
-                        Text(String(localized: "Save & Open"))
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 11)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(appearance.theme.surface)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                            )
-                            .foregroundStyle(canSave ? appearance.theme.ink : appearance.theme.mutedInk)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSave)
-                }
-            }
-            .padding(16)
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Quick Capture"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel")) { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onAppear { bodyFocused = true }
-    }
-}

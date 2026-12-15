@@ -596,3 +596,26 @@ extension IPadPDFDocumentHelpers {
         return removed
     }
 }
+
+
+extension IPadPDFDocumentHelpers {
+    static func formatQuoteBlock(excerpt: String, pdfURL: URL, pageNumber: Int, workspaceRoot: URL?) -> String {
+        let ref: String
+        if let workspaceRoot {
+            ref = LeafspanPDFPageReference.markdown(for: pdfURL, page: pageNumber, root: workspaceRoot) ?? "p.\(pageNumber)"
+        } else {
+            ref = "p.\(pageNumber)"
+        }
+        let cleaned = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? ref : "> \(cleaned)\n\(ref)"
+    }
+
+    static func persistPDFDocument(_ doc: PDFDocument, to targetURL: URL) async -> Bool {
+        let ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
+        if ok {
+            IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
+            IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+        }
+        return ok
+    }
+}
