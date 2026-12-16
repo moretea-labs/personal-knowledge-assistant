@@ -100,6 +100,7 @@
 "Sans" = "Sans";
 "Serif" = "Serif";
 "Rounded" = "Rounded";
+"Small" = "Small";
 "Compact" = "Compact";
 "Comfortable" = "Comfortable";
 "Large" = "Large";
@@ -183,6 +184,7 @@
 "Lasso" = "Lasso";
 "Draw with Finger" = "Draw with Finger";
 "Add Page" = "Add Page";
+"Page" = "Page";
 "Pages" = "Pages";
 "Page %d" = "Page %d";
 "Clear Page" = "Clear Page";
@@ -356,7 +358,6 @@
 "Hachure" = "Hachure";
 "Cross-Hatch" = "Cross-Hatch";
 "Solid" = "Solid";
-"Handwritten" = "Handwritten";
 "Code" = "Code";
 "Sloppiness" = "Sloppiness";
 "Architect" = "Architect";
@@ -431,9 +432,6 @@
 "Open in New Window" = "Open in New Window";
 "Share…" = "Share…";
 "Appearance…" = "Appearance…";
-"Zoom In" = "Zoom In";
-"Zoom Out" = "Zoom Out";
-"Actual Size" = "Actual Size";
 "Could not create PDF export file." = "Could not create PDF export file.";
 "Edit Mind Map" = "Edit Mind Map";
 "Workspace folder could not be found. Choose it again." = "Workspace folder could not be found. Choose it again.";
@@ -457,6 +455,7 @@
 "Removed theme" = "Removed theme";
 "PDF Reading" = "PDF Reading";
 "Auto-enable PDF Dark Mode in Dark Appearance" = "Auto-enable PDF Dark Mode in Dark Appearance";
+"Handwriting" = "Handwriting";
 "Handwriting & Apple Pencil" = "Handwriting & Apple Pencil";
 "Allow Finger Drawing" = "Allow Finger Drawing";
 "Pixel Eraser by Default" = "Pixel Eraser by Default";

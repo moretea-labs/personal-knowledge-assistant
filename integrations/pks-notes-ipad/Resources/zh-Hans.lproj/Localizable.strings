@@ -100,6 +100,7 @@
 "Sans" = "无衬线";
 "Serif" = "衬线体";
 "Rounded" = "圆体";
+"Small" = "小号";
 "Compact" = "紧凑";
 "Comfortable" = "舒适";
 "Large" = "大号";
@@ -183,6 +184,7 @@
 "Lasso" = "套索";
 "Draw with Finger" = "手指书写";
 "Add Page" = "新增一页";
+"Page" = "加页";
 "Pages" = "页面";
 "Page %d" = "第 %d 页";
 "Clear Page" = "清空当前页";
@@ -356,7 +358,6 @@
 "Hachure" = "手绘斜线";
 "Cross-Hatch" = "交叉阴影";
 "Solid" = "实心填充";
-"Handwritten" = "手写体";
 "Code" = "代码体";
 "Sloppiness" = "手绘随性度";
 "Architect" = "工整";
@@ -431,9 +432,6 @@
 "Open in New Window" = "在新窗口中打开";
 "Share…" = "共享…";
 "Appearance…" = "外观与阅读设置…";
-"Zoom In" = "放大字号";
-"Zoom Out" = "缩小字号";
-"Actual Size" = "默认字号";
 "Could not create PDF export file." = "无法创建 PDF 导出文件。";
 "Edit Mind Map" = "编辑思维导图";
 "Workspace folder could not be found. Choose it again." = "找不到工作区文件夹，请重新选择。";
@@ -457,6 +455,7 @@
 "Removed theme" = "已删除主题";
 "PDF Reading" = "PDF 阅读";
 "Auto-enable PDF Dark Mode in Dark Appearance" = "深色外观下自动开启 PDF 暗色护眼";
+"Handwriting" = "手写";
 "Handwriting & Apple Pencil" = "手写与 Apple Pencil";
 "Allow Finger Drawing" = "允许手指书写";
 "Pixel Eraser by Default" = "默认使用像素橡皮擦";
