@@ -103,18 +103,20 @@ struct IPadMindMapPreview: View {
                             onBeginRename: { beginRenameSelectedNode() }
                         )
                     } else {
-                        canvas(viewport: geometry.size)
-                            .onAppear {
-                                fitIfNeeded(viewport: geometry.size)
-                            }
-                            .onChange(of: layout) { _, _ in
-                                fitIfNeeded(viewport: geometry.size)
-                            }
-                            .onChange(of: geometry.size) { _, size in
-                                if !didFitCurrentLayout {
-                                    fitIfNeeded(viewport: size)
+                        GeometryReader { canvasGeometry in
+                            canvas(viewport: canvasGeometry.size)
+                                .onAppear {
+                                    fitIfNeeded(viewport: canvasGeometry.size)
                                 }
-                            }
+                                .onChange(of: layout) { _, _ in
+                                    fitIfNeeded(viewport: canvasGeometry.size)
+                                }
+                                .onChange(of: canvasGeometry.size) { _, size in
+                                    if !didFitCurrentLayout {
+                                        fitIfNeeded(viewport: size)
+                                    }
+                                }
+                        }
                     }
                 }
             } else {

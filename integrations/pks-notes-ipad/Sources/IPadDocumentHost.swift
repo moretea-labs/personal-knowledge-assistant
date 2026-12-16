@@ -335,8 +335,32 @@ struct IPadDocumentHost: View {
                                 switchAdjacentOpenTab(step: value.translation.width < 0 ? 1 : -1)
                             }
                     )
-                    .popover(isPresented: $showsDocumentSwitcher, arrowEdge: .top) {
+                    .popover(
+                        isPresented: Binding(
+                            get: { horizontalSizeClass != .compact && showsDocumentSwitcher },
+                            set: { showsDocumentSwitcher = $0 }
+                        ),
+                        arrowEdge: .top
+                    ) {
                         documentSwitcherPopover(current: document)
+                    }
+                    .sheet(
+                        isPresented: Binding(
+                            get: { horizontalSizeClass == .compact && showsDocumentSwitcher },
+                            set: { showsDocumentSwitcher = $0 }
+                        )
+                    ) {
+                        NavigationStack {
+                            documentSwitcherPopover(current: document)
+                                .navigationTitle(String(localized: "Documents"))
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        Button(String(localized: "Done")) { showsDocumentSwitcher = false }
+                                    }
+                                }
+                        }
+                        .presentationDetents([.medium, .large])
                     }
                 }
             }
