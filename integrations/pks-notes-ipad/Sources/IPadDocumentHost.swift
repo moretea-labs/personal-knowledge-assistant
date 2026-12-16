@@ -42,6 +42,14 @@ struct IPadDocumentHost: View {
         workspace.flattenedOpenableDocuments.filter { $0.id != document?.id }
     }
 
+    private var hidesCompactPDFChrome: Bool {
+        horizontalSizeClass == .compact
+            && document?.kind == .pdf
+            && !isCompactChromeVisible
+            && !isPDFStudyNoteActive
+            && !foundation.isSplit
+    }
+
     var body: some View {
         Group {
             if let document,
@@ -128,9 +136,9 @@ struct IPadDocumentHost: View {
         }
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(horizontalSizeClass == .compact && document?.kind == .pdf && !isCompactChromeVisible ? .hidden : .visible, for: .navigationBar)
+        .toolbar(hidesCompactPDFChrome ? .hidden : .visible, for: .navigationBar)
         .overlay(alignment: .topLeading) {
-            if horizontalSizeClass == .compact && document?.kind == .pdf && !isCompactChromeVisible, let onBackToLibrary {
+            if hidesCompactPDFChrome, let onBackToLibrary {
                 Button {
                     onBackToLibrary()
                 } label: {
@@ -275,7 +283,7 @@ struct IPadDocumentHost: View {
                     .accessibilityIdentifier("leafspan.host.backToLibrary")
                 }
 
-                if foundation.isSplit && !(document?.kind == .pdf && isPDFStudyNoteActive) {
+                if horizontalSizeClass != .compact && foundation.isSplit && !(document?.kind == .pdf && isPDFStudyNoteActive) {
                     if let currentDoc = document, let compDoc = companionDocument {
                         Button {
                             isPDFStudyNoteActive = false
@@ -398,6 +406,17 @@ struct IPadDocumentHost: View {
                                 Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
                             }
                             if foundation.isSplit {
+                                if horizontalSizeClass == .compact,
+                                   !(document.kind == .pdf && isPDFStudyNoteActive),
+                                   let compDoc = companionDocument {
+                                    Button {
+                                        isPDFStudyNoteActive = false
+                                        workspace.selectedDocument = compDoc
+                                        foundation.activateCompanion(document)
+                                    } label: {
+                                        Label(String(localized: "Swap Panes"), systemImage: "arrow.left.arrow.right")
+                                    }
+                                }
                                 Button(role: .destructive) {
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                                         foundation.activateCompanion(nil)
