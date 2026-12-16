@@ -25,15 +25,8 @@ struct IPadLibraryNewDocumentMenu: View {
                 Label(String(localized: "New Note"), systemImage: "doc.badge.plus")
             }
             .accessibilityIdentifier("leafspan.library.newTextNote")
-            Menu {
-                if workspace.availableTemplates.isEmpty {
-                    Button {
-                        workspace.seedStarterTemplates()
-                        onShowToast(String(localized: "Created starter templates in Templates/"))
-                    } label: {
-                        Label(String(localized: "Create Starter Templates"), systemImage: "doc.on.doc")
-                    }
-                } else {
+            if !workspace.availableTemplates.isEmpty {
+                Menu {
                     ForEach(workspace.availableTemplates) { template in
                         Button {
                             if let doc = workspace.createNoteFromTemplate(template, inDirectory: currentFolderURL) {
@@ -43,21 +36,14 @@ struct IPadLibraryNewDocumentMenu: View {
                             Label(template.name, systemImage: "doc.text")
                         }
                     }
-                    Divider()
-                    Button {
-                        workspace.seedStarterTemplates()
-                        onShowToast(String(localized: "Created starter templates in Templates/"))
-                    } label: {
-                        Label(String(localized: "Add Starter Templates"), systemImage: "doc.on.doc")
-                    }
+                } label: {
+                    Label(String(localized: "New from Template"), systemImage: "doc.on.doc")
                 }
-            } label: {
-                Label(String(localized: "New from Template"), systemImage: "doc.on.doc")
+                .accessibilityIdentifier("leafspan.library.newFromTemplate")
             }
-            .accessibilityIdentifier("leafspan.library.newFromTemplate")
             if !isCompact {
                 Button { onQuickCapture() } label: {
-                    Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
+                    Label(String(localized: "Quick Note"), systemImage: "bolt.fill")
                 }
                 .accessibilityIdentifier("leafspan.library.quickCapture")
             }

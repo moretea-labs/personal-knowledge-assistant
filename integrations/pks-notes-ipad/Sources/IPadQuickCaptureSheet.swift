@@ -16,7 +16,6 @@ struct IPadQuickCaptureSheet: View {
     @State private var selectedTags: Set<String> = []
     @State private var showsTagPicker = false
     @State private var usedVoice = false
-    @State private var isHoldToTalkActive = false
     @State private var voiceStartTask: Task<Void, Never>?
     @FocusState private var bodyFocused: Bool
 
@@ -84,7 +83,6 @@ struct IPadQuickCaptureSheet: View {
             }
         }
         .onDisappear {
-            isHoldToTalkActive = false
             voiceStartTask?.cancel()
             voiceStartTask = nil
             voiceEngine.stopRecording()
@@ -240,64 +238,7 @@ struct IPadQuickCaptureSheet: View {
             .buttonStyle(.plain)
             .disabled(!canSave)
             }
-            if isHoldToTalkActive || !voiceEngine.isListeningOrPaused {
-                holdToTalkBar
-            }
         }
-    }
-
-    private var holdToTalkBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: isHoldToTalkActive ? "waveform.circle.fill" : "mic.circle.fill")
-                .font(.system(size: 18, weight: .semibold))
-            Text(
-                isHoldToTalkActive
-                    ? String(localized: "Release to Save Instantly…")
-                    : String(localized: "Hold to Speak & Save")
-            )
-            .font(.subheadline.weight(.semibold))
-        }
-        .foregroundStyle(isHoldToTalkActive ? Color.white : appearance.theme.accent)
-        .frame(maxWidth: .infinity)
-        .frame(height: 44)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isHoldToTalkActive ? Color.red : appearance.theme.accent.opacity(0.12))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard !isHoldToTalkActive, !voiceEngine.isListeningOrPaused else { return }
-                    isHoldToTalkActive = true
-                    usedVoice = true
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    voiceStartTask?.cancel()
-                    voiceStartTask = Task {
-                        await voiceEngine.startRecording(existingText: bodyText) { updated in
-                            bodyText = updated
-                        }
-                        if !isHoldToTalkActive && voiceEngine.isListeningOrPaused {
-                            voiceEngine.stopRecording()
-                        }
-                    }
-                }
-                .onEnded { _ in
-                    guard isHoldToTalkActive else { return }
-                    isHoldToTalkActive = false
-                    let pendingStart = voiceStartTask
-                    Task { @MainActor in
-                        await pendingStart?.value
-                        await voiceEngine.finishRecording()
-                        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            saveAndDismiss(openAfterSave: false)
-                        }
-                    }
-                }
-        )
-        .accessibilityLabel(String(localized: "Hold to Speak and Save"))
-        .accessibilityIdentifier("leafspan.quickCapture.holdToTalk")
     }
 
     private func saveAndDismiss(openAfterSave: Bool) {
@@ -368,7 +309,7 @@ struct IPadLibraryQuickCaptureFAB: View {
                     Label(String(localized: "Voice Note"), systemImage: "mic.fill")
                 }
                 Button(action: onQuickNote) {
-                    Label(String(localized: "Quick Short Note"), systemImage: "bolt.fill")
+                    Label(String(localized: "Quick Note"), systemImage: "bolt.fill")
                 }
                 Divider()
                 Button(action: onNewLongNote) {

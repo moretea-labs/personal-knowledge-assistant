@@ -5425,21 +5425,13 @@ struct NotesWindow: View {
                         Button(language.text("New Note"), systemImage: "square.and.pencil") {
                             beginNewNote()
                         }
-                        Menu(language.resolved == .simplifiedChinese ? "从模板新建" : "New from Template", systemImage: "doc.on.doc") {
-                            let templates = workspaceTemplates
-                            if templates.isEmpty {
-                                Button(language.resolved == .simplifiedChinese ? "创建示例模板 (Templates/)" : "Create Starter Templates (Templates/)") {
-                                    seedStarterTemplatesInWorkspace()
-                                }
-                            } else {
+                        let templates = workspaceTemplates
+                        if !templates.isEmpty {
+                            Menu(language.resolved == .simplifiedChinese ? "从模板新建" : "New from Template", systemImage: "doc.on.doc") {
                                 ForEach(templates) { template in
                                     Button(template.name) {
                                         createNoteFromTemplateInWorkspace(template)
                                     }
-                                }
-                                Divider()
-                                Button(language.resolved == .simplifiedChinese ? "补充示例模板" : "Add Starter Templates") {
-                                    seedStarterTemplatesInWorkspace()
                                 }
                             }
                         }

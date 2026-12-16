@@ -44,9 +44,21 @@ enum IPadLiveMarkdownStyler {
 
         applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
 
+        let nsText = textStorage.string as NSString
+        var activeCodeLanguage: String? = nil
+
         for line in doc.lines where line.kind != .frontmatter {
             let isActive = line.isActive(selection: selection)
-            applyLineStyle(line, to: textStorage, isActive: isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+            applyLineStyle(
+                line,
+                to: textStorage,
+                nsText: nsText,
+                activeCodeLanguage: &activeCodeLanguage,
+                isActive: isActive,
+                theme: theme,
+                monoFont: monoFont,
+                hiddenFont: hiddenFont
+            )
             for span in line.inlineSpans {
                 applyInlineSpan(span, to: textStorage, isActiveLine: isActive, theme: theme, hiddenFont: hiddenFont, monoFont: monoFont)
             }
@@ -78,6 +90,8 @@ enum IPadLiveMarkdownStyler {
     private static func applyLineStyle(
         _ line: LeafspanLiveMarkdownLine,
         to storage: NSTextStorage,
+        nsText: NSString,
+        activeCodeLanguage: inout String?,
         isActive: Bool,
         theme: IPadLiveMarkdownTheme,
         monoFont: UIFont,
@@ -109,11 +123,49 @@ enum IPadLiveMarkdownStyler {
             storage.addAttributes([.paragraphStyle: p, .foregroundColor: theme.mutedInkColor], range: line.lineRange)
             hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
         case .codeFence:
-            storage.addAttributes([
-                .font: monoFont,
-                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.45),
-                .backgroundColor: theme.codeBackgroundColor
-            ], range: line.lineRange)
+            let rawLine = nsText.substring(with: line.lineRange)
+            let isOpeningFence = (activeCodeLanguage == nil)
+            if isOpeningFence {
+                activeCodeLanguage = parseFenceLanguage(from: rawLine)
+            } else {
+                activeCodeLanguage = nil
+            }
+            if isActive {
+                storage.addAttributes([
+                    .font: monoFont,
+                    .foregroundColor: theme.syntaxRevealColor,
+                    .backgroundColor: theme.codeBackgroundColor
+                ], range: line.lineRange)
+            } else if isOpeningFence, let langRange = fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
+                let badgeFont = UIFont.monospacedSystemFont(ofSize: max(10, theme.bodyFontSize - 4), weight: .semibold)
+                let p = NSMutableParagraphStyle()
+                p.firstLineHeadIndent = 10
+                p.headIndent = 10
+                p.paragraphSpacingBefore = 6
+                p.paragraphSpacing = 2
+                storage.addAttributes([
+                    .font: hiddenFont,
+                    .foregroundColor: UIColor.clear,
+                    .backgroundColor: theme.codeBackgroundColor,
+                    .paragraphStyle: p
+                ], range: line.lineRange)
+                storage.addAttributes([
+                    .font: badgeFont,
+                    .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
+                ], range: langRange)
+            } else {
+                let p = NSMutableParagraphStyle()
+                p.minimumLineHeight = 0.01
+                p.maximumLineHeight = 0.01
+                p.lineSpacing = 0
+                p.paragraphSpacing = isOpeningFence ? 2 : 6
+                p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
+                storage.addAttributes([
+                    .font: hiddenFont,
+                    .foregroundColor: UIColor.clear,
+                    .paragraphStyle: p
+                ], range: line.lineRange)
+            }
         case .codeBlockBody:
             let p = NSMutableParagraphStyle()
             p.lineSpacing = max(2, theme.lineSpacing * 0.45)
@@ -125,6 +177,13 @@ enum IPadLiveMarkdownStyler {
                 .backgroundColor: theme.codeBackgroundColor,
                 .paragraphStyle: p
             ], range: line.lineRange)
+            applyCodeSyntaxHighlighting(
+                in: storage,
+                nsText: nsText,
+                lineRange: line.lineRange,
+                language: activeCodeLanguage ?? "",
+                theme: theme
+            )
         case .mathBlockDelimiter:
             storage.addAttributes([
                 .font: monoFont,
@@ -297,6 +356,130 @@ enum IPadLiveMarkdownStyler {
             }
             storage.addAttributes(attrs, range: label)
             styleMarker(lead); styleMarker(trail)
+        }
+    }
+
+    private static let codeKeywords: Set<String> = [
+        "func", "let", "var", "struct", "class", "enum", "protocol", "extension",
+        "import", "return", "if", "else", "guard", "switch", "case", "default",
+        "for", "while", "in", "break", "continue", "async", "await", "throws",
+        "try", "catch", "private", "public", "static", "final", "self", "nil",
+        "true", "false", "init", "def", "from", "as", "with", "None", "True",
+        "False", "const", "function", "export", "interface", "type", "new", "null",
+        "fn", "pub", "mut", "match", "impl", "package", "go", "defer", "select",
+        "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
+        "flowchart", "graph", "subgraph", "end", "sequenceDiagram", "classDiagram",
+        "stateDiagram", "erDiagram", "gantt", "participant", "actor"
+    ]
+    private static let hashCommentLanguages: Set<String> = [
+        "py", "python", "sh", "bash", "zsh", "yaml", "yml", "toml", "ruby"
+    ]
+    private static let numberRegex = try? NSRegularExpression(pattern: "\\b\\d+(?:\\.\\d+)?\\b")
+    private static let wordRegex = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]*\\b")
+    private static let stringRegex = try? NSRegularExpression(pattern: "\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'")
+    private static let slashCommentRegex = try? NSRegularExpression(pattern: "//[^\\n]*")
+    private static let hashCommentRegex = try? NSRegularExpression(pattern: "#[^\\n]*")
+    private static let mermaidCommentRegex = try? NSRegularExpression(pattern: "%%[^\\n]*")
+
+    private static let liveCodeStringColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.54, green: 0.82, blue: 0.56, alpha: 1)
+            : UIColor(red: 0.16, green: 0.50, blue: 0.25, alpha: 1)
+    }
+    private static let liveCodeNumberColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.88, green: 0.68, blue: 0.42, alpha: 1)
+            : UIColor(red: 0.68, green: 0.38, blue: 0.10, alpha: 1)
+    }
+
+    private static func parseFenceLanguage(from rawLine: String) -> String {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = trimmed.drop(while: { $0 == "`" || $0 == "~" })
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map { String($0).lowercased() } ?? ""
+    }
+
+    private static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
+        let ns = rawLine as NSString
+        var idx = 0
+        while idx < ns.length {
+            let ch = ns.character(at: idx)
+            if ch == 32 || ch == 9 || ch == 96 || ch == 126 { // space, tab, `, ~
+                idx += 1
+            } else {
+                break
+            }
+        }
+        var end = ns.length
+        while end > idx {
+            let ch = ns.character(at: end - 1)
+            if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+                end -= 1
+            } else {
+                break
+            }
+        }
+        guard end > idx else { return nil }
+        return NSRange(location: lineLocation + idx, length: end - idx)
+    }
+
+    private static func applyCodeSyntaxHighlighting(
+        in storage: NSTextStorage,
+        nsText: NSString,
+        lineRange: NSRange,
+        language: String,
+        theme: IPadLiveMarkdownTheme
+    ) {
+        guard lineRange.length > 0, lineRange.length <= 2_000 else { return }
+        let lineString = nsText.substring(with: lineRange)
+        let localFull = NSRange(location: 0, length: (lineString as NSString).length)
+
+        if let numberRegex {
+            for match in numberRegex.matches(in: lineString, range: localFull) {
+                storage.addAttribute(
+                    .foregroundColor,
+                    value: liveCodeNumberColor,
+                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
+                )
+            }
+        }
+        if let wordRegex {
+            let localNS = lineString as NSString
+            for match in wordRegex.matches(in: lineString, range: localFull) where codeKeywords.contains(localNS.substring(with: match.range)) {
+                storage.addAttribute(
+                    .foregroundColor,
+                    value: theme.accentColor,
+                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
+                )
+            }
+        }
+        if let stringRegex {
+            for match in stringRegex.matches(in: lineString, range: localFull) {
+                storage.addAttribute(
+                    .foregroundColor,
+                    value: liveCodeStringColor,
+                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
+                )
+            }
+        }
+        let commentRegex: NSRegularExpression?
+        if language == "mermaid" {
+            commentRegex = mermaidCommentRegex
+        } else if hashCommentLanguages.contains(language) {
+            commentRegex = hashCommentRegex
+        } else {
+            commentRegex = slashCommentRegex
+        }
+        if let commentRegex {
+            for match in commentRegex.matches(in: lineString, range: localFull) {
+                storage.addAttribute(
+                    .foregroundColor,
+                    value: theme.mutedInkColor,
+                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
+                )
+            }
         }
     }
 
