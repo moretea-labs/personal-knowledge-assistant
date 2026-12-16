@@ -7827,75 +7827,43 @@ struct NotesWindow: View {
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
         let baseName = isChinese ? "\(pdfStem) 批注汇总" : "\(pdfStem) Highlights"
         let folder = pdf.deletingLastPathComponent()
-        var candidate = folder.appendingPathComponent("\(baseName).md")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent("\(baseName) \(suffix).md")
-            suffix += 1
-        }
-        do {
-            try markdown.write(to: candidate, atomically: true, encoding: .utf8)
+        Task {
+            let candidate = await Task.detached(priority: .userInitiated) { () -> URL? in
+                var dest = folder.appendingPathComponent("\(baseName).md"); var suffix = 2
+                while FileManager.default.fileExists(atPath: dest.path) { dest = folder.appendingPathComponent("\(baseName) \(suffix).md"); suffix += 1 }
+                return (try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: dest)) != nil ? dest : nil
+            }.value
+            guard let candidate else { return }
             model.refresh()
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
-                model.openStudyNote(candidate)
-                showingMindMap = false
-                compactStudyShowsStudyPane = true
+                model.openStudyNote(candidate); showingMindMap = false; compactStudyShowsStudyPane = true
                 setReadingMode(.read, identity: candidate.path)
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                    syncPDFOverlays()
-                }
-            } else {
-                activePane = .primary
-                model.openFile(candidate)
-            }
-        } catch {
-            return
+                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays()
+            } else { activePane = .primary; model.openFile(candidate) }
         }
     }
 
     private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
-        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
-        guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF,
-              let root = model.root,
-              let document = PDFDocument(url: pdf) else { return }
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { showingProUpsell = true; return }
+        guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
-        let projected = LeafspanPDFMindMapProjector.project(
-            document: document,
-            pdfURL: pdf,
-            workspaceRoot: root
-        )
-
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
         let baseName = isChinese ? "\(pdfStem) 思维导图" : "\(pdfStem) - Mind Map"
         let folder = pdf.deletingLastPathComponent()
-        var candidate = folder.appendingPathComponent("\(baseName).md")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent("\(baseName) \(suffix).md")
-            suffix += 1
-        }
-        do {
-            try projected.markdown.write(to: candidate, atomically: true, encoding: .utf8)
+        Task {
+            let candidate = await Task.detached(priority: .userInitiated) { () -> URL? in
+                guard let document = PDFDocument(url: pdf) else { return nil }
+                let projected = LeafspanPDFMindMapProjector.project(document: document, pdfURL: pdf, workspaceRoot: root)
+                var dest = folder.appendingPathComponent("\(baseName).md"); var suffix = 2
+                while FileManager.default.fileExists(atPath: dest.path) { dest = folder.appendingPathComponent("\(baseName) \(suffix).md"); suffix += 1 }
+                return (try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(projected.markdown.utf8), to: dest)) != nil ? dest : nil
+            }.value
+            guard let candidate else { return }
             model.refresh()
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
-                model.openStudyNote(candidate)
-                showingMindMap = true
-                compactStudyShowsStudyPane = true
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                    syncPDFOverlays()
-                }
-            } else {
-                activePane = .primary
-                model.openFile(candidate)
-                showingMindMap = true
-            }
-        } catch {
-            return
+                model.openStudyNote(candidate); showingMindMap = true; compactStudyShowsStudyPane = true
+                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays()
+            } else { activePane = .primary; model.openFile(candidate); showingMindMap = true }
         }
     }
 
