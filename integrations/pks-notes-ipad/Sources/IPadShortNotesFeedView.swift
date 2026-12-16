@@ -21,26 +21,32 @@ struct IPadShortNotesFeedView: View {
     }()
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                if showsLegacyMigrationBanner {
-                    legacyMigrationBanner
-                }
+        VStack(spacing: 0) {
+            if isSelectingForMerge {
+                mergeActionBar
+                    .padding(.horizontal, isCompact ? 16 : 24)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+            }
 
-                if isSelectingForMerge {
-                    mergeActionBar
-                }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if showsLegacyMigrationBanner {
+                        legacyMigrationBanner
+                    }
 
-                if workspace.shortNotes.isEmpty {
-                    emptyStateView
-                } else {
-                    ForEach(workspace.shortNotes) { note in
-                        shortNoteCard(note)
+                    if workspace.shortNotes.isEmpty {
+                        emptyStateView
+                    } else {
+                        ForEach(workspace.shortNotes) { note in
+                            shortNoteCard(note)
+                        }
                     }
                 }
+                .padding(.horizontal, isCompact ? 16 : 24)
+                .padding(.top, 14)
+                .padding(.bottom, isCompact ? 88 : 24)
             }
-            .padding(.horizontal, isCompact ? 16 : 24)
-            .padding(.vertical, 14)
         }
         .background(appearance.theme.canvas)
         .task(id: workspace.root) {
