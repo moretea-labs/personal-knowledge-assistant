@@ -105,6 +105,7 @@ final class PDFAnnotationStore: ObservableObject {
     @Published private(set) var annotationsByPDF: [String: [PDFStudyAnnotation]] = [:]
     @Published private(set) var embeddedByPDF: [String: [PDFStudyAnnotation]] = [:]
     private var loadedRootPath: String?
+    private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
 
     private struct StorageEnvelope: Codable {
@@ -133,24 +134,40 @@ final class PDFAnnotationStore: ObservableObject {
         let nextPath = root?.standardizedFileURL.path
         guard nextPath != loadedRootPath else { return }
         loadedRootPath = nextPath
+        loadTask?.cancel()
+        loadTask = nil
         saveTask?.cancel()
         saveTask = nil
 
-        guard let root else {
-            if !annotationsByPDF.isEmpty { annotationsByPDF = [:] }
-            return
-        }
-        let fileURL = Self.storeURL(for: root)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            if !annotationsByPDF.isEmpty { annotationsByPDF = [:] }
-            return
-        }
-        do {
-            let data = try Data(contentsOf: fileURL)
-            let envelope = try JSONDecoder().decode(StorageEnvelope.self, from: data)
-            annotationsByPDF = envelope.annotations
-        } catch {
+        if !annotationsByPDF.isEmpty {
             annotationsByPDF = [:]
+        }
+
+        guard let root else { return }
+        let fileURL = Self.storeURL(for: root)
+        loadTask = Task { @MainActor [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { () -> [String: [PDFStudyAnnotation]] in
+                guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                    return [:]
+                }
+                do {
+                    let data = try Data(contentsOf: fileURL)
+                    let envelope = try JSONDecoder().decode(StorageEnvelope.self, from: data)
+                    return envelope.annotations
+                } catch {
+                    return [:]
+                }
+            }
+            let decoded = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard let self, !Task.isCancelled, self.loadedRootPath == nextPath else { return }
+            self.loadTask = nil
+            if !decoded.isEmpty || !self.annotationsByPDF.isEmpty {
+                self.annotationsByPDF = decoded
+            }
         }
     }
 

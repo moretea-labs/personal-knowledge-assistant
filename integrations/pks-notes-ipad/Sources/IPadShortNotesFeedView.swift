@@ -257,11 +257,8 @@ struct IPadShortNotesFeedView: View {
                     try? IPadShortNoteService.promoteToLongNote(at: url, workspaceRoot: root)
                 }.value
                 guard let newURL else { return }
-                workspace.refresh()
+                workspace.refresh(selecting: newURL)
                 onShowToast(String(localized: "Promoted to Long Note"))
-                if let promotedDoc = workspace.document(at: newURL) {
-                    onOpenDocument(promotedDoc)
-                }
             }
         } label: {
             Label(String(localized: "Promote to Long Note"), systemImage: "arrow.up.doc")
@@ -315,11 +312,8 @@ struct IPadShortNotesFeedView: View {
             guard let mergedURL else { return }
             isSelectingForMerge = false
             mergeSelection.removeAll()
-            workspace.refresh()
+            workspace.refresh(selecting: mergedURL)
             onShowToast(String(localized: "Merged into Long Note"))
-            if let mergedDoc = workspace.document(at: mergedURL) {
-                onOpenDocument(mergedDoc)
-            }
         }
     }
 
