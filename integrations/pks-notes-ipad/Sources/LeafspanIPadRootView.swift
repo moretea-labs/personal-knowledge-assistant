@@ -236,20 +236,7 @@ struct LeafspanIPadRootView: View {
                 workspace.selectDocument(at: match.url)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanDeepLink)) { note in
-            guard let action = note.object as? LeafspanDeepLinkAction else { return }
-            switch action {
-            case .openDocument(let relativePath):
-                if let root = workspace.root {
-                    let target = root.appendingPathComponent(relativePath)
-                    if let doc = workspace.document(at: target) {
-                        workspace.selectedDocument = doc
-                    }
-                }
-            case .quickCapture, .voiceCapture, .shortNotes:
-                workspace.selectedDocument = nil
-            }
-        }
+        .modifier(IPadDeepLinkBridgeModifier(platform: platform, workspace: workspace))
         .onChange(of: platform.isNewNoteRequested) { _, requested in
             guard requested else { return }
             platform.isNewNoteRequested = false
@@ -706,6 +693,40 @@ private struct IPadKeyboardShortcutBridge: ViewModifier {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
                     workspace.selectedDocument = workspace.openTabs[nextIdx]
                 }
+            }
+    }
+}
+
+private struct IPadDeepLinkBridgeModifier: ViewModifier {
+    @ObservedObject var platform: IPadPlatformServices
+    @ObservedObject var workspace: IPadWorkspaceCoordinator
+
+    private func consumePendingDeepLinkIfReady() {
+        guard let action = platform.pendingDeepLinkAction, let root = workspace.root else { return }
+        switch action {
+        case .openDocument(let relativePath):
+            let target = root.appendingPathComponent(relativePath)
+            if let doc = workspace.document(at: target) {
+                workspace.selectedDocument = doc
+            }
+            platform.pendingDeepLinkAction = nil
+        case .quickCapture, .voiceCapture, .shortNotes:
+            if workspace.selectedDocument != nil {
+                workspace.selectedDocument = nil
+            }
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                consumePendingDeepLinkIfReady()
+            }
+            .onChange(of: platform.pendingDeepLinkAction) { _, _ in
+                consumePendingDeepLinkIfReady()
+            }
+            .onChange(of: workspace.root) { _, _ in
+                consumePendingDeepLinkIfReady()
             }
     }
 }

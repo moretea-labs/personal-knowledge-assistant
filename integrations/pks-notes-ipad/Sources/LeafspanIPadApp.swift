@@ -33,7 +33,7 @@ struct LeafspanIPadApp: App {
                 }
                 .onOpenURL { url in
                     if let action = LeafspanDeepLink.parse(url) {
-                        NotificationCenter.default.post(name: .leafspanDeepLink, object: action)
+                        platform.pendingDeepLinkAction = action
                     }
                 }
         }

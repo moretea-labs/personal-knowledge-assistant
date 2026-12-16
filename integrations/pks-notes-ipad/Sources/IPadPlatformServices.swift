@@ -15,6 +15,7 @@ final class IPadPlatformServices: ObservableObject {
     @Published var isSettingsPresented = false
     @Published var shareCurrentDocumentTrigger = 0
     @Published var shareRequest: IPadShareRequest?
+    @Published var pendingDeepLinkAction: LeafspanDeepLinkAction?
 
     func requestWorkspacePicker() {
         isWorkspacePickerPresented = true
@@ -179,7 +180,7 @@ struct LeafspanIPadCommands: Commands {
             .keyboardShortcut("k", modifiers: .command)
 
             Button(String(localized: "Voice Capture")) {
-                NotificationCenter.default.post(name: .leafspanDeepLink, object: LeafspanDeepLinkAction.voiceCapture)
+                platform.pendingDeepLinkAction = .voiceCapture
             }
             .keyboardShortcut("v", modifiers: [.command, .shift])
         }

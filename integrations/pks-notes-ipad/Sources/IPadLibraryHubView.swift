@@ -119,6 +119,20 @@ struct IPadLibraryHubView: View {
         }
     }
 
+    private func consumeLibraryDeepLinkIfPending() {
+        guard let action = platform.pendingDeepLinkAction else { return }
+        switch action {
+        case .quickCapture:
+            quickCaptureVoiceMode = false; showsQuickCaptureSheet = true; platform.pendingDeepLinkAction = nil
+        case .voiceCapture:
+            quickCaptureVoiceMode = true; showsQuickCaptureSheet = true; platform.pendingDeepLinkAction = nil
+        case .shortNotes:
+            selectSection(.shortNotes); platform.pendingDeepLinkAction = nil
+        case .openDocument:
+            break
+        }
+    }
+
     private func baseItems(for section: IPadLibrarySection, folder: LeafspanDocument?) -> [LeafspanDocument] {
         if let selectedTag {
             return workspace.documents(matchingTag: selectedTag)
@@ -284,20 +298,11 @@ struct IPadLibraryHubView: View {
             )
             .environmentObject(appearance)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanDeepLink)) { note in
-            guard let action = note.object as? LeafspanDeepLinkAction else { return }
-            switch action {
-            case .quickCapture:
-                quickCaptureVoiceMode = false
-                showsQuickCaptureSheet = true
-            case .voiceCapture:
-                quickCaptureVoiceMode = true
-                showsQuickCaptureSheet = true
-            case .shortNotes:
-                selectSection(.shortNotes)
-            case .openDocument:
-                break
-            }
+        .onAppear {
+            consumeLibraryDeepLinkIfPending()
+        }
+        .onChange(of: platform.pendingDeepLinkAction) { _, _ in
+            consumeLibraryDeepLinkIfPending()
         }
         .sheet(isPresented: $showsFeatureGuide) {
             IPadFeatureGuideView(
