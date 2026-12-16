@@ -72,6 +72,7 @@ struct IPadShortNotesFeedView: View {
                 if let root = workspace.root,
                    let count = try? IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root),
                    count > 0 {
+                    showsLegacyMigrationBanner = false
                     workspace.refresh()
                     onShowToast(String(format: String(localized: "Migrated %d short notes"), count))
                 }

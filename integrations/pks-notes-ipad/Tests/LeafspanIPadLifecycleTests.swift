@@ -53,7 +53,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         guard let note = coordinator.createNewNote(title: "v1.0 Notes", inDirectory: folder.url) else {
             return XCTFail("Expected note creation")
         }
-        guard let flow = await coordinator.createNewHandwrittenNote(
+        guard await coordinator.createNewHandwrittenNote(
             title: "System Flow",
             canvasMode: .paged,
             paperPreset: .a4,
@@ -61,7 +61,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             starterTemplate: .flowchart,
             inDirectory: folder.url,
             selectImmediately: false
-        ) else {
+        ) != nil else {
             return XCTFail("Expected handwritten flowchart creation")
         }
 
