@@ -12,6 +12,7 @@ struct IPadShortNotesFeedView: View {
 
     @State private var isSelectingForMerge = false
     @State private var mergeSelection: Set<URL> = []
+    @State private var showsLegacyMigrationBanner = false
 
     private static let dateFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -22,7 +23,7 @@ struct IPadShortNotesFeedView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if IPadShortNoteService.hasLegacyQuickCapture(in: workspace.root) {
+                if showsLegacyMigrationBanner {
                     legacyMigrationBanner
                 }
 
@@ -42,6 +43,15 @@ struct IPadShortNotesFeedView: View {
             .padding(.vertical, 14)
         }
         .background(appearance.theme.canvas)
+        .task(id: workspace.root) {
+            let root = workspace.root
+            let hasLegacy = await Task.detached(priority: .utility) {
+                IPadShortNoteService.hasLegacyQuickCapture(in: root)
+            }.value
+            if !Task.isCancelled {
+                showsLegacyMigrationBanner = hasLegacy
+            }
+        }
     }
 
     private var legacyMigrationBanner: some View {

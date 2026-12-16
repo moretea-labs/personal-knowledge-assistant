@@ -52,6 +52,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var scanTask: Task<Void, Never>?
     private var indexTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
+    private var shortNoteTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
     var onDocumentLocationChanged: ((URL, URL?) -> Void)?
 
@@ -389,20 +390,25 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         self.refreshShortNotes()
     }
 
-    func refreshShortNotes() {
-        let collected = IPadShortNoteService.collectShortNotes(from: markdownDocuments, workspaceRoot: root)
-        self.shortNoteDocuments = collected.documents
-        self.shortNotes = collected.notes
-        IPadShortNoteService.syncWidgetSnapshot(
-            shortNotes: collected.notes,
-            workspaceName: root?.lastPathComponent ?? "Leafspan"
-        )
+    @discardableResult func refreshShortNotes() -> Task<Void, Never>? {
+        shortNoteTask?.cancel()
+        guard let currentRoot = root else { shortNoteDocuments = []; shortNotes = []; return nil }
+        let docsSnapshot = markdownDocuments
+        let task = Task { [weak self] in
+            let collected = await IPadShortNoteService.collectAndSyncInBackground(from: docsSnapshot, workspaceRoot: currentRoot)
+            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            if self.shortNoteDocuments != collected.documents { self.shortNoteDocuments = collected.documents }
+            if self.shortNotes != collected.notes { self.shortNotes = collected.notes }
+        }
+        shortNoteTask = task; return task
     }
 
     func drainWidgetOutboxIfNeeded() {
-        guard let root else { return }
-        if IPadShortNoteService.drainWidgetOutbox(workspaceRoot: root) > 0 {
-            refresh()
+        guard let currentRoot = root else { return }
+        Task { [weak self] in
+            let drained = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
+            guard let self, !Task.isCancelled, self.root == currentRoot, drained > 0 else { return }
+            self.refresh()
         }
     }
 

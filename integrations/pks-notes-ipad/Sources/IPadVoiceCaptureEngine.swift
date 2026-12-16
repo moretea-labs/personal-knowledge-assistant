@@ -40,25 +40,29 @@ struct IPadDictationSummaryButton: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(engine.isRecording ? Color.red : theme.accent)
+                    .fill(engine.isRecording ? Color.red : (engine.isPaused ? Color.orange : theme.accent))
                     .frame(width: 8, height: 8)
                 Text(pageNumber.map { String(format: String(localized: "Dictate Summary (p.%d)"), $0) } ?? String(localized: "Dictate Summary"))
                     .font(.headline)
                     .foregroundStyle(theme.ink)
                 Spacer()
                 Button {
-                    engine.toggleRecording(existingText: transcript) { updated in
+                    engine.togglePause(currentText: transcript) { updated in
                         transcript = updated
                     }
                 } label: {
                     Label(
-                        engine.isRecording ? String(localized: "Stop") : String(localized: "Record"),
-                        systemImage: engine.isRecording ? "stop.circle.fill" : "mic.circle.fill"
+                        engine.isRecording
+                            ? String(localized: "Pause")
+                            : (engine.isPaused ? String(localized: "Resume") : String(localized: "Record")),
+                        systemImage: engine.isRecording
+                            ? "pause.circle.fill"
+                            : (engine.isPaused ? "play.circle.fill" : "mic.circle.fill")
                     )
                     .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(engine.isRecording ? .red : theme.accent)
+                .tint(engine.isRecording ? .red : (engine.isPaused ? .orange : theme.accent))
             }
 
             if case .error(let message) = engine.state, !message.isEmpty {
@@ -122,10 +126,75 @@ struct IPadDictationSummaryButton: View {
             }
         }
         .onDisappear {
-            if engine.isRecording {
+            if engine.isListeningOrPaused {
                 engine.stopRecording()
             }
         }
     }
 }
 
+
+struct IPadLiveVoiceToolbarButton: View {
+    @ObservedObject var engine: LeafspanVoiceCaptureEngine
+    let theme: IPadActiveTheme
+    let compact: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            Image(systemName: engine.isRecording ? "waveform.circle.fill" : (engine.isPaused ? "pause.circle.fill" : "mic.fill"))
+                .font(.system(size: compact ? 14 : 15, weight: .medium))
+                .foregroundStyle(engine.isRecording ? Color.red : (engine.isPaused ? Color.orange : theme.ink))
+                .frame(width: compact ? 32 : 34, height: compact ? 32 : 34)
+                .background {
+                    if compact { Circle().fill(theme.surface) }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Voice Capture"))
+        .accessibilityIdentifier("leafspan.markdown.voiceDictate")
+    }
+}
+
+struct IPadLiveVoiceStreamingBar: View {
+    @ObservedObject var engine: LeafspanVoiceCaptureEngine
+    let theme: IPadActiveTheme
+    let onTogglePause: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(engine.isRecording ? Color.red : Color.orange)
+                .frame(width: 8, height: 8)
+            Text(engine.isRecording ? String(localized: "Recording") : String(localized: "Paused"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.ink)
+            if engine.isRecording {
+                HStack(spacing: 2.5) {
+                    ForEach(0..<8, id: \.self) { idx in
+                        let scale = max(0.25, min(1.0, engine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
+                        Capsule()
+                            .fill(theme.accent)
+                            .frame(width: 2.5, height: 12 * scale)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            Button(engine.isRecording ? String(localized: "Pause") : String(localized: "Resume"), action: onTogglePause)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+            Button(String(localized: "Done"), action: onDone)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.secondaryInk)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            Capsule(style: .continuous)
+                .fill(theme.surface)
+                .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
+        )
+        .overlay(Capsule(style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
+    }
+}

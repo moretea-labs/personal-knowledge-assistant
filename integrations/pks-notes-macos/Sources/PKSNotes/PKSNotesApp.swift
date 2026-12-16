@@ -170,7 +170,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newWhiteboard, object: nil)
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
-                Button(language.resolved == .simplifiedChinese ? "悬浮语音闪记" : "Voice Flash Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut(.space, modifiers: [.control, .option])
+                Button(language.resolved == .simplifiedChinese ? "语音听写 / 闪记" : "Voice Dictation & Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .shift])
                 Menu(language.text("Import Mind Map")) {
                     Button(language.text("Import XMind File…")) {
                         NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)

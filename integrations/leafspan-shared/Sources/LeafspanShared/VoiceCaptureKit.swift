@@ -89,6 +89,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         case idle
         case requestingPermission
         case recording
+        case paused
         case error(String)
     }
 
@@ -97,12 +98,16 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
     @Published public private(set) var audioLevel: CGFloat = 0
 
     public var isRecording: Bool { state == .recording }
+    public var isPaused: Bool { state == .paused }
+    public var isListeningOrPaused: Bool { state == .recording || state == .paused }
 
     private var audioEngine: AVAudioEngine?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
     private var baseTranscriptPrefix: String = ""
+    private var latestCombinedTranscript: String = ""
+    private var activeTranscriptHandler: ((String) -> Void)?
     private var sessionToken: UInt64 = 0
     private var isFinalResultReceived: Bool = false
 
@@ -121,6 +126,50 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         }
     }
 
+    public func pauseRecording() {
+        guard isRecording || state == .requestingPermission else { return }
+        sessionToken &+= 1
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        audioEngine = nil
+        recognitionRequest = nil
+        recognitionTask = nil
+        audioLevel = 0
+        if !latestCombinedTranscript.isEmpty {
+            baseTranscriptPrefix = latestCombinedTranscript
+        }
+        state = .paused
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    public func resumeRecording(
+        currentText: String? = nil,
+        onTranscriptUpdate: ((String) -> Void)? = nil
+    ) {
+        guard let handler = onTranscriptUpdate ?? activeTranscriptHandler else { return }
+        let seedText = currentText ?? baseTranscriptPrefix
+        Task {
+            await startRecording(existingText: seedText, onTranscriptUpdate: handler)
+        }
+    }
+
+    public func togglePause(
+        currentText: String,
+        onTranscriptUpdate: @escaping (String) -> Void
+    ) {
+        if isRecording || state == .requestingPermission {
+            pauseRecording()
+        } else {
+            Task {
+                await startRecording(existingText: currentText, onTranscriptUpdate: onTranscriptUpdate)
+            }
+        }
+    }
+
     public func startRecording(
         existingText: String,
         onTranscriptUpdate: @escaping (String) -> Void
@@ -130,7 +179,9 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         let activeToken = sessionToken
         isFinalResultReceived = false
         state = .requestingPermission
+        activeTranscriptHandler = onTranscriptUpdate
         baseTranscriptPrefix = existingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        latestCombinedTranscript = baseTranscriptPrefix
 
         let speechStatus = await requestSpeechAuthorization()
         guard sessionToken == activeToken else { return }
@@ -186,7 +237,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         recognitionTask = nil
         audioLevel = 0
         switch state {
-        case .recording, .requestingPermission:
+        case .recording, .paused, .requestingPermission:
             state = .idle
         case .idle, .error:
             break
@@ -259,6 +310,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
                             spoken,
                             to: self.baseTranscriptPrefix
                         )
+                        self.latestCombinedTranscript = combined
                         onTranscriptUpdate(combined)
                         if result.isFinal {
                             self.isFinalResultReceived = true

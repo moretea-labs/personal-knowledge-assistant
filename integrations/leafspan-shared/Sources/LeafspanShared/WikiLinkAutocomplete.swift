@@ -1,0 +1,171 @@
+import Foundation
+
+public struct LeafspanWikiLinkCandidate: Identifiable, Equatable, Hashable, Sendable {
+    public let id: String
+    public let title: String
+    public let relativePath: String
+    public let linkTarget: String
+    public let symbolName: String
+
+    public init(
+        title: String,
+        relativePath: String,
+        linkTarget: String,
+        symbolName: String = "doc.text"
+    ) {
+        self.id = relativePath
+        self.title = title
+        self.relativePath = relativePath
+        self.linkTarget = linkTarget
+        self.symbolName = symbolName
+    }
+
+    public init(document: LeafspanDocument, workspaceRoot: URL?) {
+        let rel = Self.relativePath(for: document.url, root: workspaceRoot)
+        let ext = document.url.pathExtension.lowercased()
+        let stem = document.url.deletingPathExtension().lastPathComponent
+        let target: String
+        if ["md", "markdown"].contains(ext) {
+            target = (rel as NSString).deletingPathExtension
+        } else {
+            target = rel
+        }
+        let icon: String
+        switch document.kind {
+        case .pdf: icon = "doc.richtext"
+        case .handwritten: icon = "pencil.and.scribble"
+        case .mindMap: icon = "point.3.connected.trianglepath.dotted"
+        case .image: icon = "photo"
+        default: icon = "doc.text"
+        }
+        self.init(
+            title: stem.isEmpty ? document.name : stem,
+            relativePath: rel,
+            linkTarget: target.isEmpty ? document.name : target,
+            symbolName: icon
+        )
+    }
+
+    public static func relativePath(for url: URL, root: URL?) -> String {
+        let stdPath = url.standardizedFileURL.path
+        if let rootPath = root?.standardizedFileURL.path {
+            let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            if stdPath.hasPrefix(prefix) {
+                return String(stdPath.dropFirst(prefix.count))
+            }
+        }
+        return url.lastPathComponent
+    }
+
+    public var insertionMarkdown: String {
+        "[[\(linkTarget)]]"
+    }
+
+    public var parentFolder: String? {
+        let dir = (relativePath as NSString).deletingLastPathComponent
+        return dir.isEmpty || dir == "." ? nil : dir
+    }
+}
+
+public struct LeafspanWikiLinkQuery: Equatable, Sendable {
+    public let query: String
+    public let replaceRangeUTF16: NSRange
+
+    public init(query: String, replaceRangeUTF16: NSRange) {
+        self.query = query
+        self.replaceRangeUTF16 = replaceRangeUTF16
+    }
+}
+
+public enum LeafspanWikiLinkParser {
+    /// Detects an active `[[query` immediately preceding `caretUTF16Offset`
+    /// on the current line (before any `]]` or newline). If `]]` immediately
+    /// follows the caret, `replaceRangeUTF16` includes those closing brackets
+    /// so replacing with `[[Target]]` never leaves duplicate `]]]]`.
+    public static func activeQuery(
+        in text: String,
+        caretUTF16Offset: Int
+    ) -> LeafspanWikiLinkQuery? {
+        let ns = text as NSString
+        guard caretUTF16Offset >= 2, caretUTF16Offset <= ns.length else { return nil }
+
+        let lineRange = ns.lineRange(for: NSRange(location: caretUTF16Offset, length: 0))
+        let prefixLength = caretUTF16Offset - lineRange.location
+        guard prefixLength >= 2 else { return nil }
+
+        let linePrefix = ns.substring(with: NSRange(location: lineRange.location, length: prefixLength))
+        guard let openRange = linePrefix.range(of: "[[", options: .backwards) else {
+            return nil
+        }
+
+        let afterOpen = String(linePrefix[openRange.upperBound...])
+        if afterOpen.contains("]]") || afterOpen.contains("\n") || afterOpen.contains("|") {
+            return nil
+        }
+
+        let openUTF16Len = (String(linePrefix[..<openRange.lowerBound]) as NSString).length
+        let startUTF16 = lineRange.location + openUTF16Len
+        var endUTF16 = caretUTF16Offset
+
+        if caretUTF16Offset + 2 <= ns.length,
+           ns.substring(with: NSRange(location: caretUTF16Offset, length: 2)) == "]]" {
+            endUTF16 += 2
+        }
+
+        return LeafspanWikiLinkQuery(
+            query: afterOpen.trimmingCharacters(in: .whitespaces),
+            replaceRangeUTF16: NSRange(location: startUTF16, length: endUTF16 - startUTF16)
+        )
+    }
+}
+
+public enum LeafspanWikiLinkMatcher {
+    public static func rank(
+        candidates: [LeafspanWikiLinkCandidate],
+        query rawQuery: String,
+        excludingRelativePath: String? = nil,
+        limit: Int = 8
+    ) -> [LeafspanWikiLinkCandidate] {
+        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = candidates.filter { candidate in
+            if let excluded = excludingRelativePath,
+               candidate.relativePath.caseInsensitiveCompare(excluded) == .orderedSame {
+                return false
+            }
+            return true
+        }
+
+        if q.isEmpty {
+            return Array(
+                filtered
+                    .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                    .prefix(limit)
+            )
+        }
+
+        let scored: [(LeafspanWikiLinkCandidate, Int)] = filtered.compactMap { candidate in
+            let titleLower = candidate.title.lowercased()
+            let pathLower = candidate.relativePath.lowercased()
+            if titleLower == q {
+                return (candidate, 120)
+            } else if titleLower.hasPrefix(q) {
+                return (candidate, 100)
+            } else if titleLower.contains(q) {
+                return (candidate, 75)
+            } else if pathLower.contains(q) {
+                return (candidate, 45)
+            }
+            return nil
+        }
+
+        return Array(
+            scored
+                .sorted { lhs, rhs in
+                    if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                    return lhs.0.title.localizedStandardCompare(rhs.0.title) == .orderedAscending
+                }
+                .map(\.0)
+                .prefix(limit)
+        )
+    }
+}

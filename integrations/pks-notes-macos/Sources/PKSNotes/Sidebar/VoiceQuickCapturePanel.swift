@@ -62,16 +62,95 @@ final class VoiceGlobalHotKeyRegistrar {
     }
 }
 
+@MainActor
+final class LiveCursorVoiceStream {
+    private weak var textView: NSTextView?
+    private var anchorLocation: Int?
+    private var currentInsertedLength: Int = 0
+    private var replacedOriginalText: String = ""
+
+    init(textView: NSTextView?) {
+        self.textView = textView
+    }
+
+    var isAvailable: Bool {
+        guard let tv = textView else { return false }
+        return tv.isEditable && !tv.isFieldEditor && tv.window != nil
+    }
+
+    func updateLiveText(_ text: String) -> Bool {
+        guard let tv = textView, tv.isEditable, !tv.isFieldEditor, !tv.hasMarkedText() else {
+            return false
+        }
+        let nsCurrent = tv.string as NSString
+        if anchorLocation == nil {
+            let sel = tv.selectedRange()
+            let safeLoc = max(0, min(sel.location, nsCurrent.length))
+            let safeLen = max(0, min(sel.length, nsCurrent.length - safeLoc))
+            anchorLocation = safeLoc
+            currentInsertedLength = safeLen
+            replacedOriginalText = safeLen > 0 ? nsCurrent.substring(with: NSRange(location: safeLoc, length: safeLen)) : ""
+        }
+        guard let start = anchorLocation else { return false }
+        let safeStart = max(0, min(start, nsCurrent.length))
+        let safeLen = max(0, min(currentInsertedLength, nsCurrent.length - safeStart))
+        let targetRange = NSRange(location: safeStart, length: safeLen)
+
+        guard tv.shouldChangeText(in: targetRange, replacementString: text) else {
+            return false
+        }
+        tv.textStorage?.replaceCharacters(in: targetRange, with: text)
+        tv.didChangeText()
+        let newLen = (text as NSString).length
+        currentInsertedLength = newLen
+        tv.setSelectedRange(NSRange(location: safeStart + newLen, length: 0))
+        return true
+    }
+
+    func revertIfNeeded() {
+        guard let tv = textView, let start = anchorLocation, tv.isEditable, !tv.isFieldEditor else {
+            return
+        }
+        let nsCurrent = tv.string as NSString
+        let safeStart = max(0, min(start, nsCurrent.length))
+        let safeLen = max(0, min(currentInsertedLength, nsCurrent.length - safeStart))
+        let targetRange = NSRange(location: safeStart, length: safeLen)
+        if tv.shouldChangeText(in: targetRange, replacementString: replacedOriginalText) {
+            tv.textStorage?.replaceCharacters(in: targetRange, with: replacedOriginalText)
+            tv.didChangeText()
+            tv.setSelectedRange(NSRange(location: safeStart, length: (replacedOriginalText as NSString).length))
+        }
+        anchorLocation = nil
+        currentInsertedLength = 0
+        replacedOriginalText = ""
+    }
+
+    func commit() {
+        anchorLocation = nil
+        currentInsertedLength = 0
+        replacedOriginalText = ""
+    }
+}
+
 /// Floating non-activating NSPanel for macOS Voice Flash Capture.
 /// Allows the user to dictate and save directly to Today's Daily Note,
-/// Short Notes, or active cursor without switching away from their current window.
+/// Short Notes, or active cursor in real time without switching away from their current window.
 @MainActor
 enum VoiceQuickCapturePanelPresenter {
     private static var panel: NSPanel?
     private static var activeEngine: LeafspanVoiceCaptureEngine?
+    private static var keyMonitor: Any?
+    private static var onSpaceTogglePause: (() -> Void)?
+    private static var onEscapeClose: (() -> Void)?
     private static var lastToggleTimestamp: TimeInterval = 0
 
     static func dismiss() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+        onSpaceTogglePause = nil
+        onEscapeClose = nil
         activeEngine?.stopRecording()
         activeEngine = nil
         panel?.orderOut(nil)
@@ -101,6 +180,7 @@ enum VoiceQuickCapturePanelPresenter {
         // Capture the active Markdown editor BEFORE making the floating panel key.
         let capturedTargetTextView = MarkdownNativeCommand.activeTextView()
             ?? (NSApp.mainWindow?.firstResponder as? NSTextView)
+        let liveCursorStream = LiveCursorVoiceStream(textView: capturedTargetTextView)
         let engine = LeafspanVoiceCaptureEngine()
         activeEngine = engine
 
@@ -109,6 +189,11 @@ enum VoiceQuickCapturePanelPresenter {
             workspaceRoot: workspaceRootProvider(),
             language: language,
             theme: theme,
+            liveCursorStream: liveCursorStream,
+            onRegisterKeyHandlers: { spaceHandler, escapeHandler in
+                onSpaceTogglePause = spaceHandler
+                onEscapeClose = escapeHandler
+            },
             onInsertAtCursor: { [weak capturedTargetTextView] spoken in
                 onInsertAtCursor(spoken, capturedTargetTextView)
             },
@@ -123,7 +208,7 @@ enum VoiceQuickCapturePanelPresenter {
 
         let hosting = NSHostingController(rootView: content)
         let newPanel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 270),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 286),
             styleMask: [.titled, .closable, .nonactivatingPanel, .hudWindow],
             backing: .buffered,
             defer: false
@@ -137,6 +222,30 @@ enum VoiceQuickCapturePanelPresenter {
         newPanel.center()
         panel = newPanel
         newPanel.makeKeyAndOrderFront(nil)
+        // Keep focus off the HUD TextEditor initially so Space immediately pauses/resumes voice listening.
+        newPanel.makeFirstResponder(nil)
+
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let activePanel = panel, activePanel.isVisible, activePanel.isKeyWindow else {
+                return event
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            // Space key (49) toggles Pause / Resume while listening, or while paused when not manually typing in TextEditor.
+            if event.keyCode == UInt16(kVK_Space), modifiers.isEmpty {
+                let isEditingHUDText = activePanel.firstResponder is NSTextView
+                let isListening = activeEngine?.isRecording == true
+                let isPaused = activeEngine?.isPaused == true
+                if isListening || (isPaused && !isEditingHUDText) {
+                    onSpaceTogglePause?()
+                    return nil
+                }
+            }
+            if event.keyCode == UInt16(kVK_Escape), modifiers.isEmpty {
+                onEscapeClose?()
+                return nil
+            }
+            return event
+        }
     }
 }
 
@@ -145,40 +254,84 @@ struct VoiceQuickCaptureHUDView: View {
     let workspaceRoot: URL?
     let language: AppLanguage
     let theme: NotesTheme
+    let liveCursorStream: LiveCursorVoiceStream
+    let onRegisterKeyHandlers: (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void) -> Void
     let onInsertAtCursor: (String) -> Bool
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
 
     @State private var draftText = ""
-    @State private var destination: LeafspanVoiceCaptureDestination = .dailyNote
+    @State private var destination: LeafspanVoiceCaptureDestination
+    @State private var didStreamToCursor = false
     @State private var errorMessage: String?
+
+    init(
+        voiceEngine: LeafspanVoiceCaptureEngine,
+        workspaceRoot: URL?,
+        language: AppLanguage,
+        theme: NotesTheme,
+        liveCursorStream: LiveCursorVoiceStream,
+        onRegisterKeyHandlers: @escaping (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void) -> Void,
+        onInsertAtCursor: @escaping (String) -> Bool,
+        onSaved: @escaping (URL?) -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.voiceEngine = voiceEngine
+        self.workspaceRoot = workspaceRoot
+        self.language = language
+        self.theme = theme
+        self.liveCursorStream = liveCursorStream
+        self.onRegisterKeyHandlers = onRegisterKeyHandlers
+        self.onInsertAtCursor = onInsertAtCursor
+        self.onSaved = onSaved
+        self.onClose = onClose
+        _destination = State(initialValue: liveCursorStream.isAvailable ? .cursorInsert : .dailyNote)
+    }
 
     private var isChinese: Bool { language.resolved == .simplifiedChinese }
     private var canSave: Bool { !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var statusBadgeTitle: String {
+        if voiceEngine.isRecording {
+            return isChinese ? "监听中 · 空格暂停" : "Listening · Space to Pause"
+        } else if voiceEngine.isPaused {
+            return isChinese ? "已暂停 · 空格继续" : "Paused · Space to Resume"
+        } else {
+            return isChinese ? "开始监听" : "Start Listening"
+        }
+    }
+
+    private var statusBadgeSymbol: String {
+        if voiceEngine.isRecording {
+            return "pause.circle.fill"
+        } else if voiceEngine.isPaused {
+            return "play.circle.fill"
+        } else {
+            return "mic.circle.fill"
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Button {
-                    voiceEngine.toggleRecording(existingText: draftText) { updated in
-                        draftText = updated
-                    }
+                    togglePauseOrListen()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: voiceEngine.isRecording ? "stop.circle.fill" : "mic.circle.fill")
+                        Image(systemName: statusBadgeSymbol)
                             .font(.system(size: 16, weight: .semibold))
-                        Text(
-                            voiceEngine.isRecording
-                                ? (isChinese ? "停止录音" : "Stop")
-                                : (isChinese ? "开始语音识别" : "Start Dictation")
-                        )
-                        .font(.system(size: 12.5, weight: .semibold))
+                        Text(statusBadgeTitle)
+                            .font(.system(size: 12.5, weight: .semibold))
                     }
-                    .foregroundStyle(voiceEngine.isRecording ? Color.white : theme.brandAccent)
+                    .foregroundStyle(voiceEngine.isRecording ? Color.white : (voiceEngine.isPaused ? Color.orange : theme.brandAccent))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        Capsule().fill(voiceEngine.isRecording ? Color.red : theme.brandAccent.opacity(0.14))
+                        Capsule().fill(
+                            voiceEngine.isRecording
+                                ? Color.red
+                                : (voiceEngine.isPaused ? Color.orange.opacity(0.16) : theme.brandAccent.opacity(0.14))
+                        )
                     )
                 }
                 .buttonStyle(.plain)
@@ -187,18 +340,18 @@ struct VoiceQuickCaptureHUDView: View {
                     ProgressView(value: Double(voiceEngine.audioLevel))
                         .progressViewStyle(.linear)
                         .tint(.red)
-                        .frame(width: 72)
+                        .frame(width: 64)
                 }
 
                 Spacer()
 
                 Picker("", selection: $destination) {
+                    Text(isChinese ? "当前光标" : "At Cursor").tag(LeafspanVoiceCaptureDestination.cursorInsert)
                     Text(isChinese ? "每日笔记" : "Daily Note").tag(LeafspanVoiceCaptureDestination.dailyNote)
                     Text(isChinese ? "短笔记" : "Short Note").tag(LeafspanVoiceCaptureDestination.shortNote)
-                    Text(isChinese ? "当前光标" : "At Cursor").tag(LeafspanVoiceCaptureDestination.cursorInsert)
                 }
                 .labelsHidden()
-                .frame(width: 120)
+                .frame(width: 112)
             }
 
             TextEditor(text: $draftText)
@@ -207,38 +360,94 @@ struct VoiceQuickCaptureHUDView: View {
                 .padding(8)
                 .frame(minHeight: 120)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+                .onChange(of: draftText) { _, newValue in
+                    if destination == .cursorInsert, liveCursorStream.isAvailable {
+                        didStreamToCursor = liveCursorStream.updateLiveText(newValue)
+                    }
+                }
 
             if case .error(let msg) = voiceEngine.state {
                 Text(msg).font(.caption).foregroundStyle(.red)
             } else if let errorMessage {
                 Text(errorMessage).font(.caption).foregroundStyle(.red)
+            } else {
+                Text(
+                    destination == .cursorInsert && liveCursorStream.isAvailable
+                        ? (isChinese ? "实时写入当前光标 · 空格暂停/继续 · ⌘↩ 完成" : "Live-streaming to cursor · Space Pause/Resume · ⌘↩ Done")
+                        : (isChinese ? "实时写入输入框 · 空格暂停/继续 · ⌘↩ 保存" : "Live-streaming to input · Space Pause/Resume · ⌘↩ Save")
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             HStack {
-                Button(isChinese ? "取消" : "Cancel") {
-                    voiceEngine.stopRecording()
-                    onClose()
+                Button(isChinese ? "取消 (Esc)" : "Cancel (Esc)") {
+                    cancelAndClose()
                 }
                 Spacer()
-                Button(isChinese ? "写入并关闭" : "Save & Close") {
+                Button(
+                    destination == .cursorInsert && didStreamToCursor
+                        ? (isChinese ? "完成 (⌘↩)" : "Done (⌘↩)")
+                        : (isChinese ? "写入并关闭" : "Save & Close")
+                ) {
                     saveCapture()
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSave)
             }
         }
         .padding(14)
-        .frame(width: 420)
+        .frame(width: 440)
+        .onChange(of: destination) { _, next in
+            if next != .cursorInsert && didStreamToCursor {
+                liveCursorStream.revertIfNeeded()
+                didStreamToCursor = false
+            } else if next == .cursorInsert && !draftText.isEmpty && liveCursorStream.isAvailable {
+                didStreamToCursor = liveCursorStream.updateLiveText(draftText)
+            }
+        }
         .onAppear {
+            onRegisterKeyHandlers(
+                { togglePauseOrListen() },
+                { cancelAndClose() }
+            )
             Task {
                 await voiceEngine.startRecording(existingText: draftText) { updated in
-                    draftText = updated
+                    applyLiveTranscript(updated)
                 }
             }
         }
         .onDisappear {
             voiceEngine.stopRecording()
         }
+    }
+
+    private func applyLiveTranscript(_ updated: String) {
+        draftText = updated
+        if destination == .cursorInsert, liveCursorStream.isAvailable {
+            didStreamToCursor = liveCursorStream.updateLiveText(updated)
+        }
+    }
+
+    private func togglePauseOrListen() {
+        if voiceEngine.isRecording {
+            voiceEngine.pauseRecording()
+        } else {
+            // Release TextEditor focus when resuming voice so Space reliably pauses again.
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            voiceEngine.togglePause(currentText: draftText) { updated in
+                applyLiveTranscript(updated)
+            }
+        }
+    }
+
+    private func cancelAndClose() {
+        voiceEngine.stopRecording()
+        if didStreamToCursor {
+            liveCursorStream.revertIfNeeded()
+            didStreamToCursor = false
+        }
+        onClose()
     }
 
     private func saveCapture() {
@@ -248,7 +457,12 @@ struct VoiceQuickCaptureHUDView: View {
 
         switch destination {
         case .cursorInsert:
-            if onInsertAtCursor(cleaned) {
+            if didStreamToCursor {
+                _ = liveCursorStream.updateLiveText(cleaned)
+                liveCursorStream.commit()
+                didStreamToCursor = false
+                onSaved(nil)
+            } else if onInsertAtCursor(cleaned) {
                 onSaved(nil)
             } else {
                 errorMessage = isChinese ? "当前没有激活的 Markdown 编辑器光标。" : "No active Markdown editor cursor."

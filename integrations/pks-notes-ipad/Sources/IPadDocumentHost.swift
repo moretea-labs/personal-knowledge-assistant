@@ -123,18 +123,9 @@ struct IPadDocumentHost: View {
         }
         .navigationTitle(document?.name ?? "Leafspan")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(horizontalSizeClass == .compact && !isCompactChromeVisible ? .hidden : .visible, for: .navigationBar)
-        .simultaneousGesture(
-            TapGesture().onEnded {
-                if horizontalSizeClass == .compact {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        isCompactChromeVisible.toggle()
-                    }
-                }
-            }
-        )
+        .toolbar(horizontalSizeClass == .compact && document?.kind == .pdf && !isCompactChromeVisible ? .hidden : .visible, for: .navigationBar)
         .overlay(alignment: .topLeading) {
-            if horizontalSizeClass == .compact && !isCompactChromeVisible, let onBackToLibrary {
+            if horizontalSizeClass == .compact && document?.kind == .pdf && !isCompactChromeVisible, let onBackToLibrary {
                 Button {
                     onBackToLibrary()
                 } label: {

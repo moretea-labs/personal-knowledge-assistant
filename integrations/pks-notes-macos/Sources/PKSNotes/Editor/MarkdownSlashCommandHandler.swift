@@ -11,6 +11,9 @@ extension Notification.Name {
 @MainActor
 enum MarkdownSlashCommandHandler {
     static func handleKeyDown(_ event: NSEvent, model: NotesModel?) -> Bool {
+        if WikiLinkPopoverController.shared.handleNavigationKeyDown(event) {
+            return true
+        }
         if SlashCommandPopoverController.shared.handleNavigationKeyDown(event) {
             return true
         }
@@ -28,11 +31,13 @@ enum MarkdownSlashCommandHandler {
             return execute(match.command, replacing: match.tokenRangeUTF16, in: textView, model: model)
         }
 
-        // Refresh or dismiss the live slash popover right after normal typing/backspace.
+        // Refresh or dismiss the live slash & wikilink popovers right after normal typing/backspace.
         if modifiers.isEmpty || modifiers == .shift {
             SlashCommandPopoverController.shared.scheduleRefresh(for: model)
+            WikiLinkPopoverController.shared.scheduleRefresh(for: model)
         } else {
             SlashCommandPopoverController.shared.dismiss()
+            WikiLinkPopoverController.shared.dismiss()
         }
         return false
     }
@@ -62,6 +67,9 @@ enum MarkdownSlashCommandHandler {
             in: textView,
             placeCaretInsideWikilink: command == .wikilink
         )
+        if command == .wikilink {
+            WikiLinkPopoverController.shared.scheduleRefresh(for: model)
+        }
         return true
     }
 

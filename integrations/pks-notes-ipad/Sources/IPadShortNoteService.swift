@@ -8,8 +8,25 @@ extension Notification.Name {
     static let leafspanDeepLink = Notification.Name("leafspan.deepLink")
 }
 
-@MainActor
 enum IPadShortNoteService {
+    private static let widgetSyncLock = NSLock()
+    private static var lastWidgetSyncSignature: String = ""
+    static func collectAndSyncInBackground(
+        from markdownDocuments: [LeafspanDocument],
+        workspaceRoot: URL
+    ) async -> (documents: [LeafspanDocument], notes: [LeafspanShortNote]) {
+        let workspaceName = workspaceRoot.lastPathComponent
+        return await Task.detached(priority: .utility) {
+            let result = collectShortNotes(from: markdownDocuments, workspaceRoot: workspaceRoot)
+            syncWidgetSnapshot(shortNotes: result.notes, workspaceName: workspaceName)
+            return result
+        }.value
+    }
+
+    static func drainWidgetOutboxInBackground(workspaceRoot: URL) async -> Int {
+        await Task.detached(priority: .utility) { drainWidgetOutbox(workspaceRoot: workspaceRoot) }.value
+    }
+
     static func collectShortNotes(
         from markdownDocuments: [LeafspanDocument],
         workspaceRoot: URL?
@@ -196,6 +213,15 @@ enum IPadShortNoteService {
 
     static func syncWidgetSnapshot(shortNotes: [LeafspanShortNote], workspaceName: String) {
         let items = shortNotes.prefix(20).map { LeafspanWidgetShortNoteItem(from: $0) }
+        let signature = workspaceName + "|" + items.map { "\($0.id)#\($0.isPinned)#\($0.modifiedAt.timeIntervalSince1970)" }.joined(separator: ",")
+        widgetSyncLock.lock()
+        let unchanged = (signature == lastWidgetSyncSignature)
+        if !unchanged {
+            lastWidgetSyncSignature = signature
+        }
+        widgetSyncLock.unlock()
+        guard !unchanged else { return }
+
         let snapshot = LeafspanWidgetSnapshot(
             updatedAt: Date(),
             workspaceName: workspaceName,
@@ -236,6 +262,11 @@ enum IPadShortNoteService {
     }
 
     private static func readTextIfShortNoteCandidate(url: URL, isInShortNotesFolder: Bool) -> String? {
+        // Never trigger blocking iCloud downloads during background short-note scans.
+        if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+           values.ubiquitousItemDownloadingStatus == .notDownloaded {
+            return nil
+        }
         if isInShortNotesFolder {
             guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
             return String(decoding: data, as: UTF8.self)

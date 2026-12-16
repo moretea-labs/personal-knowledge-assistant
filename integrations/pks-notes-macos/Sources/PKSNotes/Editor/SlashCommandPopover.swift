@@ -147,6 +147,20 @@ final class SlashCommandPopoverController {
         }
     }
 
+    func revalidateCaret(in textView: NSTextView) {
+        guard isVisible else { return }
+        guard !textView.hasMarkedText(),
+              textView.selectedRange().length == 0,
+              LeafspanSlashCommandParser.activePrefixQuery(
+                  in: textView.string,
+                  caretUTF16Offset: textView.selectedRange().location
+              ) != nil else {
+            dismiss()
+            return
+        }
+        refreshNow(model: activeModel)
+    }
+
     func dismiss() {
         refreshTask?.cancel()
         panel?.orderOut(nil)

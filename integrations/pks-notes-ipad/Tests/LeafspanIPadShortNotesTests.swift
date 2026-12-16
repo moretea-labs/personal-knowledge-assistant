@@ -47,13 +47,14 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         )
         XCTAssertNotNil(doc)
         XCTAssertTrue(doc?.url.path.contains("/Short Notes/") == true)
+        await waitUntilScanned(coordinator, expectedShortNotes: 1)
         XCTAssertEqual(coordinator.shortNotes.count, 1)
         XCTAssertEqual(coordinator.shortNotes.first?.source, "voice")
 
         if let noteURL = doc?.url {
             let pinned = try IPadShortNoteService.togglePin(at: noteURL)
             XCTAssertTrue(pinned)
-            coordinator.refreshShortNotes()
+            await coordinator.refreshShortNotes()?.value
             XCTAssertEqual(coordinator.shortNotes.first?.isPinned, true)
 
             let promotedURL = try IPadShortNoteService.promoteToLongNote(at: noteURL, workspaceRoot: tempWorkspace)

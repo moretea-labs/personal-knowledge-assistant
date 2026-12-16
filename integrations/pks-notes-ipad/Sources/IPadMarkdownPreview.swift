@@ -21,8 +21,8 @@ struct MarkdownFilePreview: View {
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @StateObject private var commandTarget = IPadDocumentCommandTarget()
-    @State private var markdownUndoStack: [String] = []
-    @State private var markdownRedoStack: [String] = []
+    @StateObject private var liveVoiceEngine = LeafspanVoiceCaptureEngine()
+    @State private var markdownUndoHistory = IPadMarkdownUndoHistory()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var mode: IPadMarkdownMode = .read
@@ -198,9 +198,7 @@ struct MarkdownFilePreview: View {
                     IPadCloudStatusBadge(url: url)
                     Spacer(minLength: 4)
                     modeSegmentedPill(compact: true)
-                    IPadDictationSummaryButton(theme: appearance.theme, compact: true) { summary in
-                        appendMarkdownSnippet(summary)
-                    }
+                    liveVoiceToolbarButton(compact: true)
                     IPadEditorEngineToggleButton(theme: appearance.theme, compact: true)
                     if document.isDirty {
                         Button {
@@ -226,9 +224,7 @@ struct MarkdownFilePreview: View {
             } else if presentation == .document && horizontalSizeClass == .compact {
                 HStack(spacing: 8) {
                     modeSegmentedPill(compact: true)
-                    IPadDictationSummaryButton(theme: appearance.theme, compact: true) { summary in
-                        appendMarkdownSnippet(summary)
-                    }
+                    liveVoiceToolbarButton(compact: true)
                     IPadEditorEngineToggleButton(theme: appearance.theme, compact: true)
                     Spacer(minLength: 4)
                     if mode != .mindMap, !headings.isEmpty {
@@ -294,9 +290,7 @@ struct MarkdownFilePreview: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    IPadDictationSummaryButton(theme: appearance.theme, compact: false) { summary in
-                        appendMarkdownSnippet(summary)
-                    }
+                    liveVoiceToolbarButton(compact: false)
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -421,6 +415,22 @@ struct MarkdownFilePreview: View {
         }
     }
 
+    private func liveVoiceToolbarButton(compact: Bool) -> some View {
+        IPadLiveVoiceToolbarButton(engine: liveVoiceEngine, theme: appearance.theme, compact: compact) {
+            if liveVoiceEngine.isListeningOrPaused {
+                liveVoiceEngine.stopRecording()
+            } else {
+                if mode != .edit && mode != .split { setMode(.edit) }
+                let seedText = document.draft
+                Task { await liveVoiceEngine.startRecording(existingText: seedText) { document.updateDraft($0) } }
+            }
+        }
+    }
+
+    private var liveVoiceStreamingBar: some View {
+        IPadLiveVoiceStreamingBar(engine: liveVoiceEngine, theme: appearance.theme, onTogglePause: { liveVoiceEngine.togglePause(currentText: document.draft) { document.updateDraft($0) } }, onDone: { liveVoiceEngine.stopRecording() })
+    }
+
     private func modeSegmentedPill(compact: Bool) -> some View {
         IPadMarkdownModePill(
             mode: mode,
@@ -439,7 +449,10 @@ struct MarkdownFilePreview: View {
             onOpenTags: { showsTagEditor = true },
             onOpenLink: onOpenLink,
             workspaceRoot: workspace.root,
-            currentNoteURL: url
+            currentNoteURL: url,
+            wikiLinkCandidates: workspace.flattenedOpenableDocuments.map {
+                LeafspanWikiLinkCandidate(document: $0, workspaceRoot: workspace.root)
+            }
         )
     }
 
@@ -461,8 +474,8 @@ struct MarkdownFilePreview: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     IPadMarkdownKeyboardAccessory(
                         theme: appearance.theme,
-                        canUndo: !markdownUndoStack.isEmpty || undoManager?.canUndo == true,
-                        canRedo: !markdownRedoStack.isEmpty || undoManager?.canRedo == true,
+                        canUndo: markdownUndoHistory.canUndo || undoManager?.canUndo == true,
+                        canRedo: markdownUndoHistory.canRedo || undoManager?.canRedo == true,
                         onUndo: { performMarkdownUndo() },
                         onRedo: { performMarkdownRedo() },
                         onApplyCommand: { cmd in applyMarkdownTransform { IPadMarkdownSnippetHelper.applyCommand(cmd, to: $0, selectionBox: $1) } },
@@ -485,9 +498,19 @@ struct MarkdownFilePreview: View {
                 }
             }
 
-            editorQuickInsertBar
-                .padding(.bottom, 16)
-                .padding(.horizontal, 16)
+            VStack(spacing: 8) {
+                if liveVoiceEngine.isListeningOrPaused {
+                    liveVoiceStreamingBar
+                }
+                editorQuickInsertBar
+            }
+            .padding(.bottom, 16)
+            .padding(.horizontal, 16)
+        }
+        .onDisappear {
+            if liveVoiceEngine.isListeningOrPaused {
+                liveVoiceEngine.stopRecording()
+            }
         }
         .overlay {
             if isCitationDropTargeted {
@@ -516,8 +539,8 @@ struct MarkdownFilePreview: View {
     private var editorQuickInsertBar: some View {
         IPadMarkdownQuickInsertBar(
             theme: appearance.theme,
-            canUndo: !markdownUndoStack.isEmpty || undoManager?.canUndo == true,
-            canRedo: !markdownRedoStack.isEmpty || undoManager?.canRedo == true,
+            canUndo: markdownUndoHistory.canUndo || undoManager?.canUndo == true,
+            canRedo: markdownUndoHistory.canRedo || undoManager?.canRedo == true,
             onUndo: { performMarkdownUndo() },
             onRedo: { performMarkdownRedo() },
             onInsertSnippet: { appendMarkdownSnippet($0) },
@@ -526,32 +549,14 @@ struct MarkdownFilePreview: View {
         )
     }
 
-    private func pushMarkdownUndoSnapshot(_ text: String) {
-        if markdownUndoStack.last != text {
-            markdownUndoStack.append(text)
-            if markdownUndoStack.count > 40 {
-                markdownUndoStack.removeFirst(markdownUndoStack.count - 40)
-            }
-        }
-        markdownRedoStack.removeAll()
-    }
+    private func pushMarkdownUndoSnapshot(_ text: String) { markdownUndoHistory.push(text) }
 
     private func performMarkdownUndo() {
-        if let prev = markdownUndoStack.popLast() {
-            markdownRedoStack.append(document.draft)
-            document.updateDraft(prev)
-        } else {
-            undoManager?.undo()
-        }
+        if let prev = markdownUndoHistory.popUndo(current: document.draft) { document.updateDraft(prev) } else { undoManager?.undo() }
     }
 
     private func performMarkdownRedo() {
-        if let next = markdownRedoStack.popLast() {
-            markdownUndoStack.append(document.draft)
-            document.updateDraft(next)
-        } else {
-            undoManager?.redo()
-        }
+        if let next = markdownUndoHistory.popRedo(current: document.draft) { document.updateDraft(next) } else { undoManager?.redo() }
     }
 
     private func appendMarkdownSnippet(_ snippet: String) {

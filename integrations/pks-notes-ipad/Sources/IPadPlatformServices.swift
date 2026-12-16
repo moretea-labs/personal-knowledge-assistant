@@ -1,3 +1,4 @@
+import LeafspanShared
 import SwiftUI
 import UIKit
 
@@ -176,6 +177,11 @@ struct LeafspanIPadCommands: Commands {
                 platform.requestQuickOpen()
             }
             .keyboardShortcut("k", modifiers: .command)
+
+            Button(String(localized: "Voice Capture")) {
+                NotificationCenter.default.post(name: .leafspanDeepLink, object: LeafspanDeepLinkAction.voiceCapture)
+            }
+            .keyboardShortcut("v", modifiers: [.command, .shift])
         }
 
         CommandGroup(replacing: .saveItem) {

@@ -45,7 +45,7 @@ struct IPadQuickCaptureSheet: View {
                         .foregroundStyle(.red)
                 }
 
-                if voiceEngine.isRecording {
+                if voiceEngine.isListeningOrPaused {
                     voiceRecordingBanner
                 }
 
@@ -129,24 +129,35 @@ struct IPadQuickCaptureSheet: View {
     private var voiceRecordingBanner: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(Color.red)
+                .fill(voiceEngine.isRecording ? Color.red : Color.orange)
                 .frame(width: 8, height: 8)
-            Text(String(localized: "Recording"))
+            Text(voiceEngine.isRecording ? String(localized: "Recording") : String(localized: "Paused"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(appearance.theme.ink)
-            HStack(spacing: 3) {
-                ForEach(0..<10, id: \.self) { idx in
-                    let scale = max(0.25, min(1.0, voiceEngine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
-                    Capsule()
-                        .fill(appearance.theme.accent)
-                        .frame(width: 3, height: 14 * scale)
+            if voiceEngine.isRecording {
+                HStack(spacing: 3) {
+                    ForEach(0..<10, id: \.self) { idx in
+                        let scale = max(0.25, min(1.0, voiceEngine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
+                        Capsule()
+                            .fill(appearance.theme.accent)
+                            .frame(width: 3, height: 14 * scale)
+                    }
                 }
             }
             Spacer()
+            Button(voiceEngine.isRecording ? String(localized: "Pause") : String(localized: "Resume")) {
+                usedVoice = true
+                voiceEngine.togglePause(currentText: bodyText) { updated in
+                    bodyText = updated
+                }
+            }
+            .font(.caption.weight(.semibold))
+
             Button(String(localized: "Stop")) {
                 voiceEngine.stopRecording()
             }
             .font(.caption.weight(.semibold))
+            .foregroundStyle(appearance.theme.secondaryInk)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -198,6 +209,7 @@ struct IPadQuickCaptureSheet: View {
                     .foregroundStyle(Color.white)
             }
             .buttonStyle(.plain)
+            .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSave)
 
             Button {

@@ -394,6 +394,13 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 }
             }
             restyle(tv)
+            SlashCommandPopoverController.shared.revalidateCaret(in: tv)
+            WikiLinkPopoverController.shared.revalidateCaret(in: tv)
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            SlashCommandPopoverController.shared.dismiss()
+            WikiLinkPopoverController.shared.dismiss()
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {

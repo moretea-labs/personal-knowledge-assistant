@@ -65,6 +65,7 @@ struct IPadLiveMarkdownEditor: View {
     let onOpenLink: ((URL) -> Bool)?
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
+    var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
@@ -92,6 +93,17 @@ struct IPadLiveMarkdownEditor: View {
                 lineSpacing: lineSpacing,
                 useSerifFont: useSerifFont,
                 onOpenLink: onOpenLink
+            )
+            IPadWikiLinkSuggestionBar(
+                text: $text,
+                selection: selectionRange,
+                candidates: wikiLinkCandidates,
+                currentNoteURL: currentNoteURL,
+                workspaceRoot: workspaceRoot,
+                theme: theme,
+                onInsertedRange: { nextRange in
+                    requestedFocusRange = nextRange
+                }
             )
             IPadLiveRichBlockTray(
                 text: $text,
@@ -214,9 +226,15 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let maxLen = (text as NSString).length
             let clampedLoc = min(chosen.location, maxLen)
             let clampedLen = min(chosen.length, max(0, maxLen - clampedLoc))
-            textView.selectedRange = NSRange(location: clampedLoc, length: clampedLen)
+            let finalRange = NSRange(location: clampedLoc, length: clampedLen)
+            textView.selectedRange = finalRange
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
+            if selectionRange != finalRange {
+                DispatchQueue.main.async {
+                    selectionRange = finalRange
+                }
+            }
         } else if textView.markedTextRange == nil && !textView.isScribbleWriting {
             context.coordinator.restyleIfThemeChanged(textView)
         }
@@ -240,7 +258,11 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
         var parent: IPadLiveMarkdownUITextViewRepresentable
         var isProgrammaticUpdate = false
+        private var isRestyling = false
         private var lastThemeSignature: String = ""
+        private var lastStyledTextHash: Int = 0
+        private var lastStyledLength: Int = -1
+        private var lastStyledActiveLine: Int = -1
 
         init(parent: IPadLiveMarkdownUITextViewRepresentable) {
             self.parent = parent
@@ -279,7 +301,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            guard !isProgrammaticUpdate, let tv = textView as? LiveMarkdownUITextView else { return }
+            guard !isProgrammaticUpdate, !isRestyling, let tv = textView as? LiveMarkdownUITextView else { return }
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(
                 hasMarkedText: tv.markedTextRange != nil,
                 isScribbleActive: tv.isScribbleWriting
@@ -329,7 +351,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard !isProgrammaticUpdate, let tv = textView as? LiveMarkdownUITextView else { return }
+            guard !isProgrammaticUpdate, !isRestyling, let tv = textView as? LiveMarkdownUITextView else { return }
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(
                 hasMarkedText: tv.markedTextRange != nil,
                 isScribbleActive: tv.isScribbleWriting
@@ -337,17 +359,18 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 return
             }
             let sel = tv.selectedRange
+            let currentText = tv.text ?? ""
             if parent.selectionRange != sel {
                 DispatchQueue.main.async {
                     self.parent.selectionRange = sel
+                    self.parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
+                        for: sel,
+                        in: currentText,
+                        fallback: self.parent.selectionBox
+                    )
                 }
             }
-            parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
-                for: sel,
-                in: tv.text ?? "",
-                fallback: parent.selectionBox
-            )
-            restyle(tv)
+            restyleIfNeeded(tv)
         }
 
         func textView(
@@ -363,8 +386,48 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             return defaultAction
         }
 
+        private func activeLineIndex(in text: String, location: Int) -> Int {
+            let ns = text as NSString
+            guard ns.length > 0 else { return 0 }
+            let clamped = max(0, min(location, ns.length))
+            var line = 0
+            var idx = 0
+            while idx < clamped {
+                if ns.character(at: idx) == 10 { // '\n'
+                    line += 1
+                }
+                idx += 1
+            }
+            return line
+        }
+
+        func restyleIfNeeded(_ textView: LiveMarkdownUITextView) {
+            let currentText = textView.text ?? ""
+            let textHash = currentText.hashValue
+            let textLen = (currentText as NSString).length
+            let activeLine = activeLineIndex(in: currentText, location: textView.selectedRange.location)
+            let sig = themeSignature()
+            if textHash == lastStyledTextHash,
+               textLen == lastStyledLength,
+               activeLine == lastStyledActiveLine,
+               sig == lastThemeSignature {
+                return
+            }
+            restyle(textView)
+        }
+
         func restyle(_ textView: LiveMarkdownUITextView) {
+            guard !isRestyling else { return }
+            isRestyling = true
+            defer { isRestyling = false }
+
             let savedSelection = textView.selectedRange
+            let currentText = textView.text ?? ""
+            lastStyledTextHash = currentText.hashValue
+            lastStyledLength = (currentText as NSString).length
+            lastStyledActiveLine = activeLineIndex(in: currentText, location: savedSelection.location)
+            lastThemeSignature = themeSignature()
+
             let liveTheme = makeLiveTheme()
             IPadLiveMarkdownStyler.applyLiveStyling(
                 to: textView.textStorage,
@@ -458,6 +521,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     let onOpenLink: ((URL) -> Bool)?
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
+    var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
 
     private var isLive: Bool {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
@@ -475,7 +539,8 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 onOpenTags: onOpenTags,
                 onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL
+                currentNoteURL: currentNoteURL,
+                wikiLinkCandidates: wikiLinkCandidates
             )
         } else if #available(iOS 18.0, *) {
             let selectionBinding = Binding<TextSelection?>(

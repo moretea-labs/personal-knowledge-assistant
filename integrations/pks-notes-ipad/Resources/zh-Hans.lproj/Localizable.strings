@@ -603,3 +603,6 @@
 "Add Column" = "加一列";
 "Add Row" = "加一行";
 "Column" = "列";
+"Pause" = "暂停";
+"Paused" = "已暂停";
+"Resume" = "继续";

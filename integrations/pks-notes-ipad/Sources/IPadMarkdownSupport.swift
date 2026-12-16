@@ -387,14 +387,23 @@ enum IPadMarkdownSnippetHelper {
             }
             let prefixOffset = current.distance(from: current.startIndex, to: range.lowerBound)
             updated.replaceSubrange(range, with: adjustedSnippet)
-            let newOffset = min(updated.count, prefixOffset + adjustedSnippet.count)
+            let rawNewOffset = min(updated.count, prefixOffset + adjustedSnippet.count)
+            let newOffset = (snippet == "[[]]" && rawNewOffset >= 2) ? (rawNewOffset - 2) : rawNewOffset
             let newIndex = updated.index(updated.startIndex, offsetBy: newOffset)
             return (updated, TextSelection(insertionPoint: newIndex))
         }
+        var updated = current
         if snippet.hasPrefix("\n") && (current.isEmpty || current.hasSuffix("\n")) {
-            return (current + String(snippet.dropFirst()), selectionBox)
+            updated += String(snippet.dropFirst())
+        } else {
+            updated += snippet
         }
-        return (current + snippet, selectionBox)
+        if #available(iOS 18.0, *) {
+            let offset = (snippet == "[[]]" && updated.count >= 2) ? (updated.count - 2) : updated.count
+            let idx = updated.index(updated.startIndex, offsetBy: offset)
+            return (updated, TextSelection(insertionPoint: idx))
+        }
+        return (updated, selectionBox)
     }
 }
 
@@ -588,5 +597,33 @@ extension IPadMarkdownSnippetHelper {
             updated: result.text,
             nextSelectionBox: Self.selectionBox(for: result.selection, in: result.text, fallback: selectionBox)
         )
+    }
+}
+
+struct IPadMarkdownUndoHistory {
+    private(set) var undoStack: [String] = []
+    private(set) var redoStack: [String] = []
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    mutating func push(_ text: String) {
+        if undoStack.last != text {
+            undoStack.append(text)
+            if undoStack.count > 40 { undoStack.removeFirst(undoStack.count - 40) }
+        }
+        redoStack.removeAll()
+    }
+
+    mutating func popUndo(current: String) -> String? {
+        guard let prev = undoStack.popLast() else { return nil }
+        redoStack.append(current)
+        return prev
+    }
+
+    mutating func popRedo(current: String) -> String? {
+        guard let next = redoStack.popLast() else { return nil }
+        undoStack.append(current)
+        return next
     }
 }
