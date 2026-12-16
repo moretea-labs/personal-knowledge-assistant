@@ -232,7 +232,9 @@ struct IPadQuickCaptureSheet: View {
             .buttonStyle(.plain)
             .disabled(!canSave)
             }
-            holdToTalkBar
+            if !voiceEngine.isListeningOrPaused {
+                holdToTalkBar
+            }
         }
     }
 
@@ -258,7 +260,7 @@ struct IPadQuickCaptureSheet: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
-                    guard !isHoldToTalkActive else { return }
+                    guard !isHoldToTalkActive, !voiceEngine.isListeningOrPaused else { return }
                     isHoldToTalkActive = true
                     usedVoice = true
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
