@@ -195,7 +195,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         let micGranted = await requestMicrophonePermission()
         guard sessionToken == activeToken else { return }
         guard micGranted else {
-            state = .error("Microphone access is required for voice capture.")
+            state = .error(Self.localizedErrorText("Microphone access is required for voice capture.", zh: "需要麦克风权限才能进行语音闪记。"))
             return
         }
 
@@ -257,7 +257,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
     ) {
         guard sessionToken == activeToken else { return }
         guard let speechRecognizer = resolveAvailableRecognizer() else {
-            state = .error("Speech recognition is currently unavailable.")
+            state = .error(Self.localizedErrorText("Speech recognition is currently unavailable.", zh: "当前语音识别服务不可用。"))
             return
         }
         recognizer = speechRecognizer
@@ -280,7 +280,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             let inputNode = engine.inputNode
             let recordingFormat = inputNode.outputFormat(forBus: 0)
             guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
-                state = .error("No valid microphone input format is available.")
+                state = .error(Self.localizedErrorText("No valid microphone input format is available.", zh: "当前没有可用的麦克风输入格式。"))
                 stopRecording()
                 return
             }
@@ -382,18 +382,39 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         #endif
     }
 
+    nonisolated static func localizedErrorText(
+        _ en: String,
+        zh: String,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> String {
+        let isChinese = preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+        return isChinese ? zh : en
+    }
+
     private func permissionDeniedMessage(for status: SFSpeechRecognizerAuthorizationStatus) -> String {
         switch status {
         case .denied:
-            return "Speech recognition permission was denied."
+            return Self.localizedErrorText(
+                "Speech recognition permission was denied.",
+                zh: "语音识别权限已被拒绝。"
+            )
         case .restricted:
-            return "Speech recognition is restricted on this device."
+            return Self.localizedErrorText(
+                "Speech recognition is restricted on this device.",
+                zh: "此设备上的语音识别功能受限。"
+            )
         case .notDetermined:
-            return "Speech recognition permission has not been granted yet."
+            return Self.localizedErrorText(
+                "Speech recognition permission has not been granted yet.",
+                zh: "尚未授予语音识别权限。"
+            )
         case .authorized:
             return ""
         @unknown default:
-            return "Speech recognition is unavailable."
+            return Self.localizedErrorText(
+                "Speech recognition is unavailable.",
+                zh: "语音识别不可用。"
+            )
         }
     }
 

@@ -52,5 +52,23 @@ struct VoiceCaptureKitTests {
         #expect(LeafspanVoiceCaptureEngine.isBenignSpeechTerminationError(cancelled))
         #expect(!LeafspanVoiceCaptureEngine.isBenignSpeechTerminationError(realFailure))
     }
+
+    @Test("Localizes voice capture error messages for Chinese and English locales")
+    func localizesErrorMessages() {
+        #expect(
+            LeafspanVoiceCaptureEngine.localizedErrorText(
+                "Speech recognition permission was denied.",
+                zh: "语音识别权限已被拒绝。",
+                preferredLanguages: ["zh-Hans-CN"]
+            ) == "语音识别权限已被拒绝。"
+        )
+        #expect(
+            LeafspanVoiceCaptureEngine.localizedErrorText(
+                "Speech recognition permission was denied.",
+                zh: "语音识别权限已被拒绝。",
+                preferredLanguages: ["en-US"]
+            ) == "Speech recognition permission was denied."
+        )
+    }
     #endif
 }
