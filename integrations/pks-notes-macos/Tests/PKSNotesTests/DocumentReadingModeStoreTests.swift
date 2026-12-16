@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -78,5 +79,17 @@ final class DocumentReadingModeStoreTests: XCTestCase {
         XCTAssertEqual(DocumentReadingModeStore.mode(for: draft, defaults: defaults), .read)
         XCTAssertEqual(DocumentReadingModeStore.mode(for: note, defaults: defaults), .split)
         XCTAssertEqual(DocumentReadingModeStore.mode(for: "", defaults: defaults), .edit)
+    }
+
+    func testEffectiveModeForcesEditInLivePreviewAndRestoresStoredModeInClassic() throws {
+        let defaults = try makeDefaults()
+        let note = "/tmp/Leafspan-Mode/LivePreview.md"
+
+        DocumentReadingModeStore.set(.read, for: note, defaults: defaults)
+        defaults.set(LeafspanMarkdownEditorEngineMode.livePreview.rawValue, forKey: LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+        XCTAssertEqual(DocumentReadingModeStore.effectiveMode(for: note, defaults: defaults), .edit)
+
+        defaults.set(LeafspanMarkdownEditorEngineMode.classicSource.rawValue, forKey: LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+        XCTAssertEqual(DocumentReadingModeStore.effectiveMode(for: note, defaults: defaults), .read)
     }
 }

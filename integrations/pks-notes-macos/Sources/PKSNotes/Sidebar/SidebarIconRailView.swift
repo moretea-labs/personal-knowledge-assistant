@@ -6,6 +6,7 @@ struct SidebarIconRailView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("LeafspanShowDailyNotesSidebar") private var showDailyNotesSidebar = false
 
     let theme: NotesTheme
     @Binding var selectedTab: SidebarTab
@@ -23,7 +24,9 @@ struct SidebarIconRailView: View {
             VStack(spacing: 5) {
                 railButton(.notes, symbol: "doc.text", title: language.text("Notes"))
                 railButton(.shortNotes, symbol: "bolt", title: language.resolved == .simplifiedChinese ? "短笔记" : "Short Notes")
-                railButton(.dailyNotes, symbol: "calendar", title: language.resolved == .simplifiedChinese ? "每日笔记" : "Daily Notes")
+                if showDailyNotesSidebar {
+                    railButton(.dailyNotes, symbol: "calendar", title: language.resolved == .simplifiedChinese ? "每日笔记" : "Daily Notes")
+                }
                 railButton(.recent, symbol: "clock", title: language.text("Recent"))
                 railButton(.favorites, symbol: "star", title: language.text("Favorites"))
                 railButton(.tags, symbol: "number", title: language.resolved == .simplifiedChinese ? "标签" : "Tags")

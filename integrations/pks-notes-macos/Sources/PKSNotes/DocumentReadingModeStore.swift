@@ -22,6 +22,16 @@ enum DocumentReadingModeStore {
         return mode
     }
 
+    static func effectiveMode(for identity: String, defaults: UserDefaults = .standard) -> ReadingMode {
+        let engine = LeafspanMarkdownEditorEngineMode.restored(
+            from: defaults.string(forKey: LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+        )
+        if engine == .livePreview {
+            return .edit
+        }
+        return mode(for: identity, defaults: defaults)
+    }
+
     static func removePath(
         _ item: URL,
         defaults: UserDefaults = .standard

@@ -93,7 +93,7 @@ struct SecondaryNotePaneView: View {
                 .background(Color(nsColor: .controlBackgroundColor))
             }
 
-            if session.readingMode == .read {
+            if editorEngineMode != .livePreview && session.readingMode == .read {
                 previewContent
             } else {
                 editorContent
@@ -179,25 +179,27 @@ struct SecondaryNotePaneView: View {
             Spacer(minLength: 8)
 
             HStack(alignment: .center, spacing: 2) {
-                LeafspanHoverIconButton(
-                    symbol: session.readingMode == .read ? "square.and.pencil" : "book",
-                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
-                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
-                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
-                ) {
-                    onActivate?()
-                    if session.readingMode == .edit {
-                        runAfterSaveFlush {
-                            session.readingMode = .read
+                if editorEngineMode != .livePreview {
+                    LeafspanHoverIconButton(
+                        symbol: session.readingMode == .read ? "square.and.pencil" : "book",
+                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
+                    ) {
+                        onActivate?()
+                        if session.readingMode == .edit {
+                            runAfterSaveFlush {
+                                session.readingMode = .read
+                            }
+                        } else {
+                            session.readingMode = .edit
                         }
-                    } else {
-                        session.readingMode = .edit
                     }
+                    .disabled(isFlushingSave)
+                    .help(language.text(session.readingMode == .read ? "Edit" : "Read"))
+                    .accessibilityLabel(language.text(session.readingMode == .read ? "Edit" : "Read"))
+                    .accessibilityIdentifier("pks-secondary-note-mode-toggle")
                 }
-                .disabled(isFlushingSave)
-                .help(language.text(session.readingMode == .read ? "Edit" : "Read"))
-                .accessibilityLabel(language.text(session.readingMode == .read ? "Edit" : "Read"))
-                .accessibilityIdentifier("pks-secondary-note-mode-toggle")
 
                 LeafspanHoverIconButton(
                     symbol: "arrow.left.arrow.right",

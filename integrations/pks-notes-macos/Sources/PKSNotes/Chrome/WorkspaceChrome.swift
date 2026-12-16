@@ -321,3 +321,80 @@ struct WorkspaceChromeBackground: View {
             .accessibilityHidden(true)
     }
 }
+
+struct StudyNoteHeaderActionsView: View {
+    let language: AppLanguage
+    let mode: ReadingMode
+    let showModeToggle: Bool
+    let onToggleMode: () -> Void
+    let onOpenNoteOnly: () -> Void
+    let onCloseStudyPane: () -> Void
+
+    var body: some View {
+        if showModeToggle {
+            LeafspanHoverIconButton(
+                symbol: mode == .read ? "square.and.pencil" : "book",
+                cornerRadius: 6,
+                action: onToggleMode
+            )
+            .help(language.text(mode == .read ? "Edit" : "Read"))
+            .accessibilityLabel(language.text(mode == .read ? "Edit" : "Read"))
+            .accessibilityIdentifier("pks-study-note-mode-toggle")
+        }
+
+        LeafspanHoverIconButton(
+            symbol: "arrow.up.right.square",
+            cornerRadius: 6,
+            action: onOpenNoteOnly
+        )
+        .help(language.text("Open note only"))
+        .accessibilityLabel(language.text("Open note only"))
+        .accessibilityIdentifier("pks-study-note-only")
+
+        LeafspanHoverIconButton(
+            symbol: "xmark",
+            size: 24,
+            cornerRadius: 6,
+            symbolSize: 11,
+            action: onCloseStudyPane
+        )
+        .help(language.text("Close study pane"))
+        .accessibilityLabel(language.text("Close study pane"))
+        .accessibilityIdentifier("pks-study-close-note")
+    }
+}
+
+struct DualPrimaryHeaderActionsView: View {
+    let language: AppLanguage
+    let mode: ReadingMode
+    let showModeToggle: Bool
+    let showCloseLeftPane: Bool
+    let onToggleMode: () -> Void
+    let onCloseLeftPane: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            if showModeToggle {
+                LeafspanHoverIconButton(
+                    symbol: mode == .read ? "square.and.pencil" : "book",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize,
+                    action: onToggleMode
+                )
+                .help(language.text(mode == .read ? "Edit" : "Read"))
+            }
+
+            if showCloseLeftPane {
+                LeafspanHoverIconButton(
+                    symbol: "xmark",
+                    size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
+                    cornerRadius: LeafspanRawTokens.Radius.smallControl,
+                    symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize,
+                    action: onCloseLeftPane
+                )
+                .help(language.text("Close left pane"))
+            }
+        }
+    }
+}

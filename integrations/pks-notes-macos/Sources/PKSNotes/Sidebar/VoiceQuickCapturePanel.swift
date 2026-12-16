@@ -277,6 +277,7 @@ struct VoiceQuickCaptureHUDView: View {
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
 
+    @AppStorage("LeafspanShowDailyNotesSidebar") private var showDailyNotesSidebar = false
     @State private var draftText = ""
     @State private var destination: LeafspanVoiceCaptureDestination
     @State private var didStreamToCursor = false
@@ -302,7 +303,7 @@ struct VoiceQuickCaptureHUDView: View {
         self.onInsertAtCursor = onInsertAtCursor
         self.onSaved = onSaved
         self.onClose = onClose
-        _destination = State(initialValue: liveCursorStream.isAvailable ? .cursorInsert : .dailyNote)
+        _destination = State(initialValue: liveCursorStream.isAvailable ? .cursorInsert : .shortNote)
     }
 
     private var isChinese: Bool { language.resolved == .simplifiedChinese }
@@ -364,8 +365,10 @@ struct VoiceQuickCaptureHUDView: View {
 
                 Picker("", selection: $destination) {
                     Text(isChinese ? "当前光标" : "At Cursor").tag(LeafspanVoiceCaptureDestination.cursorInsert)
-                    Text(isChinese ? "每日笔记" : "Daily Note").tag(LeafspanVoiceCaptureDestination.dailyNote)
                     Text(isChinese ? "短笔记" : "Short Note").tag(LeafspanVoiceCaptureDestination.shortNote)
+                    if showDailyNotesSidebar {
+                        Text(isChinese ? "每日笔记" : "Daily Note").tag(LeafspanVoiceCaptureDestination.dailyNote)
+                    }
                 }
                 .labelsHidden()
                 .frame(width: 112)

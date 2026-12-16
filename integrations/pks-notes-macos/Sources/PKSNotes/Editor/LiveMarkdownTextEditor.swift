@@ -228,8 +228,10 @@ private struct LiveMarkdownTagCapsuleBar: View {
                     HStack(spacing: 4) {
                         Image(systemName: "tag")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text(frontmatter.tags.isEmpty ? "YAML (\(frontmatter.propertyCount))" : "")
-                            .font(.system(size: 11, weight: .medium))
+                        if frontmatter.tags.isEmpty {
+                            Text("YAML (\(frontmatter.propertyCount))")
+                                .font(.system(size: 11, weight: .medium))
+                        }
                     }
                     .foregroundStyle(accentColor)
                     .padding(.horizontal, 8)
@@ -350,6 +352,9 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         weak var textView: LiveMarkdownNSTextView?
         var isProgrammaticUpdate = false
         private var lastThemeSignature: String = ""
+        private var lastStyledTextHash: Int = 0
+        private var lastStyledLength: Int = -1
+        private var lastStyledActiveLine: Int = -1
 
         init(parent: LiveMarkdownNSTextViewRepresentable) {
             self.parent = parent
@@ -393,7 +398,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                     self.parent.selectionRange = sel
                 }
             }
-            restyle(tv)
+            restyleIfNeeded(tv)
             SlashCommandPopoverController.shared.revalidateCaret(in: tv)
             WikiLinkPopoverController.shared.revalidateCaret(in: tv)
         }
@@ -421,9 +426,44 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             return false
         }
 
+        private func activeLineIndex(in text: String, location: Int) -> Int {
+            let ns = text as NSString
+            guard ns.length > 0 else { return 0 }
+            let clamped = max(0, min(location, ns.length))
+            var line = 0
+            var idx = 0
+            while idx < clamped {
+                if ns.character(at: idx) == 10 { // '\n'
+                    line += 1
+                }
+                idx += 1
+            }
+            return line
+        }
+
+        func restyleIfNeeded(_ textView: NSTextView) {
+            let currentText = textView.string
+            let textHash = currentText.hashValue
+            let textLen = (currentText as NSString).length
+            let activeLine = activeLineIndex(in: currentText, location: textView.selectedRange().location)
+            let sig = themeSignature()
+            if textHash == lastStyledTextHash,
+               textLen == lastStyledLength,
+               activeLine == lastStyledActiveLine,
+               sig == lastThemeSignature {
+                return
+            }
+            restyle(textView)
+        }
+
         func restyle(_ textView: NSTextView) {
             guard let storage = textView.textStorage else { return }
             let savedSelection = textView.selectedRange()
+            let currentText = textView.string
+            lastStyledTextHash = currentText.hashValue
+            lastStyledLength = (currentText as NSString).length
+            lastStyledActiveLine = activeLineIndex(in: currentText, location: savedSelection.location)
+            lastThemeSignature = themeSignature()
             let liveTheme = makeLiveTheme()
             MacLiveMarkdownStyler.applyLiveStyling(
                 to: storage,
@@ -466,36 +506,6 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)
             )
         }
-    }
-}
-
-
-struct LeafspanEditorEngineToggleButton: View {
-    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
-    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-    let language: AppLanguage
-
-    private var isLive: Bool {
-        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
-    }
-
-    var body: some View {
-        LeafspanHoverIconButton(
-            symbol: isLive ? "doc.richtext" : "chevron.left.forwardslash.chevron.right",
-            isActive: isLive
-        ) {
-            editorEngineModeRaw = isLive
-                ? LeafspanMarkdownEditorEngineMode.classicSource.rawValue
-                : LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-        }
-        .frame(width: 30, height: 30)
-        .help(
-            language.resolved == .simplifiedChinese
-                ? (isLive ? "当前：所见即所得（点击切换经典源码与分栏）" : "当前：经典源码与分栏（点击切换所见即所得）")
-                : (isLive ? "Live Preview (Switch to Classic Source & Split)" : "Classic Source & Split (Switch to Live Preview)")
-        )
-        .accessibilityLabel(language.resolved == .simplifiedChinese ? "切换编辑器模式" : "Toggle Editor Engine")
-        .accessibilityIdentifier("pks-editor-engine-toggle")
     }
 }
 

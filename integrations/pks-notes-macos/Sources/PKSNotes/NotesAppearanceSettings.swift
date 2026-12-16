@@ -13,6 +13,7 @@ struct NotesAppearanceSettings: View {
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
+    @AppStorage("LeafspanShowDailyNotesSidebar") private var showDailyNotesSidebar = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
     @State private var installedThemes: [CommunityReadingTheme] = []
     @State private var previewTheme: NotesTheme?
@@ -78,6 +79,30 @@ struct NotesAppearanceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("pks-editor-engine-setting")
+
+                Text(
+                    language.resolved == .simplifiedChinese
+                        ? "所见即所得直接以 Typora 风格阅读与编辑，并隐藏顶部编辑/分栏/阅读切换栏；切换为经典模式可恢复源码与分栏视图。"
+                        : "Live Preview uses a single Typora-style surface for reading and writing and hides the toolbar Edit / Split / Read bar. Switch to Classic to restore Source & Split views."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+                Toggle(
+                    language.resolved == .simplifiedChinese ? "在侧栏显示「每日笔记与待办」" : "Show Daily Notes & Tasks in Sidebar",
+                    isOn: $showDailyNotesSidebar
+                )
+                .accessibilityIdentifier("pks-daily-notes-sidebar-setting")
+
+                Text(
+                    language.resolved == .simplifiedChinese
+                        ? "默认收敛为「短笔记」入口；已有 Daily/ 文件夹中的日记仍可在「笔记」文件树中直接打开。"
+                        : "Defaults to Short Notes to avoid duplicate capture tabs; existing Daily/ notes remain accessible in the Notes file tree."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()

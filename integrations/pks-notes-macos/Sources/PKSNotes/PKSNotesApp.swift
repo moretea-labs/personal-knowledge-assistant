@@ -18,16 +18,18 @@ private extension FocusedValues {
 
 private struct LeafspanPrimaryNoteCommand: View {
     @FocusedValue(\.leafspanMindMapCommandActive) private var mindMapActive
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
     let language: AppLanguage
     let canToggleEditPreview: Bool
 
     var body: some View {
         let routesToMindMap = mindMapActive == true
+        let isLivePreview = LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
         Button(language.text(routesToMindMap ? "Toggle task completion" : "Toggle Edit / Preview")) {
             NotificationCenter.default.post(name: NotesMenuEvent.toggleEdit, object: nil)
         }
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!routesToMindMap && !canToggleEditPreview)
+        .disabled(!routesToMindMap && (!canToggleEditPreview || isLivePreview))
     }
 }
 
@@ -483,7 +485,7 @@ struct NotesWindow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
     @Environment(\.controlActiveState) private var controlActiveState
-    @State private var mode: ReadingMode = .read
+    @State private var mode: ReadingMode = DocumentReadingModeStore.defaultMode()
     @State private var workbenchState = DualPaneWorkbenchState()
     @State private var secondaryPane: SecondaryPaneContent?
     @State private var activePane: WorkbenchSlot = .primary
@@ -510,7 +512,7 @@ struct NotesWindow: View {
     @State private var mindMapSelectionLine: Int?
     @State private var pendingMindMapSelectionUTF16Offset: Int?
     @State private var pendingMarkdownReveal: MarkdownEditorRevealRequest?
-    @State private var modeBeforeMindMap: ReadingMode = .read
+    @State private var modeBeforeMindMap: ReadingMode = DocumentReadingModeStore.defaultMode()
     @AppStorage("PKSNotesReadingTheme") private var themeID = NotesTheme.leafspan.rawValue
     @AppStorage("PKSNotesFontAdjustment") private var fontAdjustment = 0.0
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
@@ -532,7 +534,12 @@ struct NotesWindow: View {
     @State private var showingOutline = false
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
     @AppStorage("LeafspanShowMarkdownToolbar") private var showMarkdownToolbar = true
+    @AppStorage("LeafspanShowDailyNotesSidebar") private var showDailyNotesSidebar = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+
+    private var isLivePreviewEngine: Bool {
+        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+    }
     @State private var showingProUpsell = false
     @State private var quickOpenQuery = ""
     @State private var quickOpenIndex = 0
@@ -1000,8 +1007,11 @@ struct NotesWindow: View {
         }
         .onAppear {
             model.registerActiveWorkspaceIfNeeded()
+            if !showDailyNotesSidebar && sidebarTab == .dailyNotes {
+                sidebarTab = .shortNotes
+            }
             if model.hasActiveMarkdownDocument {
-                mode = DocumentReadingModeStore.mode(for: model.documentIdentity)
+                mode = DocumentReadingModeStore.effectiveMode(for: model.documentIdentity)
                 if mode != .read {
                     scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity)
                 }
@@ -1020,6 +1030,21 @@ struct NotesWindow: View {
         .onDisappear {
             editorPositionTracker.detach()
             splitScrollSynchronizer.detachAll()
+        }
+        .onChange(of: editorEngineModeRaw) { _, _ in
+            if isLivePreviewEngine {
+                if mode != .edit {
+                    mode = .edit
+                    if model.hasActiveMarkdownDocument { scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity) }
+                }
+                if secondarySession?.readingMode != .edit { secondarySession?.readingMode = .edit }
+            } else if model.hasActiveMarkdownDocument {
+                mode = DocumentReadingModeStore.mode(for: model.documentIdentity)
+            }
+            syncSplitScrollEnabled()
+        }
+        .onChange(of: showDailyNotesSidebar) { _, enabled in
+            if !enabled && sidebarTab == .dailyNotes { sidebarTab = .shortNotes }
         }
         .onChange(of: expandedFolderPaths) { _, expanded in
             visibleTreeRows = NoteTreePresentation.visibleRows(model.files, expandedPaths: expanded)
@@ -1648,6 +1673,14 @@ struct NotesWindow: View {
 
     private func switchReadingMode(to choice: ReadingMode) {
         guard model.hasActiveMarkdownDocument, model.externalBody == nil else { return }
+        if isLivePreviewEngine {
+            if showingMindMap {
+                if choice == .split { toggleMindMapSourcePane(); return }
+                setMindMapVisible(false)
+            }
+            if mode != .edit { mode = .edit; scheduleEditorPositionTracking(expectedIdentity: model.documentIdentity) }
+            return
+        }
         // PDF Study already consumes one side of the two-pane workspace. Read/Edit
         // still control the note surface, but Split would require a third pane.
         if model.previewPDF != nil, choice == .split { return }
@@ -1685,7 +1718,8 @@ struct NotesWindow: View {
     }
 
     private func toggleEditPreview() {
-        guard model.hasActiveMarkdownDocument,
+        guard !isLivePreviewEngine,
+              model.hasActiveMarkdownDocument,
               model.previewPDF == nil,
               model.previewImage == nil,
               !model.isTransientExternalDocument,
@@ -2484,29 +2518,13 @@ struct NotesWindow: View {
                 keywords: ["save", "markdown", "保存"]
             ))
 
-            items.append(.init(
-                id: .readMode,
-                title: language.text("Switch to Read"),
-                symbol: "book",
-                shortcut: "⌘3",
-                keywords: ["read", "preview", "阅读"]
-            ))
-            if model.previewPDF == nil {
-                items.append(.init(
-                    id: .splitMode,
-                    title: language.text("Switch to Split"),
-                    symbol: "rectangle.lefthalf.inset.filled",
-                    shortcut: "⌘2",
-                    keywords: ["split", "editor preview", "side by side", "分屏", "并排"]
-                ))
+            if !isLivePreviewEngine {
+                items.append(.init(id: .readMode, title: language.text("Switch to Read"), symbol: "book", shortcut: "⌘3", keywords: ["read", "preview", "阅读"]))
+                if model.previewPDF == nil {
+                    items.append(.init(id: .splitMode, title: language.text("Switch to Split"), symbol: "rectangle.lefthalf.inset.filled", shortcut: "⌘2", keywords: ["split", "editor preview", "side by side", "分屏", "并排"]))
+                }
+                items.append(.init(id: .editMode, title: language.text("Switch to Edit"), symbol: "square.and.pencil", shortcut: "⌘1", keywords: ["edit", "markdown", "编辑"]))
             }
-            items.append(.init(
-                id: .editMode,
-                title: language.text("Switch to Edit"),
-                symbol: "square.and.pencil",
-                shortcut: "⌘1",
-                keywords: ["edit", "markdown", "编辑"]
-            ))
 
             if model.previewImage == nil {
                 items.append(.init(
@@ -4671,7 +4689,7 @@ struct NotesWindow: View {
         if openAsMap {
             pendingMindMapOpen = nil
             if let note {
-                modeBeforeMindMap = DocumentReadingModeStore.mode(for: note.path)
+                modeBeforeMindMap = DocumentReadingModeStore.effectiveMode(for: note.path)
             }
             mode = .read
             if model.previewPDF != nil {
@@ -4715,7 +4733,7 @@ struct NotesWindow: View {
         } else if let note, !openAsMap, !promotedAnonymousMap {
             // Reading mode is lightweight per-document UI state. A note that
             // has never opted into Edit/Split still opens in Read by default.
-            mode = DocumentReadingModeStore.mode(for: note.path)
+            mode = DocumentReadingModeStore.effectiveMode(for: note.path)
             if mode != .read {
                 resetNativeEditorUndoBaseline()
                 scheduleEditorPositionTracking(expectedIdentity: note.path)
@@ -4735,11 +4753,12 @@ struct NotesWindow: View {
                 }.buttonStyle(.plain)
             }
 
-            // Isolate the mode selector as a stable AppKit toolbar item. A
-            // mode change should update this fixed-size control, not rebuild the
-            // surrounding primary-action group and remeasure the entire Chrome.
+            // Isolate the mode selector as a stable AppKit toolbar item. In default
+            // Typora Live Preview mode, hide the 3-mode Edit / Split / Read bar;
+            // users can switch back to Classic Source & Split in Settings.
             ToolbarItem(id: "reading-mode-picker", placement: .primaryAction) {
-                if model.hasActiveMarkdownDocument && model.externalBody == nil
+                if !isLivePreviewEngine
+                    && model.hasActiveMarkdownDocument && model.externalBody == nil
                     && model.previewImage == nil
                     && !model.isTransientExternalDocument {
                     let pdfStudyActive = model.previewPDF != nil
@@ -4758,12 +4777,6 @@ struct NotesWindow: View {
                 }
             }
 
-            ToolbarItem(id: "editor-engine-toggle", placement: .primaryAction) {
-                if model.hasActiveMarkdownDocument && model.externalBody == nil && model.previewImage == nil && !model.isTransientExternalDocument {
-                    LeafspanEditorEngineToggleButton(language: language)
-                }
-            }
-
             // The Mind Map toggle changes active state when Read/Edit/Mind Map
             // changes. Keep it in a stable, fixed-size toolbar item as well.
             ToolbarItem(id: "mind-map-toggle", placement: .primaryAction) {
@@ -4771,15 +4784,8 @@ struct NotesWindow: View {
                     && model.previewImage == nil
                     && !model.isTransientExternalDocument {
                     HStack(spacing: 0) {
-                        LeafspanHoverIconButton(
-                            symbol: "point.3.connected.trianglepath.dotted",
-                            isActive: showingMindMap
-                        ) {
-                            // Toolbar mode entry is idempotent: clicking the active
-                            // Mind Map icon again must not exit to the previous
-                            // Markdown mode (for example Edit). Use the explicit
-                            // Read/Edit mode controls when leaving Mind Map.
-                            mindMapToggleBinding.wrappedValue = true
+                        LeafspanHoverIconButton(symbol: "point.3.connected.trianglepath.dotted", isActive: showingMindMap) {
+                            mindMapToggleBinding.wrappedValue = isLivePreviewEngine ? !showingMindMap : true
                         }
                         .frame(width: 30, height: 30)
                         .help(language.text("Mind Map"))
@@ -4839,15 +4845,17 @@ struct NotesWindow: View {
 
                         if model.hasActiveMarkdownDocument && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil {
                             Section(language.text("Same Document Split")) {
-                                Button {
-                                    if showingMindMap { showingMindMap = false }
-                                    if secondaryPane != nil { closeSecondaryNote() }
-                                    switchReadingMode(to: mode == .split ? .read : .split)
-                                } label: {
-                                    Label(
-                                        language.text("Edit + Preview"),
-                                        systemImage: (!showingMindMap && mode == .split) ? "checkmark" : "rectangle.lefthalf.inset.filled"
-                                    )
+                                if !isLivePreviewEngine {
+                                    Button {
+                                        if showingMindMap { showingMindMap = false }
+                                        if secondaryPane != nil { closeSecondaryNote() }
+                                        switchReadingMode(to: mode == .split ? .read : .split)
+                                    } label: {
+                                        Label(
+                                            language.text("Edit + Preview"),
+                                            systemImage: (!showingMindMap && mode == .split) ? "checkmark" : "rectangle.lefthalf.inset.filled"
+                                        )
+                                    }
                                 }
                                 Button {
                                     if secondaryPane != nil { closeSecondaryNote() }
@@ -7044,31 +7052,14 @@ struct NotesWindow: View {
 
                             Spacer(minLength: 8)
 
-                            HStack(alignment: .center, spacing: 2) {
-                                if model.hasActiveMarkdownDocument && !showingMindMap && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil {
-                                    LeafspanHoverIconButton(
-                                        symbol: mode == .read ? "square.and.pencil" : "book",
-                                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
-                                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
-                                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
-                                    ) {
-                                        setReadingMode(mode == .read ? .edit : .read)
-                                    }
-                                    .help(language.text(mode == .read ? "Edit" : "Read"))
-                                }
-
-                                if !trailingContent.isEmptyPicker {
-                                    LeafspanHoverIconButton(
-                                        symbol: "xmark",
-                                        size: LeafspanRawTokens.HorizontalRhythm.controlHeight,
-                                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
-                                        symbolSize: LeafspanRawTokens.HorizontalRhythm.iconSize
-                                    ) {
-                                        promoteSecondaryNote()
-                                    }
-                                    .help(language.text("Close left pane"))
-                                }
-                            }
+                            DualPrimaryHeaderActionsView(
+                                language: language,
+                                mode: mode,
+                                showModeToggle: !isLivePreviewEngine && model.hasActiveMarkdownDocument && !showingMindMap && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil,
+                                showCloseLeftPane: !trailingContent.isEmptyPicker,
+                                onToggleMode: { setReadingMode(mode == .read ? .edit : .read) },
+                                onCloseLeftPane: promoteSecondaryNote
+                            )
                         }
                         .opacity(activePane == .primary ? 1.0 : 0.72)
 
@@ -7237,7 +7228,9 @@ struct NotesWindow: View {
         GeometryReader { geometry in
             let totalWidth = geometry.size.width
             let totalHeight = geometry.size.height
-            let effectiveMode = (!allowsSplit && mode == .split) ? splitFallback : mode
+            let effectiveMode: ReadingMode = isLivePreviewEngine
+                ? .edit
+                : ((!allowsSplit && mode == .split) ? splitFallback : mode)
             let split = allowsSplit && effectiveMode == .split
             let effectiveMinLeading = min(CGFloat(270), max(160, totalWidth * 0.45))
             let effectiveMinTrailing = min(CGFloat(270), max(160, totalWidth * 0.45))
@@ -7451,7 +7444,7 @@ struct NotesWindow: View {
                     fileURL: targetURL,
                     draft: opened.content,
                     lineEnding: opened.lineEnding,
-                    readingMode: .read
+                    readingMode: isLivePreviewEngine ? .edit : .read
                 )
                 secondaryPane = .markdown(session)
                 activePane = .secondary
@@ -7908,48 +7901,24 @@ struct NotesWindow: View {
 
     @ViewBuilder
     private var studyNoteHeaderActions: some View {
-        if !showingMindMap {
-            LeafspanHoverIconButton(
-                symbol: mode == .read ? "square.and.pencil" : "book",
-                cornerRadius: 6
-            ) {
+        StudyNoteHeaderActionsView(
+            language: language,
+            mode: mode,
+            showModeToggle: !showingMindMap && !isLivePreviewEngine,
+            onToggleMode: {
                 setReadingMode(mode == .read ? .edit : .read)
-                if mode == .edit {
-                    Task { @MainActor in editorFocused = true }
-                }
+                if mode == .edit { Task { @MainActor in editorFocused = true } }
+            },
+            onOpenNoteOnly: {
+                let keepMindMap = showingMindMap
+                model.closePDFPreview()
+                if !keepMindMap { setReadingMode(.edit); Task { @MainActor in editorFocused = true } }
+            },
+            onCloseStudyPane: {
+                showingMindMap = false
+                model.closeStudyNote()
             }
-            .help(language.text(mode == .read ? "Edit" : "Read"))
-            .accessibilityLabel(language.text(mode == .read ? "Edit" : "Read"))
-            .accessibilityIdentifier("pks-study-note-mode-toggle")
-        }
-
-        LeafspanHoverIconButton(
-            symbol: "arrow.up.right.square",
-            cornerRadius: 6
-        ) {
-            let keepMindMap = showingMindMap
-            model.closePDFPreview()
-            if !keepMindMap {
-                setReadingMode(.edit)
-                Task { @MainActor in editorFocused = true }
-            }
-        }
-        .help(language.text("Open note only"))
-        .accessibilityLabel(language.text("Open note only"))
-        .accessibilityIdentifier("pks-study-note-only")
-
-        LeafspanHoverIconButton(
-            symbol: "xmark",
-            size: 24,
-            cornerRadius: 6,
-            symbolSize: 11
-        ) {
-            showingMindMap = false
-            model.closeStudyNote()
-        }
-        .help(language.text("Close study pane"))
-        .accessibilityLabel(language.text("Close study pane"))
-        .accessibilityIdentifier("pks-study-close-note")
+        )
     }
 
     private func studyNotePane(_ note: URL, showsHeader: Bool = true) -> some View {
@@ -8234,11 +8203,13 @@ struct NotesWindow: View {
                     // Only the blank 20pt page gutter toggles back to Preview.
                     // Double-clicking actual NSTextView text must still select a word.
                     .overlay(alignment: .leading) {
-                        Color.clear
-                            .frame(width: 20)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { switchReadingMode(to: .read) }
-                            .help(language.text("Double-click the margin to preview (⌘Return)"))
+                        if !isLivePreviewEngine {
+                            Color.clear
+                                .frame(width: 20)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) { switchReadingMode(to: .read) }
+                                .help(language.text("Double-click the margin to preview (⌘Return)"))
+                        }
                     }
                     // The old draft remains intact until an off-main file load succeeds.
                     .disabled(model.loadingNote)
