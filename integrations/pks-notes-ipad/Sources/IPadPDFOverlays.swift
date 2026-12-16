@@ -111,15 +111,17 @@ struct IPadPDFInkToolbar: View {
 
     private var actionButtonsGroup: some View {
         HStack(spacing: 8) {
-            Button(action: onTogglePencilOnly) {
-                Image(systemName: pencilOnly ? "applepencil" : "hand.draw")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(pencilOnly ? theme.accent : theme.secondaryInk)
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(pencilOnly ? theme.selectionFill : Color.clear))
+            if UIDevice.current.userInterfaceIdiom != .phone {
+                Button(action: onTogglePencilOnly) {
+                    Image(systemName: pencilOnly ? "applepencil" : "hand.draw")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(pencilOnly ? theme.accent : theme.secondaryInk)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(pencilOnly ? theme.selectionFill : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Draw with Finger"))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Draw with Finger"))
 
             Button(action: onUndo) {
                 Image(systemName: "arrow.uturn.backward")

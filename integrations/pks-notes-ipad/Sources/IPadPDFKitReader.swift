@@ -54,6 +54,8 @@ struct PDFKitReader: UIViewRepresentable {
 
         if view.document !== document {
             view.document = document
+            view.autoScales = true
+            context.coordinator.lastPublishedPage = nil
         }
 
         let targetIndex = min(
@@ -66,8 +68,10 @@ struct PDFKitReader: UIViewRepresentable {
             DispatchQueue.main.async {
                 focusedSelection = nil
             }
-        } else if let targetPage = document.page(at: targetIndex),
+        } else if context.coordinator.lastPublishedPage != currentPage,
+                  let targetPage = document.page(at: targetIndex),
                   view.currentPage !== targetPage {
+            context.coordinator.lastPublishedPage = currentPage
             view.go(to: targetPage)
         }
 
@@ -187,6 +191,7 @@ struct PDFKitReader: UIViewRepresentable {
         private var inkColor: UIColor = .label
         private var inkLineWidth: CGFloat = 2.5
         private var isCommittingInk = false
+        var lastPublishedPage: Int?
 
         init(
             currentPage: Binding<Int>,
@@ -572,6 +577,7 @@ struct PDFKitReader: UIViewRepresentable {
                 return
             }
             let value = document.index(for: page) + 1
+            lastPublishedPage = value
             if currentPage.wrappedValue != value {
                 let binding = currentPage
                 DispatchQueue.main.async {

@@ -81,6 +81,10 @@ struct PDFFilePreview: View {
         pdfDarkComfort || (pdfDarkFollowsAppearance && colorScheme == .dark)
     }
 
+    private var effectivePDFInkPencilOnly: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone ? false : pdfInkPencilOnly
+    }
+
     private var activePDFInkColor: UIColor {
         IPadPDFDocumentHelpers.activeInkColor(index: pdfInkColorIndex)
     }
@@ -244,7 +248,7 @@ struct PDFFilePreview: View {
                     inkTool: pdfInkTool,
                     inkColor: activePDFInkColor,
                     inkLineWidth: activePDFInkWidth,
-                    pencilOnly: pdfInkPencilOnly,
+                    pencilOnly: effectivePDFInkPencilOnly,
                     isRegionExcerptMode: isRegionExcerptMode,
                     onSelectAnnotation: { tapped in
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -774,7 +778,11 @@ struct PDFFilePreview: View {
     private func pdfInkToolbar(in doc: PDFDocument) -> some View {
         IPadPDFInkToolbar(
             tool: $pdfInkTool, colorIndex: $pdfInkColorIndex, widthTier: $pdfInkWidthTier,
-            pencilOnly: $pdfInkPencilOnly, isPDFPaneActive: isPDFPaneActive,
+            pencilOnly: Binding(
+                get: { effectivePDFInkPencilOnly },
+                set: { pdfInkPencilOnly = (UIDevice.current.userInterfaceIdiom == .phone) ? false : $0 }
+            ),
+            isPDFPaneActive: isPDFPaneActive,
             canUndo: annotations.canUndo, canRedo: annotations.canRedo, theme: appearance.theme,
             onTogglePencilOnly: {
                 pdfInkPencilOnly.toggle()
