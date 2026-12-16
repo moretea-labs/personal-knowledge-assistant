@@ -104,6 +104,8 @@ struct IPadLiveMarkdownEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
+    var headings: [LeafspanMarkdownHeading] = []
+    var scrollToHeadingID: Binding<Int?>? = nil
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
@@ -154,6 +156,25 @@ struct IPadLiveMarkdownEditor: View {
                 }
             )
         }
+        .onAppear {
+            applyPendingHeadingScrollIfNeeded()
+        }
+        .onChange(of: scrollToHeadingID?.wrappedValue) { _, _ in
+            applyPendingHeadingScrollIfNeeded()
+        }
+    }
+
+    static func isInternalNoteLink(_ url: URL) -> Bool {
+        url.scheme == LeafspanWikiLinkCodec.scheme || url.isFileURL || url.scheme == nil
+    }
+
+    private func applyPendingHeadingScrollIfNeeded() {
+        guard let targetID = scrollToHeadingID?.wrappedValue,
+              let heading = headings.first(where: { $0.id == targetID }) else {
+            return
+        }
+        requestedFocusRange = NSRange(location: heading.utf16Offset, length: 0)
+        scrollToHeadingID?.wrappedValue = nil
     }
 }
 
@@ -433,7 +454,9 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             primaryActionFor textItem: UITextItem,
             defaultAction: UIAction
         ) -> UIAction? {
-            if case .link(let url) = textItem.content, let handler = parent.onOpenLink {
+            if case .link(let url) = textItem.content,
+               let handler = parent.onOpenLink,
+               IPadLiveMarkdownEditor.isInternalNoteLink(url) {
                 return UIAction { _ in
                     _ = handler(url)
                 }
@@ -577,6 +600,8 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
+    var headings: [LeafspanMarkdownHeading] = []
+    var scrollToHeadingID: Binding<Int?>? = nil
 
     private var isLive: Bool {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
@@ -595,7 +620,9 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot,
                 currentNoteURL: currentNoteURL,
-                wikiLinkCandidates: wikiLinkCandidates
+                wikiLinkCandidates: wikiLinkCandidates,
+                headings: headings,
+                scrollToHeadingID: scrollToHeadingID
             )
         } else if #available(iOS 18.0, *) {
             let selectionBinding = Binding<TextSelection?>(

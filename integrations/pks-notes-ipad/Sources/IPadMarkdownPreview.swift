@@ -437,10 +437,15 @@ struct MarkdownFilePreview: View {
             selectionBox: $editorSelectionBox,
             appearance: appearance,
             onOpenTags: { showsTagEditor = true },
-            onOpenLink: onOpenLink,
+            onOpenLink: { link in
+                if onOpenLink?(link) == true { return true }
+                return openInternalNoteLink(link)
+            },
             workspaceRoot: workspace.root,
             currentNoteURL: url,
-            wikiLinkCandidates: workspace.wikiLinkCandidates
+            wikiLinkCandidates: workspace.wikiLinkCandidates,
+            headings: headings,
+            scrollToHeadingID: $scrollToHeadingID
         )
     }
 

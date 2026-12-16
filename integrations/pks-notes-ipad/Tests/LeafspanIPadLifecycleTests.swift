@@ -449,6 +449,9 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let coordinator = IPadWorkspaceCoordinator()
         coordinator.openWorkspaceForUITest(tempWorkspace)
         await waitUntilScanned(coordinator)
+        for _ in 0..<60 where coordinator.document(at: pdfURL) == nil {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
 
         let resolvedDoc = try XCTUnwrap(
             IPadMarkdownLinkResolver.resolve(
@@ -469,5 +472,20 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             )
         )
         XCTAssertEqual(foundation.session(for: resolvedDoc).viewport.page, 5)
+    }
+
+    func testLivePreviewInternalLinkFilterAndHeadingOffsetMapping() throws {
+        XCTAssertTrue(IPadLiveMarkdownEditor.isInternalNoteLink(try XCTUnwrap(URL(string: "leafspan-wikilink://Note"))))
+        XCTAssertTrue(IPadLiveMarkdownEditor.isInternalNoteLink(try XCTUnwrap(URL(string: "Books/Paper.pdf#page=3"))))
+        XCTAssertTrue(IPadLiveMarkdownEditor.isInternalNoteLink(URL(fileURLWithPath: "/tmp/note.md")))
+        XCTAssertFalse(IPadLiveMarkdownEditor.isInternalNoteLink(try XCTUnwrap(URL(string: "https://example.com"))))
+        XCTAssertFalse(IPadLiveMarkdownEditor.isInternalNoteLink(try XCTUnwrap(URL(string: "mailto:test@example.com"))))
+
+        let markdown = "# Intro\n\nBody text\n\n## 第二节\nMore text"
+        let headings = LeafspanMarkdownParser.headings(in: markdown)
+        XCTAssertEqual(headings.count, 2)
+        let second = try XCTUnwrap(headings.last)
+        let ns = markdown as NSString
+        XCTAssertTrue(ns.substring(from: second.utf16Offset).hasPrefix("## 第二节"))
     }
 }
