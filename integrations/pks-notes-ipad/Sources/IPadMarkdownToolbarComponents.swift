@@ -237,13 +237,8 @@ enum IPadMarkdownLinkResolver {
         _ link: URL,
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
-        let hostPart = link.host?.removingPercentEncoding ?? ""
-        let pathPart = link.path.removingPercentEncoding ?? ""
-        let combined = (!hostPart.isEmpty && !pathPart.isEmpty)
-            ? (hostPart + pathPart)
-            : (!hostPart.isEmpty ? hostPart : pathPart)
-        let targetName = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard !targetName.isEmpty else { return nil }
+        guard let decoded = LeafspanWikiLinkCodec.decodeTarget(from: link) else { return nil }
+        let targetName = decoded.target
 
         if targetName.contains("/") {
             let normalized = targetName.lowercased()

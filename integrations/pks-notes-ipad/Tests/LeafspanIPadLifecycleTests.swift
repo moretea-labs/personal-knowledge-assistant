@@ -427,4 +427,47 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             XCTAssertTrue(IPadPDFDocumentHelpers.sameFile(rootResolved, pdfURL))
         }
     }
+
+    func testWikiLinkCodecAndIPadResolverPreservePDFFragmentsAndFolders() async throws {
+        let encodedURL = try XCTUnwrap(
+            LeafspanWikiLinkCodec.wikiLinkURL(for: "Books/Study Guide.pdf#page=5")
+        )
+        XCTAssertEqual(encodedURL.scheme, LeafspanWikiLinkCodec.scheme)
+        XCTAssertEqual(encodedURL.fragment, "page=5")
+
+        let decoded = try XCTUnwrap(LeafspanWikiLinkCodec.decodeTarget(from: encodedURL))
+        XCTAssertEqual(decoded.target, "Books/Study Guide.pdf")
+        XCTAssertEqual(decoded.fragment, "page=5")
+
+        let booksDir = tempWorkspace.appendingPathComponent("Books", isDirectory: true)
+        try FileManager.default.createDirectory(at: booksDir, withIntermediateDirectories: true)
+        let pdfURL = booksDir.appendingPathComponent("Study Guide.pdf")
+        let noteURL = tempWorkspace.appendingPathComponent("Index.md")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        try "# Index".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let resolvedDoc = try XCTUnwrap(
+            IPadMarkdownLinkResolver.resolve(
+                link: encodedURL,
+                sourceURL: noteURL,
+                workspace: coordinator
+            )
+        )
+        XCTAssertTrue(IPadPDFDocumentHelpers.sameFile(resolvedDoc.url, pdfURL))
+
+        let foundation = IPadWorkspaceFoundationState()
+        XCTAssertTrue(
+            IPadMarkdownLinkResolver.open(
+                link: encodedURL,
+                sourceURL: noteURL,
+                workspace: coordinator,
+                foundation: foundation
+            )
+        )
+        XCTAssertEqual(foundation.session(for: resolvedDoc).viewport.page, 5)
+    }
 }

@@ -393,7 +393,7 @@ struct IPadEditorialMarkdownReader: View {
                 ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
                 : target
             guard !target.isEmpty,
-                  let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed),
+                  let encoded = LeafspanWikiLinkCodec.encodeTarget(target),
                   let swiftRange = Range(match.range, in: result) else { continue }
             result.replaceSubrange(swiftRange, with: "[\(alias)](leafspan-wikilink://\(encoded))")
         }

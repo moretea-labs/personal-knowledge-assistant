@@ -1,3 +1,4 @@
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -84,6 +85,38 @@ final class SecondaryPaneLinkNavigationTests: XCTestCase {
         XCTAssertEqual(anchored.page, 12)
         XCTAssertEqual(anchored.anchor?.page, 12)
         XCTAssertEqual(anchored.anchor?.normalizedRects.count, 1)
+    }
+
+    func testWikiLinkCodecPreservesFolderAndPDFFragmentForInternalLinkNavigation() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let booksDir = root.appendingPathComponent("Books", isDirectory: true)
+        try fm.createDirectory(at: booksDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let note = root.appendingPathComponent("Notes.md")
+        let pdf = booksDir.appendingPathComponent("Study Guide.pdf")
+        try "# Notes".write(to: note, atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4\n".utf8).write(to: pdf)
+
+        let wikiURL = try XCTUnwrap(LeafspanWikiLinkCodec.wikiLinkURL(for: "Books/Study Guide.pdf#page=9"))
+        XCTAssertEqual(wikiURL.fragment, "page=9")
+        let relativeURL = try XCTUnwrap(LeafspanWikiLinkCodec.relativeURL(fromWikiLink: wikiURL))
+        XCTAssertEqual(relativeURL.fragment, "page=9")
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        model.openNote(note)
+        await waitForNote(model, note)
+
+        var capturedURL: URL?
+        var capturedFragment: String?
+        XCTAssertTrue(model.openInternalLink(relativeURL, relativeTo: note, openResolved: { resolved, fragment in
+            capturedURL = resolved
+            capturedFragment = fragment
+        }))
+        XCTAssertEqual(capturedURL?.standardizedFileURL.resolvingSymlinksInPath(), pdf.standardizedFileURL.resolvingSymlinksInPath())
+        XCTAssertEqual(capturedFragment, "page=9")
     }
 
     private func waitForNote(_ model: NotesModel, _ url: URL) async {

@@ -524,3 +524,62 @@ public enum LeafspanDropLinkFormatter {
         return (up + down).joined(separator: "/")
     }
 }
+
+public enum LeafspanWikiLinkCodec {
+    public static let scheme = "leafspan-wikilink"
+
+    /// Percent-encodes a WikiLink target (`Note`, `Folder/Note`, `Folder/Study Guide.pdf#page=5`)
+    /// while preserving `/` path separators and a single `#fragment` delimiter.
+    public static func encodeTarget(_ target: String) -> String? {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let hashIndex = trimmed.firstIndex(of: "#") {
+            let base = String(trimmed[..<hashIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let fragment = String(trimmed[trimmed.index(after: hashIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !base.isEmpty,
+                  let encodedBase = base.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                return nil
+            }
+            guard !fragment.isEmpty else { return encodedBase }
+            guard let encodedFragment = fragment.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) else {
+                return nil
+            }
+            return "\(encodedBase)#\(encodedFragment)"
+        }
+        return trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+    }
+
+    public static func wikiLinkURL(for target: String) -> URL? {
+        guard let encoded = encodeTarget(target) else { return nil }
+        return URL(string: "\(scheme)://\(encoded)")
+    }
+
+    /// Extracts `(targetPath, fragment)` from a `leafspan-wikilink://` URL.
+    public static func decodeTarget(from url: URL) -> (target: String, fragment: String?)? {
+        guard url.scheme?.lowercased() == scheme else { return nil }
+        let hostPart = url.host?.removingPercentEncoding ?? ""
+        let pathPart = url.path.removingPercentEncoding ?? ""
+        let combined = (!hostPart.isEmpty && !pathPart.isEmpty)
+            ? (hostPart + pathPart)
+            : (!hostPart.isEmpty ? hostPart : pathPart)
+        let rawTarget = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        let targetName = rawTarget.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            .first.map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !targetName.isEmpty else { return nil }
+        let fragment = url.fragment?.removingPercentEncoding?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedFragment = (fragment?.isEmpty == false) ? fragment : nil
+        return (targetName, normalizedFragment)
+    }
+
+    /// Converts a `leafspan-wikilink://` URL into a relative URL (preserving `#fragment`)
+    /// suitable for `openInternalLink(_:relativeTo:)`.
+    public static func relativeURL(fromWikiLink url: URL) -> URL? {
+        guard let decoded = decodeTarget(from: url) else { return nil }
+        let fullTarget = decoded.fragment.map { "\(decoded.target)#\($0)" } ?? decoded.target
+        guard let encoded = encodeTarget(fullTarget) else { return nil }
+        return URL(string: encoded)
+    }
+}

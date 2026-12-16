@@ -294,8 +294,7 @@ enum MacLiveMarkdownStyler {
             styleMarker(lead); styleMarker(trail)
         case .wikiLink(let label, let target, let lead, let trail):
             var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
-            if let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-               let url = URL(string: "leafspan-wikilink://\(encoded)") {
+            if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
                 attrs[.link] = url
             }
             storage.addAttributes(attrs, range: label)

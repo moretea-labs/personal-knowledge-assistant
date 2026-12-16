@@ -441,16 +441,9 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
             if let url = link as? URL, let handler = parent.onOpenLink {
-                if url.scheme == "leafspan-wikilink" {
-                    let hostPart = url.host?.removingPercentEncoding ?? ""
-                    let pathPart = url.path.removingPercentEncoding ?? ""
-                    let combined = (!hostPart.isEmpty && !pathPart.isEmpty) ? (hostPart + pathPart) : (!hostPart.isEmpty ? hostPart : pathPart)
-                    let target = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-                    if !target.isEmpty,
-                       let encoded = target.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed),
-                       let relativeURL = URL(string: encoded) {
-                        return handler(relativeURL)
-                    }
+                if url.scheme == LeafspanWikiLinkCodec.scheme,
+                   let relativeURL = LeafspanWikiLinkCodec.relativeURL(fromWikiLink: url) {
+                    return handler(relativeURL)
                 }
                 return handler(url)
             }
