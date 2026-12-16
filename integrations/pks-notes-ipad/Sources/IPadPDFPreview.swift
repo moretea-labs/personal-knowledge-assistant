@@ -175,6 +175,13 @@ struct PDFFilePreview: View {
                 loadFailed = true
             }
         }
+        .onChange(of: initialPage) { _, newPage in
+            guard let newPage else { return }
+            let clamped = document.map { min(max(1, newPage), max(1, $0.pageCount)) } ?? max(1, newPage)
+            if currentPage != clamped {
+                currentPage = clamped
+            }
+        }
         .onChange(of: currentPage) { _, newPage in
             if horizontalSizeClass == .compact && isCompactHUDVisible {
                 withAnimation(.easeOut(duration: 0.16)) {
@@ -815,7 +822,9 @@ struct PDFFilePreview: View {
         pdfSaveTask?.cancel(); hasPendingPDFSave = false
         let targetURL = url
         Task.detached(priority: .utility) {
-            if await !IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) {
+            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) {
+                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
+            } else {
                 await MainActor.run { self.hasPendingPDFSave = true; self.pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") }
             }
         }
