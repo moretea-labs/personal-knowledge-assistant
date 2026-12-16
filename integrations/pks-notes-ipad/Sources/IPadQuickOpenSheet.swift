@@ -33,6 +33,7 @@ struct IPadQuickOpenSheet: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled(true)
                         .submitLabel(.go)
+                        .accessibilityIdentifier("leafspan.quickOpen.searchField")
                         .onSubmit {
                             openTopMatch()
                         }
@@ -45,6 +46,7 @@ struct IPadQuickOpenSheet: View {
                                 .foregroundStyle(appearance.theme.mutedInk)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.quickOpen.clear")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -108,6 +110,7 @@ struct IPadQuickOpenSheet: View {
                         dismiss()
                     }
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("leafspan.quickOpen.close")
                 }
             }
         }

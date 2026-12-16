@@ -164,6 +164,68 @@ struct IPadLibraryShelfCard<MenuContent: View>: View {
     }
 }
 
+struct IPadLibraryCompactFolderCard<MenuContent: View>: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let item: LeafspanDocument
+    let isSelecting: Bool
+    let isSelected: Bool
+    let onTap: () -> Void
+    @ViewBuilder let contextMenuContent: () -> MenuContent
+
+    var body: some View {
+        let tint = item.kind.iPadTint(theme: appearance.theme)
+        Button(action: onTap) {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(tint.opacity(0.9))
+                    .frame(width: 32, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.11)))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(1)
+                    Text(IPadLibraryFormatters.subtitle(for: item, modificationDates: workspace.modificationDates))
+                        .font(.caption2)
+                        .foregroundStyle(appearance.theme.mutedInk)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? appearance.theme.selectionFill : appearance.theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? appearance.theme.accent : appearance.theme.hairline,
+                        lineWidth: isSelected ? 1.5 : 0.75
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IPadShelfCardButtonStyle())
+        .hoverEffect(.highlight)
+        .accessibilityIdentifier("leafspan.library.card.\(item.url.lastPathComponent)")
+        .draggable(item.url)
+        .contextMenu { contextMenuContent() }
+    }
+}
+
 struct IPadLibraryShelfListRow<MenuContent: View>: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore

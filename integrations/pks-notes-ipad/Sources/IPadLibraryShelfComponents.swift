@@ -33,7 +33,7 @@ enum IPadLibrarySection: String, CaseIterable, Identifiable {
 
     static var primarySections: [IPadLibrarySection] { [.all, .recent, .favorites] }
     static var typeSections: [IPadLibrarySection] { [.shortNotes, .notes, .handwritten, .pdfs, .mindMaps] }
-    static var compactCoreSections: [IPadLibrarySection] { [.all, .shortNotes, .recent, .favorites] }
+    static var compactCoreSections: [IPadLibrarySection] { [.recent, .shortNotes, .all, .favorites] }
     static var compactTypeFilterSections: [IPadLibrarySection] { [.notes, .pdfs, .handwritten, .mindMaps] }
     var isCompactTypeFilter: Bool { Self.compactTypeFilterSections.contains(self) }
 }

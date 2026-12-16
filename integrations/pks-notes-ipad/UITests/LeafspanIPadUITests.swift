@@ -113,25 +113,36 @@ final class LeafspanIPadUITests: XCTestCase {
         let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
         XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
 
-        // Search filter journey
+        // Search / Quick Open journey
         let searchToggle = app.buttons["leafspan.library.searchToggle"]
         if searchToggle.waitForExistence(timeout: 2) {
             searchToggle.tap()
         }
-        let searchField = app.textFields["leafspan.library.searchField"]
-        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
-        searchField.tap()
-        searchField.typeText("Architecture")
-        let matchHit = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Architecture Sketch")).firstMatch
-        XCTAssertTrue(matchHit.waitForExistence(timeout: 6), "Search should surface Architecture Sketch")
-
-        let clearBtn = app.buttons["leafspan.library.searchClear"]
-        if clearBtn.waitForExistence(timeout: 3) {
-            clearBtn.tap()
+        let quickOpenField = app.textFields["leafspan.quickOpen.searchField"]
+        let inlineSearchField = app.textFields["leafspan.library.searchField"]
+        if quickOpenField.waitForExistence(timeout: 3) {
+            quickOpenField.tap()
+            quickOpenField.typeText("Architecture")
+            let matchHit = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Architecture Sketch")).firstMatch
+            XCTAssertTrue(matchHit.waitForExistence(timeout: 6), "Quick Open should surface Architecture Sketch")
+            let closeBtn = app.buttons["leafspan.quickOpen.close"]
+            XCTAssertTrue(closeBtn.waitForExistence(timeout: 3))
+            closeBtn.tap()
         } else {
-            searchField.tap()
-            let deleteAll = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 14)
-            searchField.typeText(deleteAll)
+            XCTAssertTrue(inlineSearchField.waitForExistence(timeout: 5))
+            inlineSearchField.tap()
+            inlineSearchField.typeText("Architecture")
+            let matchHit = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Architecture Sketch")).firstMatch
+            XCTAssertTrue(matchHit.waitForExistence(timeout: 6), "Search should surface Architecture Sketch")
+
+            let clearBtn = app.buttons["leafspan.library.searchClear"]
+            if clearBtn.waitForExistence(timeout: 3) {
+                clearBtn.tap()
+            } else {
+                inlineSearchField.tap()
+                let deleteAll = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 14)
+                inlineSearchField.typeText(deleteAll)
+            }
         }
 
         let newMenu = app.buttons["leafspan.library.newMenu"]

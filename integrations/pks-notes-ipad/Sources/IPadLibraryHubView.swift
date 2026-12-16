@@ -18,7 +18,7 @@ struct IPadLibraryHubView: View {
     let onDeleteDocument: (LeafspanDocument) -> Void
     let onShowProPaywall: () -> Void
 
-    @State private var selectedSection: IPadLibrarySection = .all
+    @State private var selectedSection: IPadLibrarySection = UIDevice.current.userInterfaceIdiom == .phone ? .recent : .all
     @State private var selectedTag: String? = nil
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
@@ -326,7 +326,7 @@ struct IPadLibraryHubView: View {
         }
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
-            selectedSection = .all
+            selectedSection = isCompact ? .recent : .all
             visibleLimit = initialBatchSize
             exitSelectionMode()
         }
@@ -415,15 +415,33 @@ struct IPadLibraryHubView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         Color.clear.frame(height: 0).id("shelf-top-anchor")
+                        if isCompact && selectedSection == .recent && selectedTag == nil && !isSearchActive {
+                            compactRecentActionStrip
+                                .padding(.horizontal, 16)
+                                .padding(.top, 12)
+                        }
                         if displayMode == .grid {
-                            LazyVGrid(columns: activeGridColumns, alignment: .leading, spacing: isCompact ? 16 : 20) {
-                                ForEach(Array(slice.enumerated()), id: \.element.id) { idx, item in
-                                    shelfCard(item)
-                                        .onAppear {
-                                            if idx >= prefetchIndex {
-                                                loadNextBatchIfNeeded()
-                                            }
+                            let folders = slice.filter { $0.kind == .folder }
+                            let files = slice.filter { $0.kind != .folder }
+                            VStack(alignment: .leading, spacing: 14) {
+                                if !folders.isEmpty {
+                                    LazyVGrid(columns: activeGridColumns, alignment: .leading, spacing: 10) {
+                                        ForEach(Array(folders.enumerated()), id: \.element.id) { _, item in
+                                            compactFolderCard(item)
                                         }
+                                    }
+                                }
+                                if !files.isEmpty {
+                                    LazyVGrid(columns: activeGridColumns, alignment: .leading, spacing: isCompact ? 16 : 20) {
+                                        ForEach(Array(files.enumerated()), id: \.element.id) { idx, item in
+                                            shelfCard(item)
+                                                .onAppear {
+                                                    if idx >= max(0, files.count - 6) {
+                                                        loadNextBatchIfNeeded()
+                                                    }
+                                                }
+                                        }
+                                    }
                                 }
                             }
                             .padding(.horizontal, isCompact ? 16 : 26)
@@ -606,27 +624,18 @@ struct IPadLibraryHubView: View {
     }
 
     private func compactSearchToggleButton(size: CGFloat) -> some View {
-        let active = isCompactSearchExpanded || isSearchActive
-        return Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                if active {
-                    workspace.updateSearch("")
-                    isCompactSearchExpanded = false
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                } else {
-                    isCompactSearchExpanded = true
-                }
-            }
+        Button {
+            platform.requestQuickOpen()
         } label: {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? Color.white : appearance.theme.ink)
+                .foregroundStyle(appearance.theme.ink)
                 .frame(width: size, height: size)
-                .background(Circle().fill(active ? appearance.theme.accent : appearance.theme.surface))
-                .overlay(Circle().strokeBorder(active ? appearance.theme.accent : appearance.theme.hairline, lineWidth: 0.75))
+                .background(Circle().fill(appearance.theme.surface))
+                .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Search notes"))
+        .accessibilityLabel(String(localized: "Quick Open"))
         .accessibilityIdentifier("leafspan.library.searchToggle")
     }
 
@@ -765,6 +774,79 @@ struct IPadLibraryHubView: View {
             isSearchActive: isSearchActive,
             onSelectSection: selectSection,
             onSelectTag: selectTag
+        )
+    }
+
+    private var compactRecentActionStrip: some View {
+        HStack(spacing: 10) {
+            compactActionPill(
+                title: String(localized: "New Note"),
+                systemImage: "doc.badge.plus",
+                tint: appearance.theme.accent,
+                identifier: "leafspan.library.homeNewNote"
+            ) {
+                onCreateNote(nil)
+            }
+            compactActionPill(
+                title: String(localized: "Handwritten"),
+                systemImage: "pencil.and.scribble",
+                tint: appearance.theme.secondaryInk,
+                identifier: "leafspan.library.homeHandwritten"
+            ) {
+                onCreateHandwritten(nil)
+            }
+            compactActionPill(
+                title: String(localized: "Quick Open"),
+                systemImage: "magnifyingglass",
+                tint: appearance.theme.secondaryInk,
+                identifier: "leafspan.library.homeQuickOpen"
+            ) {
+                platform.requestQuickOpen()
+            }
+        }
+    }
+
+    private func compactActionPill(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(appearance.theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IPadShelfCardButtonStyle())
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func compactFolderCard(_ item: LeafspanDocument) -> some View {
+        IPadLibraryCompactFolderCard(
+            item: item,
+            isSelecting: isSelecting,
+            isSelected: isSelecting && selectedDocumentIDs.contains(item.id),
+            onTap: { handleItemTap(item) },
+            contextMenuContent: { documentContextMenu(for: item) }
         )
     }
 

@@ -422,7 +422,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 ordered.append(doc)
             }
         }
-        for doc in all where ordered.count < 16 {
+        let sortedByRecent = all.sorted { lhs, rhs in
+            let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
+            let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
+            if lDate != rDate { return lDate > rDate }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        for doc in sortedByRecent where ordered.count < 24 {
             let path = doc.url.standardizedFileURL.path
             if seen.insert(path).inserted {
                 ordered.append(doc)
