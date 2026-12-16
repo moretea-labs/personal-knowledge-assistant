@@ -213,6 +213,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 .frame(width: 38, height: 38)
         }
         .accessibilityLabel(String(localized: "More Actions"))
+        .accessibilityIdentifier("leafspan.pdf.more")
     }
 
     private var divider: some View {

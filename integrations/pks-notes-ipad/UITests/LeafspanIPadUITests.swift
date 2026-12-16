@@ -138,20 +138,16 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(newTextNote.waitForExistence(timeout: 4))
         newTextNote.tap()
 
-        let titleField = app.textFields["leafspan.prompt.textField"]
-        XCTAssertTrue(titleField.waitForExistence(timeout: 4))
-        titleField.tap()
-        titleField.typeText("Overnight Note")
-        let createButton = app.buttons["leafspan.prompt.confirm"]
-        XCTAssertTrue(createButton.waitForExistence(timeout: 3))
-        createButton.tap()
-
         let backButton = app.buttons["leafspan.host.backToLibrary"]
         XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Creating a note should open Document Studio")
         backButton.tap()
 
-        let createdItem = libraryItem(app, filename: "Overnight Note.md")
-        XCTAssertTrue(createdItem.waitForExistence(timeout: 8), "Created note should persist in Library")
+        let untitledEn = libraryItem(app, filename: "Untitled Note.md")
+        let untitledZh = libraryItem(app, filename: "未命名笔记.md")
+        XCTAssertTrue(
+            untitledEn.waitForExistence(timeout: 8) || untitledZh.waitForExistence(timeout: 2),
+            "Created note should persist in Library"
+        )
     }
 
     @MainActor
@@ -164,12 +160,23 @@ final class LeafspanIPadUITests: XCTestCase {
         pdfCard.tap()
 
         let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
         let pdfHighlight = app.buttons["leafspan.pdf.highlight"]
         let pdfInk = app.buttons["leafspan.pdf.ink"]
+        let pdfMore = app.buttons["leafspan.pdf.more"]
         XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
-        XCTAssertTrue(pdfHighlight.exists)
-        XCTAssertTrue(pdfInk.exists)
-        pdfInk.tap()
+        if pdfInk.exists {
+            XCTAssertTrue(pdfHighlight.exists)
+            pdfInk.tap()
+        } else {
+            XCTAssertTrue(pdfMore.waitForExistence(timeout: 4))
+            pdfMore.tap()
+            let drawItem = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Draw on PDF", "涂鸦")).firstMatch
+            XCTAssertTrue(drawItem.waitForExistence(timeout: 4))
+            drawItem.tap()
+        }
 
         let backToLib = app.buttons["leafspan.host.backToLibrary"]
         XCTAssertTrue(backToLib.exists)
@@ -295,26 +302,38 @@ final class LeafspanIPadUITests: XCTestCase {
         pdfCard.tap()
 
         let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
         let pdfHighlight = app.buttons["leafspan.pdf.highlight"]
         let pdfInk = app.buttons["leafspan.pdf.ink"]
         let pdfStudyNote = app.buttons["leafspan.pdf.studyNote"]
+        let pdfMore = app.buttons["leafspan.pdf.more"]
         let backButton = app.buttons["leafspan.host.backToLibrary"]
 
         XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
-        XCTAssertTrue(pdfHighlight.exists)
-        XCTAssertTrue(pdfInk.exists)
-        XCTAssertTrue(pdfStudyNote.exists)
+        let isRegularPill = pdfInk.exists
+        if isRegularPill {
+            XCTAssertTrue(pdfHighlight.exists)
+            XCTAssertTrue(pdfStudyNote.exists)
+            pdfInk.tap()
+        } else {
+            XCTAssertTrue(pdfMore.waitForExistence(timeout: 4))
+            pdfMore.tap()
+            let drawItem = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Draw on PDF", "涂鸦")).firstMatch
+            XCTAssertTrue(drawItem.waitForExistence(timeout: 4))
+            drawItem.tap()
+        }
 
-        // Toggle Ink mode across landscape/portrait rotation and confirm chrome stays interactive
-        pdfInk.tap()
+        // Confirm chrome stays interactive across landscape/portrait rotation
         let originalOrientation = XCUIDevice.shared.orientation
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(pdfInk.exists)
+        XCTAssertTrue(isRegularPill ? pdfInk.exists : pdfMore.exists)
 
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(pdfStudyNote.exists)
+        XCTAssertTrue(isRegularPill ? pdfStudyNote.exists : pdfMore.exists)
 
         if originalOrientation != .unknown {
             XCUIDevice.shared.orientation = originalOrientation

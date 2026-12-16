@@ -140,6 +140,7 @@ struct IPadDocumentHost: View {
                 .padding(.leading, 12)
                 .padding(.top, 8)
                 .accessibilityLabel(String(localized: "Back to Library"))
+                .accessibilityIdentifier("leafspan.host.backToLibrary")
             }
         }
         .onChange(of: activeCompanionPane) { _, pane in
