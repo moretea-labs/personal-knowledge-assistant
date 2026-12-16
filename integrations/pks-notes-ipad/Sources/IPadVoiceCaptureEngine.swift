@@ -126,7 +126,7 @@ struct IPadDictationSummaryButton: View {
             }
         }
         .onDisappear {
-            if engine.isListeningOrPaused {
+            if engine.isListeningOrPaused || engine.state == .requestingPermission {
                 engine.stopRecording()
             }
         }

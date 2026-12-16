@@ -507,7 +507,7 @@ struct MarkdownFilePreview: View {
         .onDisappear {
             liveVoiceStartTask?.cancel()
             liveVoiceStartTask = nil
-            if liveVoiceEngine.isListeningOrPaused {
+            if liveVoiceEngine.isListeningOrPaused || liveVoiceEngine.state == .requestingPermission {
                 liveVoiceEngine.stopRecording()
             }
         }
