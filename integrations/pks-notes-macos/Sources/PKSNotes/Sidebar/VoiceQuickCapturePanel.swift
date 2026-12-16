@@ -140,11 +140,16 @@ enum VoiceQuickCapturePanelPresenter {
     private static var panel: NSPanel?
     private static var activeEngine: LeafspanVoiceCaptureEngine?
     private static var keyMonitor: Any?
+    private static var closeObserver: NSObjectProtocol?
     private static var onSpaceTogglePause: (() -> Void)?
     private static var onEscapeClose: (() -> Void)?
     private static var lastToggleTimestamp: TimeInterval = 0
 
     static func dismiss() {
+        if let observer = closeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            closeObserver = nil
+        }
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -221,6 +226,18 @@ enum VoiceQuickCapturePanelPresenter {
         newPanel.contentViewController = hosting
         newPanel.center()
         panel = newPanel
+        let panelID = ObjectIdentifier(newPanel)
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: newPanel,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                if let active = panel, ObjectIdentifier(active) == panelID {
+                    dismiss()
+                }
+            }
+        }
         newPanel.makeKeyAndOrderFront(nil)
         // Keep focus off the HUD TextEditor initially so Space immediately pauses/resumes voice listening.
         newPanel.makeFirstResponder(nil)
@@ -424,9 +441,6 @@ struct VoiceQuickCaptureHUDView: View {
 
     private func applyLiveTranscript(_ updated: String) {
         draftText = updated
-        if destination == .cursorInsert, liveCursorStream.isAvailable {
-            didStreamToCursor = liveCursorStream.updateLiveText(updated)
-        }
     }
 
     private func togglePauseOrListen() {
