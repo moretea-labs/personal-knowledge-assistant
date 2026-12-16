@@ -332,8 +332,30 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let current = tv.text ?? ""
             if let continued = MarkdownSmartEditing.continueLineOnReturn(in: current, selection: range) {
                 isProgrammaticUpdate = true
-                tv.text = continued.text
-                let maxLen = (continued.text as NSString).length
+                let oldNS = current as NSString
+                let newNS = continued.text as NSString
+                let oldLen = oldNS.length
+                let newLen = newNS.length
+                var prefix = 0
+                let minLen = min(oldLen, newLen)
+                while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+                    prefix += 1
+                }
+                var suffix = 0
+                while suffix < (minLen - prefix) &&
+                    oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
+                    suffix += 1
+                }
+                let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
+                let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
+                if let start = tv.position(from: tv.beginningOfDocument, offset: replaceRange.location),
+                   let end = tv.position(from: start, offset: replaceRange.length),
+                   let uiRange = tv.textRange(from: start, to: end) {
+                    tv.replace(uiRange, withText: replacement)
+                } else {
+                    tv.text = continued.text
+                }
+                let maxLen = ((tv.text ?? "") as NSString).length
                 let safeLoc = min(continued.selection.location, maxLen)
                 let nextRange = NSRange(location: safeLoc, length: 0)
                 tv.selectedRange = nextRange

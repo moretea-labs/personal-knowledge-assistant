@@ -46,6 +46,12 @@ struct MarkdownFilePreview: View {
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
     @State private var isCitationDropTargeted = false
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+
+    private var isLivePreviewEngine: Bool {
+        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+    }
 
     init(
         url: URL,
@@ -199,7 +205,6 @@ struct MarkdownFilePreview: View {
                     Spacer(minLength: 4)
                     modeSegmentedPill(compact: true)
                     liveVoiceToolbarButton(compact: true)
-                    IPadEditorEngineToggleButton(theme: appearance.theme, compact: true)
                     if document.isDirty {
                         Button {
                             save()
@@ -266,10 +271,6 @@ struct MarkdownFilePreview: View {
                     liveVoiceToolbarButton(compact: false)
                 }
 
-                ToolbarItem(placement: .topBarTrailing) {
-                    IPadEditorEngineToggleButton(theme: appearance.theme, compact: false)
-                }
-
                 if mode != .mindMap, !headings.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
@@ -334,6 +335,11 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: document.revision) { _, _ in
             scheduleAutosave()
+        }
+        .onChange(of: editorEngineModeRaw) { _, _ in
+            if isLivePreviewEngine && mode != .mindMap && mode != .edit {
+                setMode(.edit)
+            }
         }
         .modifier(
             IPadMarkdownV14SheetsModifier(
@@ -409,6 +415,7 @@ struct MarkdownFilePreview: View {
             mode: mode,
             compact: compact,
             disabled: loadFailed,
+            isLivePreview: isLivePreviewEngine,
             theme: appearance.theme,
             onSelectMode: { setMode($0) }
         )
@@ -472,6 +479,15 @@ struct MarkdownFilePreview: View {
             }
 
             VStack(spacing: 8) {
+                if case .error(let voiceError) = liveVoiceEngine.state, !voiceError.isEmpty {
+                    Text(voiceError)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                        .overlay(Capsule(style: .continuous).strokeBorder(Color.red.opacity(0.3), lineWidth: 0.75))
+                }
                 if liveVoiceEngine.isListeningOrPaused {
                     liveVoiceStreamingBar
                 }
@@ -601,8 +617,10 @@ struct MarkdownFilePreview: View {
             theme: appearance.theme,
             onSelectHeading: { idx in
                 foundation.closeInspector()
-                if mode != .read {
+                if !isLivePreviewEngine && mode != .read {
                     setMode(.read)
+                } else if isLivePreviewEngine && mode == .mindMap {
+                    setMode(.edit)
                 }
                 scrollToHeadingID = idx
             }
@@ -707,22 +725,28 @@ struct MarkdownFilePreview: View {
 
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
+        let resolved: IPadMarkdownMode = (isLivePreviewEngine && newMode != .mindMap) ? .edit : newMode
         onActivate?()
         expandedRichBlock = nil
-        mode = newMode
-        onPresentationModeChange?(newMode.sharedMode)
+        mode = resolved
+        onPresentationModeChange?(resolved.sharedMode)
     }
 
     private func toggleEditingMode() {
+        guard !isLivePreviewEngine else {
+            if mode == .mindMap { setMode(.edit) }
+            return
+        }
         setMode(mode == .edit ? .read : .edit)
     }
 
     private func toggleSplitMode() {
+        guard !isLivePreviewEngine else { return }
         setMode(mode == .split ? .read : .split)
     }
 
     private func toggleMindMapMode() {
-        setMode(mode == .mindMap ? .read : .mindMap)
+        setMode(mode == .mindMap ? (isLivePreviewEngine ? .edit : .read) : .mindMap)
     }
 
     private func configureMindMapUndoTarget() {

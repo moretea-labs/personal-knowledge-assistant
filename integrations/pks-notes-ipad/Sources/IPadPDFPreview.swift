@@ -517,15 +517,18 @@ struct PDFFilePreview: View {
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
         isRegionExcerptMode = false
-        guard let workspaceRoot, let pngData = image.pngData() else { return }
+        guard let workspaceRoot else { return }
         if studyNoteURL == nil { createStudyNote() }
         guard let noteURL = studyNoteURL else { return }
-        do {
-            if let md = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(pngData, pdfURL: url, page: pageNumber, targetDirectory: noteURL.deletingLastPathComponent(), root: workspaceRoot) {
-                setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = md
-                annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
-            }
-        } catch { annotations.showStatus(error.localizedDescription) }
+        let pdfURL = url
+        Task {
+            do {
+                if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(image: image, pdfURL: pdfURL, page: pageNumber, targetDirectory: noteURL.deletingLastPathComponent(), root: workspaceRoot) {
+                    setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = md
+                    annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
+                }
+            } catch { annotations.showStatus(error.localizedDescription) }
+        }
     }
 
     private func insertTaskExcerptToStudyNote() {

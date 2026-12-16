@@ -37,9 +37,13 @@ struct IPadLibraryNewDocumentMenu: View {
             Button {
                 guard let root = workspace.root else { return }
                 let preferChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-                if let result = try? LeafspanDailyNotesStore.openOrCreateDailyNote(
-                    for: Date(), in: root, preferChinese: preferChinese, carryOverUnfinishedTasks: true
-                ) {
+                Task {
+                    let result = await Task.detached(priority: .userInitiated) {
+                        try? LeafspanDailyNotesStore.openOrCreateDailyNote(
+                            for: Date(), in: root, preferChinese: preferChinese, carryOverUnfinishedTasks: true
+                        )
+                    }.value
+                    guard let result else { return }
                     let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
                     if result.created { workspace.refresh(selecting: result.url) }
                     onOpenDocument(doc)

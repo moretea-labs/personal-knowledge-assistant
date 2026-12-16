@@ -220,54 +220,79 @@ private struct IPadLiveImageThumbnailView: View {
     let currentNoteURL: URL?
     let theme: IPadActiveTheme
 
-    private var resolvedURL: URL? {
-        if let url = URL(string: path), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" || scheme == "file" {
-            return url
-        }
-        let decoded = path.removingPercentEncoding ?? path
-        if let noteDir = currentNoteURL?.deletingLastPathComponent() {
-            let candidate = noteDir.appendingPathComponent(decoded).standardizedFileURL
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        if let root = workspaceRoot {
-            let candidate = root.appendingPathComponent(decoded).standardizedFileURL
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return nil
+    @State private var localImage: UIImage?
+    @State private var remoteURL: URL?
+    @State private var isLoading = false
+
+    private var loadKey: String {
+        "\(path)|\(currentNoteURL?.standardizedFileURL.path ?? "")|\(workspaceRoot?.standardizedFileURL.path ?? "")"
     }
 
     var body: some View {
         Group {
-            if let url = resolvedURL {
-                if url.isFileURL, let uiImage = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                } else {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFit()
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        case .failure:
-                            missingPlaceholder
-                        default:
-                            ProgressView()
-                        }
+            if let localImage {
+                Image(uiImage: localImage)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            } else if let remoteURL {
+                AsyncImage(url: remoteURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    case .failure:
+                        missingPlaceholder
+                    default:
+                        ProgressView()
                     }
                 }
+            } else if isLoading {
+                ProgressView()
             } else {
                 missingPlaceholder
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: loadKey) {
+            localImage = nil
+            remoteURL = nil
+            if let url = URL(string: path), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                remoteURL = url
+                return
+            }
+            isLoading = true
+            let targetPath = path
+            let noteDir = currentNoteURL?.deletingLastPathComponent()
+            let root = workspaceRoot
+            let decodedImage: UIImage? = await Task.detached(priority: .utility) {
+                var candidateURL: URL?
+                if let url = URL(string: targetPath), url.isFileURL {
+                    candidateURL = url
+                } else {
+                    let decoded = targetPath.removingPercentEncoding ?? targetPath
+                    if let noteDir {
+                        let c = noteDir.appendingPathComponent(decoded).standardizedFileURL
+                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
+                    }
+                    if candidateURL == nil, let root {
+                        let c = root.appendingPathComponent(decoded).standardizedFileURL
+                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
+                    }
+                }
+                guard let fileURL = candidateURL else { return nil }
+                if let vals = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+                   vals.ubiquitousItemDownloadingStatus == .notDownloaded {
+                    return nil
+                }
+                return UIImage(contentsOfFile: fileURL.path)
+            }.value
+            guard !Task.isCancelled else { return }
+            localImage = decodedImage
+            isLoading = false
+        }
     }
 
     private var missingPlaceholder: some View {

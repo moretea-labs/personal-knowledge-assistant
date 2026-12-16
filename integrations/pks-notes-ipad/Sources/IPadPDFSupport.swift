@@ -618,4 +618,23 @@ extension IPadPDFDocumentHelpers {
         }
         return ok
     }
+
+    static func saveRegionExcerptAsync(
+        image: UIImage,
+        pdfURL: URL,
+        page: Int,
+        targetDirectory: URL,
+        root: URL
+    ) async throws -> String? {
+        try await Task.detached(priority: .userInitiated) { () -> String? in
+            guard let pngData = image.pngData() else { return nil }
+            return try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+                pngData,
+                pdfURL: pdfURL,
+                page: page,
+                targetDirectory: targetDirectory,
+                root: root
+            )
+        }.value
+    }
 }

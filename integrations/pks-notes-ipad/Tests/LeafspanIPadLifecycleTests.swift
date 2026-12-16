@@ -368,4 +368,26 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let privacyURL = bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
         XCTAssertNotNil(privacyURL, "PrivacyInfo.xcprivacy must be bundled in Leafspan.app")
     }
+
+    func testIPadMarkdownModeResolvedDefaultRespectsLivePreviewEngine() {
+        let key = LeafspanMarkdownEditorEngineMode.userDefaultsKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let previous {
+                UserDefaults.standard.set(previous, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+
+        UserDefaults.standard.set(LeafspanMarkdownEditorEngineMode.livePreview.rawValue, forKey: key)
+        XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .read), .edit)
+        XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: nil), .edit)
+        XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .mindMap), .mindMap)
+
+        UserDefaults.standard.set(LeafspanMarkdownEditorEngineMode.classicSource.rawValue, forKey: key)
+        XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .read), .read)
+        XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .edit), .edit)
+        XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .mindMap), .mindMap)
+    }
 }

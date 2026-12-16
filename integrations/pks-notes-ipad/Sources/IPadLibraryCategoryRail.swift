@@ -30,9 +30,6 @@ struct IPadLibraryCategoryRail: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(appearance.theme.ink)
                         .lineLimit(1)
-                    Text("\(workspace.flattenedOpenableDocuments.count) \(String(localized: "Items"))")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(appearance.theme.mutedInk)
                 }
                 Spacer(minLength: 4)
                 Button { platform.requestWorkspacePicker() } label: {
@@ -178,7 +175,6 @@ struct IPadLibraryCategoryRail: View {
 
             ForEach(sections) { section in
                 let isSelected = selectedSection == section && selectedTag == nil && !isSearchActive
-                let count = countForSection(section)
                 Button {
                     onSelectSection(section)
                 } label: {
@@ -192,11 +188,6 @@ struct IPadLibraryCategoryRail: View {
                             .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.caption2.weight(.medium).monospacedDigit())
-                                .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
-                        }
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
@@ -234,9 +225,6 @@ struct IPadLibraryCategoryRail: View {
                             .foregroundStyle(isSelected ? appearance.theme.ink : appearance.theme.ink.opacity(0.84))
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        Text("\(summary.documentCount)")
-                            .font(.caption2.weight(.medium).monospacedDigit())
-                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
@@ -246,19 +234,6 @@ struct IPadLibraryCategoryRail: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
-    }
-
-    private func countForSection(_ section: IPadLibrarySection) -> Int {
-        switch section {
-        case .all: workspace.sectionCounts.all
-        case .recent: workspace.recentDocuments.count
-        case .favorites: workspace.favoriteDocuments.count
-        case .shortNotes: workspace.shortNoteDocuments.count
-        case .notes: workspace.sectionCounts.markdown
-        case .handwritten: workspace.sectionCounts.handwritten
-        case .pdfs: workspace.sectionCounts.pdfs
-        case .mindMaps: workspace.sectionCounts.mindMaps
         }
     }
 }

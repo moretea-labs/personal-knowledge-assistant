@@ -42,13 +42,16 @@ enum IPadMarkdownMode: CaseIterable, Equatable {
     case mindMap
 
     static func resolvedDefault(sharedMode: LeafspanDocumentPresentationMode?) -> IPadMarkdownMode {
-        if let sharedMode {
-            return IPadMarkdownMode(sharedMode: sharedMode)
-        }
         let engine = LeafspanMarkdownEditorEngineMode.restored(
             from: UserDefaults.standard.string(forKey: LeafspanMarkdownEditorEngineMode.userDefaultsKey)
         )
-        return engine == .livePreview ? .edit : .read
+        if engine == .livePreview {
+            return sharedMode == .mindMap ? .mindMap : .edit
+        }
+        if let sharedMode {
+            return IPadMarkdownMode(sharedMode: sharedMode)
+        }
+        return .read
     }
 
     init(sharedMode: LeafspanDocumentPresentationMode?) {

@@ -271,11 +271,12 @@ struct IPadMarkdownModePill: View {
     let mode: IPadMarkdownMode
     let compact: Bool
     let disabled: Bool
+    var isLivePreview: Bool = false
     let theme: IPadActiveTheme
     let onSelectMode: (IPadMarkdownMode) -> Void
 
     var body: some View {
-        let modes: [IPadMarkdownMode] = [.read, .edit, .mindMap]
+        let modes: [IPadMarkdownMode] = isLivePreview ? [.edit, .mindMap] : [.read, .edit, .mindMap]
         HStack(spacing: 2) {
             ForEach(modes, id: \.self) { candidate in
                 let isSelected = candidate == mode
