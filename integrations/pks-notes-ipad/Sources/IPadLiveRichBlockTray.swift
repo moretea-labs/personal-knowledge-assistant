@@ -2,6 +2,250 @@ import LeafspanShared
 import SwiftUI
 import UIKit
 
+enum LeafspanLiveDocumentSegment: Identifiable, Equatable {
+    case text(id: String, range: NSRange, content: String)
+    case rich(LeafspanLiveRichBlock)
+
+    var id: String {
+        switch self {
+        case .text(let id, _, _): return id
+        case .rich(let block): return block.id
+        }
+    }
+
+    static func split(text: String, richBlocks: [LeafspanLiveRichBlock]) -> [LeafspanLiveDocumentSegment] {
+        let ns = text as NSString
+        let totalLength = ns.length
+        guard !richBlocks.isEmpty else {
+            return totalLength > 0
+                ? [.text(id: "text-0-\(totalLength)", range: NSRange(location: 0, length: totalLength), content: text)]
+                : []
+        }
+
+        let sorted = richBlocks
+            .filter { $0.range.location >= 0 && NSMaxRange($0.range) <= totalLength && $0.range.length > 0 }
+            .sorted { $0.range.location < $1.range.location }
+
+        var segments: [LeafspanLiveDocumentSegment] = []
+        var cursor = 0
+
+        for block in sorted {
+            guard block.range.location >= cursor else { continue }
+            if block.range.location > cursor {
+                let textRange = NSRange(location: cursor, length: block.range.location - cursor)
+                let slice = ns.substring(with: textRange)
+                segments.append(.text(id: "text-\(cursor)-\(block.range.location)", range: textRange, content: slice))
+            }
+            segments.append(.rich(block))
+            cursor = NSMaxRange(block.range)
+        }
+
+        if cursor < totalLength {
+            let tailRange = NSRange(location: cursor, length: totalLength - cursor)
+            let slice = ns.substring(with: tailRange)
+            segments.append(.text(id: "text-\(cursor)-\(totalLength)", range: tailRange, content: slice))
+        }
+
+        return segments
+    }
+}
+
+struct IPadLiveInlineRichBlockCard: View {
+    let block: LeafspanLiveRichBlock
+    let rawSource: String
+    let isEditingSource: Bool
+    let theme: IPadActiveTheme
+    let workspaceRoot: URL?
+    let currentNoteURL: URL?
+    let onToggleEditSource: () -> Void
+    let onUpdateSource: (String) -> Void
+    let onEditTable: (LeafspanLiveMarkdownTable) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var draftSource: String = ""
+
+    private var palette: LeafspanRichRenderPalette {
+        colorScheme == .dark ? .dark : .light
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.opacity(0.68))
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                if !isEditingSource, case .table(let table) = block.kind {
+                    Button {
+                        onEditTable(table)
+                    } label: {
+                        Text(String(localized: "Edit Table"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    if isEditingSource {
+                        if draftSource != rawSource {
+                            onUpdateSource(draftSource)
+                        }
+                    } else {
+                        draftSource = rawSource
+                    }
+                    onToggleEditSource()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isEditingSource ? "checkmark.circle.fill" : "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(isEditingSource ? String(localized: "Done") : String(localized: "Source"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(isEditingSource ? theme.accent : theme.ink.opacity(0.64))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isEditingSource {
+                TextEditor(text: Binding(
+                    get: { draftSource.isEmpty ? rawSource : draftSource },
+                    set: { newValue in
+                        draftSource = newValue
+                        onUpdateSource(newValue)
+                    }
+                ))
+                .font(.system(size: 13.5, design: .monospaced))
+                .foregroundStyle(theme.ink)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 96, maxHeight: 220)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.codeBackground))
+            } else {
+                renderedContent
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(isEditingSource ? theme.accent.opacity(0.45) : theme.hairline, lineWidth: 0.75)
+        )
+        .onAppear {
+            draftSource = rawSource
+        }
+    }
+
+    @ViewBuilder
+    private var renderedContent: some View {
+        switch block.kind {
+        case .image(let alt, let path):
+            IPadLiveImageThumbnailView(
+                alt: alt,
+                path: path,
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL,
+                theme: theme
+            )
+            .frame(maxWidth: .infinity, maxHeight: 320)
+        case .math(let source):
+            IPadLiveWebRichBlockCard(
+                kind: .math,
+                source: source,
+                palette: palette,
+                minHeight: 64
+            )
+            .frame(maxWidth: .infinity)
+        case .mermaid(let source):
+            IPadLiveWebRichBlockCard(
+                kind: .mermaid,
+                source: source,
+                palette: palette,
+                minHeight: 160
+            )
+            .frame(maxWidth: .infinity)
+        case .table(let table):
+            IPadLiveInlineTableView(table: table, theme: theme)
+                .contentShape(Rectangle())
+                .onTapGesture { onEditTable(table) }
+        }
+    }
+
+    private func titleForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
+        switch kind {
+        case .image(let alt, let path):
+            if !alt.isEmpty { return alt }
+            return URL(fileURLWithPath: path).lastPathComponent
+        case .math:
+            return "LaTeX"
+        case .mermaid:
+            return "Mermaid"
+        case .table:
+            return String(localized: "Table")
+        }
+    }
+
+    private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
+        switch kind {
+        case .image: "photo"
+        case .math: "function"
+        case .mermaid: "point.3.connected.trianglepath.dotted"
+        case .table: "tablecells"
+        }
+    }
+}
+
+private struct IPadLiveInlineTableView: View {
+    let table: LeafspanLiveMarkdownTable
+    let theme: IPadActiveTheme
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    ForEach(Array(table.headers.enumerated()), id: \.offset) { _, header in
+                        Text(header)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(theme.ink)
+                            .frame(minWidth: 88, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(theme.canvas.opacity(0.6))
+
+                Divider()
+
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
+                    HStack(spacing: 12) {
+                        ForEach(Array(table.headers.indices), id: \.self) { colIdx in
+                            let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
+                            Text(cell)
+                                .font(.system(size: 13))
+                                .foregroundStyle(theme.ink.opacity(0.86))
+                                .frame(minWidth: 88, alignment: .leading)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(rowIdx % 2 == 1 ? theme.canvas.opacity(0.32) : Color.clear)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
+        }
+    }
+}
+
 /// Renders unfocused rich blocks (inline images, LaTeX math, Mermaid diagrams, and GFM tables)
 /// in Live Preview mode on iPadOS & iOS without mutating `UITextView.textStorage.string`.
 struct IPadLiveRichBlockTray: View {
@@ -209,7 +453,7 @@ private struct IPadLiveWebRichBlockCard: View {
             renderedHeight: $renderedHeight,
             controller: controller
         )
-        .frame(minHeight: minHeight)
+        .frame(height: max(minHeight, renderedHeight))
     }
 }
 

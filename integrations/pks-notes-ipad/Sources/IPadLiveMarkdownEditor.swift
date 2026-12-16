@@ -109,9 +109,24 @@ struct IPadLiveMarkdownEditor: View {
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
+    @State private var editingBlockIDs: Set<String> = []
+    @State private var editingTable: LeafspanLiveMarkdownTable?
 
     private var frontmatter: LeafspanLiveFrontmatterSummary? {
         LeafspanLiveMarkdownEngine.extractFrontmatter(in: text)
+    }
+
+    private func refreshRichBlocks() {
+        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("|") else {
+            if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
+            return
+        }
+        cachedRichBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
+    }
+
+    private var segments: [LeafspanLiveDocumentSegment] {
+        LeafspanLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
     }
 
     var body: some View {
@@ -123,17 +138,93 @@ struct IPadLiveMarkdownEditor: View {
                     onTap: onOpenTags
                 )
             }
-            IPadLiveMarkdownUITextViewRepresentable(
-                text: $text,
-                selectionBox: $selectionBox,
-                selectionRange: $selectionRange,
-                requestedFocusRange: $requestedFocusRange,
-                theme: theme,
-                fontSize: fontSize,
-                lineSpacing: lineSpacing,
-                useSerifFont: useSerifFont,
-                onOpenLink: onOpenLink
-            )
+            if cachedRichBlocks.isEmpty {
+                IPadLiveMarkdownUITextViewRepresentable(
+                    text: $text,
+                    selectionBox: $selectionBox,
+                    selectionRange: $selectionRange,
+                    requestedFocusRange: $requestedFocusRange,
+                    theme: theme,
+                    fontSize: fontSize,
+                    lineSpacing: lineSpacing,
+                    useSerifFont: useSerifFont,
+                    onOpenLink: onOpenLink
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(segments) { segment in
+                            switch segment {
+                            case .text(_, let range, let slice):
+                                IPadLiveMarkdownUITextViewRepresentable(
+                                    text: Binding(
+                                        get: { slice },
+                                        set: { newSlice in
+                                            let ns = text as NSString
+                                            guard range.location >= 0, NSMaxRange(range) <= ns.length else { return }
+                                            text = ns.replacingCharacters(in: range, with: newSlice)
+                                        }
+                                    ),
+                                    selectionBox: $selectionBox,
+                                    selectionRange: $selectionRange,
+                                    requestedFocusRange: $requestedFocusRange,
+                                    theme: theme,
+                                    fontSize: fontSize,
+                                    lineSpacing: lineSpacing,
+                                    useSerifFont: useSerifFont,
+                                    onOpenLink: onOpenLink,
+                                    isScrollEnabled: false,
+                                    segmentOffset: range.location,
+                                    fullDocumentText: text
+                                )
+                            case .rich(let block):
+                                let ns = text as NSString
+                                let rawSource = (block.range.location >= 0 && NSMaxRange(block.range) <= ns.length)
+                                    ? ns.substring(with: block.range)
+                                    : ""
+                                IPadLiveInlineRichBlockCard(
+                                    block: block,
+                                    rawSource: rawSource,
+                                    isEditingSource: editingBlockIDs.contains(block.id),
+                                    theme: theme,
+                                    workspaceRoot: workspaceRoot,
+                                    currentNoteURL: currentNoteURL,
+                                    onToggleEditSource: {
+                                        if editingBlockIDs.contains(block.id) {
+                                            editingBlockIDs.remove(block.id)
+                                        } else {
+                                            editingBlockIDs.insert(block.id)
+                                        }
+                                    },
+                                    onUpdateSource: { updatedSource in
+                                        let currentNS = text as NSString
+                                        guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return }
+                                        text = currentNS.replacingCharacters(in: block.range, with: updatedSource)
+                                    },
+                                    onEditTable: { table in
+                                        editingTable = table
+                                    }
+                                )
+                            }
+                        }
+                        if case .rich = segments.last {
+                            Button {
+                                text += "\n\n"
+                                let endLoc = (text as NSString).length
+                                requestedFocusRange = NSRange(location: endLoc, length: 0)
+                            } label: {
+                                Text(String(localized: "Tap to continue writing…"))
+                                    .font(.subheadline)
+                                    .foregroundStyle(theme.mutedInk)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.bottom, 24)
+                }
+            }
             IPadWikiLinkSuggestionBar(
                 text: $text,
                 selection: selectionRange,
@@ -145,19 +236,31 @@ struct IPadLiveMarkdownEditor: View {
                     requestedFocusRange = nextRange
                 }
             )
-            IPadLiveRichBlockTray(
-                text: $text,
-                selection: selectionRange,
-                theme: theme,
-                workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL,
-                onFocusRange: { range in
-                    requestedFocusRange = NSRange(location: range.location, length: 0)
-                }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { editingTable != nil },
+                set: { if !$0 { editingTable = nil } }
             )
+        ) {
+            if let table = editingTable {
+                IPadTableEditorSheet(
+                    initialTable: table,
+                    theme: theme,
+                    onSave: { updated in
+                        text = updated.replacing(in: text)
+                        editingTable = nil
+                    },
+                    onCancel: { editingTable = nil }
+                )
+            }
         }
         .onAppear {
+            refreshRichBlocks()
             applyPendingHeadingScrollIfNeeded()
+        }
+        .onChange(of: text) { _, _ in
+            refreshRichBlocks()
         }
         .onChange(of: scrollToHeadingID?.wrappedValue) { _, _ in
             applyPendingHeadingScrollIfNeeded()
@@ -233,9 +336,20 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     let lineSpacing: CGFloat
     let useSerifFont: Bool
     let onOpenLink: ((URL) -> Bool)?
+    var isScrollEnabled: Bool = true
+    var segmentOffset: Int = 0
+    var fullDocumentText: String? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LiveMarkdownUITextView, context: Context) -> CGSize? {
+        guard !isScrollEnabled else { return nil }
+        let width = proposal.width ?? uiView.bounds.width
+        guard width > 10 else { return nil }
+        let fitted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: max(28, ceil(fitted.height)))
     }
 
     func makeUIView(context: Context) -> LiveMarkdownUITextView {
@@ -244,10 +358,13 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.backgroundColor = .clear
         textView.isEditable = true
         textView.isSelectable = true
+        textView.isScrollEnabled = isScrollEnabled
         textView.allowsEditingTextAttributes = false
         textView.smartQuotesType = .no
         textView.smartDashesType = .no
-        textView.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
+        textView.textContainerInset = isScrollEnabled
+            ? UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
+            : UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
         textView.textContainer.lineFragmentPadding = 0
         textView.tintColor = UIColor(theme.accent)
 
@@ -295,16 +412,22 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         if let focusRange = requestedFocusRange {
             let maxLen = ((textView.text ?? "") as NSString).length
-            let safeLoc = min(max(0, focusRange.location), maxLen)
-            let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
-            let clamped = NSRange(location: safeLoc, length: safeLen)
-            textView.becomeFirstResponder()
-            textView.selectedRange = clamped
-            textView.scrollRangeToVisible(clamped)
-            context.coordinator.restyle(textView)
-            DispatchQueue.main.async {
-                selectionRange = clamped
-                requestedFocusRange = nil
+            let localLoc = focusRange.location - segmentOffset
+            if isScrollEnabled || (localLoc >= 0 && localLoc <= maxLen) {
+                let safeLoc = min(max(0, localLoc), maxLen)
+                let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
+                let clamped = NSRange(location: safeLoc, length: safeLen)
+                textView.becomeFirstResponder()
+                textView.selectedRange = clamped
+                if isScrollEnabled {
+                    textView.scrollRangeToVisible(clamped)
+                }
+                context.coordinator.restyle(textView)
+                let globalClamped = NSRange(location: clamped.location + segmentOffset, length: clamped.length)
+                DispatchQueue.main.async {
+                    selectionRange = globalClamped
+                    requestedFocusRange = nil
+                }
             }
         }
     }
@@ -435,13 +558,14 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 return
             }
             let sel = tv.selectedRange
-            let currentText = tv.text ?? ""
-            if parent.selectionRange != sel {
+            let globalSel = NSRange(location: sel.location + parent.segmentOffset, length: sel.length)
+            let targetDoc = parent.fullDocumentText ?? (tv.text ?? "")
+            if parent.selectionRange != globalSel {
                 DispatchQueue.main.async {
-                    self.parent.selectionRange = sel
+                    self.parent.selectionRange = globalSel
                     self.parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
-                        for: sel,
-                        in: currentText,
+                        for: globalSel,
+                        in: targetDoc,
                         fallback: self.parent.selectionBox
                     )
                 }
@@ -523,6 +647,9 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 .font: typingFont,
                 .foregroundColor: UIColor(parent.theme.ink)
             ]
+            if !parent.isScrollEnabled {
+                textView.invalidateIntrinsicContentSize()
+            }
         }
 
         private func themeSignature() -> String {
