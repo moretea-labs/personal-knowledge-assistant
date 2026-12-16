@@ -265,19 +265,20 @@ struct IPadLibraryHubView: View {
                 suggestedTags: Array(workspace.tagIndex.tags.prefix(8).map(\.name)),
                 initialVoiceMode: quickCaptureVoiceMode,
                 onCapture: { text, title, tags, openAfterSave, source in
-                    if let doc = workspace.quickCapture(
-                        text: text,
-                        title: title,
-                        tags: tags,
-                        inDirectory: currentFolder?.url,
-                        openAfterSave: openAfterSave,
-                        source: source
-                    ) {
-                        if openAfterSave {
-                            onOpenDocument(doc)
-                        } else {
-                            showShelfToast(String(localized: "Saved Short Note"))
-                        }
+                    let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmedBody.isEmpty, let targetDir = currentFolder?.url ?? workspace.root else { return }
+                    let root = workspace.root
+                    Task {
+                        do {
+                            let result = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
+                                body: trimmedBody, title: title, tags: tags,
+                                targetDirectory: targetDir, workspaceRoot: root, source: source
+                            )
+                            let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
+                            workspace.refresh(selecting: openAfterSave ? result.url : nil)
+                            if result.isShortNote { workspace.refreshShortNotes() }
+                            if openAfterSave { onOpenDocument(doc) } else { showShelfToast(String(localized: "Saved Short Note")) }
+                        } catch { workspace.errorMessage = error.localizedDescription }
                     }
                 }
             )

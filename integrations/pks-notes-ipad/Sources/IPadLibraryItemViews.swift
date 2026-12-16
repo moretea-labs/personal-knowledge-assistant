@@ -435,6 +435,7 @@ struct IPadFileTagEditorSheet: View {
     @State private var tags: [String] = []
     @State private var draftTag = ""
     @State private var errorMessage: String?
+    @State private var isSaving = false
 
     private var availableSuggestions: [String] {
         let active = Set(tags.map { $0.lowercased() })
@@ -472,10 +473,11 @@ struct IPadFileTagEditorSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save Tags")) { saveAndDismiss() }
                         .fontWeight(.semibold)
+                        .disabled(isSaving)
                 }
             }
         }
-        .onAppear { loadInitialTags() }
+        .task { await loadInitialTags() }
     }
 
     private var headerSection: some View {
@@ -581,24 +583,39 @@ struct IPadFileTagEditorSheet: View {
         draftTag = ""
     }
 
-    private func loadInitialTags() {
-        if let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: fileURL) {
+    private func loadInitialTags() async {
+        let targetURL = fileURL
+        let loaded = await Task.detached(priority: .userInitiated) { () -> [String]? in
+            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL) else { return nil }
             let content = String(decoding: data, as: UTF8.self)
             let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: content)
-            tags = LeafspanFrontmatterTagEditor.normalizedTags(parsed.frontmatterTags)
+            return LeafspanFrontmatterTagEditor.normalizedTags(parsed.frontmatterTags)
+        }.value
+        if let loaded {
+            tags = loaded
         }
     }
 
     private func saveAndDismiss() {
+        guard !isSaving else { return }
         if !draftTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             commitDraftTag()
         }
-        do {
-            let updated = try LeafspanFrontmatterTagEditor.saveTags(tags, to: fileURL)
-            onSaved(updated)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
+        isSaving = true
+        let tagsToSave = tags
+        let targetURL = fileURL
+        Task {
+            do {
+                let updated = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanFrontmatterTagEditor.saveTags(tagsToSave, to: targetURL)
+                }.value
+                isSaving = false
+                onSaved(updated)
+                dismiss()
+            } catch {
+                isSaving = false
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

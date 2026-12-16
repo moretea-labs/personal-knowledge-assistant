@@ -133,6 +133,26 @@ enum IPadShortNoteService {
         }
     }
 
+    static func createQuickCaptureDocumentAsync(
+        body: String,
+        title: String,
+        tags: [String],
+        targetDirectory: URL,
+        workspaceRoot: URL?,
+        source: String?
+    ) async throws -> (url: URL, isShortNote: Bool) {
+        try await Task.detached(priority: .userInitiated) {
+            try createQuickCaptureDocument(
+                body: body,
+                title: title,
+                tags: tags,
+                targetDirectory: targetDirectory,
+                workspaceRoot: workspaceRoot,
+                source: source
+            )
+        }.value
+    }
+
     static func togglePin(at url: URL) throws -> Bool {
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         let current = String(decoding: data, as: UTF8.self)

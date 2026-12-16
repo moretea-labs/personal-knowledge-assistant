@@ -79,6 +79,7 @@ struct IPadQuickCaptureSheet: View {
             }
         }
         .onDisappear {
+            isHoldToTalkActive = false
             voiceEngine.stopRecording()
         }
     }
@@ -232,7 +233,7 @@ struct IPadQuickCaptureSheet: View {
             .buttonStyle(.plain)
             .disabled(!canSave)
             }
-            if !voiceEngine.isListeningOrPaused {
+            if isHoldToTalkActive || !voiceEngine.isListeningOrPaused {
                 holdToTalkBar
             }
         }
