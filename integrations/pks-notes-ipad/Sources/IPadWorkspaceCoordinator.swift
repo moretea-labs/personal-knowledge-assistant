@@ -415,25 +415,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     private func rebuildDerivedCollections() {
         let all = flattenedOpenableDocuments
-        var ordered: [LeafspanDocument] = []
-        var seen: Set<String> = []
-        for path in recentPaths {
-            if let doc = documentsByPath[path], doc.kind.opensInsideLeafspan, seen.insert(path).inserted {
-                ordered.append(doc)
-            }
-        }
-        let sortedByRecent = all.sorted { lhs, rhs in
-            let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
-            let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
-            if lDate != rDate { return lDate > rDate }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-        }
-        for doc in sortedByRecent where ordered.count < 24 {
-            let path = doc.url.standardizedFileURL.path
-            if seen.insert(path).inserted {
-                ordered.append(doc)
-            }
-        }
+        let ordered = IPadWorkspaceRecentOrdering.buildOrderedRecent(
+            recentPaths: recentPaths,
+            documentsByPath: documentsByPath,
+            allDocuments: all,
+            modificationDates: modificationDates
+        )
         if recentDocuments != ordered {
             recentDocuments = ordered
         }
@@ -1489,47 +1476,6 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 }
 
-
-private enum IPadWorkspaceBookmarkStore {
-    private static let bookmarkKey = "leafspan.ipad.workspace.bookmark"
-
-    static var hasSavedBookmark: Bool {
-        UserDefaults.standard.data(forKey: bookmarkKey) != nil
-    }
-
-    static func clear() {
-        UserDefaults.standard.removeObject(forKey: bookmarkKey)
-    }
-
-    static func save(_ url: URL) throws {
-        let data = try url.bookmarkData(
-            options: [],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
-        UserDefaults.standard.set(data, forKey: bookmarkKey)
-    }
-
-    static func restore() -> (url: URL, isStale: Bool)? {
-        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else {
-            return nil
-        }
-
-        var isStale = false
-        do {
-            let url = try URL(
-                resolvingBookmarkData: data,
-                options: [],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-            return (url, isStale)
-        } catch {
-            UserDefaults.standard.removeObject(forKey: bookmarkKey)
-            return nil
-        }
-    }
-}
 
 extension LeafspanHandwrittenStarterTemplate {
     var localizedTitle: String {

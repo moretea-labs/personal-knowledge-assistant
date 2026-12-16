@@ -327,6 +327,221 @@ struct IPadLibraryCompactSectionStrip: View {
             .padding(.horizontal, 16)
         }
     }
+}
 
+struct IPadLibrarySearchField: View {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appearance: IPadAppearanceStore
 
+    let isCompact: Bool
+    @Binding var isCompactSearchExpanded: Bool
+
+    private var isSearchActive: Bool {
+        !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(appearance.theme.mutedInk)
+            TextField(
+                String(localized: "Search notes"),
+                text: Binding(
+                    get: { workspace.searchQuery },
+                    set: { workspace.updateSearch($0) }
+                )
+            )
+            .font(.subheadline)
+            .foregroundStyle(appearance.theme.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+            .accessibilityIdentifier("leafspan.library.searchField")
+
+            if isSearchActive || (isCompact && isCompactSearchExpanded) {
+                Button {
+                    workspace.updateSearch("")
+                    if isCompact {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isCompactSearchExpanded = false
+                        }
+                    }
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(appearance.theme.mutedInk)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.library.searchClear")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+    }
+}
+
+struct IPadLibrarySortMenuButton: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let size: CGFloat
+    let sortOrder: IPadLibrarySortOrder
+    let onSelectSortOrder: (IPadLibrarySortOrder) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(IPadLibrarySortOrder.allCases) { order in
+                Button {
+                    onSelectSortOrder(order)
+                } label: {
+                    if sortOrder == order {
+                        Label(order.title, systemImage: "checkmark")
+                    } else {
+                        Text(order.title)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(appearance.theme.ink)
+                .frame(width: size, height: size)
+                .background(Circle().fill(appearance.theme.surface))
+                .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+        }
+        .accessibilityLabel(String(localized: "Sort"))
+    }
+}
+
+struct IPadLibraryDisplayModeButton: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let size: CGFloat
+    let displayMode: IPadLibraryDisplayMode
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            Image(systemName: displayMode == .grid ? "list.bullet" : "square.grid.2x2")
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(appearance.theme.ink)
+                .frame(width: size, height: size)
+                .background(Circle().fill(appearance.theme.surface))
+                .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(displayMode == .grid ? String(localized: "List") : String(localized: "Grid"))
+    }
+}
+
+struct IPadLibraryCompactRecentActionStrip: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let onCreateNote: () -> Void
+    let onCreateHandwritten: () -> Void
+    let onQuickOpen: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            actionPill(
+                title: String(localized: "New Note"),
+                systemImage: "doc.badge.plus",
+                tint: appearance.theme.accent,
+                identifier: "leafspan.library.homeNewNote",
+                action: onCreateNote
+            )
+            actionPill(
+                title: String(localized: "Handwritten"),
+                systemImage: "pencil.and.scribble",
+                tint: appearance.theme.secondaryInk,
+                identifier: "leafspan.library.homeHandwritten",
+                action: onCreateHandwritten
+            )
+            actionPill(
+                title: String(localized: "Quick Open"),
+                systemImage: "magnifyingglass",
+                tint: appearance.theme.secondaryInk,
+                identifier: "leafspan.library.homeQuickOpen",
+                action: onQuickOpen
+            )
+        }
+    }
+
+    private func actionPill(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(appearance.theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(IPadShelfCardButtonStyle())
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct IPadLibraryPaginationFooter: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let visibleCount: Int
+    let totalCount: Int
+    let onLoadMore: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(
+                String(
+                    format: String(localized: "Showing %lld of %lld"),
+                    Int64(visibleCount),
+                    Int64(totalCount)
+                )
+            )
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(appearance.theme.mutedInk)
+
+            Button(action: onLoadMore) {
+                Text(String(localized: "Load More"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(appearance.theme.surface)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .padding(.bottom, 26)
+    }
 }

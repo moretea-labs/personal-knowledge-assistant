@@ -267,3 +267,75 @@ struct LeafspanIPadCommands: Commands {
         appearance.readingScale = all[nextIndex]
     }
 }
+
+enum IPadWorkspaceRecentOrdering {
+    static func buildOrderedRecent(
+        recentPaths: [String],
+        documentsByPath: [String: LeafspanDocument],
+        allDocuments: [LeafspanDocument],
+        modificationDates: [String: Date],
+        limit: Int = 24
+    ) -> [LeafspanDocument] {
+        var ordered: [LeafspanDocument] = []
+        var seen: Set<String> = []
+        for path in recentPaths {
+            if let doc = documentsByPath[path], doc.kind.opensInsideLeafspan, seen.insert(path).inserted {
+                ordered.append(doc)
+            }
+        }
+        let sortedByRecent = allDocuments.sorted { lhs, rhs in
+            let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
+            let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
+            if lDate != rDate { return lDate > rDate }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        for doc in sortedByRecent where ordered.count < limit {
+            let path = doc.url.standardizedFileURL.path
+            if seen.insert(path).inserted {
+                ordered.append(doc)
+            }
+        }
+        return ordered
+    }
+}
+
+enum IPadWorkspaceBookmarkStore {
+    private static let bookmarkKey = "leafspan.ipad.workspace.bookmark"
+
+    static var hasSavedBookmark: Bool {
+        UserDefaults.standard.data(forKey: bookmarkKey) != nil
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: bookmarkKey)
+    }
+
+    static func save(_ url: URL) throws {
+        let data = try url.bookmarkData(
+            options: [],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        UserDefaults.standard.set(data, forKey: bookmarkKey)
+    }
+
+    static func restore() -> (url: URL, isStale: Bool)? {
+        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else {
+            return nil
+        }
+
+        var isStale = false
+        do {
+            let url = try URL(
+                resolvingBookmarkData: data,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            return (url, isStale)
+        } catch {
+            UserDefaults.standard.removeObject(forKey: bookmarkKey)
+            return nil
+        }
+    }
+}

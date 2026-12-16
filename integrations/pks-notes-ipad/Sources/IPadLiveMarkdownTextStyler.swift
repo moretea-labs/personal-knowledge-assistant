@@ -87,6 +87,136 @@ enum IPadLiveMarkdownStyler {
         }
     }
 
+    private static func applyListStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: IPadLiveMarkdownTheme
+    ) {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = theme.lineSpacing
+        p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+        p.firstLineHeadIndent = 6
+        p.headIndent = 22
+        storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
+        if let prefix = line.syntaxPrefixRange {
+            storage.addAttribute(.foregroundColor, value: isActive ? theme.syntaxRevealColor : theme.accentColor, range: prefix)
+        }
+    }
+
+    private static func applyBlockquoteStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: IPadLiveMarkdownTheme,
+        hiddenFont: UIFont
+    ) {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = theme.lineSpacing
+        p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
+        p.firstLineHeadIndent = 14
+        p.headIndent = 14
+        storage.addAttributes([.paragraphStyle: p, .foregroundColor: theme.mutedInkColor], range: line.lineRange)
+        hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
+    }
+
+    private static func applyCodeFenceStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
+        activeCodeLanguage: inout String?,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: IPadLiveMarkdownTheme,
+        monoFont: UIFont,
+        hiddenFont: UIFont
+    ) {
+        let rawLine = nsText.substring(with: line.lineRange)
+        let isOpeningFence = (activeCodeLanguage == nil)
+        activeCodeLanguage = isOpeningFence ? parseFenceLanguage(from: rawLine) : nil
+
+        if isActive {
+            storage.addAttributes([
+                .font: monoFont,
+                .foregroundColor: theme.syntaxRevealColor,
+                .backgroundColor: theme.codeBackgroundColor
+            ], range: line.lineRange)
+        } else if isOpeningFence, let langRange = fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
+            let badgeFont = UIFont.monospacedSystemFont(ofSize: max(10, theme.bodyFontSize - 4), weight: .semibold)
+            let p = NSMutableParagraphStyle()
+            p.firstLineHeadIndent = 10
+            p.headIndent = 10
+            p.paragraphSpacingBefore = 6
+            p.paragraphSpacing = 2
+            storage.addAttributes([
+                .font: hiddenFont,
+                .foregroundColor: UIColor.clear,
+                .backgroundColor: theme.codeBackgroundColor,
+                .paragraphStyle: p
+            ], range: line.lineRange)
+            storage.addAttributes([
+                .font: badgeFont,
+                .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
+            ], range: langRange)
+        } else {
+            let p = NSMutableParagraphStyle()
+            p.minimumLineHeight = 0.01
+            p.maximumLineHeight = 0.01
+            p.lineSpacing = 0
+            p.paragraphSpacing = isOpeningFence ? 2 : 6
+            p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
+            storage.addAttributes([
+                .font: hiddenFont,
+                .foregroundColor: UIColor.clear,
+                .paragraphStyle: p
+            ], range: line.lineRange)
+        }
+    }
+
+    private static func applyCodeBlockBodyStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
+        activeCodeLanguage: String?,
+        to storage: NSTextStorage,
+        theme: IPadLiveMarkdownTheme,
+        monoFont: UIFont
+    ) {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = max(2, theme.lineSpacing * 0.45)
+        p.firstLineHeadIndent = 10
+        p.headIndent = 10
+        storage.addAttributes([
+            .font: monoFont,
+            .foregroundColor: theme.codeTextColor,
+            .backgroundColor: theme.codeBackgroundColor,
+            .paragraphStyle: p
+        ], range: line.lineRange)
+        applyCodeSyntaxHighlighting(
+            in: storage,
+            nsText: nsText,
+            lineRange: line.lineRange,
+            language: activeCodeLanguage ?? "",
+            theme: theme
+        )
+    }
+
+    private static func applyMathBlockBodyStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        to storage: NSTextStorage,
+        theme: IPadLiveMarkdownTheme
+    ) {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = max(2, theme.lineSpacing * 0.5)
+        p.firstLineHeadIndent = 12
+        p.headIndent = 12
+        let mathFont = makeBodyFont(size: theme.bodyFontSize, serif: true, bold: false, italic: true)
+        storage.addAttributes([
+            .font: mathFont,
+            .foregroundColor: theme.accentColor,
+            .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.45),
+            .paragraphStyle: p
+        ], range: line.lineRange)
+    }
+
     private static func applyLineStyle(
         _ line: LeafspanLiveMarkdownLine,
         to storage: NSTextStorage,
@@ -105,84 +235,28 @@ enum IPadLiveMarkdownStyler {
         case .taskItem(let checked, let checkboxRange):
             applyTaskItem(line, checked: checked, checkboxRange: checkboxRange, to: storage, isActive: isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
         case .bulletList, .orderedList:
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = theme.lineSpacing
-            p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-            p.firstLineHeadIndent = 6
-            p.headIndent = 22
-            storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
-            if let prefix = line.syntaxPrefixRange {
-                storage.addAttribute(.foregroundColor, value: isActive ? theme.syntaxRevealColor : theme.accentColor, range: prefix)
-            }
+            applyListStyle(line, to: storage, isActive: isActive, theme: theme)
         case .blockquote:
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = theme.lineSpacing
-            p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
-            p.firstLineHeadIndent = 14
-            p.headIndent = 14
-            storage.addAttributes([.paragraphStyle: p, .foregroundColor: theme.mutedInkColor], range: line.lineRange)
-            hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
+            applyBlockquoteStyle(line, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
         case .codeFence:
-            let rawLine = nsText.substring(with: line.lineRange)
-            let isOpeningFence = (activeCodeLanguage == nil)
-            if isOpeningFence {
-                activeCodeLanguage = parseFenceLanguage(from: rawLine)
-            } else {
-                activeCodeLanguage = nil
-            }
-            if isActive {
-                storage.addAttributes([
-                    .font: monoFont,
-                    .foregroundColor: theme.syntaxRevealColor,
-                    .backgroundColor: theme.codeBackgroundColor
-                ], range: line.lineRange)
-            } else if isOpeningFence, let langRange = fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
-                let badgeFont = UIFont.monospacedSystemFont(ofSize: max(10, theme.bodyFontSize - 4), weight: .semibold)
-                let p = NSMutableParagraphStyle()
-                p.firstLineHeadIndent = 10
-                p.headIndent = 10
-                p.paragraphSpacingBefore = 6
-                p.paragraphSpacing = 2
-                storage.addAttributes([
-                    .font: hiddenFont,
-                    .foregroundColor: UIColor.clear,
-                    .backgroundColor: theme.codeBackgroundColor,
-                    .paragraphStyle: p
-                ], range: line.lineRange)
-                storage.addAttributes([
-                    .font: badgeFont,
-                    .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
-                ], range: langRange)
-            } else {
-                let p = NSMutableParagraphStyle()
-                p.minimumLineHeight = 0.01
-                p.maximumLineHeight = 0.01
-                p.lineSpacing = 0
-                p.paragraphSpacing = isOpeningFence ? 2 : 6
-                p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
-                storage.addAttributes([
-                    .font: hiddenFont,
-                    .foregroundColor: UIColor.clear,
-                    .paragraphStyle: p
-                ], range: line.lineRange)
-            }
-        case .codeBlockBody:
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = max(2, theme.lineSpacing * 0.45)
-            p.firstLineHeadIndent = 10
-            p.headIndent = 10
-            storage.addAttributes([
-                .font: monoFont,
-                .foregroundColor: theme.codeTextColor,
-                .backgroundColor: theme.codeBackgroundColor,
-                .paragraphStyle: p
-            ], range: line.lineRange)
-            applyCodeSyntaxHighlighting(
-                in: storage,
+            applyCodeFenceStyle(
+                line,
                 nsText: nsText,
-                lineRange: line.lineRange,
-                language: activeCodeLanguage ?? "",
-                theme: theme
+                activeCodeLanguage: &activeCodeLanguage,
+                to: storage,
+                isActive: isActive,
+                theme: theme,
+                monoFont: monoFont,
+                hiddenFont: hiddenFont
+            )
+        case .codeBlockBody:
+            applyCodeBlockBodyStyle(
+                line,
+                nsText: nsText,
+                activeCodeLanguage: activeCodeLanguage,
+                to: storage,
+                theme: theme,
+                monoFont: monoFont
             )
         case .mathBlockDelimiter:
             storage.addAttributes([
@@ -191,17 +265,7 @@ enum IPadLiveMarkdownStyler {
                 .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)
             ], range: line.lineRange)
         case .mathBlockBody:
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = max(2, theme.lineSpacing * 0.5)
-            p.firstLineHeadIndent = 12
-            p.headIndent = 12
-            let mathFont = makeBodyFont(size: theme.bodyFontSize, serif: true, bold: false, italic: true)
-            storage.addAttributes([
-                .font: mathFont,
-                .foregroundColor: theme.accentColor,
-                .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.45),
-                .paragraphStyle: p
-            ], range: line.lineRange)
+            applyMathBlockBodyStyle(line, to: storage, theme: theme)
         case .tableRow(let isSeparator):
             let p = NSMutableParagraphStyle()
             p.lineSpacing = max(2, theme.lineSpacing * 0.4)
