@@ -587,15 +587,40 @@ struct IPadAppearancePopover: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    Picker(
-                        String(localized: "Text Size"),
-                        selection: Binding(get: { appearance.readingScale }, set: { appearance.readingScale = $0 })
-                    ) {
+                    HStack(spacing: 4) {
                         ForEach(IPadReadingScale.allCases) { scale in
-                            Text(scale.displayName).tag(scale)
+                            let selected = appearance.readingScale == scale
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    appearance.readingScale = scale
+                                }
+                            } label: {
+                                Text(scale.displayName)
+                                    .font(.caption.weight(selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? appearance.theme.ink : appearance.theme.secondaryInk)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(selected ? appearance.theme.canvas : Color.clear)
+                                            .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(scale.displayName)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .padding(3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(appearance.theme.surface)
+                    )
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(String(localized: "Text Size"))
                 }
 
                 VStack(alignment: .leading, spacing: 10) {

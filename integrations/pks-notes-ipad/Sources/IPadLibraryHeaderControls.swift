@@ -147,10 +147,8 @@ struct IPadLibraryCompactMoreMenu: View {
                 Label(String(localized: "Refresh"), systemImage: "arrow.clockwise")
             }
             Divider()
-            if horizontalSizeClass != .compact {
-                Button { showsAppearancePopover = true } label: {
-                    Label(String(localized: "Appearance"), systemImage: "textformat.size")
-                }
+            Button { showsAppearancePopover = true } label: {
+                Label(String(localized: "Appearance"), systemImage: "textformat.size")
             }
             Button { platform.requestWorkspacePicker() } label: {
                 Label(String(localized: "Switch Workspace…"), systemImage: "folder.badge.gearshape")
@@ -179,10 +177,35 @@ struct IPadLibraryCompactMoreMenu: View {
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
         }
         .accessibilityLabel(String(localized: "More"))
-        .popover(isPresented: $showsAppearancePopover) {
+        .popover(
+            isPresented: Binding(
+                get: { horizontalSizeClass != .compact && showsAppearancePopover },
+                set: { showsAppearancePopover = $0 }
+            )
+        ) {
             IPadAppearancePopover()
                 .environmentObject(appearance)
                 .environmentObject(platform)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { horizontalSizeClass == .compact && showsAppearancePopover },
+                set: { showsAppearancePopover = $0 }
+            )
+        ) {
+            NavigationStack {
+                IPadAppearancePopover()
+                    .environmentObject(appearance)
+                    .environmentObject(platform)
+                    .navigationTitle(String(localized: "Appearance"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(String(localized: "Done")) { showsAppearancePopover = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 
