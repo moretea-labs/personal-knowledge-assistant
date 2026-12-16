@@ -1,0 +1,11 @@
+/* LeafspanWidget AppIntents Localization */
+"Display Mode" = "显示模式";
+"Single Note" = "单条短笔记";
+"Note List" = "短笔记列表";
+"Source" = "来源";
+"Latest" = "最新";
+"Pinned" = "置顶";
+"By Tag" = "按标签";
+"Short Notes" = "短笔记";
+"Show pinned or recent short notes from Leafspan." = "显示 Leafspan 中的置顶或最近短笔记。";
+"Tag (when Source is By Tag)" = "标签（来源为按标签时）";

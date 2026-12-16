@@ -1,0 +1,11 @@
+/* LeafspanWidget AppIntents Localization */
+"Display Mode" = "Display Mode";
+"Single Note" = "Single Note";
+"Note List" = "Note List";
+"Source" = "Source";
+"Latest" = "Latest";
+"Pinned" = "Pinned";
+"By Tag" = "By Tag";
+"Short Notes" = "Short Notes";
+"Show pinned or recent short notes from Leafspan." = "Show pinned or recent short notes from Leafspan.";
+"Tag (when Source is By Tag)" = "Tag (when Source is By Tag)";
