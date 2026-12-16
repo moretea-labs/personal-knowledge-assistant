@@ -267,7 +267,21 @@ struct SecondaryNotePaneView: View {
                         fontSize: theme.typography.bodySize + fontAdjustment,
                         lineSpacing: CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9),
                         onOpenTags: nil,
-                        onOpenLink: nil,
+                        onOpenLink: { link in
+                            if ["http", "https"].contains(link.scheme?.lowercased() ?? "") {
+                                return NSWorkspace.shared.open(link)
+                            }
+                            if link.relativeString.hasPrefix("#"),
+                               let fragment = WorkspaceFiles.knowledgeFragment(in: link.relativeString),
+                               let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
+                                editorPositionTracker.reveal(utf16Offset: matched.utf16Offset)
+                                return true
+                            }
+                            guard link.scheme == nil || link.isFileURL,
+                                  !link.relativeString.hasPrefix("#") else { return false }
+                            onOpenInternalLink(link, session.fileURL)
+                            return true
+                        },
                         onConfigureTextView: { textView, scrollView in
                             NotesGeometry.configureMarkdownEditorTextView(textView)
                             LeafspanScrollChrome.apply(to: scrollView)
@@ -277,7 +291,12 @@ struct SecondaryNotePaneView: View {
                             editorFocusObserver.attach(to: textView) {
                                 onActivate?()
                             }
-                        }
+                        },
+                        onResolveDroppedFileURLs: {
+                            LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: session.fileURL, workspaceRoot: root)
+                        },
+                        workspaceRoot: root,
+                        currentNoteURL: session.fileURL
                     )
                 } else {
                     TextEditor(text: draftBinding)
