@@ -71,6 +71,7 @@ struct IPadQuickCaptureSheet: View {
         .presentationDragIndicator(.visible)
         .onAppear {
             if initialVoiceMode {
+                bodyFocused = false
                 usedVoice = true
                 voiceStartTask?.cancel()
                 voiceStartTask = Task {

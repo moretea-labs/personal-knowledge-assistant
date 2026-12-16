@@ -286,10 +286,12 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             }
             inputNode.removeTap(onBus: 0)
             let levelThrottle = AudioLevelThrottle(minInterval: 0.06)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
-                request.append(buffer)
-                guard levelThrottle.shouldEmit() else { return }
-                let level = Self.computeNormalizedLevel(from: buffer)
+            Self.installAudioTap(
+                on: inputNode,
+                format: recordingFormat,
+                request: request,
+                levelThrottle: levelThrottle
+            ) { [weak self] level in
                 Task { @MainActor [weak self] in
                     guard let self, self.sessionToken == activeToken, self.isRecording else { return }
                     self.audioLevel = level
@@ -303,21 +305,21 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             recognitionRequest = request
             state = .recording
 
-            recognitionTask = speechRecognizer.recognitionTask(with: request) { [weak self] result, error in
+            recognitionTask = Self.startRecognitionTask(
+                recognizer: speechRecognizer,
+                request: request
+            ) { [weak self] spoken, isFinal, error in
                 Task { @MainActor [weak self] in
                     guard let self, self.sessionToken == activeToken else { return }
-                    if let result {
-                        let spoken = LeafspanVoiceCaptureFormatting.normalizeTranscript(
-                            result.bestTranscription.formattedString
-                        )
+                    if let spoken {
                         self.liveTranscript = spoken
                         let combined = LeafspanVoiceCaptureFormatting.appendTranscript(
                             spoken,
                             to: self.baseTranscriptPrefix
                         )
                         self.latestCombinedTranscript = combined
-                        onTranscriptUpdate(combined)
-                        if result.isFinal {
+                        self.activeTranscriptHandler?(combined)
+                        if isFinal {
                             self.isFinalResultReceived = true
                             self.stopRecording()
                         }
@@ -366,7 +368,39 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         return Locale.current
     }
 
-    private func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+    private nonisolated static func installAudioTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        levelThrottle: AudioLevelThrottle,
+        onLevel: @escaping @Sendable (CGFloat) -> Void
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            request.append(buffer)
+            guard levelThrottle.shouldEmit() else { return }
+            let level = computeNormalizedLevel(from: buffer)
+            onLevel(level)
+        }
+    }
+
+    private nonisolated static func startRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onEvent: @escaping @Sendable (String?, Bool, Error?) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            if let result {
+                let spoken = LeafspanVoiceCaptureFormatting.normalizeTranscript(
+                    result.bestTranscription.formattedString
+                )
+                onEvent(spoken, result.isFinal, nil)
+            } else {
+                onEvent(nil, false, error)
+            }
+        }
+    }
+
+    private nonisolated func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
@@ -374,7 +408,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         }
     }
 
-    private func requestMicrophonePermission() async -> Bool {
+    private nonisolated func requestMicrophonePermission() async -> Bool {
         #if os(iOS)
         return await AVAudioApplication.requestRecordPermission()
         #elseif os(macOS)
@@ -418,7 +452,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         }
     }
 
-    private static func computeNormalizedLevel(from buffer: AVAudioPCMBuffer) -> CGFloat {
+    private nonisolated static func computeNormalizedLevel(from buffer: AVAudioPCMBuffer) -> CGFloat {
         guard let channelData = buffer.floatChannelData?[0] else { return 0 }
         let frameLength = Int(buffer.frameLength)
         guard frameLength > 0 else { return 0 }

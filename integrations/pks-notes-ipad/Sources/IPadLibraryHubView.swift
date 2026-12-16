@@ -22,8 +22,11 @@ struct IPadLibraryHubView: View {
     @State private var selectedTag: String? = nil
     @State private var folderStack: [LeafspanDocument] = []
     @State private var showsAppearancePopover = false
-    @State private var showsQuickCaptureSheet = false
-    @State private var quickCaptureVoiceMode = false
+    private struct QuickCapturePresentation: Identifiable {
+        let id = UUID()
+        let initialVoiceMode: Bool
+    }
+    @State private var quickCapturePresentation: QuickCapturePresentation?
     @State private var tagEditorTarget: LeafspanDocument? = nil
     @State private var showsFeatureGuide = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
@@ -120,9 +123,9 @@ struct IPadLibraryHubView: View {
         guard let action = platform.pendingDeepLinkAction else { return }
         switch action {
         case .quickCapture:
-            quickCaptureVoiceMode = false; showsQuickCaptureSheet = true; platform.pendingDeepLinkAction = nil
+            quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false); platform.pendingDeepLinkAction = nil
         case .voiceCapture:
-            quickCaptureVoiceMode = true; showsQuickCaptureSheet = true; platform.pendingDeepLinkAction = nil
+            quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: true); platform.pendingDeepLinkAction = nil
         case .shortNotes:
             selectSection(.shortNotes); platform.pendingDeepLinkAction = nil
         case .openDocument:
@@ -263,18 +266,18 @@ struct IPadLibraryHubView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if isCompact && !isSelecting {
                         IPadLibraryQuickCaptureFAB(
-                            onQuickNote: { quickCaptureVoiceMode = false; showsQuickCaptureSheet = true },
-                            onVoiceNote: { quickCaptureVoiceMode = true; showsQuickCaptureSheet = true },
+                            onQuickNote: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false) },
+                            onVoiceNote: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: true) },
                             onNewLongNote: { onCreateNote(currentFolder?.url) },
                             onNewHandwritten: { onCreateHandwritten(currentFolder?.url) }
                         )
                     }
                 }
         }
-        .sheet(isPresented: $showsQuickCaptureSheet) {
+        .sheet(item: $quickCapturePresentation) { presentation in
             IPadQuickCaptureSheet(
                 suggestedTags: Array(workspace.tagIndex.tags.prefix(8).map(\.name)),
-                initialVoiceMode: quickCaptureVoiceMode,
+                initialVoiceMode: presentation.initialVoiceMode,
                 onCapture: { text, title, tags, openAfterSave, source in
                     let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmedBody.isEmpty, let targetDir = currentFolder?.url ?? workspace.root else { return }
@@ -396,8 +399,7 @@ struct IPadLibraryHubView: View {
                     isCompact: isCompact,
                     onOpenDocument: onOpenDocument,
                     onQuickCapture: { voice in
-                        quickCaptureVoiceMode = voice
-                        showsQuickCaptureSheet = true
+                        quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: voice)
                     },
                     onShowToast: showShelfToast
                 )
@@ -674,8 +676,8 @@ struct IPadLibraryHubView: View {
             isCompact: isCompact,
             currentFolderURL: currentFolder?.url,
             onCreateNote: onCreateNote,
-            onQuickCapture: { quickCaptureVoiceMode = false; showsQuickCaptureSheet = true },
-            onVoiceCapture: { quickCaptureVoiceMode = true; showsQuickCaptureSheet = true },
+            onQuickCapture: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false) },
+            onVoiceCapture: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: true) },
             onCreateHandwritten: onCreateHandwritten,
             onCreateMindMap: onCreateMindMap,
             onCreateFolder: onCreateFolder,
