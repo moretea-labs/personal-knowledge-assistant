@@ -127,6 +127,40 @@ final class LiveMarkdownNSTextView: NSTextView {
         return resolver(urls)
     }
 
+    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) {
+        let oldNS = string as NSString
+        let newNS = newText as NSString
+        let oldLen = oldNS.length
+        let newLen = newNS.length
+        if oldLen == 0 {
+            string = newText
+            let safeLoc = min(max(0, selection.location), newLen)
+            let safeLen = min(max(0, selection.length), newLen - safeLoc)
+            setSelectedRange(NSRange(location: safeLoc, length: safeLen))
+            return
+        }
+        var prefix = 0
+        let minLen = min(oldLen, newLen)
+        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < (minLen - prefix) &&
+            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
+            suffix += 1
+        }
+        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
+        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
+        if shouldChangeText(in: replaceRange, replacementString: replacement) {
+            textStorage?.replaceCharacters(in: replaceRange, with: replacement)
+            didChangeText()
+            let updatedLen = (string as NSString).length
+            let safeLoc = min(max(0, selection.location), updatedLen)
+            let safeLen = min(max(0, selection.length), updatedLen - safeLoc)
+            setSelectedRange(NSRange(location: safeLoc, length: safeLen))
+        }
+    }
+
     private func applyProgrammaticEdit(_ result: MarkdownEditResult) {
         let oldNS = string as NSString
         let newNS = result.text as NSString
@@ -321,10 +355,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         if !textView.hasMarkedText() && textView.string != text {
             let savedSelection = textView.selectedRange()
             context.coordinator.isProgrammaticUpdate = true
-            textView.string = text
-            let clampedLoc = min(savedSelection.location, (text as NSString).length)
-            let clampedLen = min(savedSelection.length, max(0, (text as NSString).length - clampedLoc))
-            textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+            textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
         } else if !textView.hasMarkedText() {

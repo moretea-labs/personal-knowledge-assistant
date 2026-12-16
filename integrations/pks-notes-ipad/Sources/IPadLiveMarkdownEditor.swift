@@ -9,6 +9,44 @@ final class LiveMarkdownUITextView: UITextView {
     var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
     var isScribbleWriting = false
 
+    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) -> NSRange {
+        let current = text ?? ""
+        let oldNS = current as NSString
+        let newNS = newText as NSString
+        let oldLen = oldNS.length
+        let newLen = newNS.length
+        if oldLen == 0 {
+            text = newText
+        } else {
+            var prefix = 0
+            let minLen = min(oldLen, newLen)
+            while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+                prefix += 1
+            }
+            var suffix = 0
+            while suffix < (minLen - prefix) &&
+                oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
+                suffix += 1
+            }
+            let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
+            let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
+            if let start = position(from: beginningOfDocument, offset: replaceRange.location),
+               let end = position(from: start, offset: replaceRange.length),
+               let uiRange = textRange(from: start, to: end) {
+                // Preserves native UITextView UndoManager stack instead of clearing it via `.text = ...`
+                replace(uiRange, withText: replacement)
+            } else {
+                text = newText
+            }
+        }
+        let maxLen = ((text ?? "") as NSString).length
+        let clampedLoc = min(max(0, selection.location), maxLen)
+        let clampedLen = min(max(0, selection.length), maxLen - clampedLoc)
+        let finalRange = NSRange(location: clampedLoc, length: clampedLen)
+        selectedRange = finalRange
+        return finalRange
+    }
+
     func handleCheckboxTap(at point: CGPoint) -> Bool {
         guard markedTextRange == nil, !isScribbleWriting else { return false }
         let containerPoint = CGPoint(
@@ -222,12 +260,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let fallbackLoc = min(textView.selectedRange.location, (text as NSString).length)
             let chosen = selectionBox != nil ? targetRange : NSRange(location: fallbackLoc, length: 0)
             context.coordinator.isProgrammaticUpdate = true
-            textView.text = text
-            let maxLen = (text as NSString).length
-            let clampedLoc = min(chosen.location, maxLen)
-            let clampedLen = min(chosen.length, max(0, maxLen - clampedLoc))
-            let finalRange = NSRange(location: clampedLoc, length: clampedLen)
-            textView.selectedRange = finalRange
+            let finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
             if selectionRange != finalRange {
