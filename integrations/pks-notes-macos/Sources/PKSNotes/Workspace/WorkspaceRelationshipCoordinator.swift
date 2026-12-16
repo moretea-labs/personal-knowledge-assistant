@@ -456,6 +456,17 @@ final class WorkspaceRelationshipCoordinator {
         return URL(string: encodedPath)
     }
 
+    static func pdfTarget(fromFragment rawFragment: String?) -> (page: Int?, anchor: PDFSourceAnchor?) {
+        guard let rawFragment else { return (nil, nil) }
+        let clean = rawFragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return (nil, nil) }
+        let encoded = clean.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? clean
+        guard let syntheticURL = URL(string: "leafspan://pdf#\(encoded)") else { return (nil, nil) }
+        let anchor = PDFPageReference.anchor(from: syntheticURL)
+        let page = anchor?.page ?? PDFPageReference.page(from: syntheticURL)
+        return (page, anchor)
+    }
+
     private func openResolvedKnowledgeLink(
         _ value: String,
         resolved: URL,
@@ -463,12 +474,10 @@ final class WorkspaceRelationshipCoordinator {
         host: Host
     ) {
         if let openResolved {
-            let ext = resolved.pathExtension.lowercased()
-            let fragment = ext == "pdf" ? nil : WorkspaceFiles.knowledgeFragment(in: value)
-            openResolved(resolved, fragment)
+            openResolved(resolved, WorkspaceFiles.knowledgeFragment(in: value))
             return
         }
-        let linkURL = URL(string: value)
+        let linkURL = Self.encodedLinkURL(from: value) ?? URL(string: value)
         let ext = resolved.pathExtension.lowercased()
         let isPDF = ext == "pdf"
         let isLeafnote = ext == "leafnote"

@@ -75,12 +75,16 @@ private final class FocusAwareSecondaryPDFView: PDFView {
 struct StandaloneSecondaryPDFView: NSViewRepresentable {
     let url: URL
     var controller: PDFReaderController? = nil
+    var requestedPage: Int? = nil
+    var requestedAnchor: PDFSourceAnchor? = nil
+    var navigationSequence: Int = 0
     var onActivate: (() -> Void)? = nil
 
     final class Coordinator {
         var loadedURL: URL?
         weak var controller: PDFReaderController?
         var loadTask: Task<Void, Never>?
+        var lastNavigationSequence: Int = 0
     }
 
     func makeCoordinator() -> Coordinator {
@@ -118,8 +122,19 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
 
     private func loadIfNeeded(into view: PDFView, coordinator: Coordinator) {
         let standardized = url.standardizedFileURL
-        guard coordinator.loadedURL != standardized else { return }
+        if coordinator.loadedURL == standardized {
+            if coordinator.lastNavigationSequence != navigationSequence {
+                coordinator.lastNavigationSequence = navigationSequence
+                if requestedAnchor != nil || requestedPage != nil {
+                    coordinator.controller?.applyRequestedSource(page: requestedPage, anchor: requestedAnchor)
+                }
+            }
+            return
+        }
         coordinator.loadedURL = standardized
+        coordinator.lastNavigationSequence = navigationSequence
+        let initialPage = requestedPage
+        let initialAnchor = requestedAnchor
         coordinator.loadTask?.cancel()
         view.document = nil
         coordinator.loadTask = Task { @MainActor in
@@ -131,8 +146,8 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
                         view: view,
                         document: document,
                         url: standardized,
-                        requestedPage: nil,
-                        requestedAnchor: nil
+                        requestedPage: initialPage,
+                        requestedAnchor: initialAnchor
                     )
                 } else {
                     view.document = document
@@ -153,6 +168,9 @@ struct SecondaryWorkspacePaneView: View {
     let content: SecondaryPaneContent
     let isActive: Bool
     var pdfReaderController: PDFReaderController? = nil
+    var pdfRequestedPage: Int? = nil
+    var pdfRequestedAnchor: PDFSourceAnchor? = nil
+    var pdfNavigationSequence: Int = 0
     var jumpRequest: SecondaryNoteJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
     let theme: NotesTheme
@@ -306,6 +324,9 @@ struct SecondaryWorkspacePaneView: View {
             StandaloneSecondaryPDFView(
                 url: url,
                 controller: pdfReaderController,
+                requestedPage: pdfRequestedPage,
+                requestedAnchor: pdfRequestedAnchor,
+                navigationSequence: pdfNavigationSequence,
                 onActivate: onActivate
             )
             .id(url.standardizedFileURL)

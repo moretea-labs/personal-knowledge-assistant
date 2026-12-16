@@ -496,6 +496,7 @@ struct NotesWindow: View {
     @State private var secondaryJumpRequest: SecondaryNoteJumpRequest? = nil
     @State private var secondaryFindRequestSequence: UInt64 = 0
     @StateObject private var secondaryPDFReaderController = PDFReaderController()
+    @State private var secondaryPDFNavigation: (url: URL, page: Int?, anchor: PDFSourceAnchor?, sequence: Int)?
     @State private var multiSelectedSidebarURLs: [URL] = []
     @State private var isPrimaryDropTargeted = false
 
@@ -6654,32 +6655,54 @@ struct NotesWindow: View {
         }
     }
 
-    private func openURLInPane(_ url: URL, pane: WorkbenchSlot, lineIndex: Int? = nil) {
+    private func openURLInPane(_ url: URL, pane: WorkbenchSlot, lineIndex: Int? = nil, fragment: String? = nil) {
         let std = url.standardizedFileURL
-        // If already open in the opposite pane, focus it instead of duplicating.
+        let ext = std.pathExtension.lowercased()
+        let pdfTarget = ext == "pdf" ? WorkspaceRelationshipCoordinator.pdfTarget(fromFragment: fragment) : (page: nil, anchor: nil)
+
+        // If already open in the opposite pane, focus it and apply any requested fragment/line.
         if pane == .secondary && currentPrimaryURL?.standardizedFileURL == std {
             activePane = .primary
-            if let lineIndex { revealMarkdownLineIndex(lineIndex) }
+            if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
+                pdfReaderController.applyRequestedSource(page: pdfTarget.page, anchor: pdfTarget.anchor)
+            } else if let lineIndex {
+                revealMarkdownLineIndex(lineIndex)
+            } else if let fragment, ext != "pdf", ext != "leafnote" {
+                model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
+            }
             return
         }
         if pane == .primary && secondaryPane?.fileURL?.standardizedFileURL == std {
             activePane = .secondary
-            if let lineIndex { secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex) }
+            if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
+                secondaryPDFReaderController.applyRequestedSource(page: pdfTarget.page, anchor: pdfTarget.anchor)
+            } else if let lineIndex {
+                secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex)
+            } else if let fragment,
+                      let session = secondarySession,
+                      let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
+                secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+            }
             return
         }
 
         if pane == .secondary {
-            openSecondaryFile(std)
+            openSecondaryFile(std, fragment: fragment)
             activePane = .secondary
             if let lineIndex {
                 secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex)
             }
         } else {
             activePane = .primary
-            if model.previewPDF != nil {
+            if model.previewPDF != nil && ["md", "markdown"].contains(ext) {
                 model.openStudyNote(std)
+                model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
             } else {
-                model.openFile(std)
+                let leafnotePage = ext == "leafnote" ? NotesModel.leafnotePage(fromFragment: fragment) : nil
+                model.openFile(std, pdfPage: pdfTarget.page, pdfAnchor: pdfTarget.anchor, leafnotePage: leafnotePage)
+                if ext != "pdf", ext != "leafnote" {
+                    model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
+                }
             }
             if let lineIndex, model.selected?.standardizedFileURL == std, !model.loadingNote {
                 revealMarkdownLineIndex(lineIndex)
@@ -6710,7 +6733,7 @@ struct NotesWindow: View {
 
         if let resolved = model.resolveLocalKnowledgeLinkURL(link.target, relativeTo: inspectedDocumentURL) {
             if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
-            openURLInPane(resolved, pane: targetPane)
+            openURLInPane(resolved, pane: targetPane, fragment: WorkspaceFiles.knowledgeFragment(in: link.target))
             return
         }
 
@@ -7098,6 +7121,9 @@ struct NotesWindow: View {
                         content: trailingContent,
                         isActive: activePane == .secondary,
                         pdfReaderController: secondaryPDFReaderController,
+                        pdfRequestedPage: secondaryPDFNavigation?.url == trailingContent.fileURL?.standardizedFileURL ? secondaryPDFNavigation?.page : nil,
+                        pdfRequestedAnchor: secondaryPDFNavigation?.url == trailingContent.fileURL?.standardizedFileURL ? secondaryPDFNavigation?.anchor : nil,
+                        pdfNavigationSequence: secondaryPDFNavigation?.url == trailingContent.fileURL?.standardizedFileURL ? (secondaryPDFNavigation?.sequence ?? 0) : 0,
                         jumpRequest: secondaryJumpRequest,
                         findRequestSequence: secondaryFindRequestSequence,
                         theme: theme,
@@ -7340,16 +7366,7 @@ struct NotesWindow: View {
 
         let openInPrimary = NSEvent.modifierFlags.contains(.option)
         _ = model.openInternalLink(url, relativeTo: source, openResolved: { resolved, fragment in
-            let std = resolved.standardizedFileURL
-            if openInPrimary {
-                openURLInPane(std, pane: .primary)
-                model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
-            } else if currentPrimaryURL?.standardizedFileURL == std {
-                activePane = .primary
-                model.requestMarkdownAnchorIfNavigationStarted(fragment, note: std)
-            } else {
-                openSecondaryFile(std, fragment: fragment)
-            }
+            openURLInPane(resolved.standardizedFileURL, pane: openInPrimary ? .primary : .secondary, fragment: fragment)
         })
     }
 
@@ -7382,6 +7399,13 @@ struct NotesWindow: View {
                 switchReadingMode(to: .read)
             }
             if ext == "pdf" {
+                let pdfTarget = WorkspaceRelationshipCoordinator.pdfTarget(fromFragment: fragment)
+                if pdfTarget.anchor != nil || pdfTarget.page != nil {
+                    let nextSeq = (secondaryPDFNavigation?.sequence ?? 0) &+ 1
+                    secondaryPDFNavigation = (url: targetURL, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: nextSeq)
+                } else if secondaryPDFNavigation?.url != targetURL {
+                    secondaryPDFNavigation = nil
+                }
                 secondaryPane = .pdf(targetURL)
                 workbenchState.openSecondary(.pdf(targetURL))
             } else if ext == "leafnote" {
@@ -8148,7 +8172,9 @@ struct NotesWindow: View {
                     fontAdjustment: fontAdjustment, lineAdjustment: lineAdjustment,
                     onOpenTags: { if let u = model.selected { FileTagEditorWindowPresenter.present(for: u, model: model, language: language) } },
                     onOpenLink: { link in
-                        if model.openInternalLink(link, relativeTo: model.selected, openResolved: { r, _ in openURLInPane(r.standardizedFileURL, pane: .primary) }) { return true }
+                        if model.openInternalLink(link, relativeTo: model.selected, openResolved: { r, fragment in
+                            openURLInPane(r.standardizedFileURL, pane: .primary, fragment: fragment)
+                        }) { return true }
                         return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? NSWorkspace.shared.open(link) : false
                     },
                     onConfigureTextView: { tv, sv in

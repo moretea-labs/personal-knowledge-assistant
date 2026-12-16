@@ -424,7 +424,7 @@ final class PDFReaderController: ObservableObject {
         }
     }
 
-    private func applyRequestedSource(page: Int?, anchor: PDFSourceAnchor?) {
+    func applyRequestedSource(page: Int?, anchor: PDFSourceAnchor?) {
         if let anchor {
             applyRequestedAnchor(anchor)
         } else {

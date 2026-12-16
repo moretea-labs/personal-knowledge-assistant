@@ -45,6 +45,47 @@ final class SecondaryPaneLinkNavigationTests: XCTestCase {
         await waitForNote(model, rootDecoy)
     }
 
+    func testOpenInternalLinkCallbackPreservesPDFFragmentAndParsesAnchor() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let note = root.appendingPathComponent("Notes.md")
+        let pdf = root.appendingPathComponent("Study Guide.pdf")
+        try "# Notes".write(to: note, atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4\n".utf8).write(to: pdf)
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        model.openNote(note)
+        await waitForNote(model, note)
+
+        var capturedURL: URL?
+        var capturedFragment: String?
+        let linkURL = try XCTUnwrap(URL(string: "Study%20Guide.pdf#page=7"))
+        XCTAssertTrue(model.openInternalLink(linkURL, relativeTo: note, openResolved: { resolved, fragment in
+            capturedURL = resolved
+            capturedFragment = fragment
+        }))
+
+        XCTAssertEqual(capturedURL?.standardizedFileURL.resolvingSymlinksInPath(), pdf.standardizedFileURL.resolvingSymlinksInPath())
+        XCTAssertEqual(capturedFragment, "page=7")
+        let target = WorkspaceRelationshipCoordinator.pdfTarget(fromFragment: capturedFragment)
+        XCTAssertEqual(target.page, 7)
+        XCTAssertNil(target.anchor)
+
+        let sampleAnchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 12,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4)],
+            fingerprint: "0123456789abcdef"
+        ))
+        let anchored = WorkspaceRelationshipCoordinator.pdfTarget(fromFragment: sampleAnchor.fragment)
+        XCTAssertEqual(anchored.page, 12)
+        XCTAssertEqual(anchored.anchor?.page, 12)
+        XCTAssertEqual(anchored.anchor?.normalizedRects.count, 1)
+    }
+
     private func waitForNote(_ model: NotesModel, _ url: URL) async {
         let wanted = url.standardizedFileURL.resolvingSymlinksInPath()
         for _ in 0..<200 {
