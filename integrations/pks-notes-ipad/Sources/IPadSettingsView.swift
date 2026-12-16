@@ -247,10 +247,15 @@ struct IPadSettingsView: View {
 
     @ViewBuilder
     private var handwritingSection: some View {
-        Section(String(localized: "Handwriting & Apple Pencil")) {
-            Toggle(String(localized: "Allow Finger Drawing"), isOn: $fingerDrawsPreference)
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        Section(isPhone ? String(localized: "Handwriting") : String(localized: "Handwriting & Apple Pencil")) {
+            if !isPhone {
+                Toggle(String(localized: "Allow Finger Drawing"), isOn: $fingerDrawsPreference)
+            }
             Toggle(String(localized: "Pixel Eraser by Default"), isOn: $pixelEraserPreference)
-            Toggle(String(localized: "PDF Markup: Apple Pencil Only"), isOn: $pdfInkPencilOnly)
+            if !isPhone {
+                Toggle(String(localized: "PDF Markup: Apple Pencil Only"), isOn: $pdfInkPencilOnly)
+            }
         }
     }
 
