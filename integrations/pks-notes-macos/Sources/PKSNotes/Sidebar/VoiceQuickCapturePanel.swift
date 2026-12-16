@@ -143,9 +143,14 @@ enum VoiceQuickCapturePanelPresenter {
     private static var closeObserver: NSObjectProtocol?
     private static var onSpaceTogglePause: (() -> Void)?
     private static var onEscapeClose: (() -> Void)?
+    private static var onBeforeDismissRevert: (() -> Void)?
     private static var lastToggleTimestamp: TimeInterval = 0
 
     static func dismiss() {
+        let revertHandler = onBeforeDismissRevert
+        onBeforeDismissRevert = nil
+        revertHandler?()
+
         if let observer = closeObserver {
             NotificationCenter.default.removeObserver(observer)
             closeObserver = nil
@@ -195,18 +200,21 @@ enum VoiceQuickCapturePanelPresenter {
             language: language,
             theme: theme,
             liveCursorStream: liveCursorStream,
-            onRegisterKeyHandlers: { spaceHandler, escapeHandler in
+            onRegisterKeyHandlers: { spaceHandler, escapeHandler, revertHandler in
                 onSpaceTogglePause = spaceHandler
                 onEscapeClose = escapeHandler
+                onBeforeDismissRevert = revertHandler
             },
             onInsertAtCursor: { [weak capturedTargetTextView] spoken in
                 onInsertAtCursor(spoken, capturedTargetTextView)
             },
             onSaved: { url in
+                onBeforeDismissRevert = nil
                 onSavedNote(url)
                 dismiss()
             },
             onClose: {
+                onBeforeDismissRevert = nil
                 dismiss()
             }
         )
@@ -272,7 +280,7 @@ struct VoiceQuickCaptureHUDView: View {
     let language: AppLanguage
     let theme: NotesTheme
     let liveCursorStream: LiveCursorVoiceStream
-    let onRegisterKeyHandlers: (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void) -> Void
+    let onRegisterKeyHandlers: (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void, _ onRevert: @escaping () -> Void) -> Void
     let onInsertAtCursor: (String) -> Bool
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
@@ -289,7 +297,7 @@ struct VoiceQuickCaptureHUDView: View {
         language: AppLanguage,
         theme: NotesTheme,
         liveCursorStream: LiveCursorVoiceStream,
-        onRegisterKeyHandlers: @escaping (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void) -> Void,
+        onRegisterKeyHandlers: @escaping (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void, _ onRevert: @escaping () -> Void) -> Void,
         onInsertAtCursor: @escaping (String) -> Bool,
         onSaved: @escaping (URL?) -> Void,
         onClose: @escaping () -> Void
@@ -364,7 +372,9 @@ struct VoiceQuickCaptureHUDView: View {
                 Spacer()
 
                 Picker("", selection: $destination) {
-                    Text(isChinese ? "当前光标" : "At Cursor").tag(LeafspanVoiceCaptureDestination.cursorInsert)
+                    if liveCursorStream.isAvailable {
+                        Text(isChinese ? "当前光标" : "At Cursor").tag(LeafspanVoiceCaptureDestination.cursorInsert)
+                    }
                     Text(isChinese ? "短笔记" : "Short Note").tag(LeafspanVoiceCaptureDestination.shortNote)
                     if showDailyNotesSidebar {
                         Text(isChinese ? "每日笔记" : "Daily Note").tag(LeafspanVoiceCaptureDestination.dailyNote)
@@ -429,7 +439,13 @@ struct VoiceQuickCaptureHUDView: View {
         .onAppear {
             onRegisterKeyHandlers(
                 { togglePauseOrListen() },
-                { cancelAndClose() }
+                { cancelAndClose() },
+                {
+                    if didStreamToCursor {
+                        liveCursorStream.revertIfNeeded()
+                        didStreamToCursor = false
+                    }
+                }
             )
             Task {
                 await voiceEngine.startRecording(existingText: draftText) { updated in
@@ -566,7 +582,8 @@ extension VoiceQuickCapturePanelPresenter {
             onSavedNote: { savedURL in
                 model.refresh()
                 if let savedURL, let current = model.selected,
-                   current.standardizedFileURL == savedURL.standardizedFileURL {
+                   current.standardizedFileURL == savedURL.standardizedFileURL,
+                   !model.isDirty {
                     model.openFile(savedURL)
                 }
             }
