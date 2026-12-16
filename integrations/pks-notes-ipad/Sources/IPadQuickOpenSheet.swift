@@ -300,9 +300,7 @@ struct IPadQuickOpenSheet: View {
                 headingPath: nil
             )
         }
-        if !instantHits.isEmpty {
-            results = Array(instantHits.prefix(40))
-        }
+        results = Array(instantHits.prefix(40))
 
         let entries = workspace.searchEntries
         guard !entries.isEmpty else {

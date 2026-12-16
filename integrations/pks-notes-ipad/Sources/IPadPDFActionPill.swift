@@ -181,9 +181,30 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
             }
             Button {
+                onCreateHandwrittenStudyNote()
+            } label: {
+                Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
+            }
+            Button {
+                onCreateMindMapFromPDF()
+            } label: {
+                Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            Button {
                 onInsertTaskExcerpt()
             } label: {
                 Label(String(localized: "Add as Task"), systemImage: "checklist")
+            }
+            if hasStudyNote, hasPageReference {
+                Divider()
+                Button {
+                    onInsertPageReference()
+                } label: {
+                    Label(
+                        String(localized: "Insert Page Reference"),
+                        systemImage: "text.badge.plus"
+                    )
+                }
             }
         } label: {
             Image(systemName: "ellipsis.circle")
