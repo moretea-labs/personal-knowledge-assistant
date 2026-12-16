@@ -312,13 +312,14 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.sessionToken == activeToken else { return }
                     if let spoken {
-                        self.liveTranscript = spoken
-                        let combined = LeafspanVoiceCaptureFormatting.appendTranscript(
-                            spoken,
-                            to: self.baseTranscriptPrefix
-                        )
-                        self.latestCombinedTranscript = combined
-                        self.activeTranscriptHandler?(combined)
+                        if let combined = Self.mergedTranscriptUpdate(
+                            spoken: spoken,
+                            basePrefix: self.baseTranscriptPrefix
+                        ) {
+                            self.liveTranscript = spoken
+                            self.latestCombinedTranscript = combined
+                            self.activeTranscriptHandler?(combined)
+                        }
                         if isFinal {
                             self.isFinalResultReceived = true
                             self.stopRecording()
@@ -348,6 +349,15 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             SFSpeechRecognizer()
         ]
         return candidates.compactMap { $0 }.first { $0.isAvailable }
+    }
+
+    nonisolated static func mergedTranscriptUpdate(
+        spoken: String,
+        basePrefix: String
+    ) -> String? {
+        let cleanSpoken = LeafspanVoiceCaptureFormatting.normalizeTranscript(spoken)
+        guard !cleanSpoken.isEmpty else { return nil }
+        return LeafspanVoiceCaptureFormatting.appendTranscript(cleanSpoken, to: basePrefix)
     }
 
     nonisolated static func isBenignSpeechTerminationError(_ error: Error) -> Bool {

@@ -43,6 +43,22 @@ struct VoiceCaptureKitTests {
     }
 
     #if canImport(Speech) && canImport(AVFoundation) && (os(macOS) || os(iOS))
+    @Test("Ignores empty speech updates so existing or in-flight transcripts are never overwritten")
+    func ignoresEmptyTranscriptUpdates() {
+        #expect(
+            LeafspanVoiceCaptureEngine.mergedTranscriptUpdate(
+                spoken: "   ",
+                basePrefix: "已有内容"
+            ) == nil
+        )
+        #expect(
+            LeafspanVoiceCaptureEngine.mergedTranscriptUpdate(
+                spoken: "补充一句",
+                basePrefix: "已有内容"
+            ) == "已有内容\n补充一句"
+        )
+    }
+
     @Test("Treats benign speech termination errors as non-fatal")
     func benignSpeechTerminationErrors() {
         let noSpeech = NSError(domain: "kAFAssistantErrorDomain", code: 1110, userInfo: nil)
