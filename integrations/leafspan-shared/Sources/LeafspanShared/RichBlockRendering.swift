@@ -174,7 +174,10 @@ public enum LeafspanRichRenderHTML {
             font-family: -apple-system, BlinkMacSystemFont, sans-serif;
           }
           #root {
+            box-sizing: border-box;
             padding: 14px 18px;
+            width: max-content;
+            min-width: 100%;
             display: flex;
             justify-content: center;
             align-items: center;

@@ -61,9 +61,12 @@ struct IPadRichWebBlockView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled =
-            interactionMode == .interactive
+            interactionMode == .interactive || kind == .math
         webView.scrollView.bounces =
             interactionMode == .interactive
+        webView.scrollView.alwaysBounceVertical = false
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.isDirectionalLockEnabled = true
         controller.attach(webView)
         loadContent(into: webView, coordinator: context.coordinator)
         return webView
