@@ -285,9 +285,7 @@ enum IPadLiveMarkdownStyler {
             }
         case .link(let label, let urlString, let lead, let trail):
             var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
-            let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let url = URL(string: trimmedURL)
-                ?? trimmedURL.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap(URL.init(string:)) {
+            if let url = LeafspanWikiLinkCodec.linkURL(for: urlString) {
                 attrs[.link] = url
             }
             storage.addAttributes(attrs, range: label)

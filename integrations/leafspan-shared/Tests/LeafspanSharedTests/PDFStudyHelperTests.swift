@@ -104,4 +104,15 @@ struct PDFStudyHelperTests {
         #expect(formatted?.contains("[Paper 1](../Papers/Paper%201.pdf)") == true)
         #expect(formatted?.contains("hosts") == false)
     }
+
+    @Test("Preserves fragments when encoding Markdown links with spaces")
+    func preservesFragmentsInMarkdownLinksWithSpaces() {
+        let rel = LeafspanWikiLinkCodec.linkURL(for: "Books/Study Guide.pdf#page=12")
+        #expect(rel?.relativePath == "Books/Study Guide.pdf")
+        #expect(rel?.fragment == "page=12")
+
+        let web = LeafspanWikiLinkCodec.linkURL(for: "https://example.com/a b#sec-2")
+        #expect(web?.scheme == "https")
+        #expect(web?.fragment == "sec-2")
+    }
 }
