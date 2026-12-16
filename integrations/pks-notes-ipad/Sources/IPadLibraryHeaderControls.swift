@@ -19,43 +19,8 @@ struct IPadLibraryNewDocumentMenu: View {
     let onOpenDocument: (LeafspanDocument) -> Void
     let onShowToast: (String) -> Void
 
-    @State private var showsDailyNotesSheet = false
-
     var body: some View {
         Menu {
-            if isCompact, let onVoiceCapture {
-                Button { onVoiceCapture() } label: {
-                    Label(String(localized: "Voice Note"), systemImage: "mic.fill")
-                }
-                .accessibilityIdentifier("leafspan.library.voiceCapture")
-                Button { onQuickCapture() } label: {
-                    Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
-                }
-                .accessibilityIdentifier("leafspan.library.quickCapture")
-                Divider()
-            }
-            Button {
-                guard let root = workspace.root else { return }
-                let preferChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-                Task {
-                    let result = await Task.detached(priority: .userInitiated) {
-                        try? LeafspanDailyNotesStore.openOrCreateDailyNote(
-                            for: Date(), in: root, preferChinese: preferChinese, carryOverUnfinishedTasks: true
-                        )
-                    }.value
-                    guard let result else { return }
-                    let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
-                    if result.created { workspace.refresh(selecting: result.url) }
-                    onOpenDocument(doc)
-                }
-            } label: {
-                Label(String(localized: "Today's Daily Note"), systemImage: "calendar.badge.plus")
-            }
-            .accessibilityIdentifier("leafspan.library.todayDailyNote")
-            Button { showsDailyNotesSheet = true } label: {
-                Label(String(localized: "Daily Notes & Tasks"), systemImage: "checklist")
-            }
-            .accessibilityIdentifier("leafspan.library.dailyNotesAndTasks")
             Button { onCreateNote(currentFolderURL) } label: {
                 Label(String(localized: "New Note"), systemImage: "doc.badge.plus")
             }
@@ -90,7 +55,7 @@ struct IPadLibraryNewDocumentMenu: View {
                 Label(String(localized: "New from Template"), systemImage: "doc.on.doc")
             }
             .accessibilityIdentifier("leafspan.library.newFromTemplate")
-            if !(isCompact && onVoiceCapture != nil) {
+            if !isCompact {
                 Button { onQuickCapture() } label: {
                     Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
                 }
@@ -133,9 +98,6 @@ struct IPadLibraryNewDocumentMenu: View {
             )
         }
         .accessibilityIdentifier("leafspan.library.newMenu")
-        .sheet(isPresented: $showsDailyNotesSheet) {
-            IPadDailyNotesSheet(onOpenDocument: onOpenDocument)
-        }
     }
 
 

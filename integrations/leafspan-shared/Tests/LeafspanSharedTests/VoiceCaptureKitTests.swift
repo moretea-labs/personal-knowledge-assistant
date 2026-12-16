@@ -18,20 +18,6 @@ struct VoiceCaptureKitTests {
         #expect(LeafspanVoiceCaptureFormatting.appendTranscript("首句", to: "  ") == "首句")
     }
 
-    @Test("Formats timestamped daily note entry")
-    func formatsDailyNoteEntry() {
-        var comps = DateComponents()
-        comps.year = 2026
-        comps.month = 12
-        comps.day = 15
-        comps.hour = 9
-        comps.minute = 5
-        let cal = Calendar(identifier: .gregorian)
-        let date = cal.date(from: comps)!
-        let entry = LeafspanVoiceCaptureFormatting.formatDailyNoteEntry("记录一个灵感", timestamp: date, calendar: cal)
-        #expect(entry == "- 09:05 记录一个灵感")
-    }
-
     @Test("Formats PDF/Document dictation summary quote")
     func formatsDictationSummary() {
         let summary = LeafspanVoiceCaptureFormatting.formatDictationSummary(

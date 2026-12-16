@@ -565,13 +565,6 @@
 "Merge into Long Note" = "合并为长笔记";
 "Merged into Long Note" = "已合并为长笔记";
 "Short Notes Synthesis" = "短笔记汇编";
-"Today's Daily Note" = "今日每日笔记";
-"Daily Notes & Tasks" = "每日笔记与待办";
-"Daily Notes" = "每日笔记";
-"Daily" = "日记";
-"Tasks" = "待办";
-"Show Completed" = "显示已完成";
-"No open tasks" = "暂无未完成待办";
 /* Live Markdown Editor Engine */
 "Editor Engine" = "编辑引擎";
 "Live Preview (Default)" = "所见即所得（默认）";

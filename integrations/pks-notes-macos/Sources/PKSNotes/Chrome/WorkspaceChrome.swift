@@ -170,7 +170,6 @@ enum NotesMenuEvent {
 enum SidebarTab: String, CaseIterable {
     case notes = "Notes"
     case shortNotes = "Short Notes"
-    case dailyNotes = "Daily Notes"
     case recent = "Recent"
     case favorites = "Favorites"
     case tags = "Tags"
@@ -179,7 +178,6 @@ enum SidebarTab: String, CaseIterable {
     func localizedTitle(language: AppLanguage) -> String {
         switch self {
         case .shortNotes: language.resolved == .simplifiedChinese ? "短笔记" : "Short Notes"
-        case .dailyNotes: language.resolved == .simplifiedChinese ? "每日笔记" : "Daily Notes"
         case .tags: language.resolved == .simplifiedChinese ? "标签" : "Tags"
         case .recent: language.text("Recent")
         case .favorites: language.text("Favorites")

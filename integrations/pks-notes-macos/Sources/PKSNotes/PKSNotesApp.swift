@@ -535,7 +535,6 @@ struct NotesWindow: View {
     @State private var showingOutline = false
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
     @AppStorage("LeafspanShowMarkdownToolbar") private var showMarkdownToolbar = true
-    @AppStorage("LeafspanShowDailyNotesSidebar") private var showDailyNotesSidebar = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
     private var isLivePreviewEngine: Bool {
@@ -1008,9 +1007,6 @@ struct NotesWindow: View {
         }
         .onAppear {
             model.registerActiveWorkspaceIfNeeded()
-            if !showDailyNotesSidebar && sidebarTab == .dailyNotes {
-                sidebarTab = .shortNotes
-            }
             if model.hasActiveMarkdownDocument {
                 mode = DocumentReadingModeStore.effectiveMode(for: model.documentIdentity)
                 if mode != .read {
@@ -1043,9 +1039,6 @@ struct NotesWindow: View {
                 mode = DocumentReadingModeStore.mode(for: model.documentIdentity)
             }
             syncSplitScrollEnabled()
-        }
-        .onChange(of: showDailyNotesSidebar) { _, enabled in
-            if !enabled && sidebarTab == .dailyNotes { sidebarTab = .shortNotes }
         }
         .onChange(of: expandedFolderPaths) { _, expanded in
             visibleTreeRows = NoteTreePresentation.visibleRows(model.files, expandedPaths: expanded)
@@ -5630,13 +5623,6 @@ struct NotesWindow: View {
                         }
                     case .shortNotes:
                         SidebarShortNotesView(
-                            root: model.root, selectedURL: model.selected, theme: theme,
-                            onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
-                            onPrefetchFile: { model.prefetchFile($0) },
-                            onWorkspaceMutated: { model.refresh() }, onShowMessage: { model.message = $0 }
-                        )
-                    case .dailyNotes:
-                        SidebarDailyNotesView(
                             root: model.root, selectedURL: model.selected, theme: theme,
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
                             onPrefetchFile: { model.prefetchFile($0) },

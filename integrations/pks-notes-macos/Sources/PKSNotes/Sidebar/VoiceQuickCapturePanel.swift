@@ -133,8 +133,8 @@ final class LiveCursorVoiceStream {
 }
 
 /// Floating non-activating NSPanel for macOS Voice Flash Capture.
-/// Allows the user to dictate and save directly to Today's Daily Note,
-/// Short Notes, or active cursor in real time without switching away from their current window.
+/// Allows the user to dictate and save directly to Short Notes
+/// or the active cursor in real time without switching away from their current window.
 @MainActor
 enum VoiceQuickCapturePanelPresenter {
     private static var panel: NSPanel?
@@ -285,7 +285,6 @@ struct VoiceQuickCaptureHUDView: View {
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
 
-    @AppStorage("LeafspanShowDailyNotesSidebar") private var showDailyNotesSidebar = false
     @State private var draftText = ""
     @State private var destination: LeafspanVoiceCaptureDestination
     @State private var didStreamToCursor = false
@@ -376,9 +375,6 @@ struct VoiceQuickCaptureHUDView: View {
                         Text(isChinese ? "当前光标" : "At Cursor").tag(LeafspanVoiceCaptureDestination.cursorInsert)
                     }
                     Text(isChinese ? "短笔记" : "Short Note").tag(LeafspanVoiceCaptureDestination.shortNote)
-                    if showDailyNotesSidebar {
-                        Text(isChinese ? "每日笔记" : "Daily Note").tag(LeafspanVoiceCaptureDestination.dailyNote)
-                    }
                 }
                 .labelsHidden()
                 .frame(width: 112)
@@ -501,7 +497,7 @@ struct VoiceQuickCaptureHUDView: View {
                 errorMessage = isChinese ? "当前没有激活的 Markdown 编辑器光标。" : "No active Markdown editor cursor."
             }
 
-        case .shortNote:
+        case .shortNote, .documentSummary:
             guard let root = workspaceRoot else {
                 errorMessage = isChinese ? "请先打开一个工作区。" : "Open a workspace first."
                 return
@@ -515,32 +511,6 @@ struct VoiceQuickCaptureHUDView: View {
                             source: "voice-mac",
                             workspaceRoot: root
                         )
-                    }.value
-                    onSaved(url)
-                } catch {
-                    errorMessage = error.localizedDescription
-                }
-            }
-
-        case .dailyNote, .documentSummary:
-            guard let root = workspaceRoot else {
-                errorMessage = isChinese ? "请先打开一个工作区。" : "Open a workspace first."
-                return
-            }
-            let preferChinese = isChinese
-            Task {
-                do {
-                    let url = try await Task.detached(priority: .userInitiated) {
-                        let result = try LeafspanDailyNotesStore.openOrCreateDailyNote(
-                            in: root,
-                            preferChinese: preferChinese
-                        )
-                        let existingData = try LeafspanCoordinatedFileIO.coordinatedRead(from: result.url)
-                        let existing = String(decoding: existingData, as: UTF8.self)
-                        let entry = LeafspanVoiceCaptureFormatting.formatDailyNoteEntry(cleaned)
-                        let updated = LeafspanVoiceCaptureFormatting.appendTranscript(entry, to: existing) + "\n"
-                        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: result.url)
-                        return result.url
                     }.value
                     onSaved(url)
                 } catch {

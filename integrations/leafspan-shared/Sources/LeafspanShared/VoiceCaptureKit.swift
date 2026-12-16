@@ -8,7 +8,6 @@ import Speech
 #endif
 
 public enum LeafspanVoiceCaptureDestination: String, Codable, CaseIterable, Sendable {
-    case dailyNote
     case shortNote
     case cursorInsert
     case documentSummary
@@ -44,19 +43,6 @@ public enum LeafspanVoiceCaptureFormatting {
         guard !cleanSpoken.isEmpty else { return cleanExisting }
         guard !cleanExisting.isEmpty else { return cleanSpoken }
         return cleanExisting + "\n" + cleanSpoken
-    }
-
-    public static func formatDailyNoteEntry(
-        _ spoken: String,
-        timestamp: Date = Date(),
-        calendar: Calendar = .current
-    ) -> String {
-        let clean = normalizeTranscript(spoken)
-        guard !clean.isEmpty else { return "" }
-        let comps = calendar.dateComponents([.hour, .minute], from: timestamp)
-        let hh = String(format: "%02d", comps.hour ?? 0)
-        let mm = String(format: "%02d", comps.minute ?? 0)
-        return "- \(hh):\(mm) \(clean)"
     }
 
     public static func formatDictationSummary(
