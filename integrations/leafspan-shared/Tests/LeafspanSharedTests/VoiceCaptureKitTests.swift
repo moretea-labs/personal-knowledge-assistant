@@ -41,4 +41,16 @@ struct VoiceCaptureKitTests {
         )
         #expect(summary == "> **Voice Summary** (Concurrency Paper · p.12): 核心结论是减少主线程阻塞。")
     }
+
+    #if canImport(Speech) && canImport(AVFoundation) && (os(macOS) || os(iOS))
+    @Test("Treats benign speech termination errors as non-fatal")
+    func benignSpeechTerminationErrors() {
+        let noSpeech = NSError(domain: "kAFAssistantErrorDomain", code: 1110, userInfo: nil)
+        let cancelled = NSError(domain: "kAFAssistantErrorDomain", code: 216, userInfo: nil)
+        let realFailure = NSError(domain: "kAFAssistantErrorDomain", code: 500, userInfo: nil)
+        #expect(LeafspanVoiceCaptureEngine.isBenignSpeechTerminationError(noSpeech))
+        #expect(LeafspanVoiceCaptureEngine.isBenignSpeechTerminationError(cancelled))
+        #expect(!LeafspanVoiceCaptureEngine.isBenignSpeechTerminationError(realFailure))
+    }
+    #endif
 }

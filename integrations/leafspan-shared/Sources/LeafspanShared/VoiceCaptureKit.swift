@@ -110,6 +110,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
     private var activeTranscriptHandler: ((String) -> Void)?
     private var sessionToken: UInt64 = 0
     private var isFinalResultReceived: Bool = false
+    private var isFinishingGracefully: Bool = false
 
     public init() {}
 
@@ -178,6 +179,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         sessionToken &+= 1
         let activeToken = sessionToken
         isFinalResultReceived = false
+        isFinishingGracefully = false
         state = .requestingPermission
         activeTranscriptHandler = onTranscriptUpdate
         baseTranscriptPrefix = existingText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -208,6 +210,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             return
         }
         let activeToken = sessionToken
+        isFinishingGracefully = true
         audioEngine?.stop()
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine = nil
@@ -228,6 +231,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
 
     public func stopRecording() {
         sessionToken &+= 1
+        isFinishingGracefully = false
         audioEngine?.stop()
         audioEngine?.inputNode.removeTap(onBus: 0)
         recognitionRequest?.endAudio()
@@ -252,9 +256,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         onTranscriptUpdate: @escaping (String) -> Void
     ) {
         guard sessionToken == activeToken else { return }
-        let locale = preferredSpeechLocale()
-        guard let speechRecognizer = SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(),
-              speechRecognizer.isAvailable else {
+        guard let speechRecognizer = resolveAvailableRecognizer() else {
             state = .error("Speech recognition is currently unavailable.")
             return
         }
@@ -321,8 +323,12 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
                         }
                     } else if let error {
                         if self.isRecording {
-                            self.state = .error(error.localizedDescription)
-                            self.stopRecording()
+                            if self.isFinishingGracefully || Self.isBenignSpeechTerminationError(error) {
+                                self.stopRecording()
+                            } else {
+                                self.state = .error(error.localizedDescription)
+                                self.stopRecording()
+                            }
                         }
                     }
                 }
@@ -331,6 +337,26 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             state = .error(error.localizedDescription)
             stopRecording()
         }
+    }
+
+    private func resolveAvailableRecognizer() -> SFSpeechRecognizer? {
+        let candidates: [SFSpeechRecognizer?] = [
+            SFSpeechRecognizer(locale: preferredSpeechLocale()),
+            SFSpeechRecognizer(locale: Locale.current),
+            SFSpeechRecognizer()
+        ]
+        return candidates.compactMap { $0 }.first { $0.isAvailable }
+    }
+
+    nonisolated static func isBenignSpeechTerminationError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == "kAFAssistantErrorDomain" && [203, 216, 1110].contains(nsError.code) {
+            return true
+        }
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
+            return true
+        }
+        return false
     }
 
     private func preferredSpeechLocale() -> Locale {
