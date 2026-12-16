@@ -701,25 +701,12 @@ struct MarkdownFilePreview: View {
     }
 
     private func openInternalNoteLink(_ link: URL) -> Bool {
-        guard let match = IPadMarkdownLinkResolver.resolve(
+        IPadMarkdownLinkResolver.open(
             link: link,
             sourceURL: url,
-            workspace: workspace
-        ) else {
-            return false
-        }
-        if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
-            foundation.updateSession(document: match) { session in
-                session.viewport.page = max(1, nav.page)
-            }
-        } else if match.kind == .handwritten,
-                  let page = IPadMarkdownLinkResolver.leafnotePageNumber(from: link) {
-            foundation.updateSession(document: match) { session in
-                session.viewport.page = page
-            }
-        }
-        workspace.selectedDocument = match
-        return true
+            workspace: workspace,
+            foundation: foundation
+        )
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {

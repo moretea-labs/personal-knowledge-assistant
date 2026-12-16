@@ -186,6 +186,38 @@ struct IPadMarkdownOutlineSheet: View {
 /// Resolves internal `leafspan-wikilink://` and relative file links for iOS Markdown previews.
 enum IPadMarkdownLinkResolver {
     @MainActor
+    static func open(
+        link: URL,
+        sourceURL: URL,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState
+    ) -> Bool {
+        guard let match = resolve(link: link, sourceURL: sourceURL, workspace: workspace) else {
+            return false
+        }
+        if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
+            foundation.updateSession(document: match) { session in
+                session.viewport.page = max(1, nav.page)
+            }
+        } else if match.kind == .handwritten,
+                  let page = leafnotePageNumber(from: link) {
+            foundation.updateSession(document: match) { session in
+                session.viewport.page = page
+            }
+        }
+        if foundation.isSplit, foundation.interaction.companionDocumentID == match.id {
+            foundation.focusPane(.companion)
+            return true
+        }
+        if foundation.isSplit, foundation.interaction.primaryDocumentID == match.id {
+            foundation.focusPane(.primary)
+            return true
+        }
+        workspace.selectedDocument = match
+        return true
+    }
+
+    @MainActor
     static func resolve(
         link: URL,
         sourceURL: URL,
