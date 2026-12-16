@@ -22,6 +22,7 @@ struct MarkdownFilePreview: View {
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @StateObject private var commandTarget = IPadDocumentCommandTarget()
     @StateObject private var liveVoiceEngine = LeafspanVoiceCaptureEngine()
+    @State private var liveVoiceStartTask: Task<Void, Never>?
     @State private var markdownUndoHistory = IPadMarkdownUndoHistory()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
@@ -396,12 +397,21 @@ struct MarkdownFilePreview: View {
 
     private func liveVoiceToolbarButton(compact: Bool) -> some View {
         IPadLiveVoiceToolbarButton(engine: liveVoiceEngine, theme: appearance.theme, compact: compact) {
-            if liveVoiceEngine.isListeningOrPaused {
+            if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
+                liveVoiceStartTask?.cancel()
+                liveVoiceStartTask = nil
                 liveVoiceEngine.stopRecording()
             } else {
                 if mode != .edit && mode != .split { setMode(.edit) }
                 let seedText = document.draft
-                Task { await liveVoiceEngine.startRecording(existingText: seedText) { document.updateDraft($0) } }
+                liveVoiceStartTask?.cancel()
+                liveVoiceStartTask = Task {
+                    await liveVoiceEngine.startRecording(existingText: seedText) { document.updateDraft($0) }
+                    if Task.isCancelled && liveVoiceEngine.isListeningOrPaused {
+                        liveVoiceEngine.stopRecording()
+                    }
+                    liveVoiceStartTask = nil
+                }
             }
         }
     }
@@ -430,9 +440,7 @@ struct MarkdownFilePreview: View {
             onOpenLink: onOpenLink,
             workspaceRoot: workspace.root,
             currentNoteURL: url,
-            wikiLinkCandidates: workspace.flattenedOpenableDocuments.map {
-                LeafspanWikiLinkCandidate(document: $0, workspaceRoot: workspace.root)
-            }
+            wikiLinkCandidates: workspace.wikiLinkCandidates
         )
     }
 
@@ -497,6 +505,8 @@ struct MarkdownFilePreview: View {
             .padding(.horizontal, 16)
         }
         .onDisappear {
+            liveVoiceStartTask?.cancel()
+            liveVoiceStartTask = nil
             if liveVoiceEngine.isListeningOrPaused {
                 liveVoiceEngine.stopRecording()
             }

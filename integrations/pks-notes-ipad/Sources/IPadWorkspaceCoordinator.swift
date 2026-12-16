@@ -38,6 +38,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var modificationDates: [String: Date] = [:]
     @Published private(set) var recentDocuments: [LeafspanDocument] = []
     @Published private(set) var favoriteDocuments: [LeafspanDocument] = []
+    @Published private(set) var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     @Published private(set) var libraryRevision: Int = 0
     @Published private(set) var tagIndex: LeafspanTagIndex = .empty
     @Published private(set) var availableTemplates: [LeafspanNoteTemplate] = []
@@ -433,6 +434,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let favs = all.filter { isFavorite($0) }
         if favoriteDocuments != favs {
             favoriteDocuments = favs
+        }
+        let candidates = all.map { LeafspanWikiLinkCandidate(document: $0, workspaceRoot: root) }
+        if wikiLinkCandidates != candidates {
+            wikiLinkCandidates = candidates
         }
         libraryRevision &+= 1
     }
