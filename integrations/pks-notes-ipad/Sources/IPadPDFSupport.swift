@@ -396,9 +396,15 @@ enum IPadPDFDocumentHelpers {
         let note = directory.appendingPathComponent(title + " - Notes.md")
         if !FileManager.default.fileExists(atPath: note.path) {
             let markdown = "# " + title + "\n\n"
-            try Data(markdown.utf8).write(to: note, options: .atomic)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: note)
         }
         return note
+    }
+
+    static func createStudyNoteAsync(for pdfURL: URL) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try createStudyNote(for: pdfURL)
+        }.value
     }
 
     static func createMindMapFromPDF(
@@ -421,8 +427,18 @@ enum IPadPDFDocumentHelpers {
             candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
             suffix += 1
         }
-        try Data(projected.markdown.utf8).write(to: candidate, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(projected.markdown.utf8), to: candidate)
         return candidate
+    }
+
+    static func createMindMapFromPDFAsync(
+        document: PDFDocument,
+        pdfURL: URL,
+        workspaceRoot: URL?
+    ) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try createMindMapFromPDF(document: document, pdfURL: pdfURL, workspaceRoot: workspaceRoot)
+        }.value
     }
 
     static func createHandwrittenStudyNote(for pdfURL: URL) async throws -> URL {

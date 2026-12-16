@@ -128,17 +128,22 @@ struct ExternalMindMapImportView: View {
     }
 
     private func importAsMarkdown() {
-        do {
-            let destination = availableMarkdownDestination()
-            try Data(markdown.utf8).write(to: destination, options: .atomic)
-            workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: true)
-            guard workspace.selectedDocument?.url.standardizedFileURL.path
-                    == destination.standardizedFileURL.path else {
-                throw CocoaError(.fileReadUnknown)
+        let destination = availableMarkdownDestination()
+        let content = markdown
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: destination)
+                }.value
+                workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: true)
+                guard workspace.selectedDocument?.url.standardizedFileURL.path
+                        == destination.standardizedFileURL.path else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                importError = nil
+            } catch {
+                importError = error.localizedDescription
             }
-            importError = nil
-        } catch {
-            importError = error.localizedDescription
         }
     }
 

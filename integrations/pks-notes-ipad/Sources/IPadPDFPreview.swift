@@ -509,19 +509,19 @@ struct PDFFilePreview: View {
     }
 
     private func insertDictationSummary(_ formattedSummary: String) {
-        if studyNoteURL == nil { createStudyNote() }
-        guard studyNoteURL != nil else { return }
-        setStudyNoteVisible(true); studyPane = .companion
-        pendingPageReference = pageReference.map { "\(formattedSummary)\n\($0)" } ?? formattedSummary
+        let summary = pageReference.map { "\(formattedSummary)\n\($0)" } ?? formattedSummary
+        Task {
+            guard await ensureStudyNoteAsync() != nil else { return }
+            setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = summary
+        }
     }
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
         isRegionExcerptMode = false
         guard let workspaceRoot else { return }
-        if studyNoteURL == nil { createStudyNote() }
-        guard let noteURL = studyNoteURL else { return }
         let pdfURL = url
         Task {
+            guard let noteURL = await ensureStudyNoteAsync() else { return }
             do {
                 if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(image: image, pdfURL: pdfURL, page: pageNumber, targetDirectory: noteURL.deletingLastPathComponent(), root: workspaceRoot) {
                     setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = md
@@ -532,37 +532,35 @@ struct PDFFilePreview: View {
     }
 
     private func insertTaskExcerptToStudyNote() {
-        guard let workspaceRoot else { return }
-        if studyNoteURL == nil { createStudyNote() }
-        guard studyNoteURL != nil, let entry = LeafspanPDFStudyHelper.formatTaskExcerptMarkdown(excerptText: annotations.selectedAnnotation?.excerpt, pdfURL: url, page: currentPage, root: workspaceRoot) else { return }
-        setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = entry
-        annotations.showStatus(String(localized: "Added as task with page backlink"))
-    }
-
-    private func createStudyNote() {
-        do {
-            let note = try IPadPDFDocumentHelpers.createStudyNote(for: url)
-            workspace.refresh()
-            chooseStudyNote(note)
-            studyNoteError = nil
-        } catch {
-            studyNoteError = error.localizedDescription
+        guard let workspaceRoot,
+              let entry = LeafspanPDFStudyHelper.formatTaskExcerptMarkdown(excerptText: annotations.selectedAnnotation?.excerpt, pdfURL: url, page: currentPage, root: workspaceRoot) else { return }
+        Task {
+            guard await ensureStudyNoteAsync() != nil else { return }
+            setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = entry
+            annotations.showStatus(String(localized: "Added as task with page backlink"))
         }
     }
 
+    @discardableResult
+    private func ensureStudyNoteAsync() async -> URL? {
+        if let existing = studyNoteURL { return existing }
+        do {
+            let note = try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url)
+            workspace.refresh(); chooseStudyNote(note); studyNoteError = nil
+            return note
+        } catch { studyNoteError = error.localizedDescription; return nil }
+    }
+
+    private func createStudyNote() { Task { _ = await ensureStudyNoteAsync() } }
+
     private func createMindMapFromPDF() {
         guard let document else { return }
-        do {
-            let candidate = try IPadPDFDocumentHelpers.createMindMapFromPDF(
-                document: document,
-                pdfURL: url,
-                workspaceRoot: workspaceRoot
-            )
-            workspace.refresh()
-            chooseStudyNote(candidate)
-            studyNoteError = nil
-        } catch {
-            studyNoteError = error.localizedDescription
+        let pdfURL = url; let root = workspaceRoot
+        Task {
+            do {
+                let candidate = try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: document, pdfURL: pdfURL, workspaceRoot: root)
+                workspace.refresh(); chooseStudyNote(candidate); studyNoteError = nil
+            } catch { studyNoteError = error.localizedDescription }
         }
     }
 
@@ -728,9 +726,11 @@ struct PDFFilePreview: View {
             if !showsStudyNote { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) } }
             pendingPageReference = block; annotations.showStatus(String(localized: "Inserted quote into Study Note"))
         } else if studyNoteURL == nil {
-            createStudyNote()
-            if studyNoteURL != nil { pendingPageReference = block; annotations.showStatus(String(localized: "Created Study Note & inserted quote")) }
-            else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
+            Task {
+                if await ensureStudyNoteAsync() != nil {
+                    pendingPageReference = block; annotations.showStatus(String(localized: "Created Study Note & inserted quote"))
+                } else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
+            }
         } else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
     }
 
