@@ -2,6 +2,16 @@ import LeafspanShared
 import SwiftUI
 import WidgetKit
 
+enum LeafspanWidgetL10n {
+    static var isChinese: Bool {
+        Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    }
+
+    static func text(_ en: String, zh: String) -> String {
+        isChinese ? zh : en
+    }
+}
+
 struct LeafspanQuickCaptureEntry: TimelineEntry {
     let date: Date
 }
@@ -28,8 +38,8 @@ struct LeafspanQuickCaptureWidget: Widget {
             LeafspanQuickCaptureWidgetView()
                 .containerBackground(.fill.tertiary, for: .widget)
         }
-        .configurationDisplayName("Quick Capture")
-        .description("Jump straight into a text or voice short note.")
+        .configurationDisplayName(LeafspanWidgetL10n.text("Quick Capture", zh: "闪记"))
+        .description(LeafspanWidgetL10n.text("Jump straight into a text or voice short note.", zh: "一键开始文字或语音短笔记。"))
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -55,7 +65,7 @@ private struct LeafspanQuickCaptureWidgetView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Leafspan")
                             .font(.caption.weight(.semibold))
-                        Text("Voice Short Note")
+                        Text(LeafspanWidgetL10n.text("Voice Short Note", zh: "语音短笔记"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -65,10 +75,10 @@ private struct LeafspanQuickCaptureWidgetView: View {
         case .systemMedium:
             HStack(spacing: 12) {
                 Link(destination: LeafspanDeepLink.quickCaptureURL) {
-                    actionTile(title: "Quick Note", subtitle: "Type a thought", symbol: "bolt.fill")
+                    actionTile(title: LeafspanWidgetL10n.text("Quick Note", zh: "快速笔记"), subtitle: LeafspanWidgetL10n.text("Type a thought", zh: "记下此刻想法"), symbol: "bolt.fill")
                 }
                 Link(destination: LeafspanDeepLink.voiceCaptureURL) {
-                    actionTile(title: "Voice Note", subtitle: "Speak & transcribe", symbol: "mic.fill")
+                    actionTile(title: LeafspanWidgetL10n.text("Voice Note", zh: "语音闪记"), subtitle: LeafspanWidgetL10n.text("Speak & transcribe", zh: "点击即说，实时转写"), symbol: "mic.fill")
                 }
             }
         default:
@@ -78,9 +88,9 @@ private struct LeafspanQuickCaptureWidgetView: View {
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                     Spacer(minLength: 0)
-                    Text("Quick Capture")
+                    Text(LeafspanWidgetL10n.text("Quick Capture", zh: "闪记"))
                         .font(.headline)
-                    Text("New Short Note")
+                    Text(LeafspanWidgetL10n.text("New Short Note", zh: "新建短笔记"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

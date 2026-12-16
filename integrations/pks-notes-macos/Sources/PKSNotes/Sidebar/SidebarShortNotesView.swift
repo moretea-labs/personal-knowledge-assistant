@@ -22,6 +22,7 @@ struct SidebarShortNotesView: View {
     @State private var mergeSelection: Set<URL> = []
     @State private var isSelectingForMerge = false
     @State private var reloadNonce = 0
+    @State private var showsLegacyMigrationBanner = false
 
     private static let relativeDateFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -48,7 +49,7 @@ struct SidebarShortNotesView: View {
         VStack(alignment: .leading, spacing: 8) {
             inlineComposer
 
-            if LeafspanShortNoteStore.hasLegacyQuickCapture(in: root) {
+            if showsLegacyMigrationBanner {
                 legacyMigrationBanner
             }
 
@@ -359,14 +360,19 @@ struct SidebarShortNotesView: View {
     private func loadShortNotes() async {
         guard let root else {
             entries = []
+            showsLegacyMigrationBanner = false
             return
         }
         isLoading = true
-        let scanned = await Task.detached(priority: .userInitiated) {
-            LeafspanShortNoteStore.scanShortNotes(in: root)
+        let result = await Task.detached(priority: .userInitiated) {
+            (
+                LeafspanShortNoteStore.scanShortNotes(in: root),
+                LeafspanShortNoteStore.hasLegacyQuickCapture(in: root)
+            )
         }.value
         guard !Task.isCancelled else { return }
-        entries = scanned
+        entries = result.0
+        showsLegacyMigrationBanner = result.1
         isLoading = false
     }
 

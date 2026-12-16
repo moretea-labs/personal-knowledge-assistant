@@ -102,7 +102,7 @@ struct LiveMarkdownRichBlockTray: View {
         }
         }
         .onAppear { refreshRichBlocks() }
-        .onChange(of: text) { _ in refreshRichBlocks() }
+        .onChange(of: text) { _, _ in refreshRichBlocks() }
     }
 
     @ViewBuilder

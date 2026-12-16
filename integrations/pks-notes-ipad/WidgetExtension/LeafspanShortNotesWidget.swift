@@ -67,8 +67,8 @@ struct LeafspanShortNotesProvider: AppIntentTimelineProvider {
                 LeafspanWidgetShortNoteItem(
                     id: "sample",
                     relativePath: "Short Notes/sample.md",
-                    title: "Quick Thought",
-                    preview: "Capture ideas, quotes, or voice notes in one tap.",
+                    title: LeafspanWidgetL10n.text("Quick Thought", zh: "灵感速记"),
+                    preview: LeafspanWidgetL10n.text("Capture ideas, quotes, or voice notes in one tap.", zh: "一键记下想法、摘录或语音短笔记。"),
                     tags: ["idea"],
                     isPinned: true,
                     createdAt: Date(),
@@ -125,8 +125,8 @@ struct LeafspanShortNotesWidget: Widget {
             LeafspanShortNotesWidgetView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
-        .configurationDisplayName("Short Notes")
-        .description("View recent or pinned short notes and jump straight into capture.")
+        .configurationDisplayName(LeafspanWidgetL10n.text("Short Notes", zh: "短笔记"))
+        .description(LeafspanWidgetL10n.text("View recent or pinned short notes and jump straight into capture.", zh: "查看最近或置顶短笔记，并一键开始记录。"))
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -142,9 +142,9 @@ private struct LeafspanShortNotesWidgetView: View {
                 Spacer(minLength: 0)
                 Link(destination: LeafspanDeepLink.quickCaptureURL) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("No short notes yet")
+                        Text(LeafspanWidgetL10n.text("No short notes yet", zh: "还没有短笔记"))
                             .font(.subheadline.weight(.semibold))
-                        Text("Tap to capture a quick thought")
+                        Text(LeafspanWidgetL10n.text("Tap to capture a quick thought", zh: "轻点立即记下想法"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -169,6 +169,13 @@ private struct LeafspanShortNotesWidgetView: View {
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
             Spacer()
+            if family != .systemSmall {
+                Link(destination: LeafspanDeepLink.voiceCaptureURL) {
+                    Image(systemName: "mic.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
             Link(destination: LeafspanDeepLink.quickCaptureURL) {
                 Image(systemName: "plus.circle.fill")
                     .font(.system(size: 16, weight: .semibold))
