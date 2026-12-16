@@ -54,7 +54,28 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     var body: some View {
         IPadFloatingGlassPill(cornerRadius: 20) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            if isCompact {
+                HStack(spacing: 4) {
+                    pageNavigationControls
+                    divider
+                    IPadDictationSummaryButton(
+                        theme: theme,
+                        compact: true,
+                        pageNumber: currentPage,
+                        onInsertSummary: onDictateSummary
+                    )
+                    searchButton
+                    compactMoreMenu
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .sheet(isPresented: isOutlinePresented) {
+                    outlinePopover()
+                }
+                .sheet(isPresented: $showsPDFHighlights) {
+                    highlightsPopover()
+                }
+            } else {
                 HStack(spacing: 4) {
                     pageNavigationControls
                     if hasPageReference {
@@ -81,10 +102,96 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
+                .fixedSize(horizontal: true, vertical: true)
             }
-            .scrollDisabled(!isCompact)
-            .fixedSize(horizontal: !isCompact, vertical: true)
         }
+    }
+
+    private var compactMoreMenu: some View {
+        Menu {
+            if hasPageReference {
+                Button {
+                    onCiteAction()
+                } label: {
+                    Label(
+                        copiedReference ? String(localized: "Copied") : String(localized: "Cite"),
+                        systemImage: copiedReference ? "checkmark" : (showsStudyNote ? "text.badge.plus" : "quote.opening")
+                    )
+                }
+            }
+            if hasOutlineItems {
+                Button {
+                    onToggleOutline()
+                } label: {
+                    Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
+                }
+            }
+            Button {
+                onShowHighlights()
+            } label: {
+                Label(String(localized: "Highlights"), systemImage: "list.bullet.rectangle")
+            }
+            Divider()
+            Button {
+                onPrimaryHighlight()
+            } label: {
+                Label(String(localized: "Highlight"), systemImage: "highlighter")
+            }
+            Button {
+                onAddStickyNote()
+            } label: {
+                Label(String(localized: "Add Note"), systemImage: "note.text.badge.plus")
+            }
+            Button {
+                onToggleRegionExcerpt()
+            } label: {
+                Label(String(localized: "Box Excerpt"), systemImage: isRegionExcerptMode ? "crop.rotate" : "crop")
+            }
+            Button {
+                onToggleInkMode()
+            } label: {
+                Label(String(localized: "Draw on PDF"), systemImage: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+            }
+            Button {
+                onToggleDarkComfort()
+            } label: {
+                Label(String(localized: "PDF Dark Comfort"), systemImage: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
+            }
+            Divider()
+            if hasStudyNote {
+                Button {
+                    onToggleStudyNote()
+                } label: {
+                    Label(
+                        showsStudyNote
+                            ? String(localized: "Hide Study Note")
+                            : String(localized: "Show Study Note"),
+                        systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
+                    )
+                }
+            }
+            Button {
+                onChooseStudyNote()
+            } label: {
+                Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
+            }
+            Button {
+                onCreateStudyNote()
+            } label: {
+                Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
+            }
+            Button {
+                onInsertTaskExcerpt()
+            } label: {
+                Label(String(localized: "Add as Task"), systemImage: "checklist")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle((isPDFInkMode || isRegionExcerptMode || showsStudyNote) ? theme.accent : theme.ink)
+                .frame(width: 38, height: 38)
+        }
+        .accessibilityLabel(String(localized: "More Actions"))
     }
 
     private var divider: some View {
