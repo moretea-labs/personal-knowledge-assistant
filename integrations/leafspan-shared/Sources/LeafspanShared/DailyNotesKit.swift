@@ -192,7 +192,7 @@ public enum LeafspanDailyNotesStore {
         let dir = dailyNotesDirectory(in: workspaceRoot)
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: dir,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .ubiquitousItemDownloadingStatusKey],
             options: [.skipsHiddenFiles]
         ) else {
             return []
@@ -200,6 +200,10 @@ public enum LeafspanDailyNotesStore {
 
         var entries: [LeafspanDailyNoteEntry] = []
         for url in urls where url.pathExtension.lowercased() == "md" {
+            let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+            if values?.ubiquitousItemDownloadingStatus == .notDownloaded {
+                continue
+            }
             let stem = url.deletingPathExtension().lastPathComponent
             guard let parsedDate = parseDateKey(stem, calendar: calendar),
                   let text = try? String(contentsOf: url, encoding: .utf8) else {
@@ -229,7 +233,7 @@ public enum LeafspanDailyNotesStore {
         let dailyPrefix = dailyNotesDirectory(in: root).path + "/"
         guard let enumerator = FileManager.default.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey, .ubiquitousItemDownloadingStatusKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return []
@@ -238,14 +242,15 @@ public enum LeafspanDailyNotesStore {
         var mdFiles: [(url: URL, modified: Date, isDaily: Bool)] = []
         for case let url as URL in enumerator {
             let name = url.lastPathComponent
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey, .ubiquitousItemDownloadingStatusKey])
             if values?.isDirectory == true {
                 if name.hasPrefix(".") || name == "Templates" || name == ".pks-assets" {
                     enumerator.skipDescendants()
                 }
                 continue
             }
-            guard url.pathExtension.lowercased() == "md" else { continue }
+            guard url.pathExtension.lowercased() == "md",
+                  values?.ubiquitousItemDownloadingStatus != .notDownloaded else { continue }
             let std = url.standardizedFileURL
             let isDaily = std.path.hasPrefix(dailyPrefix)
             let modified = values?.contentModificationDate ?? .distantPast

@@ -17,6 +17,7 @@ struct IPadDailyNotesSheet: View {
     @State private var entries: [LeafspanDailyNoteEntry] = []
     @State private var tasks: [LeafspanWorkspaceTask] = []
     @State private var showCompletedTasks = false
+    @State private var reloadTask: Task<Void, Never>?
 
     private var todayKey: String { LeafspanDailyNotesStore.dateKey(for: Date()) }
 
@@ -60,6 +61,7 @@ struct IPadDailyNotesSheet: View {
             }
         }
         .onAppear { reload() }
+        .onDisappear { reloadTask?.cancel() }
         .onChange(of: showCompletedTasks) { _, _ in reloadTasks() }
     }
 
@@ -197,17 +199,36 @@ struct IPadDailyNotesSheet: View {
     }
 
     private func reload() {
+        reloadTask?.cancel()
         guard let root = workspace.root else {
             entries = []
             tasks = []
             return
         }
-        entries = LeafspanDailyNotesStore.scanDailyNotes(in: root)
-        tasks = LeafspanDailyNotesStore.scanWorkspaceTasks(in: root, includeCompleted: showCompletedTasks)
+        let includeCompleted = showCompletedTasks
+        reloadTask = Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                (
+                    LeafspanDailyNotesStore.scanDailyNotes(in: root),
+                    LeafspanDailyNotesStore.scanWorkspaceTasks(in: root, includeCompleted: includeCompleted)
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            entries = result.0
+            tasks = result.1
+        }
     }
 
     private func reloadTasks() {
+        reloadTask?.cancel()
         guard let root = workspace.root else { tasks = []; return }
-        tasks = LeafspanDailyNotesStore.scanWorkspaceTasks(in: root, includeCompleted: showCompletedTasks)
+        let includeCompleted = showCompletedTasks
+        reloadTask = Task {
+            let scanned = await Task.detached(priority: .userInitiated) {
+                LeafspanDailyNotesStore.scanWorkspaceTasks(in: root, includeCompleted: includeCompleted)
+            }.value
+            guard !Task.isCancelled else { return }
+            tasks = scanned
+        }
     }
 }
