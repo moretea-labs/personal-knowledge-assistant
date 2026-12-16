@@ -99,6 +99,25 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                         .presentationDetents([.medium, .large])
                         .presentationDragIndicator(.visible)
                     }
+                    .onAppear {
+                        if activePane == .companion {
+                            showsCompanionDrawer = true
+                        }
+                    }
+                    .onChange(of: activePane) { _, newPane in
+                        if newPane == .companion && !showsCompanionDrawer {
+                            showsCompanionDrawer = true
+                        } else if newPane == .primary && showsCompanionDrawer {
+                            showsCompanionDrawer = false
+                        }
+                    }
+                    .onChange(of: showsCompanionDrawer) { _, isPresented in
+                        if isPresented && activePane != .companion {
+                            activePane = .companion
+                        } else if !isPresented && activePane == .companion {
+                            activePane = .primary
+                        }
+                    }
             }
         }
         .background(appearance.theme.canvas)

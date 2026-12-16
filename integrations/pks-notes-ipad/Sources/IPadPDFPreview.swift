@@ -205,50 +205,23 @@ struct PDFFilePreview: View {
                 flushPendingPDFSaveIfNeeded()
             }
         }
-        .sheet(isPresented: $isChoosingStudyNote) {
-            IPadStudyNotePicker(
-                notes: availableNotes,
-                onSelect: chooseStudyNote
-            )
-        }
-        .sheet(item: $editingPDFNoteTarget) { draft in
-            IPadPDFNoteEditorSheet(
-                draft: draft,
-                text: $editingPDFNoteText,
+        .modifier(
+            IPadPDFModalsModifier(
+                isChoosingStudyNote: $isChoosingStudyNote,
+                availableNotes: availableNotes,
+                onChooseStudyNote: chooseStudyNote,
+                editingPDFNoteTarget: $editingPDFNoteTarget,
+                editingPDFNoteText: $editingPDFNoteText,
                 theme: appearance.theme,
-                onCancel: { editingPDFNoteTarget = nil },
-                onSave: {
+                onSaveNoteDraft: { draft in
                     if let doc = document {
                         annotations.saveNoteDraft(draft, text: editingPDFNoteText, in: doc, onSave: savePDFAnnotations)
                     }
-                    editingPDFNoteTarget = nil
-                }
+                },
+                pdfSaveErrorMessage: $pdfSaveErrorMessage,
+                studyNoteError: $studyNoteError
             )
-        }
-        .alert(
-            String(localized: "Unable to Save Document"),
-            isPresented: Binding(
-                get: { pdfSaveErrorMessage != nil },
-                set: { if !$0 { pdfSaveErrorMessage = nil } }
-            )
-        ) {
-            Button(String(localized: "OK"), role: .cancel) { pdfSaveErrorMessage = nil }
-        } message: {
-            Text(pdfSaveErrorMessage ?? "")
-        }
-        .alert(
-            String(localized: "Unable to Create Study Note"),
-            isPresented: Binding(
-                get: { studyNoteError != nil },
-                set: { if !$0 { studyNoteError = nil } }
-            )
-        ) {
-            Button(String(localized: "OK"), role: .cancel) {
-                studyNoteError = nil
-            }
-        } message: {
-            Text(studyNoteError ?? "")
-        }
+        )
 
     }
 
@@ -357,7 +330,7 @@ struct PDFFilePreview: View {
                         onPreviousPage: goToPreviousPage,
                         onNextPage: goToNextPage,
                         onCiteAction: {
-                            if showsStudyNote, studyNoteURL != nil {
+                            if showsStudyNote, isMarkdownStudyNote {
                                 insertCurrentPageReference()
                             } else {
                                 copyPageReference()
@@ -501,18 +474,45 @@ struct PDFFilePreview: View {
         return true
     }
 
+    private var isMarkdownStudyNote: Bool {
+        guard let studyNoteURL else { return false }
+        return studyNoteURL.pathExtension.lowercased() != "leafnote"
+    }
+
+    private func enqueueStudyNoteInsertion(_ text: String) {
+        if let existing = pendingPageReference, !existing.isEmpty {
+            pendingPageReference = existing + "\n\n" + text
+        } else {
+            pendingPageReference = text
+        }
+    }
+
     private func insertCurrentPageReference() {
-        guard studyNoteURL != nil, let pageReference else { return }
+        guard isMarkdownStudyNote, let pageReference else {
+            copyPageReference()
+            return
+        }
         setStudyNoteVisible(true)
         studyPane = .companion
-        pendingPageReference = pageReference
+        enqueueStudyNoteInsertion(pageReference)
     }
 
     private func insertDictationSummary(_ formattedSummary: String) {
         let summary = pageReference.map { "\(formattedSummary)\n\($0)" } ?? formattedSummary
+        if studyNoteURL != nil && !isMarkdownStudyNote {
+            platform.copyText(summary)
+            annotations.showStatus(String(localized: "Copied dictation summary with page link"))
+            return
+        }
         Task {
-            guard await ensureStudyNoteAsync() != nil else { return }
-            setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = summary
+            guard await ensureStudyNoteAsync() != nil else {
+                platform.copyText(summary)
+                annotations.showStatus(String(localized: "Copied dictation summary with page link"))
+                return
+            }
+            setStudyNoteVisible(true)
+            studyPane = .companion
+            enqueueStudyNoteInsertion(summary)
         }
     }
 
@@ -524,8 +524,15 @@ struct PDFFilePreview: View {
             guard let noteURL = await ensureStudyNoteAsync() else { return }
             do {
                 if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(image: image, pdfURL: pdfURL, page: pageNumber, targetDirectory: noteURL.deletingLastPathComponent(), root: workspaceRoot) {
-                    setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = md
-                    annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
+                    if noteURL.pathExtension.lowercased() == "leafnote" {
+                        platform.copyText(md)
+                        annotations.showStatus(String(localized: "Box excerpt saved & link copied"))
+                    } else {
+                        setStudyNoteVisible(true)
+                        studyPane = .companion
+                        enqueueStudyNoteInsertion(md)
+                        annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
+                    }
                 }
             } catch { annotations.showStatus(error.localizedDescription) }
         }
@@ -534,9 +541,20 @@ struct PDFFilePreview: View {
     private func insertTaskExcerptToStudyNote() {
         guard let workspaceRoot,
               let entry = LeafspanPDFStudyHelper.formatTaskExcerptMarkdown(excerptText: annotations.selectedAnnotation?.excerpt, pdfURL: url, page: currentPage, root: workspaceRoot) else { return }
+        if studyNoteURL != nil && !isMarkdownStudyNote {
+            platform.copyText(entry)
+            annotations.showStatus(String(localized: "Copied task with page backlink"))
+            return
+        }
         Task {
-            guard await ensureStudyNoteAsync() != nil else { return }
-            setStudyNoteVisible(true); studyPane = .companion; pendingPageReference = entry
+            guard await ensureStudyNoteAsync() != nil else {
+                platform.copyText(entry)
+                annotations.showStatus(String(localized: "Copied task with page backlink"))
+                return
+            }
+            setStudyNoteVisible(true)
+            studyPane = .companion
+            enqueueStudyNoteInsertion(entry)
             annotations.showStatus(String(localized: "Added as task with page backlink"))
         }
     }
@@ -702,8 +720,9 @@ struct PDFFilePreview: View {
             url: url,
             workspaceRoot: workspaceRoot
         )
-        if showsStudyNote, let noteURL = studyNoteURL, noteURL.pathExtension.lowercased() != "leafnote" {
-            pendingPageReference = combined
+        if showsStudyNote, isMarkdownStudyNote {
+            studyPane = .companion
+            enqueueStudyNoteInsertion(combined)
             annotations.showStatus(String(localized: "Inserted highlights into Study Note"))
         } else {
             platform.copyText(combined)
@@ -722,13 +741,16 @@ struct PDFFilePreview: View {
 
     private func sendPDFQuoteToNote(excerpt: String, pageNumber: Int) {
         let block = IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: excerpt, pdfURL: url, pageNumber: pageNumber, workspaceRoot: workspaceRoot)
-        if let noteURL = studyNoteURL, noteURL.pathExtension.lowercased() != "leafnote" {
+        if isMarkdownStudyNote {
             if !showsStudyNote { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) } }
-            pendingPageReference = block; annotations.showStatus(String(localized: "Inserted quote into Study Note"))
+            studyPane = .companion
+            enqueueStudyNoteInsertion(block)
+            annotations.showStatus(String(localized: "Inserted quote into Study Note"))
         } else if studyNoteURL == nil {
             Task {
                 if await ensureStudyNoteAsync() != nil {
-                    pendingPageReference = block; annotations.showStatus(String(localized: "Created Study Note & inserted quote"))
+                    enqueueStudyNoteInsertion(block)
+                    annotations.showStatus(String(localized: "Created Study Note & inserted quote"))
                 } else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
             }
         } else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
@@ -747,30 +769,17 @@ struct PDFFilePreview: View {
 
     private func pdfInkToolbar(in doc: PDFDocument) -> some View {
         IPadPDFInkToolbar(
-            tool: $pdfInkTool,
-            colorIndex: $pdfInkColorIndex,
-            widthTier: $pdfInkWidthTier,
-            pencilOnly: $pdfInkPencilOnly,
-            isPDFPaneActive: isPDFPaneActive,
-            canUndo: annotations.canUndo,
-            canRedo: annotations.canRedo,
-            theme: appearance.theme,
+            tool: $pdfInkTool, colorIndex: $pdfInkColorIndex, widthTier: $pdfInkWidthTier,
+            pencilOnly: $pdfInkPencilOnly, isPDFPaneActive: isPDFPaneActive,
+            canUndo: annotations.canUndo, canRedo: annotations.canRedo, theme: appearance.theme,
             onTogglePencilOnly: {
                 pdfInkPencilOnly.toggle()
-                annotations.showStatus(
-                    pdfInkPencilOnly
-                        ? String(localized: "Apple Pencil only · Finger scrolls")
-                        : String(localized: "Finger drawing enabled")
-                )
+                annotations.showStatus(pdfInkPencilOnly ? String(localized: "Apple Pencil only · Finger scrolls") : String(localized: "Finger drawing enabled"))
             },
             onUndo: { annotations.undo(in: doc, onSave: savePDFAnnotations) },
             onRedo: { annotations.redo(in: doc, onSave: savePDFAnnotations) },
             onClearPageInk: { annotations.clearInk(onPage: currentPage, in: doc, onSave: savePDFAnnotations) },
-            onDone: {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-                    isPDFInkMode = false
-                }
-            }
+            onDone: { withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) { isPDFInkMode = false } }
         )
     }
 
@@ -778,31 +787,19 @@ struct PDFFilePreview: View {
         let isNote = active.annotation.type == "Text"
         let pageNumber = max(1, doc.index(for: active.page) + 1)
         return IPadPDFSelectedAnnotationBar(
-            active: active,
-            pageNumber: pageNumber,
+            active: active, pageNumber: pageNumber,
             citationText: formattedPDFCitation(excerpt: active.excerpt, pageNumber: pageNumber),
             theme: appearance.theme,
             onChangeColor: { annotations.changeColor(for: active, to: $0, in: doc, onSave: savePDFAnnotations) },
             onChangeWidth: { annotations.changeWidth(for: active, to: $0, in: doc, onSave: savePDFAnnotations) },
             onEditNote: {
                 editingPDFNoteText = active.annotation.contents ?? ""
-                editingPDFNoteTarget = IPadPDFNoteDraft(
-                    page: active.page,
-                    existingAnnotation: active.annotation,
-                    excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt)
-                )
+                editingPDFNoteTarget = IPadPDFNoteDraft(page: active.page, existingAnnotation: active.annotation, excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt))
             },
             onQuoteToNote: { sendPDFQuoteToNote(excerpt: active.excerpt, pageNumber: pageNumber) },
-            onCopyExcerpt: {
-                platform.copyText(active.excerpt)
-                annotations.showStatus(String(localized: "Copied highlight"))
-            },
-            onRemove: {
-                annotations.removeAnnotation(page: active.page, annotation: active.annotation, in: doc, onSave: savePDFAnnotations)
-            },
-            onDismiss: {
-                withAnimation(.easeInOut(duration: 0.15)) { annotations.selectedAnnotation = nil }
-            }
+            onCopyExcerpt: { platform.copyText(active.excerpt); annotations.showStatus(String(localized: "Copied highlight")) },
+            onRemove: { annotations.removeAnnotation(page: active.page, annotation: active.annotation, in: doc, onSave: savePDFAnnotations) },
+            onDismiss: { withAnimation(.easeInOut(duration: 0.15)) { annotations.selectedAnnotation = nil } }
         )
     }
 

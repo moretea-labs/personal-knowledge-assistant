@@ -607,3 +607,6 @@
 "Paused" = "已暂停";
 "Resume" = "继续";
 "More Actions" = "更多操作";
+"Copied dictation summary with page link" = "已复制语音总结及页码链接";
+"Box excerpt saved & link copied" = "已保存区域摘录并复制页码链接";
+"Copied task with page backlink" = "已复制待办及页码回链";

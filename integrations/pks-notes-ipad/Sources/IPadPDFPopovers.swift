@@ -305,3 +305,60 @@ struct IPadPDFNoteEditorSheet: View {
         .presentationDetents([.medium])
     }
 }
+
+struct IPadPDFModalsModifier: ViewModifier {
+    @Binding var isChoosingStudyNote: Bool
+    let availableNotes: [LeafspanDocument]
+    let onChooseStudyNote: (URL) -> Void
+    @Binding var editingPDFNoteTarget: IPadPDFNoteDraft?
+    @Binding var editingPDFNoteText: String
+    let theme: IPadActiveTheme
+    let onSaveNoteDraft: (IPadPDFNoteDraft) -> Void
+    @Binding var pdfSaveErrorMessage: String?
+    @Binding var studyNoteError: String?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $isChoosingStudyNote) {
+                IPadStudyNotePicker(
+                    notes: availableNotes,
+                    onSelect: onChooseStudyNote
+                )
+            }
+            .sheet(item: $editingPDFNoteTarget) { draft in
+                IPadPDFNoteEditorSheet(
+                    draft: draft,
+                    text: $editingPDFNoteText,
+                    theme: theme,
+                    onCancel: { editingPDFNoteTarget = nil },
+                    onSave: {
+                        onSaveNoteDraft(draft)
+                        editingPDFNoteTarget = nil
+                    }
+                )
+            }
+            .alert(
+                String(localized: "Unable to Save Document"),
+                isPresented: Binding(
+                    get: { pdfSaveErrorMessage != nil },
+                    set: { if !$0 { pdfSaveErrorMessage = nil } }
+                )
+            ) {
+                Button(String(localized: "OK"), role: .cancel) { pdfSaveErrorMessage = nil }
+            } message: {
+                Text(pdfSaveErrorMessage ?? "")
+            }
+            .alert(
+                String(localized: "Unable to Create Study Note"),
+                isPresented: Binding(
+                    get: { studyNoteError != nil },
+                    set: { if !$0 { studyNoteError = nil } }
+                )
+            ) {
+                Button(String(localized: "OK"), role: .cancel) { studyNoteError = nil }
+            } message: {
+                Text(studyNoteError ?? "")
+            }
+    }
+}
+
