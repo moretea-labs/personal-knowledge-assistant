@@ -2099,9 +2099,19 @@ struct IPadHandwrittenNoteView: View {
         do {
             if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
                 descriptor = existing
-                packageIntegrityReport = try? await packageStore.verifyPackageIntegrity()
+                if let report = try? await packageStore.verifyPackageIntegrity(),
+                   !report.isComplete,
+                   (!report.evictedLayerIDs.isEmpty || report.hasUnresolvedConflicts || LeafspanCloudFileInspector.isCloudBackedURL(url)) {
+                    packageIntegrityReport = report
+                } else {
+                    packageIntegrityReport = nil
+                }
             } else {
                 let pageID = LeafspanInkPageID(rawValue: "page-1")
+                let initialLayer = LeafspanInkLayerDescriptor(
+                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                    pageID: pageID
+                )
                 let initial = LeafspanInkDocumentDescriptor(
                     pages: [
                         LeafspanInkPageDescriptor(
@@ -2111,15 +2121,12 @@ struct IPadHandwrittenNoteView: View {
                             )
                         )
                     ],
-                    layers: [
-                        LeafspanInkLayerDescriptor(
-                            id: LeafspanInkLayerID(rawValue: "layer-page-1"),
-                            pageID: pageID
-                        )
-                    ]
+                    layers: [initialLayer]
                 )
                 try await packageStore.saveDocument(initial)
+                try await packageStore.savePayload(Data(), for: initialLayer)
                 descriptor = initial
+                packageIntegrityReport = nil
             }
             let savedPage = workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page } ?? 1
             let pageCount = max(1, descriptor?.pages.count ?? 1)
@@ -2222,6 +2229,9 @@ struct IPadHandwrittenNoteView: View {
             enqueueStoreWrite(invalidating: targetURL) {
                 try await packageStore.savePayload(payload, for: layer)
                 try await packageStore.saveDocument(doc)
+            }
+            if packageIntegrityReport != nil {
+                packageIntegrityReport = nil
             }
         }
     }

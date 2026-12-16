@@ -1212,6 +1212,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             canvasSize: canvasSize,
             labels: LeafspanHandwrittenStarterTemplate.localizedLabels
         )
+        let initialLayer = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+            pageID: pageID
+        )
         let descriptor = LeafspanInkDocumentDescriptor(
             canvasMode: canvasMode,
             paperPreset: effectivePreset,
@@ -1222,17 +1226,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: canvasSize)
                 )
             ],
-            layers: [
-                LeafspanInkLayerDescriptor(
-                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
-                    pageID: pageID
-                )
-            ],
+            layers: [initialLayer],
             nodes: starter.nodes,
             connectors: starter.connectors
         )
         do {
-            try await LeafspanInkPackageStore(rootURL: candidate).saveDocument(descriptor)
+            let packageStore = LeafspanInkPackageStore(rootURL: candidate)
+            try await packageStore.saveDocument(descriptor)
+            try await packageStore.savePayload(Data(), for: initialLayer)
             let created = LeafspanDocument(url: candidate, kind: .handwritten, modifiedAt: Date())
             applyLocalInsert(created)
             if selectImmediately {

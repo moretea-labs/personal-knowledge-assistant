@@ -221,13 +221,19 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             if !context.coordinator.didInitiallyPosition {
                 context.coordinator.didInitiallyPosition = true
                 let infinite = isInfiniteCanvas
+                let targetSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: infinite)
                 DispatchQueue.main.async {
                     if infinite {
                         Self.centerCanvas(canvas, animated: false)
                     } else {
-                        let initialOffset = CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top)
+                        let fitScale = Self.fitZoomScale(for: canvas, documentSize: targetSize)
+                        canvas.minimumZoomScale = min(0.25, fitScale * 0.8)
+                        if abs(canvas.zoomScale - fitScale) > 0.01 {
+                            canvas.setZoomScale(fitScale, animated: false)
+                        }
+                        let initialOffset = Self.initialPageOffset(for: canvas, documentSize: targetSize, zoomScale: canvas.zoomScale)
                         canvas.setContentOffset(initialOffset, animated: false)
-                        host.updateViewport(offset: initialOffset, zoom: canvas.zoomScale)
+                        host.updateViewport(offset: initialOffset, zoom: canvas.zoomScale, viewport: canvas.bounds.size)
                     }
                 }
             }
@@ -241,13 +247,15 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         if context.coordinator.appliedResetRevision != host.resetViewportRevision {
             context.coordinator.appliedResetRevision = host.resetViewportRevision
             let infinite = isInfiniteCanvas
-            canvas.setZoomScale(1.0, animated: true)
+            let targetSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: infinite)
+            let targetScale = infinite ? 1.0 : Self.fitZoomScale(for: canvas, documentSize: targetSize)
+            canvas.setZoomScale(targetScale, animated: true)
             if infinite {
                 Self.centerCanvas(canvas, animated: true)
             } else {
-                let targetOffset = CGPoint(x: -canvas.contentInset.left, y: -canvas.contentInset.top)
+                let targetOffset = Self.initialPageOffset(for: canvas, documentSize: targetSize, zoomScale: targetScale)
                 canvas.setContentOffset(targetOffset, animated: true)
-                host.updateViewport(offset: targetOffset, zoom: 1.0, viewport: canvas.bounds.size)
+                host.updateViewport(offset: targetOffset, zoom: targetScale, viewport: canvas.bounds.size)
             }
         }
 
@@ -268,17 +276,50 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         }
     }
 
+    private static func resolvedDocumentSize(canvasSize: CGSize, isInfiniteCanvas: Bool) -> CGSize {
+        let width = isInfiniteCanvas ? max(2400, canvasSize.width) : max(320, canvasSize.width)
+        let height = isInfiniteCanvas ? max(2400, canvasSize.height) : max(320, canvasSize.height)
+        return CGSize(width: width, height: height)
+    }
+
+    private static func fitZoomScale(for canvas: PKCanvasView, documentSize: CGSize) -> CGFloat {
+        let viewportW = canvas.bounds.width > 0 ? canvas.bounds.width : UIScreen.main.bounds.width
+        let horizontalInset = canvas.contentInset.left + canvas.contentInset.right
+        let availableW = max(200, viewportW - horizontalInset)
+        return min(1.0, max(0.2, availableW / max(1, documentSize.width)))
+    }
+
+    private static func initialPageOffset(for canvas: PKCanvasView, documentSize: CGSize, zoomScale: CGFloat) -> CGPoint {
+        let viewportW = canvas.bounds.width > 0 ? canvas.bounds.width : UIScreen.main.bounds.width
+        let scaledW = documentSize.width * zoomScale
+        let horizontalInset = canvas.contentInset.left + canvas.contentInset.right
+        let availableW = viewportW - horizontalInset
+        let x: CGFloat
+        if scaledW < availableW {
+            x = -canvas.contentInset.left - (availableW - scaledW) / 2
+        } else {
+            x = -canvas.contentInset.left
+        }
+        return CGPoint(x: x, y: -canvas.contentInset.top)
+    }
+
     private func configure(
         _ canvas: PKCanvasView,
         coordinator: Coordinator
     ) {
-        let width = isInfiniteCanvas ? max(2400, canvasSize.width) : max(320, canvasSize.width)
-        let height = isInfiniteCanvas ? max(2400, canvasSize.height) : max(320, canvasSize.height)
-        canvas.contentSize = CGSize(width: width, height: height)
+        let targetDocumentSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: isInfiniteCanvas)
+        if coordinator.documentSize != targetDocumentSize {
+            if abs(canvas.zoomScale - 1.0) > 0.001 {
+                canvas.zoomScale = 1.0
+            }
+            canvas.contentSize = targetDocumentSize
+            coordinator.documentSize = targetDocumentSize
+        }
 
         let topInset: CGFloat = (isReadOnly || hidesToolbars) ? 20 : 74
         let bottomInset: CGFloat = (isReadOnly || hidesToolbars) ? 72 : 92
-        let sideInset: CGFloat = isInfiniteCanvas ? 0 : 32
+        let isCompactViewport = (canvas.bounds.width > 0 ? canvas.bounds.width : UIScreen.main.bounds.width) < 500
+        let sideInset: CGFloat = isInfiniteCanvas ? 0 : (isCompactViewport ? 12 : 32)
         let targetInset = UIEdgeInsets(top: topInset, left: sideInset, bottom: bottomInset, right: sideInset)
         if canvas.contentInset != targetInset {
             canvas.contentInset = targetInset
@@ -286,12 +327,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
 
         canvas.alwaysBounceVertical = true
         canvas.alwaysBounceHorizontal = true
-        canvas.minimumZoomScale = isInfiniteCanvas ? 0.25 : 0.45
+        let fitScale = isInfiniteCanvas ? 0.25 : Self.fitZoomScale(for: canvas, documentSize: targetDocumentSize)
+        canvas.minimumZoomScale = isInfiniteCanvas ? 0.2 : min(0.25, fitScale * 0.8)
         canvas.maximumZoomScale = 5
         canvas.drawingGestureRecognizer.isEnabled = !isReadOnly
         canvas.drawingPolicy = drawingPolicy
         canvas.tool = pencilTool
-        coordinator.documentSize = canvas.contentSize
     }
 
     private var drawingPolicy: PKCanvasViewDrawingPolicy {
