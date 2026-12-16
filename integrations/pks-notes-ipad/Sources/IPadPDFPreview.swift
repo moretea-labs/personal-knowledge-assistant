@@ -9,6 +9,7 @@ struct PDFFilePreview: View {
     var initialPage: Int? = nil
     var onPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
+    var onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil
     var isActive: Bool = true
 
     @EnvironmentObject private var platform: IPadPlatformServices
@@ -59,14 +60,11 @@ struct PDFFilePreview: View {
         initialPage: Int? = nil,
         onPageChange: ((Int) -> Void)? = nil,
         onStudyModeChange: ((Bool) -> Void)? = nil,
+        onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil,
         isActive: Bool = true
     ) {
-        self.url = url
-        self.workspaceRoot = workspaceRoot
-        self.initialPage = initialPage
-        self.onPageChange = onPageChange
-        self.onStudyModeChange = onStudyModeChange
-        self.isActive = isActive
+        self.url = url; self.workspaceRoot = workspaceRoot; self.initialPage = initialPage; self.onPageChange = onPageChange
+        self.onStudyModeChange = onStudyModeChange; self.onCompactHUDVisibilityChange = onCompactHUDVisibilityChange; self.isActive = isActive
         let cached = IPadPDFDocumentMemoryCache.shared.cachedDocument(for: url)
         _document = State(initialValue: cached)
         if let initialPage, let cached, cached.pageCount > 0 {
@@ -88,15 +86,11 @@ struct PDFFilePreview: View {
     }
 
     private var activePDFInkWidth: CGFloat {
-        if pdfInkTool == .marker { return 14 }
-        return pdfInkWidthTier == 0 ? 2.5 : 5.0
+        pdfInkTool == .marker ? 14 : (pdfInkWidthTier == 0 ? 2.5 : 5.0)
     }
 
     private var preferredMarkupPreset: (color: UIColor, subtype: PDFAnnotationSubtype) {
-        IPadPDFDocumentHelpers.preferredMarkupPreset(
-            typeKey: pdfLastMarkupTypeKey,
-            colorKey: pdfLastMarkupColorKey
-        )
+        IPadPDFDocumentHelpers.preferredMarkupPreset(typeKey: pdfLastMarkupTypeKey, colorKey: pdfLastMarkupColorKey)
     }
 
     private var isPDFPaneActive: Bool {
@@ -199,12 +193,16 @@ struct PDFFilePreview: View {
         .onChange(of: showsStudyNote) { _, active in
             onStudyModeChange?(active)
         }
+        .onChange(of: isCompactHUDVisible) { _, visible in
+            onCompactHUDVisibilityChange?(visible)
+        }
         .onDisappear {
             pdfSearchTask?.cancel()
             annotations.cancelTasks()
             flushPendingPagePersistIfNeeded()
             flushPendingPDFSaveIfNeeded()
             onStudyModeChange?(false)
+            onCompactHUDVisibilityChange?(false)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
@@ -818,29 +816,19 @@ struct PDFFilePreview: View {
 
     private func flushPendingPDFSaveIfNeeded() {
         guard hasPendingPDFSave, let doc = document else { return }
-        pdfSaveTask?.cancel(); hasPendingPDFSave = false
-        let targetURL = url
+        pdfSaveTask?.cancel(); hasPendingPDFSave = false; let targetURL = url
         Task.detached(priority: .utility) {
-            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) {
-                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
-            } else {
-                await MainActor.run { self.hasPendingPDFSave = true; self.pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") }
-            }
+            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) { IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL) }
+            else { await MainActor.run { self.hasPendingPDFSave = true; self.pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") } }
         }
     }
 
     private func savePDFAnnotations(_ doc: PDFDocument) {
-        pdfSaveTask?.cancel(); hasPendingPDFSave = true
-        let targetURL = url
+        pdfSaveTask?.cancel(); hasPendingPDFSave = true; let targetURL = url
         pdfSaveTask = Task {
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            hasPendingPDFSave = false
-            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) {
-                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
-            } else {
-                hasPendingPDFSave = true; pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.")
-            }
+            try? await Task.sleep(for: .milliseconds(300)); guard !Task.isCancelled else { return }; hasPendingPDFSave = false
+            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) { IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL) }
+            else { hasPendingPDFSave = true; pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") }
         }
     }
 }

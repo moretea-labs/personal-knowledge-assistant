@@ -110,6 +110,11 @@ struct IPadDocumentHost: View {
                     onStudyModeChange: { active in
                         isPDFStudyNoteActive = active
                         onStudyModeChange?(active)
+                    },
+                    onCompactHUDVisibilityChange: { visible in
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isCompactChromeVisible = visible
+                        }
                     }
                 )
                 .id(document?.id)
@@ -158,6 +163,7 @@ struct IPadDocumentHost: View {
         }
         .onChange(of: document?.id) { _, _ in
             isPDFStudyNoteActive = false
+            isCompactChromeVisible = false
         }
 
         .sheet(isPresented: $isChoosingCompanion) {

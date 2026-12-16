@@ -12,6 +12,7 @@ struct LeafspanDocumentDetail: View {
     var initialPDFPage: Int? = nil
     var onPDFPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
+    var onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
 
@@ -34,6 +35,7 @@ struct LeafspanDocumentDetail: View {
                         initialPage: initialPDFPage,
                         onPageChange: onPDFPageChange,
                         onStudyModeChange: onStudyModeChange,
+                        onCompactHUDVisibilityChange: onCompactHUDVisibilityChange,
                         isActive: isActive
                     )
                 case .image:

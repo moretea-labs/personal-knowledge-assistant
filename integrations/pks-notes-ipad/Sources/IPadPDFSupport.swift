@@ -290,6 +290,13 @@ final class IPadPDFInkCanvasView: PKCanvasView {
 }
 
 enum IPadPDFDocumentHelpers {
+    static func persistAndInvalidate(_ doc: PDFDocument, to targetURL: URL) async -> Bool {
+        if await persistPDFDocument(doc, to: targetURL) {
+            IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
+            return true
+        }
+        return false
+    }
     static func activeInkColor(index: Int) -> UIColor {
         let palette: [UIColor] = [
             UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0),
