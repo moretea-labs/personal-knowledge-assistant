@@ -15,6 +15,7 @@ struct IPadEditorialMarkdownReader: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private struct PreparedContent {
         enum FlatItem: Identifiable {
@@ -165,7 +166,7 @@ struct IPadEditorialMarkdownReader: View {
                 }
                 .frame(maxWidth: appearance.readingScale.maxReadingWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .top)
-                .padding(.horizontal, 36)
+                .padding(.horizontal, horizontalSizeClass == .compact ? 18 : 36)
                 .padding(.top, 26)
                 .padding(.bottom, 44)
             }
