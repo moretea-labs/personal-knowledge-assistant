@@ -708,8 +708,10 @@ private struct IPadDeepLinkBridgeModifier: ViewModifier {
             let target = root.appendingPathComponent(relativePath)
             if let doc = workspace.document(at: target) {
                 workspace.selectedDocument = doc
+                platform.pendingDeepLinkAction = nil
+            } else if workspace.libraryRevision > 0 && !workspace.isLoadingWorkspace {
+                platform.pendingDeepLinkAction = nil
             }
-            platform.pendingDeepLinkAction = nil
         case .quickCapture, .voiceCapture, .shortNotes:
             if workspace.selectedDocument != nil {
                 workspace.selectedDocument = nil
@@ -726,6 +728,9 @@ private struct IPadDeepLinkBridgeModifier: ViewModifier {
                 consumePendingDeepLinkIfReady()
             }
             .onChange(of: workspace.root) { _, _ in
+                consumePendingDeepLinkIfReady()
+            }
+            .onChange(of: workspace.libraryRevision) { _, _ in
                 consumePendingDeepLinkIfReady()
             }
     }
