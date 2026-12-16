@@ -324,9 +324,10 @@ enum IPadPDFDocumentHelpers {
         return (color, .highlight)
     }
 
-    static func resolveWorkspaceLink(_ link: URL, root: URL) -> URL? {
+    static func resolveWorkspaceLink(_ link: URL, root: URL, relativeTo sourceURL: URL? = nil) -> URL? {
         let rawPath = link.path.removingPercentEncoding ?? link.path
-        let relativePath = rawPath.hasPrefix("/")
+        let isRootRelative = rawPath.hasPrefix("/")
+        let relativePath = isRootRelative
             ? String(rawPath.dropFirst())
             : rawPath
         guard !relativePath.isEmpty else { return nil }
@@ -334,17 +335,63 @@ enum IPadPDFDocumentHelpers {
         let canonicalRoot = root.standardizedFileURL
             .resolvingSymlinksInPath()
             .standardizedFileURL
+        let rootPrefix = canonicalRoot.path.hasSuffix("/")
+            ? canonicalRoot.path
+            : canonicalRoot.path + "/"
+
+        if !isRootRelative, let sourceURL {
+            let sourceBase = sourceURL.deletingLastPathComponent()
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            let relativeCandidate = sourceBase
+                .appendingPathComponent(relativePath)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            if relativeCandidate.path.hasPrefix(rootPrefix),
+               FileManager.default.fileExists(atPath: relativeCandidate.path) {
+                return relativeCandidate
+            }
+        }
+
         let candidate = canonicalRoot
             .appendingPathComponent(relativePath)
             .standardizedFileURL
             .resolvingSymlinksInPath()
             .standardizedFileURL
 
-        let rootPrefix = canonicalRoot.path.hasSuffix("/")
-            ? canonicalRoot.path
-            : canonicalRoot.path + "/"
         guard candidate.path.hasPrefix(rootPrefix) else { return nil }
         return candidate
+    }
+
+    @MainActor
+    static func matchingStudyNotePDFPage(
+        for link: URL,
+        pdfURL: URL,
+        studyNoteURL: URL?,
+        workspaceRoot: URL?,
+        workspace: IPadWorkspaceCoordinator
+    ) -> Int? {
+        guard let target = LeafspanPDFNavigationTarget(url: link) else {
+            return nil
+        }
+        let linkedPDF: URL? = if let studyNoteURL,
+                                 let matchedDoc = IPadMarkdownLinkResolver.resolve(
+                                     link: link,
+                                     sourceURL: studyNoteURL,
+                                     workspace: workspace
+                                 ) {
+            matchedDoc.url
+        } else if let workspaceRoot {
+            resolveWorkspaceLink(link, root: workspaceRoot, relativeTo: studyNoteURL)
+        } else {
+            nil
+        }
+        guard let linkedPDF, sameFile(linkedPDF, pdfURL) else {
+            return nil
+        }
+        return target.page
     }
 
     static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {

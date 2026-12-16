@@ -466,16 +466,15 @@ struct PDFFilePreview: View {
     }
 
     private func openStudyNoteLink(_ link: URL) -> Bool {
-        guard let workspaceRoot,
-              let target = LeafspanPDFNavigationTarget(url: link),
-              let linkedPDF = IPadPDFDocumentHelpers.resolveWorkspaceLink(link, root: workspaceRoot),
-              IPadPDFDocumentHelpers.sameFile(linkedPDF, url)
-        else {
-            return false
-        }
-
-        let pageCount = document?.pageCount ?? target.page
-        currentPage = min(max(1, target.page), max(1, pageCount))
+        guard let targetPage = IPadPDFDocumentHelpers.matchingStudyNotePDFPage(
+            for: link,
+            pdfURL: url,
+            studyNoteURL: studyNoteURL,
+            workspaceRoot: workspaceRoot,
+            workspace: workspace
+        ) else { return false }
+        let pageCount = document?.pageCount ?? targetPage
+        currentPage = min(max(1, targetPage), max(1, pageCount))
         studyPane = .primary
         foundation.activatePrimary(workspace.document(at: url))
         return true

@@ -390,4 +390,41 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .edit), .edit)
         XCTAssertEqual(IPadMarkdownMode.resolvedDefault(sharedMode: .mindMap), .mindMap)
     }
+
+    func testResolveWorkspaceLinkSupportsStudyNoteRelativePaths() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let booksDir = root.appendingPathComponent("Books", isDirectory: true)
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        try fm.createDirectory(at: booksDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let pdfURL = booksDir.appendingPathComponent("Paper.pdf")
+        let studyNoteURL = notesDir.appendingPathComponent("Paper Study.md")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        try "# Study".write(to: studyNoteURL, atomically: true, encoding: .utf8)
+
+        let relativeLink = try XCTUnwrap(URL(string: "../Books/Paper.pdf#page=4"))
+        let resolved = IPadPDFDocumentHelpers.resolveWorkspaceLink(
+            relativeLink,
+            root: root,
+            relativeTo: studyNoteURL
+        )
+        XCTAssertNotNil(resolved)
+        if let resolved {
+            XCTAssertTrue(IPadPDFDocumentHelpers.sameFile(resolved, pdfURL))
+        }
+
+        let rootLink = try XCTUnwrap(URL(string: "Books/Paper.pdf#page=4"))
+        let rootResolved = IPadPDFDocumentHelpers.resolveWorkspaceLink(
+            rootLink,
+            root: root,
+            relativeTo: studyNoteURL
+        )
+        XCTAssertNotNil(rootResolved)
+        if let rootResolved {
+            XCTAssertTrue(IPadPDFDocumentHelpers.sameFile(rootResolved, pdfURL))
+        }
+    }
 }
