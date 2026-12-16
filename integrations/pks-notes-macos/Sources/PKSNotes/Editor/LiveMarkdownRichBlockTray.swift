@@ -16,16 +16,26 @@ struct LiveMarkdownRichBlockTray: View {
 
     @State private var isCollapsed = false
     @State private var editingTable: LeafspanLiveMarkdownTable?
+    @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
 
     private var language: AppLanguage { AppLanguage(rawValue: languageRaw) ?? .system }
     private var isChinese: Bool { language.resolved == .simplifiedChinese }
 
     private var unfocusedBlocks: [LeafspanLiveRichBlock] {
-        LeafspanLiveMarkdownEngine.parse(text).richBlocks.filter { !$0.isActive(selection: selection) }
+        cachedRichBlocks.filter { !$0.isActive(selection: selection) }
+    }
+
+    private func refreshRichBlocks() {
+        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("|") else {
+            if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
+            return
+        }
+        cachedRichBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
     }
 
     var body: some View {
         let blocks = unfocusedBlocks
+        Group {
         if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -37,7 +47,7 @@ struct LiveMarkdownRichBlockTray: View {
                         HStack(spacing: 6) {
                             Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text(isChinese ? "实时块预览 (\(blocks.count))" : "Live Blocks (\(blocks.count))")
+                            Text(isChinese ? "实时块预览" : "Live Blocks")
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
                         .foregroundStyle(theme.ink.opacity(0.75))
@@ -90,6 +100,9 @@ struct LiveMarkdownRichBlockTray: View {
                 }
             }
         }
+        }
+        .onAppear { refreshRichBlocks() }
+        .onChange(of: text) { _ in refreshRichBlocks() }
     }
 
     @ViewBuilder
@@ -151,6 +164,8 @@ struct LiveMarkdownRichBlockTray: View {
             case .table(let table):
                 LiveTableMiniPreview(table: table, theme: theme)
                     .frame(minWidth: 220, maxWidth: 320)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editingTable = table }
             }
         }
         .padding(10)

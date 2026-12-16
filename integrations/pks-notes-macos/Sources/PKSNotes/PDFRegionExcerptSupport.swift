@@ -91,6 +91,17 @@ enum MacPDFRegionExcerptRenderer {
         return (image, doc.index(for: page) + 1)
     }
 
+    private static func findEditableEditorTextView(in view: NSView?) -> NSTextView? {
+        guard let view, !view.isHidden else { return nil }
+        if let tv = view as? NSTextView, tv.isEditable, !tv.isFieldEditor {
+            return tv
+        }
+        for sub in view.subviews {
+            if let found = findEditableEditorTextView(in: sub) { return found }
+        }
+        return nil
+    }
+
     static func persistAndInsert(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?) -> Bool {
         guard let root,
               let tiff = image.tiffRepresentation,
@@ -106,7 +117,8 @@ enum MacPDFRegionExcerptRenderer {
             root: root
         ) else { return false }
 
-        if let textView = MarkdownNativeCommand.activeTextView() {
+        if let textView = MarkdownNativeCommand.activeTextView()
+            ?? findEditableEditorTextView(in: NSApp.keyWindow?.contentView) {
             _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
         } else {
             NSPasteboard.general.clearContents()

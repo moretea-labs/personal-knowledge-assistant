@@ -15,9 +15,18 @@ struct IPadLiveRichBlockTray: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isCollapsed = false
     @State private var editingTable: LeafspanLiveMarkdownTable?
+    @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
 
     private var unfocusedBlocks: [LeafspanLiveRichBlock] {
-        LeafspanLiveMarkdownEngine.parse(text).richBlocks.filter { !$0.isActive(selection: selection) }
+        cachedRichBlocks.filter { !$0.isActive(selection: selection) }
+    }
+
+    private func refreshRichBlocks() {
+        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("|") else {
+            if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
+            return
+        }
+        cachedRichBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
     }
 
     private var palette: LeafspanRichRenderPalette {
@@ -26,6 +35,7 @@ struct IPadLiveRichBlockTray: View {
 
     var body: some View {
         let blocks = unfocusedBlocks
+        Group {
         if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
@@ -82,6 +92,9 @@ struct IPadLiveRichBlockTray: View {
                 }
             }
         }
+        }
+        .onAppear { refreshRichBlocks() }
+        .onChange(of: text) { _, _ in refreshRichBlocks() }
     }
 
     @ViewBuilder
@@ -143,6 +156,8 @@ struct IPadLiveRichBlockTray: View {
             case .table(let table):
                 IPadLiveTableMiniPreview(table: table, theme: theme)
                     .frame(minWidth: 200, maxWidth: 280)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editingTable = table }
             }
         }
         .padding(10)
