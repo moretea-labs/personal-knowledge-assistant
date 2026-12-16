@@ -221,6 +221,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             if !context.coordinator.didInitiallyPosition {
                 context.coordinator.didInitiallyPosition = true
                 let infinite = isInfiniteCanvas
+                let readOnly = isReadOnly
+                let hiddenBars = hidesToolbars
                 let targetSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: infinite)
                 DispatchQueue.main.async {
                     if infinite {
@@ -231,6 +233,13 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                         if abs(canvas.zoomScale - fitScale) > 0.01 {
                             canvas.setZoomScale(fitScale, animated: false)
                         }
+                        Self.applyCenteredInsets(
+                            to: canvas,
+                            documentSize: targetSize,
+                            isInfiniteCanvas: infinite,
+                            isReadOnly: readOnly,
+                            hidesToolbars: hiddenBars
+                        )
                         let initialOffset = Self.initialPageOffset(for: canvas, documentSize: targetSize, zoomScale: canvas.zoomScale)
                         canvas.setContentOffset(initialOffset, animated: false)
                         host.updateViewport(offset: initialOffset, zoom: canvas.zoomScale, viewport: canvas.bounds.size)
@@ -250,6 +259,13 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             let targetSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: infinite)
             let targetScale = infinite ? 1.0 : Self.fitZoomScale(for: canvas, documentSize: targetSize)
             canvas.setZoomScale(targetScale, animated: true)
+            Self.applyCenteredInsets(
+                to: canvas,
+                documentSize: targetSize,
+                isInfiniteCanvas: infinite,
+                isReadOnly: isReadOnly,
+                hidesToolbars: hidesToolbars
+            )
             if infinite {
                 Self.centerCanvas(canvas, animated: true)
             } else {
@@ -303,10 +319,77 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         return CGPoint(x: x, y: -canvas.contentInset.top)
     }
 
+    static func centeredContentInsets(
+        viewportSize: CGSize,
+        documentSize: CGSize,
+        zoomScale: CGFloat,
+        isInfiniteCanvas: Bool,
+        isReadOnly: Bool,
+        hidesToolbars: Bool
+    ) -> UIEdgeInsets {
+        let isCompactViewport = (viewportSize.width > 0 ? viewportSize.width : UIScreen.main.bounds.width) < 500
+        let baseTop: CGFloat
+        if isReadOnly {
+            baseTop = isCompactViewport ? 62 : 20
+        } else if hidesToolbars {
+            baseTop = 20
+        } else {
+            baseTop = isCompactViewport ? 116 : 74
+        }
+        let baseBottom: CGFloat = (isReadOnly || hidesToolbars) ? 72 : 92
+        let baseSide: CGFloat = isInfiniteCanvas ? 0 : (isCompactViewport ? 12 : 32)
+        guard !isInfiniteCanvas, viewportSize.width > 0, viewportSize.height > 0 else {
+            return UIEdgeInsets(top: baseTop, left: baseSide, bottom: baseBottom, right: baseSide)
+        }
+        let availableW = max(1, viewportSize.width - baseSide * 2)
+        let availableH = max(1, viewportSize.height - baseTop - baseBottom)
+        let scaledW = documentSize.width * zoomScale
+        let scaledH = documentSize.height * zoomScale
+        let extraX = max(0, (availableW - scaledW) / 2)
+        let extraY = max(0, (availableH - scaledH) / 2)
+        return UIEdgeInsets(
+            top: baseTop + extraY,
+            left: baseSide + extraX,
+            bottom: baseBottom + extraY,
+            right: baseSide + extraX
+        )
+    }
+
+    static func applyCenteredInsets(
+        to canvas: PKCanvasView,
+        documentSize: CGSize,
+        isInfiniteCanvas: Bool,
+        isReadOnly: Bool,
+        hidesToolbars: Bool
+    ) {
+        let targetInset = centeredContentInsets(
+            viewportSize: canvas.bounds.size,
+            documentSize: documentSize,
+            zoomScale: canvas.zoomScale,
+            isInfiniteCanvas: isInfiniteCanvas,
+            isReadOnly: isReadOnly,
+            hidesToolbars: hidesToolbars
+        )
+        if canvas.contentInset != targetInset {
+            canvas.contentInset = targetInset
+        }
+    }
+
+    static func effectiveDrawingPolicy(isReadOnly: Bool, fingerDraws: Bool) -> PKCanvasViewDrawingPolicy {
+        if isReadOnly {
+            return .pencilOnly
+        }
+        return fingerDraws ? .anyInput : .pencilOnly
+    }
+
     private func configure(
         _ canvas: PKCanvasView,
         coordinator: Coordinator
     ) {
+        coordinator.isInfiniteCanvas = isInfiniteCanvas
+        coordinator.isReadOnly = isReadOnly
+        coordinator.hidesToolbars = hidesToolbars
+
         let targetDocumentSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: isInfiniteCanvas)
         if coordinator.documentSize != targetDocumentSize {
             if abs(canvas.zoomScale - 1.0) > 0.001 {
@@ -316,27 +399,23 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             coordinator.documentSize = targetDocumentSize
         }
 
-        let topInset: CGFloat = (isReadOnly || hidesToolbars) ? 20 : 74
-        let bottomInset: CGFloat = (isReadOnly || hidesToolbars) ? 72 : 92
-        let isCompactViewport = (canvas.bounds.width > 0 ? canvas.bounds.width : UIScreen.main.bounds.width) < 500
-        let sideInset: CGFloat = isInfiniteCanvas ? 0 : (isCompactViewport ? 12 : 32)
-        let targetInset = UIEdgeInsets(top: topInset, left: sideInset, bottom: bottomInset, right: sideInset)
-        if canvas.contentInset != targetInset {
-            canvas.contentInset = targetInset
-        }
+        Self.applyCenteredInsets(
+            to: canvas,
+            documentSize: targetDocumentSize,
+            isInfiniteCanvas: isInfiniteCanvas,
+            isReadOnly: isReadOnly,
+            hidesToolbars: hidesToolbars
+        )
 
         canvas.alwaysBounceVertical = true
         canvas.alwaysBounceHorizontal = true
         let fitScale = isInfiniteCanvas ? 0.25 : Self.fitZoomScale(for: canvas, documentSize: targetDocumentSize)
         canvas.minimumZoomScale = isInfiniteCanvas ? 0.2 : min(0.25, fitScale * 0.8)
         canvas.maximumZoomScale = 5
-        canvas.drawingGestureRecognizer.isEnabled = !isReadOnly
-        canvas.drawingPolicy = drawingPolicy
+        canvas.drawingPolicy = Self.effectiveDrawingPolicy(isReadOnly: isReadOnly, fingerDraws: host.inputPolicy.fingerDraws)
         canvas.tool = pencilTool
-    }
-
-    private var drawingPolicy: PKCanvasViewDrawingPolicy {
-        host.inputPolicy.fingerDraws ? .anyInput : .pencilOnly
+        canvas.drawingGestureRecognizer.isEnabled = !isReadOnly
+        canvas.panGestureRecognizer.minimumNumberOfTouches = (isReadOnly || !host.inputPolicy.fingerDraws) ? 1 : 2
     }
 
     private var pencilTool: PKTool {
@@ -398,6 +477,9 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var didInitiallyPosition = false
         var isApplyingExternalDrawing = false
         var documentSize = CGSize(width: 1, height: 1)
+        var isInfiniteCanvas = false
+        var isReadOnly = false
+        var hidesToolbars = false
 
         init(host: IPadInkHostState) {
             self.host = host
@@ -405,6 +487,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !isApplyingExternalDrawing else { return }
+            if isReadOnly {
+                isApplyingExternalDrawing = true
+                canvasView.drawing = (try? PKDrawing(data: host.drawingPayload)) ?? PKDrawing()
+                isApplyingExternalDrawing = false
+                return
+            }
             host.acceptCanvasChange(
                 canvasView.drawing.dataRepresentation(),
                 undoManager: canvasView.undoManager
@@ -416,6 +504,15 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            if let canvas = scrollView as? PKCanvasView {
+                IPadPencilKitInkCanvas.applyCenteredInsets(
+                    to: canvas,
+                    documentSize: documentSize,
+                    isInfiniteCanvas: isInfiniteCanvas,
+                    isReadOnly: isReadOnly,
+                    hidesToolbars: hidesToolbars
+                )
+            }
             host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
         }
 
@@ -447,5 +544,49 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             )
             return space.normalize(documentPoint)
         }
+    }
+}
+
+
+struct IPadHandwrittenModePill: View {
+    let isReadOnly: Bool
+    let surfaceColor: Color
+    let canvasColor: Color
+    let hairlineColor: Color
+    let inkColor: Color
+    let secondaryInkColor: Color
+    let onSelectRead: () -> Void
+    let onSelectEdit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            pillButton(title: String(localized: "Read"), symbol: "book", active: isReadOnly, action: onSelectRead)
+            pillButton(title: String(localized: "Edit"), symbol: "pencil.tip", active: !isReadOnly, action: onSelectEdit)
+        }
+        .padding(3)
+        .background(Capsule(style: .continuous).fill(surfaceColor))
+    }
+
+    private func pillButton(title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? inkColor : secondaryInkColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background {
+                if active {
+                    Capsule(style: .continuous)
+                        .fill(canvasColor)
+                        .overlay(Capsule(style: .continuous).strokeBorder(hairlineColor, lineWidth: 0.5))
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }

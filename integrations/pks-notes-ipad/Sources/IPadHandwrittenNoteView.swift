@@ -191,9 +191,8 @@ struct IPadHandwrittenNoteView: View {
         case .widescreen16x9: sizeTag = "16:9"
         case .infinite: return String(localized: "Infinite")
         }
-        let orientTag = desc.orientation == .landscape
-            ? String(localized: "Landscape")
-            : String(localized: "Portrait")
+        if horizontalSizeClass == .compact { return sizeTag }
+        let orientTag = desc.orientation == .landscape ? String(localized: "Landscape") : String(localized: "Portrait")
         return "\(sizeTag) · \(orientTag)"
     }
 
@@ -385,7 +384,7 @@ struct IPadHandwrittenNoteView: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(packageReloadToken)") {
-            inkState.inputPolicy.fingerDraws = fingerDrawsPreference
+            inkState.inputPolicy.fingerDraws = UIDevice.current.userInterfaceIdiom == .phone ? true : fingerDrawsPreference
             inkState.usesPixelEraser = pixelEraserPreference
             await loadPackage()
         }
@@ -843,27 +842,28 @@ struct IPadHandwrittenNoteView: View {
                     }
                 }
 
-                dividerBar
-
-                Button {
-                    inkState.inputPolicy.fingerDraws.toggle()
-                    showTransientStatus(
-                        inkState.inputPolicy.fingerDraws
-                            ? String(localized: "Finger drawing enabled")
-                            : String(localized: "Apple Pencil only · Finger scrolls")
-                    )
-                } label: {
-                    Image(systemName: inkState.inputPolicy.fingerDraws ? "hand.draw.fill" : "hand.draw")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(inkState.inputPolicy.fingerDraws ? appearance.theme.accent : appearance.theme.secondaryInk)
-                        .frame(width: 38, height: 38)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
+                if UIDevice.current.userInterfaceIdiom != .phone {
+                    dividerBar
+                    Button {
+                        inkState.inputPolicy.fingerDraws.toggle()
+                        showTransientStatus(
+                            inkState.inputPolicy.fingerDraws
+                                ? String(localized: "Finger drawing enabled")
+                                : String(localized: "Apple Pencil only · Finger scrolls")
                         )
+                    } label: {
+                        Image(systemName: inkState.inputPolicy.fingerDraws ? "hand.draw.fill" : "hand.draw")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(inkState.inputPolicy.fingerDraws ? appearance.theme.accent : appearance.theme.secondaryInk)
+                            .frame(width: 38, height: 38)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Draw with Finger"))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Draw with Finger"))
 
                 dividerBar
 
@@ -994,24 +994,25 @@ struct IPadHandwrittenNoteView: View {
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex + 1 >= activePageCount)
 
-                    dividerBar
-
-                    Button {
-                        addNewPage()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text(String(localized: "Add Page"))
-                                .font(.caption.weight(.semibold))
+                    if !isReadOnly {
+                        dividerBar
+                        Button {
+                            addNewPage()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text(horizontalSizeClass == .compact ? String(localized: "Page") : String(localized: "Add Page"))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(appearance.theme.accent)
+                            .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 10)
+                            .frame(height: 36)
+                            .contentShape(Rectangle())
                         }
-                        .foregroundStyle(appearance.theme.accent)
-                        .padding(.horizontal, 10)
-                        .frame(height: 36)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.handwritten.addPage")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("leafspan.handwritten.addPage")
                 }
 
                 IPadZoomResetBadge(
@@ -1021,7 +1022,7 @@ struct IPadHandwrittenNoteView: View {
                 )
 
                 dividerBar
-
+                if !isReadOnly {
                 Menu {
                     Picker(String(localized: "Paper"), selection: $paperTemplate) {
                         ForEach(IPadPaperTemplate.allCases) { template in
@@ -1083,6 +1084,8 @@ struct IPadHandwrittenNoteView: View {
                     .frame(height: 36)
                 }
                 .accessibilityLabel(String(localized: "Paper"))
+                dividerBar
+                }
 
                 Menu {
                     Button {
@@ -1137,12 +1140,13 @@ struct IPadHandwrittenNoteView: View {
                         Label(String(localized: "Copy Markdown Embed"), systemImage: "link")
                     }
 
-                    Divider()
-
-                    Button(role: .destructive) {
-                        confirmsClearPage = true
-                    } label: {
-                        Label(String(localized: "Clear Page"), systemImage: "eraser.line.dashed")
+                    if !isReadOnly {
+                        Divider()
+                        Button(role: .destructive) {
+                            confirmsClearPage = true
+                        } label: {
+                            Label(String(localized: "Clear Page"), systemImage: "eraser.line.dashed")
+                        }
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -1779,50 +1783,29 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private var handwrittenModePill: some View {
-        HStack(spacing: 2) {
-            modePillButton(title: String(localized: "Read"), symbol: "book", active: isReadOnly) {
+        IPadHandwrittenModePill(
+            isReadOnly: isReadOnly,
+            surfaceColor: appearance.theme.surface,
+            canvasColor: appearance.theme.canvas,
+            hairlineColor: appearance.theme.hairline,
+            inkColor: appearance.theme.ink,
+            secondaryInkColor: appearance.theme.secondaryInk,
+            onSelectRead: {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     isReadOnly = true
+                    isShapeSelectMode = false
                     selectedNodeID = nil
                     connectingFromNodeID = nil
+                    editingNode = nil
+                    editingConnector = nil
+                    confirmsClearPage = false
+                    pendingDeletePageIndex = nil
                 }
+            },
+            onSelectEdit: {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { isReadOnly = false }
             }
-            modePillButton(title: String(localized: "Edit"), symbol: "pencil.tip", active: !isReadOnly) {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                    isReadOnly = false
-                }
-            }
-        }
-        .padding(3)
-        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
-    }
-
-    private func modePillButton(
-        title: String,
-        symbol: String,
-        active: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 13, weight: active ? .semibold : .medium))
-            }
-            .foregroundStyle(active ? appearance.theme.ink : appearance.theme.secondaryInk)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background {
-                if active {
-                    Capsule(style: .continuous)
-                        .fill(appearance.theme.canvas)
-                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.5))
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
+        )
     }
 
     private var pagedPaperSurface: some View {
@@ -2452,6 +2435,7 @@ struct IPadHandwrittenNoteView: View {
                                         .font(.caption.weight(isCurrent ? .bold : .medium).monospacedDigit())
                                         .foregroundStyle(isCurrent ? appearance.theme.accent : appearance.theme.secondaryInk)
                                     Spacer()
+                                    if !isReadOnly {
                                     if index > 0 {
                                         Button {
                                             movePage(from: index, to: index - 1)
@@ -2500,6 +2484,7 @@ struct IPadHandwrittenNoteView: View {
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Delete Page"))
                                     }
+                                    }
                                 }
                                 .padding(.horizontal, 4)
                             }
@@ -2512,12 +2497,14 @@ struct IPadHandwrittenNoteView: View {
             .navigationTitle(String(localized: "Pages"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        addNewPage()
-                        showsPagesPopover = false
-                    } label: {
-                        Image(systemName: "plus")
+                if !isReadOnly {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            addNewPage()
+                            showsPagesPopover = false
+                        } label: {
+                            Image(systemName: "plus")
+                        }
                     }
                 }
             }

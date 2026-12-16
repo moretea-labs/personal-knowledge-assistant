@@ -488,4 +488,26 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let ns = markdown as NSString
         XCTAssertTrue(ns.substring(from: second.utf16Offset).hasPrefix("## 第二节"))
     }
+
+    func testHandwrittenCanvasZoomedOutCentersInsetsAndReadOnlyBlocksFingerDrawing() {
+        let insets = IPadPencilKitInkCanvas.centeredContentInsets(
+            viewportSize: CGSize(width: 393, height: 852),
+            documentSize: CGSize(width: 794, height: 1123),
+            zoomScale: 0.31,
+            isInfiniteCanvas: false,
+            isReadOnly: false,
+            hidesToolbars: false
+        )
+        XCTAssertGreaterThan(insets.left, 12)
+        XCTAssertEqual(insets.left, insets.right, accuracy: 0.5)
+        XCTAssertGreaterThan(insets.top, 116)
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveDrawingPolicy(isReadOnly: true, fingerDraws: true),
+            .pencilOnly
+        )
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveDrawingPolicy(isReadOnly: false, fingerDraws: true),
+            .anyInput
+        )
+    }
 }
