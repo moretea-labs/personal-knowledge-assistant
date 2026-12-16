@@ -114,6 +114,10 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
 
         // Search filter journey
+        let searchToggle = app.buttons["leafspan.library.searchToggle"]
+        if searchToggle.waitForExistence(timeout: 2) {
+            searchToggle.tap()
+        }
         let searchField = app.textFields["leafspan.library.searchField"]
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         searchField.tap()

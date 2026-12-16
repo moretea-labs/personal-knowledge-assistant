@@ -33,6 +33,9 @@ enum IPadLibrarySection: String, CaseIterable, Identifiable {
 
     static var primarySections: [IPadLibrarySection] { [.all, .recent, .favorites] }
     static var typeSections: [IPadLibrarySection] { [.shortNotes, .notes, .handwritten, .pdfs, .mindMaps] }
+    static var compactCoreSections: [IPadLibrarySection] { [.all, .shortNotes, .recent, .favorites] }
+    static var compactTypeFilterSections: [IPadLibrarySection] { [.notes, .pdfs, .handwritten, .mindMaps] }
+    var isCompactTypeFilter: Bool { Self.compactTypeFilterSections.contains(self) }
 }
 
 enum IPadLibraryDisplayMode: String {
@@ -184,23 +187,13 @@ struct IPadShelfCardCover: View {
                         .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                 )
 
-            VStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(tint.opacity(0.11))
-                        .frame(width: 68, height: 68)
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: 36, weight: .regular))
-                        .foregroundStyle(tint.opacity(0.88))
-                }
-
-                Text("\(item.children.count) \(String(localized: "Items"))")
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(appearance.theme.secondaryInk)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(Capsule(style: .continuous).fill(appearance.theme.canvas.opacity(0.9)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline.opacity(0.6), lineWidth: 0.5))
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(0.11))
+                    .frame(width: 68, height: 68)
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 36, weight: .regular))
+                    .foregroundStyle(tint.opacity(0.88))
             }
         }
         .aspectRatio(0.84, contentMode: .fit)

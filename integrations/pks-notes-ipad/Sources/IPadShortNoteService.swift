@@ -67,6 +67,7 @@ enum IPadShortNoteService {
 
     static func createShortNote(
         body: String,
+        title: String? = nil,
         tags: [String],
         isPinned: Bool = false,
         source: String? = nil,
@@ -76,15 +77,32 @@ enum IPadShortNoteService {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let now = Date()
-        let baseName = LeafspanShortNoteParser.defaultFilename(for: now)
-            .replacingOccurrences(of: ".md", with: "")
+        let trimmedTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName: String
+        if !trimmedTitle.isEmpty {
+            baseName = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+                trimmedTitle,
+                fallback: LeafspanShortNoteParser.defaultFilename(for: now).replacingOccurrences(of: ".md", with: "")
+            )
+        } else {
+            baseName = LeafspanShortNoteParser.defaultFilename(for: now)
+                .replacingOccurrences(of: ".md", with: "")
+        }
         let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
             directory: folder,
             baseName: baseName,
             pathExtension: "md"
         )
+        let normalizedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalBody: String
+        if !trimmedTitle.isEmpty,
+           !(normalizedBody.split(separator: "\n").first?.trimmingCharacters(in: .whitespaces).hasPrefix("# ") ?? false) {
+            finalBody = "# \(trimmedTitle)\n\n\(normalizedBody)"
+        } else {
+            finalBody = normalizedBody
+        }
         let markdown = LeafspanShortNoteParser.renderMarkdown(
-            body: body,
+            body: finalBody,
             tags: tags,
             createdAt: now,
             isPinned: isPinned,
@@ -102,35 +120,15 @@ enum IPadShortNoteService {
         workspaceRoot: URL?,
         source: String?
     ) throws -> (url: URL, isShortNote: Bool) {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedTitle.isEmpty {
-            let cleanedTags = tags
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .map { $0.hasPrefix("#") ? $0 : "#\($0)" }
-            let tagsLine = cleanedTags.isEmpty ? "" : cleanedTags.joined(separator: " ") + "\n\n"
-            let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
-                trimmedTitle,
-                fallback: String(localized: "Quick Capture")
-            )
-            let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
-                directory: targetDirectory,
-                baseName: safeBase,
-                pathExtension: "md"
-            )
-            let content = "# \(safeBase)\n\n\(tagsLine)\(body)\n"
-            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: destination)
-            return (destination, false)
-        } else {
-            let destination = try createShortNote(
-                body: body,
-                tags: tags,
-                isPinned: false,
-                source: source ?? "quick-capture",
-                workspaceRoot: workspaceRoot ?? targetDirectory
-            )
-            return (destination, true)
-        }
+        let destination = try createShortNote(
+            body: body,
+            title: title,
+            tags: tags,
+            isPinned: false,
+            source: source ?? "quick-capture",
+            workspaceRoot: workspaceRoot ?? targetDirectory
+        )
+        return (destination, true)
     }
 
     static func createQuickCaptureDocumentAsync(

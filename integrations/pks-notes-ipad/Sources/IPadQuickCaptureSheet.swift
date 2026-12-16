@@ -27,7 +27,7 @@ struct IPadQuickCaptureSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                TextField(String(localized: "Optional Title (blank saves as Short Note)"), text: $titleText)
+                TextField(String(localized: "Title (optional)"), text: $titleText)
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
@@ -54,7 +54,7 @@ struct IPadQuickCaptureSheet: View {
             }
             .padding(16)
             .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Quick Capture"))
+            .navigationTitle(String(localized: "Quick Note"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -350,7 +350,7 @@ struct IPadLibraryQuickCaptureFAB: View {
                 HStack(spacing: 6) {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 14, weight: .semibold))
-                    Text(String(localized: "Quick Capture"))
+                    Text(String(localized: "Quick Note"))
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(Color.white)

@@ -29,6 +29,7 @@ struct IPadLibraryHubView: View {
     @State private var quickCapturePresentation: QuickCapturePresentation?
     @State private var tagEditorTarget: LeafspanDocument? = nil
     @State private var showsFeatureGuide = false
+    @State private var isCompactSearchExpanded = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
     @State private var searchVisibleLimit: Int = 20
@@ -494,14 +495,18 @@ struct IPadLibraryHubView: View {
                     if isSelecting && !isSearchActive {
                         selectModeButton(size: 34)
                     } else {
+                        compactSearchToggleButton(size: 34)
                         newDocumentMenu(size: 34)
                         compactMoreMenu(size: 34)
                     }
                 }
 
-                shelfSearchField
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 36)
+                if isCompactSearchExpanded || isSearchActive {
+                    shelfSearchField
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
@@ -576,9 +581,14 @@ struct IPadLibraryHubView: View {
             .autocorrectionDisabled(true)
             .accessibilityIdentifier("leafspan.library.searchField")
 
-            if isSearchActive {
+            if isSearchActive || (isCompact && isCompactSearchExpanded) {
                 Button {
                     workspace.updateSearch("")
+                    if isCompact {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isCompactSearchExpanded = false
+                        }
+                    }
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -593,6 +603,31 @@ struct IPadLibraryHubView: View {
         .frame(height: 36)
         .background(Capsule(style: .continuous).fill(appearance.theme.surface))
         .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+    }
+
+    private func compactSearchToggleButton(size: CGFloat) -> some View {
+        let active = isCompactSearchExpanded || isSearchActive
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                if active {
+                    workspace.updateSearch("")
+                    isCompactSearchExpanded = false
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                } else {
+                    isCompactSearchExpanded = true
+                }
+            }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(active ? Color.white : appearance.theme.ink)
+                .frame(width: size, height: size)
+                .background(Circle().fill(active ? appearance.theme.accent : appearance.theme.surface))
+                .overlay(Circle().strokeBorder(active ? appearance.theme.accent : appearance.theme.hairline, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Search notes"))
+        .accessibilityIdentifier("leafspan.library.searchToggle")
     }
 
     private func sortMenuButton(size: CGFloat) -> some View {

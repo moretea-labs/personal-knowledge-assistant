@@ -74,10 +74,6 @@ struct IPadLibraryNewDocumentMenu: View {
             }
             .accessibilityIdentifier("leafspan.library.newFolder")
             Divider()
-            Button { onCreateStarterGuide(currentFolderURL) } label: {
-                Label(String(localized: "Create Starter Guide"), systemImage: "sparkles")
-            }
-            .accessibilityIdentifier("leafspan.library.createStarterGuide")
             Button { onImportFile(currentFolderURL) } label: {
                 Label(String(localized: "Import File…"), systemImage: "square.and.arrow.down")
             }
@@ -259,7 +255,7 @@ struct IPadLibraryCompactSectionStrip: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(IPadLibrarySection.allCases) { section in
+                ForEach(IPadLibrarySection.compactCoreSections) { section in
                     let isSelected = selectedSection == section && selectedTag == nil && !isSearchActive
                     Button {
                         onSelectSection(section)
@@ -272,6 +268,39 @@ struct IPadLibraryCompactSectionStrip: View {
                             .background(Capsule(style: .continuous).fill(isSelected ? appearance.theme.accent : appearance.theme.surface))
                     }
                     .buttonStyle(.plain)
+                }
+
+                Menu {
+                    if selectedSection.isCompactTypeFilter {
+                        Button {
+                            onSelectSection(.all)
+                        } label: {
+                            Label(String(localized: "All Types"), systemImage: "xmark.circle")
+                        }
+                        Divider()
+                    }
+                    ForEach(IPadLibrarySection.compactTypeFilterSections) { section in
+                        Button {
+                            onSelectSection(section)
+                        } label: {
+                            if selectedSection == section && selectedTag == nil {
+                                Label(section.title, systemImage: "checkmark")
+                            } else {
+                                Label(section.title, systemImage: section.symbolName)
+                            }
+                        }
+                    }
+                } label: {
+                    let typeActive = selectedSection.isCompactTypeFilter && selectedTag == nil && !isSearchActive
+                    Label(
+                        typeActive ? selectedSection.title : String(localized: "Type"),
+                        systemImage: typeActive ? selectedSection.symbolName : "line.3.horizontal.decrease.circle"
+                    )
+                    .font(.caption.weight(typeActive ? .semibold : .medium))
+                    .foregroundStyle(typeActive ? Color.white : appearance.theme.secondaryInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule(style: .continuous).fill(typeActive ? appearance.theme.accent : appearance.theme.surface))
                 }
 
                 if !workspace.tagIndex.tags.isEmpty {

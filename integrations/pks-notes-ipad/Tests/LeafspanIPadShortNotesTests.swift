@@ -91,7 +91,12 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             openAfterSave: true
         )
         XCTAssertNotNil(namedDoc)
-        XCTAssertFalse(namedDoc?.url.path.contains("/Short Notes/") == true)
+        XCTAssertTrue(namedDoc?.url.path.contains("/Short Notes/") == true)
         XCTAssertEqual(coordinator.selectedDocument?.url, namedDoc?.url)
+        if let namedURL = namedDoc?.url {
+            let content = try String(contentsOf: namedURL, encoding: .utf8)
+            XCTAssertTrue(content.contains("type: short-note"))
+            XCTAssertTrue(content.contains("# Named Note"))
+        }
     }
 }

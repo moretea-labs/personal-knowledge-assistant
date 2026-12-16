@@ -540,7 +540,8 @@
 "New Long Note" = "新建长笔记";
 "No Short Notes Yet" = "暂无短笔记";
 "Open Companion" = "打开伴随视图";
-"Optional Title (blank saves as Short Note)" = "可选标题（留空将保存为短笔记）";
+"Title (optional)" = "标题（可选）";
+"All Types" = "全部类型";
 "Pin to Widget" = "置顶到小组件";
 "Pinned" = "已置顶";
 "Pinned to Widget" = "已置顶到小组件";
