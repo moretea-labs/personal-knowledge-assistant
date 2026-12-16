@@ -17,6 +17,7 @@ struct IPadQuickCaptureSheet: View {
     @State private var showsTagPicker = false
     @State private var usedVoice = false
     @State private var isHoldToTalkActive = false
+    @State private var voiceStartTask: Task<Void, Never>?
     @FocusState private var bodyFocused: Bool
 
     private var canSave: Bool {
@@ -58,6 +59,8 @@ struct IPadQuickCaptureSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel")) {
+                        voiceStartTask?.cancel()
+                        voiceStartTask = nil
                         voiceEngine.stopRecording()
                         dismiss()
                     }
@@ -69,7 +72,8 @@ struct IPadQuickCaptureSheet: View {
         .onAppear {
             if initialVoiceMode {
                 usedVoice = true
-                Task {
+                voiceStartTask?.cancel()
+                voiceStartTask = Task {
                     await voiceEngine.startRecording(existingText: bodyText) { updated in
                         bodyText = updated
                     }
@@ -80,6 +84,8 @@ struct IPadQuickCaptureSheet: View {
         }
         .onDisappear {
             isHoldToTalkActive = false
+            voiceStartTask?.cancel()
+            voiceStartTask = nil
             voiceEngine.stopRecording()
         }
     }
@@ -265,16 +271,22 @@ struct IPadQuickCaptureSheet: View {
                     isHoldToTalkActive = true
                     usedVoice = true
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    Task {
+                    voiceStartTask?.cancel()
+                    voiceStartTask = Task {
                         await voiceEngine.startRecording(existingText: bodyText) { updated in
                             bodyText = updated
+                        }
+                        if !isHoldToTalkActive && voiceEngine.isListeningOrPaused {
+                            voiceEngine.stopRecording()
                         }
                     }
                 }
                 .onEnded { _ in
                     guard isHoldToTalkActive else { return }
                     isHoldToTalkActive = false
+                    let pendingStart = voiceStartTask
                     Task { @MainActor in
+                        await pendingStart?.value
                         await voiceEngine.finishRecording()
                         let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmed.isEmpty {
@@ -288,6 +300,8 @@ struct IPadQuickCaptureSheet: View {
     }
 
     private func saveAndDismiss(openAfterSave: Bool) {
+        voiceStartTask?.cancel()
+        voiceStartTask = nil
         voiceEngine.stopRecording()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         onCapture(
