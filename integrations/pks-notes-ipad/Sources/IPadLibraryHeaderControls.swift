@@ -86,10 +86,12 @@ struct IPadLibraryNewDocumentMenu: View {
                 Label(String(localized: "New from Template"), systemImage: "doc.on.doc")
             }
             .accessibilityIdentifier("leafspan.library.newFromTemplate")
-            Button { onQuickCapture() } label: {
-                Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
+            if !(isCompact && onVoiceCapture != nil) {
+                Button { onQuickCapture() } label: {
+                    Label(String(localized: "Quick Capture"), systemImage: "bolt.fill")
+                }
+                .accessibilityIdentifier("leafspan.library.quickCapture")
             }
-            .accessibilityIdentifier("leafspan.library.quickCapture")
             Button { onCreateHandwritten(currentFolderURL) } label: {
                 Label(String(localized: "Handwritten Canvas"), systemImage: "pencil.and.scribble")
             }
@@ -144,11 +146,52 @@ struct IPadLibraryCompactMoreMenu: View {
 
     let size: CGFloat
     @Binding var showsAppearancePopover: Bool
+    var sortOrder: IPadLibrarySortOrder = .name
+    var onSelectSortOrder: ((IPadLibrarySortOrder) -> Void)? = nil
+    var displayMode: IPadLibraryDisplayMode = .grid
+    var onToggleDisplayMode: (() -> Void)? = nil
+    var canSelectItems: Bool = false
+    var isSelecting: Bool = false
+    var onToggleSelectMode: (() -> Void)? = nil
     let onShowProPaywall: () -> Void
     var onShowFeatureGuide: (() -> Void)? = nil
 
     var body: some View {
         Menu {
+            if let onSelectSortOrder {
+                Menu {
+                    ForEach(IPadLibrarySortOrder.allCases) { order in
+                        Button { onSelectSortOrder(order) } label: {
+                            if sortOrder == order {
+                                Label(order.title, systemImage: "checkmark")
+                            } else {
+                                Text(order.title)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(String(localized: "Sort"), systemImage: "arrow.up.arrow.down")
+                }
+            }
+            if let onToggleDisplayMode {
+                Button { onToggleDisplayMode() } label: {
+                    Label(
+                        displayMode == .grid ? String(localized: "List") : String(localized: "Grid"),
+                        systemImage: displayMode == .grid ? "list.bullet" : "square.grid.2x2"
+                    )
+                }
+            }
+            if canSelectItems, let onToggleSelectMode {
+                Button { onToggleSelectMode() } label: {
+                    Label(
+                        isSelecting ? String(localized: "Done") : String(localized: "Select"),
+                        systemImage: "checkmark.circle"
+                    )
+                }
+            }
+            if onSelectSortOrder != nil || onToggleDisplayMode != nil || canSelectItems {
+                Divider()
+            }
             Button { platform.requestQuickOpen() } label: {
                 Label(String(localized: "Quick Open"), systemImage: "magnifyingglass")
             }

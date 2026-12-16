@@ -169,13 +169,19 @@ struct IPadQuickCaptureSheet: View {
             HStack(spacing: 10) {
             Button {
                 usedVoice = true
-                voiceEngine.toggleRecording(existingText: bodyText) { updated in
-                    bodyText = updated
+                if voiceEngine.isPaused {
+                    voiceEngine.togglePause(currentText: bodyText) { updated in
+                        bodyText = updated
+                    }
+                } else {
+                    voiceEngine.toggleRecording(existingText: bodyText) { updated in
+                        bodyText = updated
+                    }
                 }
             } label: {
-                Image(systemName: voiceEngine.isRecording ? "stop.circle.fill" : "mic.fill")
+                Image(systemName: voiceEngine.isRecording ? "stop.circle.fill" : (voiceEngine.isPaused ? "play.circle.fill" : "mic.fill"))
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(voiceEngine.isRecording ? Color.red : appearance.theme.ink)
+                    .foregroundStyle(voiceEngine.isRecording ? Color.red : (voiceEngine.isPaused ? Color.orange : appearance.theme.ink))
                     .frame(width: 44, height: 42)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))

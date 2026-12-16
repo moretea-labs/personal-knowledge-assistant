@@ -486,13 +486,12 @@ struct IPadLibraryHubView: View {
                 HStack(spacing: 8) {
                     shelfTitleCluster
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    sortMenuButton(size: 34)
-                    displayModeButton(size: 34)
-                    if !isSearchActive && !cachedDisplayedItems.isEmpty {
+                    if isSelecting && !isSearchActive {
                         selectModeButton(size: 34)
+                    } else {
+                        newDocumentMenu(size: 34)
+                        compactMoreMenu(size: 34)
                     }
-                    newDocumentMenu(size: 34)
-                    compactMoreMenu(size: 34)
                 }
 
                 shelfSearchField
@@ -551,16 +550,6 @@ struct IPadLibraryHubView: View {
                     .minimumScaleFactor(0.8)
             }
 
-            let activeTotal = isSearchActive ? workspace.searchResult.hits.count : cachedDisplayedItems.count
-            if activeTotal > 0 {
-                Text("\(activeTotal)")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(appearance.theme.mutedInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule(style: .continuous).fill(appearance.theme.surface))
-                    .fixedSize()
-            }
         }
     }
 
@@ -698,6 +687,28 @@ struct IPadLibraryHubView: View {
         IPadLibraryCompactMoreMenu(
             size: size,
             showsAppearancePopover: $showsAppearancePopover,
+            sortOrder: sortOrder,
+            onSelectSortOrder: { sortOrderRaw = $0.rawValue },
+            displayMode: displayMode,
+            onToggleDisplayMode: {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    displayModeRaw = displayMode == .grid
+                        ? IPadLibraryDisplayMode.list.rawValue
+                        : IPadLibraryDisplayMode.grid.rawValue
+                }
+            },
+            canSelectItems: !isSearchActive && !cachedDisplayedItems.isEmpty,
+            isSelecting: isSelecting,
+            onToggleSelectMode: {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    if isSelecting {
+                        isSelecting = false
+                        selectedDocumentIDs.removeAll()
+                    } else {
+                        isSelecting = true
+                    }
+                }
+            },
             onShowProPaywall: onShowProPaywall,
             onShowFeatureGuide: { showsFeatureGuide = true }
         )

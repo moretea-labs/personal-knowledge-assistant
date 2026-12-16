@@ -224,54 +224,27 @@ struct MarkdownFilePreview: View {
             } else if presentation == .document && horizontalSizeClass == .compact {
                 HStack(spacing: 8) {
                     modeSegmentedPill(compact: true)
-                    liveVoiceToolbarButton(compact: true)
-                    IPadEditorEngineToggleButton(theme: appearance.theme, compact: true)
                     Spacer(minLength: 4)
-                    if mode != .mindMap, !headings.isEmpty {
-                        Button {
-                            foundation.toggleInspector(.outline, forDocumentURL: url)
-                        } label: {
-                            Image(systemName: "list.bullet.indent")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(appearance.theme.ink)
-                                .frame(width: 32, height: 32)
-                                .background(Circle().fill(appearance.theme.surface))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Outline"))
-                        .popover(
-                            isPresented: Binding(
-                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
-                                set: { isPresented in
-                                    if isPresented {
-                                        foundation.setInspector(.outline, forDocumentURL: url)
-                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
-                                        foundation.closeInspector()
-                                    }
+                    liveVoiceToolbarButton(compact: true)
+                    IPadMarkdownCompactMoreMenu(
+                        theme: appearance.theme,
+                        canShowOutline: mode != .mindMap && !headings.isEmpty,
+                        isOutlinePresented: Binding(
+                            get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
+                            set: { isPresented in
+                                if isPresented {
+                                    foundation.setInspector(.outline, forDocumentURL: url)
+                                } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                                    foundation.closeInspector()
                                 }
-                            )
-                        ) {
-                            outlinePopover
-                        }
-                    }
-
-                    IPadCompactTagToolbarButton { showsTagEditor = true }
-
-                    Button {
-                        showsLocalGraph.toggle()
-                    } label: {
-                        Image(systemName: "circle.hexagongrid")
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(appearance.theme.ink)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(appearance.theme.surface))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Local Graph"))
-                    .accessibilityIdentifier("leafspan.markdown.localGraph")
-                    .popover(isPresented: $showsLocalGraph) {
-                        localGraphPopover
-                    }
+                            }
+                        ),
+                        showsLocalGraph: $showsLocalGraph,
+                        onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
+                        onManageTags: { showsTagEditor = true },
+                        outlinePopover: { outlinePopover },
+                        localGraphPopover: { localGraphPopover }
+                    )
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)

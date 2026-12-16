@@ -627,3 +627,68 @@ struct IPadMarkdownUndoHistory {
         return next
     }
 }
+
+struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: View {
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+
+    let theme: IPadActiveTheme
+    let canShowOutline: Bool
+    @Binding var isOutlinePresented: Bool
+    @Binding var showsLocalGraph: Bool
+    let onToggleOutline: () -> Void
+    let onManageTags: () -> Void
+    @ViewBuilder let outlinePopover: () -> OutlinePopover
+    @ViewBuilder let localGraphPopover: () -> GraphPopover
+
+    private var isLive: Bool {
+        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+    }
+
+    var body: some View {
+        Menu {
+            if canShowOutline {
+                Button(action: onToggleOutline) {
+                    Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
+                }
+            }
+            Button(action: onManageTags) {
+                Label(String(localized: "Manage Tags"), systemImage: "tag")
+            }
+            Button {
+                showsLocalGraph.toggle()
+            } label: {
+                Label(String(localized: "Local Graph"), systemImage: "circle.hexagongrid")
+            }
+            Divider()
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    editorEngineModeRaw = isLive
+                        ? LeafspanMarkdownEditorEngineMode.classicSource.rawValue
+                        : LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+                }
+            } label: {
+                Label(
+                    isLive
+                        ? String(localized: "Switch to Classic Source & Split")
+                        : String(localized: "Switch to Live Preview"),
+                    systemImage: isLive ? "chevron.left.forwardslash.chevron.right" : "doc.richtext"
+                )
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(theme.ink)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(theme.surface))
+        }
+        .accessibilityLabel(String(localized: "More"))
+        .accessibilityIdentifier("leafspan.markdown.compactMore")
+        .popover(isPresented: $isOutlinePresented) {
+            outlinePopover()
+        }
+        .popover(isPresented: $showsLocalGraph) {
+            localGraphPopover()
+        }
+    }
+}
