@@ -490,16 +490,20 @@ struct VoiceQuickCaptureHUDView: View {
                 errorMessage = isChinese ? "请先打开一个工作区。" : "Open a workspace first."
                 return
             }
-            do {
-                let url = try LeafspanShortNoteStore.createShortNote(
-                    body: cleaned,
-                    tags: [],
-                    source: "voice-mac",
-                    workspaceRoot: root
-                )
-                onSaved(url)
-            } catch {
-                errorMessage = error.localizedDescription
+            Task {
+                do {
+                    let url = try await Task.detached(priority: .userInitiated) {
+                        try LeafspanShortNoteStore.createShortNote(
+                            body: cleaned,
+                            tags: [],
+                            source: "voice-mac",
+                            workspaceRoot: root
+                        )
+                    }.value
+                    onSaved(url)
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
             }
 
         case .dailyNote, .documentSummary:
@@ -507,19 +511,25 @@ struct VoiceQuickCaptureHUDView: View {
                 errorMessage = isChinese ? "请先打开一个工作区。" : "Open a workspace first."
                 return
             }
-            do {
-                let result = try LeafspanDailyNotesStore.openOrCreateDailyNote(
-                    in: root,
-                    preferChinese: isChinese
-                )
-                let existingData = try LeafspanCoordinatedFileIO.coordinatedRead(from: result.url)
-                let existing = String(decoding: existingData, as: UTF8.self)
-                let entry = LeafspanVoiceCaptureFormatting.formatDailyNoteEntry(cleaned)
-                let updated = LeafspanVoiceCaptureFormatting.appendTranscript(entry, to: existing) + "\n"
-                try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: result.url)
-                onSaved(result.url)
-            } catch {
-                errorMessage = error.localizedDescription
+            let preferChinese = isChinese
+            Task {
+                do {
+                    let url = try await Task.detached(priority: .userInitiated) {
+                        let result = try LeafspanDailyNotesStore.openOrCreateDailyNote(
+                            in: root,
+                            preferChinese: preferChinese
+                        )
+                        let existingData = try LeafspanCoordinatedFileIO.coordinatedRead(from: result.url)
+                        let existing = String(decoding: existingData, as: UTF8.self)
+                        let entry = LeafspanVoiceCaptureFormatting.formatDailyNoteEntry(cleaned)
+                        let updated = LeafspanVoiceCaptureFormatting.appendTranscript(entry, to: existing) + "\n"
+                        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: result.url)
+                        return result.url
+                    }.value
+                    onSaved(url)
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }

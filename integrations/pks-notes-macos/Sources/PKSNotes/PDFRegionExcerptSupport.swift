@@ -102,20 +102,25 @@ enum MacPDFRegionExcerptRenderer {
         return nil
     }
 
-    static func persistAndInsert(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?) -> Bool {
-        guard let root,
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let pngData = rep.representation(using: .png, properties: [:]) else {
+    static func persistAndInsertAsync(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?) async -> Bool {
+        guard let root, let tiff = image.tiffRepresentation else {
             return false
         }
-        guard let markdown = try? LeafspanPDFStudyHelper.saveRegionExcerptPNG(
-            pngData,
-            pdfURL: pdfURL,
-            page: pageNumber,
-            targetDirectory: pdfURL.deletingLastPathComponent(),
-            root: root
-        ) else { return false }
+        let targetDir = pdfURL.deletingLastPathComponent()
+        let markdown: String? = await Task.detached(priority: .userInitiated) {
+            guard let rep = NSBitmapImageRep(data: tiff),
+                  let pngData = rep.representation(using: .png, properties: [:]) else {
+                return nil
+            }
+            return try? LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+                pngData,
+                pdfURL: pdfURL,
+                page: pageNumber,
+                targetDirectory: targetDir,
+                root: root
+            )
+        }.value
+        guard let markdown else { return false }
 
         if let textView = MarkdownNativeCommand.activeTextView()
             ?? findEditableEditorTextView(in: NSApp.keyWindow?.contentView) {

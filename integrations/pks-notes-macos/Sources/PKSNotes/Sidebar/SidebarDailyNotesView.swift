@@ -217,28 +217,37 @@ struct SidebarDailyNotesView: View {
 
     private func openDailyNote(for date: Date) {
         guard let root else { return }
-        do {
-            let result = try LeafspanDailyNotesStore.openOrCreateDailyNote(
-                for: date,
-                in: root,
-                preferChinese: isChinese,
-                carryOverUnfinishedTasks: true
-            )
-            reload()
-            onWorkspaceMutated()
-            onOpenFile(result.url)
-        } catch {
-            onShowMessage(error.localizedDescription)
+        let preferChinese = isChinese
+        Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanDailyNotesStore.openOrCreateDailyNote(
+                        for: date,
+                        in: root,
+                        preferChinese: preferChinese,
+                        carryOverUnfinishedTasks: true
+                    )
+                }.value
+                reload()
+                onWorkspaceMutated()
+                onOpenFile(result.url)
+            } catch {
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 
     private func toggleTask(_ task: LeafspanWorkspaceTask) {
-        do {
-            _ = try LeafspanDailyNotesStore.toggleTask(task)
-            reload()
-            onWorkspaceMutated()
-        } catch {
-            onShowMessage(error.localizedDescription)
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanDailyNotesStore.toggleTask(task)
+                }.value
+                reload()
+                onWorkspaceMutated()
+            } catch {
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 

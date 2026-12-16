@@ -1979,9 +1979,8 @@ struct NativePDFPreview: View {
 
     private func handleMacRegionExcerpt(image: NSImage, pageNumber: Int) {
         isRegionExcerptMode = false
-        guard MacPDFRegionExcerptRenderer.persistAndInsert(image: image, pageNumber: pageNumber, pdfURL: url, root: root) else { return }
-        copiedRegionExcerpt = true
-        Task { try? await Task.sleep(for: .milliseconds(1200)); copiedRegionExcerpt = false }
+        let (pdfURL, workspaceRoot) = (url, root)
+        Task { guard await MacPDFRegionExcerptRenderer.persistAndInsertAsync(image: image, pageNumber: pageNumber, pdfURL: pdfURL, root: workspaceRoot) else { return }; copiedRegionExcerpt = true; try? await Task.sleep(for: .milliseconds(1200)); copiedRegionExcerpt = false }
     }
 
     private var unavailableView: some View {

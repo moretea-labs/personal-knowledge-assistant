@@ -262,7 +262,7 @@ struct SidebarShortNotesView: View {
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(theme.brandAccent)
                         }
-                        if entry.note.source == "voice" {
+                        if entry.note.source?.hasPrefix("voice") == true {
                             Image(systemName: "waveform")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.secondary)
@@ -379,41 +379,56 @@ struct SidebarShortNotesView: View {
     private func saveInlineShortNote() {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let root, !trimmed.isEmpty else { return }
-        do {
-            _ = try LeafspanShortNoteStore.createShortNote(
-                body: trimmed,
-                source: "macos",
-                workspaceRoot: root
-            )
-            composerText = ""
-            reloadNonce &+= 1
-            onWorkspaceMutated()
-            onShowMessage(isChinese ? "已保存短笔记" : "Saved Short Note")
-        } catch {
-            onShowMessage(error.localizedDescription)
+        composerText = ""
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.createShortNote(
+                        body: trimmed,
+                        source: "macos",
+                        workspaceRoot: root
+                    )
+                }.value
+                reloadNonce &+= 1
+                onWorkspaceMutated()
+                onShowMessage(isChinese ? "已保存短笔记" : "Saved Short Note")
+            } catch {
+                composerText = trimmed
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 
     private func togglePin(_ entry: LeafspanShortNoteStore.Entry) {
-        do {
-            let pinned = try LeafspanShortNoteStore.togglePin(at: entry.url)
-            reloadNonce &+= 1
-            onShowMessage(pinned ? (isChinese ? "已置顶" : "Pinned") : (isChinese ? "已取消置顶" : "Unpinned"))
-        } catch {
-            onShowMessage(error.localizedDescription)
+        let url = entry.url
+        Task {
+            do {
+                let pinned = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.togglePin(at: url)
+                }.value
+                reloadNonce &+= 1
+                onShowMessage(pinned ? (isChinese ? "已置顶" : "Pinned") : (isChinese ? "已取消置顶" : "Unpinned"))
+            } catch {
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 
     private func promoteToLongNote(_ entry: LeafspanShortNoteStore.Entry) {
         guard let root else { return }
-        do {
-            let newURL = try LeafspanShortNoteStore.promoteToLongNote(at: entry.url, workspaceRoot: root)
-            reloadNonce &+= 1
-            onWorkspaceMutated()
-            onOpenFile(newURL)
-            onShowMessage(isChinese ? "已转为长笔记" : "Promoted to Long Note")
-        } catch {
-            onShowMessage(error.localizedDescription)
+        let url = entry.url
+        Task {
+            do {
+                let newURL = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.promoteToLongNote(at: url, workspaceRoot: root)
+                }.value
+                reloadNonce &+= 1
+                onWorkspaceMutated()
+                onOpenFile(newURL)
+                onShowMessage(isChinese ? "已转为长笔记" : "Promoted to Long Note")
+            } catch {
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 
@@ -424,47 +439,61 @@ struct SidebarShortNotesView: View {
             .filter { mergeSelection.contains($0.standardizedFileURL) }
         guard selectedURLs.count >= 2 else { return }
         let defaultTitle = isChinese ? "短笔记汇编" : "Short Notes Synthesis"
-        do {
-            let mergedURL = try LeafspanShortNoteStore.mergeToLongNote(
-                urls: selectedURLs,
-                title: defaultTitle,
-                workspaceRoot: root,
-                removeOriginals: false
-            )
-            mergeSelection.removeAll()
-            isSelectingForMerge = false
-            reloadNonce &+= 1
-            onWorkspaceMutated()
-            onOpenFile(mergedURL)
-            onShowMessage(isChinese ? "已合并为长笔记" : "Merged into Long Note")
-        } catch {
-            onShowMessage(error.localizedDescription)
+        Task {
+            do {
+                let mergedURL = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.mergeToLongNote(
+                        urls: selectedURLs,
+                        title: defaultTitle,
+                        workspaceRoot: root,
+                        removeOriginals: false
+                    )
+                }.value
+                mergeSelection.removeAll()
+                isSelectingForMerge = false
+                reloadNonce &+= 1
+                onWorkspaceMutated()
+                onOpenFile(mergedURL)
+                onShowMessage(isChinese ? "已合并为长笔记" : "Merged into Long Note")
+            } catch {
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 
     private func deleteShortNote(_ entry: LeafspanShortNoteStore.Entry) {
-        do {
-            try FileManager.default.trashItem(at: entry.url, resultingItemURL: nil)
-            mergeSelection.remove(entry.url.standardizedFileURL)
-            reloadNonce &+= 1
-            onWorkspaceMutated()
-            onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
-        } catch {
-            onShowMessage(error.localizedDescription)
+        let url = entry.url
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                }.value
+                mergeSelection.remove(url.standardizedFileURL)
+                reloadNonce &+= 1
+                onWorkspaceMutated()
+                onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
+            } catch {
+                onShowMessage(error.localizedDescription)
+            }
         }
     }
 
     private func migrateLegacyQuickCapture() {
         guard let root else { return }
-        do {
-            let count = try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
-            if count > 0 {
-                reloadNonce &+= 1
-                onWorkspaceMutated()
-                onShowMessage(isChinese ? "已迁移 \(count) 条短笔记" : "Migrated \(count) short notes")
+        Task {
+            do {
+                let count = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
+                }.value
+                if count > 0 {
+                    showsLegacyMigrationBanner = false
+                    reloadNonce &+= 1
+                    onWorkspaceMutated()
+                    onShowMessage(isChinese ? "已迁移 \(count) 条短笔记" : "Migrated \(count) short notes")
+                }
+            } catch {
+                onShowMessage(error.localizedDescription)
             }
-        } catch {
-            onShowMessage(error.localizedDescription)
         }
     }
 
