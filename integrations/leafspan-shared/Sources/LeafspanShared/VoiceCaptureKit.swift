@@ -283,11 +283,14 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
                 return
             }
             inputNode.removeTap(onBus: 0)
+            let levelThrottle = AudioLevelThrottle(minInterval: 0.06)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { [weak self] buffer, _ in
                 request.append(buffer)
+                guard levelThrottle.shouldEmit() else { return }
                 let level = Self.computeNormalizedLevel(from: buffer)
                 Task { @MainActor [weak self] in
-                    self?.audioLevel = level
+                    guard let self, self.sessionToken == activeToken, self.isRecording else { return }
+                    self.audioLevel = level
                 }
             }
 
@@ -379,6 +382,25 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         }
         let rms = sqrt(sum / Float(frameLength))
         return CGFloat(min(max(rms * 8.5, 0), 1))
+    }
+
+    private final class AudioLevelThrottle: @unchecked Sendable {
+        private let lock = NSLock()
+        private let minInterval: CFAbsoluteTime
+        private var lastEmit: CFAbsoluteTime = 0
+
+        init(minInterval: CFAbsoluteTime) {
+            self.minInterval = minInterval
+        }
+
+        func shouldEmit() -> Bool {
+            let now = CFAbsoluteTimeGetCurrent()
+            lock.lock()
+            defer { lock.unlock() }
+            guard now - lastEmit >= minInterval else { return false }
+            lastEmit = now
+            return true
+        }
     }
 }
 #endif
