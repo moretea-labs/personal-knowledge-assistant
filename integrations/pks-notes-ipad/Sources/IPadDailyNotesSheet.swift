@@ -177,9 +177,13 @@ struct IPadDailyNotesSheet: View {
     private func openTodayNote() {
         guard let root = workspace.root else { return }
         let preferChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-        if let result = try? LeafspanDailyNotesStore.openOrCreateDailyNote(
-            for: Date(), in: root, preferChinese: preferChinese, carryOverUnfinishedTasks: true
-        ) {
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                try? LeafspanDailyNotesStore.openOrCreateDailyNote(
+                    for: Date(), in: root, preferChinese: preferChinese, carryOverUnfinishedTasks: true
+                )
+            }.value
+            guard let result else { return }
             if result.created { workspace.refresh(selecting: result.url) }
             openURL(result.url)
         }
@@ -192,9 +196,14 @@ struct IPadDailyNotesSheet: View {
     }
 
     private func toggleTask(_ task: LeafspanWorkspaceTask) {
-        if (try? LeafspanDailyNotesStore.toggleTask(task)) != nil {
-            reload()
-            workspace.refresh()
+        Task {
+            let toggled = await Task.detached(priority: .userInitiated) {
+                (try? LeafspanDailyNotesStore.toggleTask(task)) != nil
+            }.value
+            if toggled {
+                reload()
+                workspace.refresh()
+            }
         }
     }
 
