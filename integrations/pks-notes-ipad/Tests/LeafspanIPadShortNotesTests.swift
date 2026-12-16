@@ -99,4 +99,48 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             XCTAssertTrue(content.contains("# Named Note"))
         }
     }
+
+    func testLiveDocumentSegmentSplittingPreservesTextAndRichBlocks() {
+        let markdown = """
+        # Architecture
+
+        Intro paragraph.
+
+        ```mermaid
+        flowchart LR
+            A --> B
+        ```
+
+        Middle note.
+
+        $$
+        E = mc^2
+        $$
+
+        | Key | Value |
+        | --- | --- |
+        | A   | 1     |
+        """
+        let richBlocks = LeafspanLiveMarkdownEngine.parse(markdown).richBlocks
+        XCTAssertEqual(richBlocks.count, 3)
+
+        let segments = LeafspanLiveDocumentSegment.split(text: markdown, richBlocks: richBlocks)
+        let richCount = segments.filter {
+            if case .rich = $0 { return true }
+            return false
+        }.count
+        XCTAssertEqual(richCount, 3)
+
+        // Reconstructing all segments verbatim must equal the original markdown string
+        let ns = markdown as NSString
+        let rebuilt = segments.map { segment -> String in
+            switch segment {
+            case .text(_, _, let content):
+                return content
+            case .rich(let block):
+                return ns.substring(with: block.range)
+            }
+        }.joined()
+        XCTAssertEqual(rebuilt, markdown)
+    }
 }
