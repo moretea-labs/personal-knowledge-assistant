@@ -482,13 +482,13 @@ private struct IPadMarkdownTableCard: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
+            Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
                         Text(header)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
-                            .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
+                            .frame(minWidth: 96, maxWidth: 260, alignment: .leading)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                     }
@@ -496,17 +496,17 @@ private struct IPadMarkdownTableCard: View {
                 .background(appearance.theme.surface)
 
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
-                    Rectangle()
-                        .fill(appearance.theme.hairline)
-                        .frame(height: 0.5)
+                    Divider()
+                        .overlay(appearance.theme.hairline)
+                        .gridCellUnsizedAxes(.horizontal)
 
-                    HStack(spacing: 0) {
+                    GridRow {
                         ForEach(0..<headers.count, id: \.self) { colIndex in
                             let value = colIndex < row.count ? row[colIndex] : ""
                             Text(value)
                                 .font(.subheadline)
                                 .foregroundStyle(appearance.theme.ink)
-                                .frame(minWidth: 120, maxWidth: 260, alignment: .leading)
+                                .frame(minWidth: 96, maxWidth: 260, alignment: .leading)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
                         }
