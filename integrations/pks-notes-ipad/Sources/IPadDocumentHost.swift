@@ -177,6 +177,26 @@ struct IPadDocumentHost: View {
             )
             .environmentObject(appearance)
         }
+        .sheet(
+            isPresented: Binding(
+                get: { horizontalSizeClass == .compact && showsAppearancePopover },
+                set: { showsAppearancePopover = $0 }
+            )
+        ) {
+            NavigationStack {
+                IPadAppearancePopover()
+                    .environmentObject(appearance)
+                    .environmentObject(platform)
+                    .navigationTitle(String(localized: "Appearance"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(String(localized: "Done")) { showsAppearancePopover = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showingProPaywall) {
             IPadProPaywallView()
                 .environmentObject(purchases)
@@ -388,6 +408,14 @@ struct IPadDocumentHost: View {
                         }
 
                         Divider()
+
+                        if horizontalSizeClass == .compact {
+                            Button {
+                                showsAppearancePopover = true
+                            } label: {
+                                Label(String(localized: "Appearance…"), systemImage: "textformat.size")
+                            }
+                        }
 
                         Button {
                             platform.requestSettings()

@@ -248,6 +248,7 @@ enum IPadReadingFontStyle: String, CaseIterable, Identifiable {
 }
 
 enum IPadReadingScale: String, CaseIterable, Identifiable {
+    case small
     case compact
     case comfortable
     case large
@@ -256,6 +257,7 @@ enum IPadReadingScale: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .small: String(localized: "Small")
         case .compact: String(localized: "Compact")
         case .comfortable: String(localized: "Comfortable")
         case .large: String(localized: "Large")
@@ -264,7 +266,8 @@ enum IPadReadingScale: String, CaseIterable, Identifiable {
 
     var bodyPointSize: CGFloat {
         switch self {
-        case .compact: 15.5
+        case .small: 13.5
+        case .compact: 15.0
         case .comfortable: 17.0
         case .large: 19.0
         }
@@ -272,6 +275,7 @@ enum IPadReadingScale: String, CaseIterable, Identifiable {
 
     var lineSpacing: CGFloat {
         switch self {
+        case .small: 4.5
         case .compact: 5.5
         case .comfortable: 7.0
         case .large: 8.5
@@ -280,6 +284,7 @@ enum IPadReadingScale: String, CaseIterable, Identifiable {
 
     var maxReadingWidth: CGFloat {
         switch self {
+        case .small: 700
         case .compact: 720
         case .comfortable: 740
         case .large: 780
