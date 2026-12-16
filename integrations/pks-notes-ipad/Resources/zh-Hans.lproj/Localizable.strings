@@ -550,6 +550,7 @@
 "Quick Short Note" = "快速短笔记";
 "Recording" = "录音中";
 "Saved Short Note" = "已保存短笔记";
+"Saved Note" = "已保存笔记";
 "Short Notes" = "短笔记";
 "Speech recognition is currently unavailable. Check network or language settings." = "语音识别当前不可用，请检查网络或语言设置。";
 "Speech recognition is not authorized." = "语音识别未获授权。";

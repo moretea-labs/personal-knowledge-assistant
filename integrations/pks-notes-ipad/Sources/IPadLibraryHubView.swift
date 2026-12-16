@@ -33,6 +33,7 @@ struct IPadLibraryHubView: View {
     @State private var selectedDocumentIDs: Set<String> = []
     @State private var showsBatchDeleteAlert = false
     @State private var shelfToastMessage: String?
+    @State private var shelfToastTask: Task<Void, Never>?
     @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
     @AppStorage("leafspan.ipad.librarySortOrder") private var sortOrderRaw = IPadLibrarySortOrder.name.rawValue
 
@@ -106,16 +107,12 @@ struct IPadLibraryHubView: View {
     }
 
     private func showShelfToast(_ message: String) {
-        withAnimation(.easeInOut(duration: 0.18)) {
-            shelfToastMessage = message
-        }
-        Task { @MainActor in
+        shelfToastTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.18)) { shelfToastMessage = message }
+        shelfToastTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.2))
-            if shelfToastMessage == message {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    shelfToastMessage = nil
-                }
-            }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.2)) { shelfToastMessage = nil }
         }
     }
 
@@ -290,8 +287,7 @@ struct IPadLibraryHubView: View {
                             )
                             let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
                             workspace.refresh(selecting: openAfterSave ? result.url : nil)
-                            if result.isShortNote { workspace.refreshShortNotes() }
-                            if openAfterSave { onOpenDocument(doc) } else { showShelfToast(String(localized: "Saved Short Note")) }
+                            if openAfterSave { onOpenDocument(doc) } else { showShelfToast(result.isShortNote ? String(localized: "Saved Short Note") : String(localized: "Saved Note")) }
                         } catch { workspace.errorMessage = error.localizedDescription }
                     }
                 }
@@ -337,11 +333,12 @@ struct IPadLibraryHubView: View {
             searchVisibleLimit = 20
             if isSelecting { exitSelectionMode() }
         }
-        .onChange(of: workspace.libraryRevision) { _, _ in
+        .onChange(of: cachedDisplayedItems) { _, items in
             if !selectedDocumentIDs.isEmpty {
-                let validIDs = Set(cachedDisplayedItems.map(\.id))
-                selectedDocumentIDs.formIntersection(validIDs)
+                selectedDocumentIDs.formIntersection(Set(items.map(\.id)))
             }
+        }
+        .onChange(of: workspace.libraryRevision) { _, _ in
             guard !folderStack.isEmpty else { return }
             let reconciled = folderStack.compactMap { workspace.document(withID: $0.id) }
             if reconciled != folderStack {
