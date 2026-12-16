@@ -611,3 +611,4 @@
 "Copied dictation summary with page link" = "已复制语音总结及页码链接";
 "Box excerpt saved & link copied" = "已保存区域摘录并复制页码链接";
 "Copied task with page backlink" = "已复制待办及页码回链";
+"This file changed on disk, so your edits were saved as a conflict copy: %@." = "磁盘上的文件已发生变更，你的编辑已另存为冲突副本：%@。";

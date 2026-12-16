@@ -371,7 +371,7 @@ struct MarkdownFilePreview: View {
             Button(String(localized: "OK"), role: .cancel) {}
         } message: {
             if let conflictCopyFilename {
-                Text("This file changed on disk, so your edits were saved as a conflict copy: \(conflictCopyFilename).")
+                Text(String(format: String(localized: "This file changed on disk, so your edits were saved as a conflict copy: %@."), conflictCopyFilename))
             }
         }
         .focusedSceneValue(
