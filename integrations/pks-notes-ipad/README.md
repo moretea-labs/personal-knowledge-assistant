@@ -1,5 +1,7 @@
 # Leafspan iPad
 
+Maintain the shared App Store name, subtitle and iPadOS keywords in [App Store metadata](../pks-notes-macos/APPSTORE_METADATA.md).
+
 The iPad host uses the shared package at ../leafspan-shared and is generated from project.yml with XcodeGen.
 
 ## Physical iPad build and launch

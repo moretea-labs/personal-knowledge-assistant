@@ -1,6 +1,6 @@
 # Leafspan — App Store Connect Metadata Draft
 
-This file is the submission-copy authority for the first macOS App Store release. Keep it synchronized with the shipped feature set. Do not put a fixed Pro price in metadata; StoreKit/App Store Connect owns storefront pricing.
+This file owns shared App Store names and subtitles for iPad and Mac, platform-specific keywords, and the macOS submission copy. The 2026-12-17 search fields are candidates pending App Store Connect review. Keep it synchronized with the shipped feature set. Do not put a fixed Pro price in metadata; StoreKit/App Store Connect owns storefront pricing.
 
 ## App identity
 
@@ -49,6 +49,10 @@ Do not invent placeholders in App Store Connect.
 
 ## en-US
 
+### App Name
+
+Leafspan: PDF Notes & Markup
+
 ### Subtitle
 
 Local Markdown & Mind Maps
@@ -75,7 +79,13 @@ Your existing Markdown and PDF files remain accessible and editable even if a Pr
 
 ### Keywords
 
-markdown,notes,knowledge,mind map,outline,pdf,wiki,backlinks,local files
+**macOS**
+
+annotate,reader,highlight,research,study,outline,editor,offline,writing,backlinks,wiki,knowledge
+
+**iPadOS**
+
+annotate,reader,highlight,research,study,outline,editor,offline,writing,backlinks,sketch,knowledge
 
 ### Promotional text draft
 
@@ -85,11 +95,11 @@ Own your notes as plain Markdown. Edit locally, visualize outlines as mind maps,
 
 ### App Name
 
-Leafspan
+Leafspan - PDF批注与阅读笔记
 
 ### Subtitle
 
-本地 Markdown 与思维导图
+Markdown 编辑器与思维导图
 
 ### Description
 
@@ -113,7 +123,13 @@ Leafspan Pro 为一次性 App 内购买，解锁高级知识功能：
 
 ### Keywords
 
-Markdown,笔记,知识库,思维导图,大纲,PDF,双链,反向链接,本地文件
+**macOS**
+
+文献阅读,论文,摘录,高亮,离线,双向链接,知识管理,本地文件,大纲,读书笔记
+
+**iPadOS**
+
+文献阅读,论文,摘录,高亮,手写,双向链接,知识管理,本地文件,大纲,读书笔记
 
 ### Promotional text draft
 
