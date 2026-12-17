@@ -140,6 +140,7 @@ struct LocalRelationshipGraphView: View {
             }
             .buttonStyle(.plain)
             .help(isChinese ? "搜索定位工作区文档" : "Locate document in workspace")
+            .accessibilityLabel(isChinese ? "搜索定位工作区文档" : "Locate document in workspace")
             .accessibilityIdentifier("pks-inspector-graph-locate")
 
             Text(isChinese ? "\(neighborCount) 个关联" : "\(neighborCount) linked")
