@@ -1298,6 +1298,8 @@ struct LeafnoteCanvasView: View {
             }
             .buttonStyle(.plain)
             .help(language.text("More shapes"))
+            .accessibilityLabel(language.text("More shapes"))
+            .accessibilityIdentifier("leafspan.canvas.dock.moreShapes")
 
             if activeNodes.count >= 2 {
                 Divider().frame(height: 18).padding(.horizontal, 3)
@@ -1311,6 +1313,8 @@ struct LeafnoteCanvasView: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Auto-arrange flowchart nodes into clean layers"))
+                .accessibilityLabel(language.text("Auto-arrange flowchart nodes into clean layers"))
+                .accessibilityIdentifier("leafspan.canvas.dock.autoArrange")
             }
         }
         .padding(.horizontal, 10)
@@ -1340,6 +1344,9 @@ struct LeafnoteCanvasView: View {
         }
         .buttonStyle(.plain)
         .help(label)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("leafspan.canvas.dock.tool.\(icon)")
     }
 
     private func clearDockDragState() {
@@ -2126,6 +2133,8 @@ struct LeafnoteCanvasView: View {
                     }
                     .buttonStyle(.plain)
                     .help(language.text("Edit, reverse, or delete connector"))
+                    .accessibilityLabel(language.text("Edit, reverse, or delete connector"))
+                    .accessibilityIdentifier("leafspan.canvas.connector.edit.\(conn.id)")
                     .position(x: mid.x, y: mid.y)
 
                     // Attach popover BEFORE .position so NSPopover anchors to the 20x20
