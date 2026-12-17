@@ -68,6 +68,7 @@ struct IPadWikiLinkSuggestionBar: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.wikilink.suggestion.\(candidate.id)")
                     }
                 }
                 .padding(.horizontal, 4)

@@ -428,6 +428,7 @@ struct PDFFilePreview: View {
                     pdfReloadToken &+= 1
                 }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("leafspan.pdf.error.refresh")
             }
         } else {
             ProgressView().controlSize(.large)

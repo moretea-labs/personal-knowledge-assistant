@@ -588,5 +588,7 @@ struct IPadHandwrittenModePill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("leafspan.ink.mode.\(symbol)")
     }
 }
