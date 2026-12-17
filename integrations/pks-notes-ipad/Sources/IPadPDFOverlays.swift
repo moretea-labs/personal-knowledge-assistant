@@ -71,6 +71,7 @@ struct IPadPDFInkToolbar: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityIdentifier("leafspan.pdf.ink.tool.\(String(describing: target))")
     }
 
     private var colorSwatchGroup: some View {
@@ -121,6 +122,7 @@ struct IPadPDFInkToolbar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Draw with Finger"))
+                .accessibilityIdentifier("leafspan.pdf.ink.pencilOnly")
             }
 
             Button(action: onUndo) {
@@ -133,6 +135,7 @@ struct IPadPDFInkToolbar: View {
             .disabled(!canUndo)
             .conditionalKeyboardShortcut(isPDFPaneActive, "z", modifiers: .command)
             .accessibilityLabel(String(localized: "Undo"))
+            .accessibilityIdentifier("leafspan.pdf.ink.undo")
 
             Button(action: onRedo) {
                 Image(systemName: "arrow.uturn.forward")
@@ -144,6 +147,7 @@ struct IPadPDFInkToolbar: View {
             .disabled(!canRedo)
             .conditionalKeyboardShortcut(isPDFPaneActive, "z", modifiers: [.command, .shift])
             .accessibilityLabel(String(localized: "Redo"))
+            .accessibilityIdentifier("leafspan.pdf.ink.redo")
 
             Button(action: onClearPageInk) {
                 Image(systemName: "trash")
@@ -153,6 +157,7 @@ struct IPadPDFInkToolbar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Clear Page Ink"))
+            .accessibilityIdentifier("leafspan.pdf.ink.clear")
 
             Button(action: onDone) {
                 Text(String(localized: "Done"))
@@ -164,6 +169,7 @@ struct IPadPDFInkToolbar: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("leafspan.pdf.ink.done")
         }
     }
 }
@@ -274,6 +280,7 @@ struct IPadPDFSelectedAnnotationBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Edit Note"))
+            .accessibilityIdentifier("leafspan.pdf.selection.editNote")
         }
     }
 
@@ -290,6 +297,7 @@ struct IPadPDFSelectedAnnotationBar: View {
             .buttonStyle(.plain)
             .draggable(citationText)
             .accessibilityLabel(String(localized: "Quote to Note"))
+            .accessibilityIdentifier("leafspan.pdf.selection.quote")
 
             Button(action: onCopyExcerpt) {
                 Image(systemName: "doc.on.doc")
@@ -299,6 +307,7 @@ struct IPadPDFSelectedAnnotationBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Copy"))
+            .accessibilityIdentifier("leafspan.pdf.selection.copy")
         }
     }
 
@@ -313,6 +322,7 @@ struct IPadPDFSelectedAnnotationBar: View {
                     .background(Capsule(style: .continuous).fill(Color.red.opacity(0.11)))
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.pdf.selection.remove")
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
@@ -322,6 +332,7 @@ struct IPadPDFSelectedAnnotationBar: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("leafspan.pdf.selection.dismiss")
         }
     }
 }
@@ -344,6 +355,7 @@ struct IPadPDFStatusToast: View {
                         .foregroundStyle(theme.accent)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.pdf.toast.undo")
             }
         }
         .padding(.horizontal, 14)
