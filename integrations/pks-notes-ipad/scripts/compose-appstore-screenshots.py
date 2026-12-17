@@ -252,91 +252,65 @@ SPECS = {
     "en-US": [
         ("03_pdf_study_split.png", "01_pdf_study_split.png", {
             **LIGHT_SKY,
-            "badge": "PDF NOTES & MARKUP",
+            "badge": "PDF READING & NOTES",
             "title": "Read PDFs & Take Notes Side by Side",
-            "subtitle": "Highlight key passages and capture thoughts in one view",
+            "subtitle": "Highlight key passages and jot ideas right next to the page",
         }),
-        ("05_editable_mind_maps_pro.png", "02_editable_mind_maps_pro.png", {
+        ("05_editable_mind_maps_pro.png", "02_editable_mind_maps.png", {
             **LIGHT_PAPER,
-            "badge": "EDITABLE MIND MAPS · LEAFSPAN PRO",
-            "title": "Turn Your Notes Into Clear Mind Maps",
-            "subtitle": "See the big picture and reorganize ideas visually",
+            "badge": "EDITABLE MIND MAPS",
+            "title": "Turn Notes Into Clear Mind Maps",
+            "subtitle": "See the big picture at a glance and drag ideas into place",
         }),
-        ("01_library_workspace.png", "03_local_markdown_workspace.png", {
+        ("04_apple_pencil_handwritten.png", "03_apple_pencil_notes.png", {
             **LIGHT_WARM,
-            "badge": "CLEAN NOTES & FAST SEARCH",
-            "title": "Write Clean Notes, Find Anything Fast",
-            "subtitle": "Organize daily notes and long-form writing in your own library",
+            "badge": "APPLE PENCIL & SKETCH",
+            "title": "Handwrite & Sketch Just Like Paper",
+            "subtitle": "Jot freely on paged paper and sketch clean diagrams anytime",
         }),
-        ("02_markdown_editorial_reader.png", "04_markdown_editorial_reader.png", {
+        ("01_library_workspace.png", "04_clean_notes_library.png", {
+            **LIGHT_WARM,
+            "badge": "CLEAN NOTES & SEARCH",
+            "title": "Write Clearly, Find Anything Fast",
+            "subtitle": "Keep drafts organized on your iPad, offline with no account",
+        }),
+        ("02_markdown_editorial_reader.png", "05_effortless_formatting.png", {
             **LIGHT_PAPER,
-            "badge": "EDITORIAL MARKDOWN",
-            "title": "Rich Markdown, Math & Mermaid",
-            "subtitle": "Clean reading typography with live Mermaid diagrams, KaTeX equations, and outlines.",
-        }),
-        ("04_apple_pencil_handwritten.png", "05_apple_pencil_handwritten.png", {
-            **LIGHT_WARM,
-            "badge": "APPLE PENCIL & DIAGRAMS",
-            "title": "Sketch Freely on Paged Paper",
-            "subtitle": "Combine PencilKit handwriting with structured flowchart shapes in portable .leafnote files.",
-        }),
-        ("06_quick_open_dark_mode.png", "06_quick_open_dark_mode.png", {
-            **DARK_FOREST,
-            "badge": "REFINED DARK MODE · OFFLINE",
-            "title": "Calm Focus, Day or Night",
-            "subtitle": "A refined dark workspace for late-night reading—no account, no cloud lock-in, works offline.",
-        }),
-        ("07_landscape_split_studio.png", "07_landscape_split_studio.png", {
-            **LIGHT_SKY,
-            "orientation": "landscape",
-            "badge": "LANDSCAPE SPLIT STUDIO",
-            "title": "Write & Preview Side by Side",
-            "subtitle": "Full-width iPad landscape split view—edit Markdown on the left, see live Mermaid & math on the right.",
+            "badge": "EFFORTLESS LAYOUT",
+            "title": "Reports, Math & Charts Stay Neat",
+            "subtitle": "Write freely while outlines, equations, and charts stay tidy",
         }),
     ],
     "zh-Hans": [
         ("03_pdf_study_split.png", "01_pdf_study_split.png", {
             **LIGHT_SKY,
-            "badge": "PDF 批注与阅读笔记",
+            "badge": "PDF 阅读与批注",
             "title": "边读 PDF 边记笔记，重点随手收",
-            "subtitle": "看论文、读资料划词即摘录，灵感随时记在旁边",
+            "subtitle": "看论文、读资料划重点，想法直接记在旁边",
         }),
-        ("05_editable_mind_maps_pro.png", "02_editable_mind_maps_pro.png", {
+        ("05_editable_mind_maps_pro.png", "02_editable_mind_maps.png", {
             **LIGHT_PAPER,
-            "badge": "可编辑思维导图 · LEAFSPAN PRO",
+            "badge": "可编辑思维导图",
             "title": "笔记一键变导图，思路瞬间理清",
-            "subtitle": "写完大纲自动长出导图，拖拽节点就能重排想法",
+            "subtitle": "写完大纲自动生成导图，拖拽节点就能重排想法",
         }),
-        ("01_library_workspace.png", "03_local_markdown_workspace.png", {
+        ("04_apple_pencil_handwritten.png", "03_apple_pencil_notes.png", {
             **LIGHT_WARM,
-            "badge": "清爽笔记 · 本地归档",
-            "title": "清爽记笔记，写完随时找得到",
-            "subtitle": "长文写作、日常归档全在一处，所有笔记长久留存",
+            "badge": "APPLE PENCIL 手写",
+            "title": "提笔手写圈画，像在纸上一样自然",
+            "subtitle": "多页纸张随心涂画，顺手画出流程框图理清方案",
         }),
-        ("02_markdown_editorial_reader.png", "04_markdown_editorial_reader.png", {
+        ("01_library_workspace.png", "04_clean_notes_library.png", {
+            **LIGHT_WARM,
+            "badge": "清爽笔记 · 本地留存",
+            "title": "清爽记笔记，千篇一秒找得到",
+            "subtitle": "日常灵感与长文安心留在本地，纯离线、免账号",
+        }),
+        ("02_markdown_editorial_reader.png", "05_effortless_formatting.png", {
             **LIGHT_PAPER,
-            "badge": "出版级 MARKDOWN 阅读与写作",
-            "title": "富文本排版、图表与数学公式",
-            "subtitle": "原生渲染 Mermaid 流程图、KaTeX 数学公式与代码块，专注沉浸阅读",
-        }),
-        ("04_apple_pencil_handwritten.png", "05_apple_pencil_handwritten.png", {
-            **LIGHT_WARM,
-            "badge": "APPLE PENCIL 手写与流程图",
-            "title": "自由墨迹，结合结构化流程图",
-            "subtitle": "在 .leafnote 多页画布中畅快书写，一键插入节点与连线梳理思路",
-        }),
-        ("06_quick_open_dark_mode.png", "06_quick_open_dark_mode.png", {
-            **DARK_FOREST,
-            "badge": "护眼深色模式 · 纯离线",
-            "title": "昼夜专注，沉浸本地知识库",
-            "subtitle": "精致暗色主题护眼舒适，零账号、无云端锁定，纯离线随时安心创作",
-        }),
-        ("07_landscape_split_studio.png", "07_landscape_split_studio.png", {
-            **LIGHT_SKY,
-            "orientation": "landscape",
-            "badge": "横屏双栏分屏工作室",
-            "title": "横屏分屏，边写边看实时预览",
-            "subtitle": "充分释放 iPad 横屏大视野，左侧专注编写 Markdown，右侧实时渲染图表与数学公式",
+            "badge": "自动排版 · 公式与图表",
+            "title": "写报告做公式图表，排版自动好看",
+            "subtitle": "专注写内容，章节目录、数学公式与流程图自动呈现",
         }),
     ],
 }
