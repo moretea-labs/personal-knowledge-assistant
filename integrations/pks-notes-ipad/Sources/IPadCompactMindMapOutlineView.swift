@@ -40,6 +40,8 @@ struct IPadCompactMindMapOutlineView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(isCollapsed ? String(localized: "Expand") : String(localized: "Collapse"))
+                        .accessibilityIdentifier("leafspan.mindmap.outline.toggle.\(node.id)")
                     } else {
                         Circle()
                             .fill(node.depth == 0 ? theme.accent : Color.secondary.opacity(0.45))

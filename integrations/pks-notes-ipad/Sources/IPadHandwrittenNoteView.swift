@@ -963,6 +963,8 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex <= 0)
+                    .accessibilityLabel(String(localized: "Previous Page"))
+                    .accessibilityIdentifier("leafspan.handwritten.prevPage")
 
                     Button {
                         showsPagesPopover.toggle()
@@ -995,6 +997,8 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex + 1 >= activePageCount)
+                    .accessibilityLabel(String(localized: "Next Page"))
+                    .accessibilityIdentifier("leafspan.handwritten.nextPage")
 
                     if !isReadOnly {
                         dividerBar

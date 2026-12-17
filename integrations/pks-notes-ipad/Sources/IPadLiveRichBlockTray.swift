@@ -671,6 +671,8 @@ struct IPadTableEditorSheet: View {
                                     .font(.system(size: 13))
                                     .foregroundStyle(.secondary)
                             }
+                            .accessibilityLabel(String(localized: "Delete Row"))
+                            .accessibilityIdentifier("leafspan.tableEditor.removeRow.\(rowIdx)")
                         }
                     }
 

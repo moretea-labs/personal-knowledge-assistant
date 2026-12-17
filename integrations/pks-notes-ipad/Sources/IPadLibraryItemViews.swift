@@ -597,6 +597,8 @@ struct IPadFileTagEditorSheet: View {
                                         .font(.caption)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(String(localized: "Remove Tag"))
+                                .accessibilityIdentifier("leafspan.tagEditor.remove.\(tag)")
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)

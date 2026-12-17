@@ -335,6 +335,7 @@ struct IPadPDFSelectedAnnotationBar: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
+            .accessibilityLabel(String(localized: "Dismiss"))
             .accessibilityIdentifier("leafspan.pdf.selection.dismiss")
         }
     }
