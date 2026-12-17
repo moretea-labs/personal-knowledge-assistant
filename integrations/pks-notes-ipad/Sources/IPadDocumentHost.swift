@@ -685,53 +685,58 @@ struct IPadDocumentHost: View {
         )
         .hoverEffect(.highlight)
         .contextMenu {
-            if tab.id != document?.id {
-                Button {
-                    isPDFStudyNoteActive = false
-                    foundation.activateCompanion(tab)
-                    activeCompanionPane = .companion
-                } label: {
-                    Label(String(localized: "Open in Split View"), systemImage: "rectangle.split.2x1")
-                }
-            }
+            openTabChipContextMenu(for: tab)
+        }
+    }
+
+    @ViewBuilder
+    private func openTabChipContextMenu(for tab: LeafspanDocument) -> some View {
+        if tab.id != document?.id {
             Button {
+                isPDFStudyNoteActive = false
+                foundation.activateCompanion(tab)
+                activeCompanionPane = .companion
+            } label: {
+                Label(String(localized: "Open in Split View"), systemImage: "rectangle.split.2x1")
+            }
+        }
+        Button {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                if foundation.interaction.companionDocumentID == tab.id {
+                    foundation.activateCompanion(nil)
+                }
+                workspace.closeTab(tab)
+            }
+        } label: {
+            Label(String(localized: "Close Tab"), systemImage: "xmark")
+        }
+        if workspace.openTabs.count > 1 {
+            Button {
+                let others = workspace.openTabs.filter { $0.id != tab.id }
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    if foundation.interaction.companionDocumentID == tab.id {
+                    if let compID = foundation.interaction.companionDocumentID, compID != tab.id {
                         foundation.activateCompanion(nil)
                     }
-                    workspace.closeTab(tab)
-                }
-            } label: {
-                Label(String(localized: "Close Tab"), systemImage: "xmark")
-            }
-            if workspace.openTabs.count > 1 {
-                Button {
-                    let others = workspace.openTabs.filter { $0.id != tab.id }
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                        if let compID = foundation.interaction.companionDocumentID, compID != tab.id {
-                            foundation.activateCompanion(nil)
-                        }
-                        workspace.selectedDocument = tab
-                        for other in others {
-                            workspace.closeTab(other)
-                        }
-                    }
-                } label: {
-                    Label(String(localized: "Close Other Tabs"), systemImage: "xmark.circle")
-                }
-            }
-            Divider()
-            Button(role: .destructive) {
-                let allTabs = workspace.openTabs
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    foundation.activateCompanion(nil)
-                    for item in allTabs {
-                        workspace.closeTab(item)
+                    workspace.selectedDocument = tab
+                    for other in others {
+                        workspace.closeTab(other)
                     }
                 }
             } label: {
-                Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
+                Label(String(localized: "Close Other Tabs"), systemImage: "xmark.circle")
             }
+        }
+        Divider()
+        Button(role: .destructive) {
+            let allTabs = workspace.openTabs
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                foundation.activateCompanion(nil)
+                for item in allTabs {
+                    workspace.closeTab(item)
+                }
+            }
+        } label: {
+            Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
         }
     }
 
