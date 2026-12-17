@@ -3007,10 +3007,7 @@ final class NotesModel: ObservableObject {
             let store = LeafspanInkPackageStore(rootURL: candidate)
             try await store.saveDocument(descriptor)
             let indexPatched = patchGlobalFileIndex { $0.adding([candidate]) }
-            scheduleFilesystemMutationRefresh(
-                parentFolders: [targetDir],
-                globalIndexHandled: indexPatched
-            )
+            scheduleFilesystemMutationRefresh(parentFolders: [targetDir], globalIndexHandled: indexPatched)
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             openFile(candidate)
             return candidate
@@ -3131,10 +3128,7 @@ final class NotesModel: ObservableObject {
             let indexPatched = patchGlobalFileIndex {
                 $0.adding([url] + createdAttachments.map(\.url))
             }
-            scheduleFilesystemMutationRefresh(
-                parentFolders: [folder],
-                globalIndexHandled: indexPatched
-            )
+            scheduleFilesystemMutationRefresh(parentFolders: [folder], globalIndexHandled: indexPatched)
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return true
         } catch {

@@ -1,7 +1,6 @@
 import AppKit
 import PDFKit
 import LeafspanShared
-import StoreKit
 import SwiftUI
 import UniformTypeIdentifiers
 import MarkdownUI
@@ -486,9 +485,6 @@ struct NotesWindow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openSettings) private var openSettings
     @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.requestReview) private var requestReview
-    @State private var hasCompletedInitialReviewLaunch = false
-    @State private var reviewPromptTask: Task<Void, Never>?
     @State private var mode: ReadingMode = DocumentReadingModeStore.defaultMode()
     @State private var workbenchState = DualPaneWorkbenchState()
     @State private var secondaryPane: SecondaryPaneContent?
@@ -1163,64 +1159,6 @@ struct NotesWindow: View {
         }
     }
 
-    private var isTextInputFirstResponder: Bool {
-        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-        return responder is NSTextView || responder is NSText
-    }
-
-    private var reviewPresentationReadiness: AppReviewPromptPolicy.PresentationReadiness {
-        AppReviewPromptPolicy.PresentationReadiness(
-            hasCompletedInitialLaunch: hasCompletedInitialReviewLaunch,
-            isActiveScene: controlActiveState == .key && NSApp.isActive,
-            hasLoadedWorkspace: model.root != nil,
-            isLoading: model.loadingNote || model.fileOperationInProgress != nil || loadedPDFIsDownloading,
-            hasError: model.message != nil,
-            isEditingOrTyping: editorFocused || documentTitleFocused || isTextInputFirstResponder,
-            hasPendingMutations: model.isDirty || model.autoSavePending || pdfCaptureTask != nil || mindMapImportTask != nil,
-            isPresentingAnotherFlow: showingCommandPalette
-                || showingQuickOpen
-                || showingHelpCenter
-                || showingProUpsell
-                || showingNewFolder
-                || showingRename
-                || showingVaultManager
-                || confirmingFolderTrash
-                || draftToDiscard != nil
-                || pdfCaptureRequest != nil
-                || linkRepairRequest != nil
-                || NSApp.keyWindow?.attachedSheet != nil
-                || NSApp.modalWindow != nil
-        )
-    }
-
-    private func scheduleReviewConsideration() {
-        reviewPromptTask?.cancel()
-        reviewPromptTask = Task { @MainActor in
-            await considerReviewAtNaturalPause()
-        }
-    }
-
-    private func considerReviewAtNaturalPause() async {
-        guard AppReviewPromptPolicy.shared.canRequestNow(when: reviewPresentationReadiness) else {
-            return
-        }
-
-        do {
-            try await Task.sleep(for: .seconds(2))
-        } catch {
-            return
-        }
-
-        guard !Task.isCancelled,
-              AppReviewPromptPolicy.shared.claimRequestIfEligible(
-                  when: reviewPresentationReadiness
-              ) else {
-            return
-        }
-
-        requestReview()
-    }
-
     var body: some View {
         workspaceDocumentEvents
         .sheet(isPresented: $showingCommandPalette) {
@@ -1276,24 +1214,10 @@ struct NotesWindow: View {
         } message: {
             Text(language.text("The folder and all of its contents will move to the macOS Trash, where they can be restored."))
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard controlActiveState == .key else { return }
-            if hasCompletedInitialReviewLaunch {
-                scheduleReviewConsideration()
-            } else {
-                hasCompletedInitialReviewLaunch = true
-            }
-        }
-        .onChange(of: editorFocused) { _, focused in
-            if focused {
-                reviewPromptTask?.cancel()
-            } else if hasCompletedInitialReviewLaunch {
-                scheduleReviewConsideration()
-            }
-        }
-        .onDisappear {
-            reviewPromptTask?.cancel()
-        }
+        .modifier(NotesReviewPromptModifier(editorFocused: editorFocused) { launched, active, typing in
+            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
+            return AppReviewPromptPolicy.PresentationReadiness(hasCompletedInitialLaunch: launched, isActiveScene: active, hasLoadedWorkspace: model.root != nil, isLoading: model.loadingNote || model.fileOperationInProgress != nil || loadedPDFIsDownloading, hasError: model.message != nil, isEditingOrTyping: editorFocused || documentTitleFocused || typing, hasPendingMutations: model.isDirty || model.autoSavePending || pdfCaptureTask != nil || mindMapImportTask != nil, isPresentingAnotherFlow: busy)
+        })
     }
 
     private var activeDocumentFileURL: URL? {

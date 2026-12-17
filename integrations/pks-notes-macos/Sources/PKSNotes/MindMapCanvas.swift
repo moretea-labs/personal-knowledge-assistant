@@ -185,13 +185,7 @@ struct MindMapCanvas: View {
         }
 
         if registerUndo {
-            registerMindMapUndo(
-                beforeSource: beforeSource,
-                afterSource: updated,
-                beforeSelectionID: beforeSelectionID,
-                afterSelectionID: afterSelectionID,
-                action: action
-            )
+            registerMindMapUndo(beforeSource: beforeSource, afterSource: updated, beforeSelectionID: beforeSelectionID, afterSelectionID: afterSelectionID, action: action)
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
         }
         selectionTargetsPendingProjection = false
