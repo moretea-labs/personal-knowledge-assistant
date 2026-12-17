@@ -242,6 +242,7 @@ struct IPadLeafnoteIntegrityBanner: View {
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
+                .accessibilityIdentifier("leafspan.handwritten.integrityBanner.refresh")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -285,6 +286,7 @@ struct IPadHandwrittenLoadStatusOverlay: View {
                     } actions: {
                         Button(String(localized: "Refresh"), action: onRefresh)
                             .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("leafspan.handwritten.loadError.refresh")
                     }
                 }
             } else if let report = integrityReport, !report.isComplete {

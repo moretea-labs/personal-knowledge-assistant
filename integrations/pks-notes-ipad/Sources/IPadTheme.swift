@@ -612,6 +612,7 @@ struct IPadAppearancePopover: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(scale.displayName)
                             .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("leafspan.appearance.readingScale.\(scale.rawValue)")
                         }
                     }
                     .padding(3)
@@ -667,6 +668,7 @@ struct IPadAppearancePopover: View {
                                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? appearance.theme.selectionFill : appearance.theme.surface))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("leafspan.appearance.communityTheme.\(community.id)")
                         }
                     }
                 }
@@ -689,6 +691,7 @@ struct IPadAppearancePopover: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.appearance.openSettings")
             }
             .padding(18)
         }
@@ -735,6 +738,7 @@ struct IPadAppearancePopover: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("leafspan.appearance.themePreset.\(preset.rawValue)")
     }
 }
 

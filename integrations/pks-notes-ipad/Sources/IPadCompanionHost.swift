@@ -82,6 +82,7 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                         .padding(.trailing, 16)
                         .padding(.bottom, 16)
                         .accessibilityLabel(String(localized: "Open Companion"))
+                        .accessibilityIdentifier("leafspan.companion.openDrawer")
                     }
                     .sheet(isPresented: $showsCompanionDrawer) {
                         NavigationStack {
@@ -93,6 +94,7 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                                         Button(String(localized: "Done")) {
                                             showsCompanionDrawer = false
                                         }
+                                        .accessibilityIdentifier("leafspan.companion.drawer.done")
                                     }
                                 }
                         }

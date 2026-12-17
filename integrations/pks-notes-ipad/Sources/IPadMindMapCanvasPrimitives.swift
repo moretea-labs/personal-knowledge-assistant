@@ -134,6 +134,7 @@ struct IPadMindMapNodeCardView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.mindmap.node.select.\(node.id)")
 
             if isParent {
                 Button(action: onToggleCollapse) {
@@ -149,6 +150,7 @@ struct IPadMindMapNodeCardView: View {
                         ? String(localized: "Expand Branch")
                         : String(localized: "Collapse Branch")
                 )
+                .accessibilityIdentifier("leafspan.mindmap.node.toggleCollapse.\(node.id)")
             }
         }
         .padding(.leading, isRoot ? 16 : 10)
