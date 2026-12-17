@@ -132,6 +132,7 @@ struct RelationshipRowButton: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.inspector.relationship.row.\(title)")
 
             if isHovered, let secondaryActionSymbol, let onSecondaryAction {
                 Button(action: onSecondaryAction) {
@@ -145,6 +146,8 @@ struct RelationshipRowButton: View {
                 }
                 .buttonStyle(.plain)
                 .help(secondaryActionHelp ?? "")
+                .accessibilityLabel(secondaryActionHelp ?? title)
+                .accessibilityIdentifier("leafspan.inspector.relationship.secondary.\(secondaryActionSymbol)")
                 .transition(.opacity)
             }
         }
