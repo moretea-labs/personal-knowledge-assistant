@@ -274,25 +274,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 self.isLoadingWorkspace = false
                 self.errorMessage = nil
             case .failure(let error):
-                self.isLoadingWorkspace = false
-                self.documents = []
-                self.flattenedOpenableDocuments = []
-                self.markdownDocuments = []
-                self.handwrittenDocuments = []
-                self.pdfDocuments = []
-                self.mindMapDocuments = []
-                self.allFolders = []
-                self.documentsByPath = [:]
-                self.workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
-                self.sectionCounts = SectionCounts(all: 0, markdown: 0, handwritten: 0, pdfs: 0, mindMaps: 0)
-                self.recentDocuments = []
-                self.favoriteDocuments = []
-                self.searchEntries = []
-                self.tagIndex = .empty
-                self.availableTemplates = []
-                self.searchResult = LeafspanWorkspaceSearch.Result()
-                self.libraryRevision &+= 1
-                self.errorMessage = error.localizedDescription
+                self.resetWorkspaceAfterScanFailure(error)
                 return
             }
 
@@ -314,59 +296,88 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             guard !Task.isCancelled, self.root == currentRoot else { return }
 
             if case .success(let summary) = fullOutcome {
-                let scanned = summary.scanned
-                let currentRootPath = currentRoot.standardizedFileURL.path
-                let rootPrefix = currentRootPath.hasSuffix("/") ? currentRootPath : currentRootPath + "/"
-                let validPaths = Set(summary.byPath.keys)
-                let prunedRecents = self.recentPaths.filter { path in
-                    !path.hasPrefix(rootPrefix) || validPaths.contains(path)
-                }
-                if prunedRecents != self.recentPaths {
-                    self.recentPaths = prunedRecents
-                    UserDefaults.standard.set(prunedRecents, forKey: "leafspan.ipad.recentDocuments")
-                }
+                self.applyFullScanSummary(summary, currentRoot: currentRoot, preferredPath: preferredPath)
+            }
+        }
+    }
 
-                self.applySummary(summary)
-                if let preferredPath {
-                    if let matched = summary.byPath[preferredPath],
-                       self.selectedDocument?.id != matched.id {
-                        self.selectedDocument = matched
-                    }
-                }
+    private func resetWorkspaceAfterScanFailure(_ error: Error) {
+        isLoadingWorkspace = false
+        documents = []
+        flattenedOpenableDocuments = []
+        markdownDocuments = []
+        handwrittenDocuments = []
+        pdfDocuments = []
+        mindMapDocuments = []
+        allFolders = []
+        documentsByPath = [:]
+        workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
+        sectionCounts = SectionCounts(all: 0, markdown: 0, handwritten: 0, pdfs: 0, mindMaps: 0)
+        recentDocuments = []
+        favoriteDocuments = []
+        searchEntries = []
+        tagIndex = .empty
+        availableTemplates = []
+        searchResult = LeafspanWorkspaceSearch.Result()
+        libraryRevision &+= 1
+        errorMessage = error.localizedDescription
+    }
 
-                let existingEntries = self.searchEntries
-                // Defer pinyin search index slightly so opening & rendering the first doc gets 100% CPU priority.
-                self.indexTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(900))
-                    guard !Task.isCancelled else { return }
-                    let indexWorker = Task.detached(priority: .background) {
-                        LeafspanWorkspaceSearchCache.shared.prune(underRoot: currentRootPath, keepingPaths: validPaths)
-                        IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
-                        let entries = LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
-                        let builtTagIndex = LeafspanTagIndex.build(from: scanned, root: currentRoot)
-                        let discoveredTemplates = LeafspanTemplateKit.discoverTemplates(in: currentRoot)
-                        let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: currentRoot)
-                        return (entries, builtTagIndex, discoveredTemplates, conflicts)
-                    }
-                    let (builtEntries, builtTagIndex, discoveredTemplates, detectedConflicts) = await withTaskCancellationHandler {
-                        await indexWorker.value
-                    } onCancel: {
-                        indexWorker.cancel()
-                    }
-                    guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-                    self.searchEntries = builtEntries
-                    if self.tagIndex != builtTagIndex {
-                        self.tagIndex = builtTagIndex
-                        self.libraryRevision &+= 1
-                    }
-                    if self.availableTemplates != discoveredTemplates {
-                        self.availableTemplates = discoveredTemplates
-                    }
-                    self.unresolvedCloudConflicts = detectedConflicts
-                    if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.updateSearch(self.searchQuery)
-                    }
-                }
+    private func applyFullScanSummary(
+        _ summary: WorkspaceSummary,
+        currentRoot: URL,
+        preferredPath: String?
+    ) {
+        let scanned = summary.scanned
+        let currentRootPath = currentRoot.standardizedFileURL.path
+        let rootPrefix = currentRootPath.hasSuffix("/") ? currentRootPath : currentRootPath + "/"
+        let validPaths = Set(summary.byPath.keys)
+        let prunedRecents = recentPaths.filter { path in
+            !path.hasPrefix(rootPrefix) || validPaths.contains(path)
+        }
+        if prunedRecents != recentPaths {
+            recentPaths = prunedRecents
+            UserDefaults.standard.set(prunedRecents, forKey: "leafspan.ipad.recentDocuments")
+        }
+
+        applySummary(summary)
+        if let preferredPath,
+           let matched = summary.byPath[preferredPath],
+           selectedDocument?.id != matched.id {
+            selectedDocument = matched
+        }
+
+        let existingEntries = searchEntries
+        // Defer pinyin search index slightly so opening & rendering the first doc gets 100% CPU priority.
+        indexTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            let indexWorker = Task.detached(priority: .background) {
+                LeafspanWorkspaceSearchCache.shared.prune(underRoot: currentRootPath, keepingPaths: validPaths)
+                IPadShelfThumbnailCache.shared.pruneStaleEntries(underRoot: currentRootPath, keepingPaths: validPaths)
+                let entries = LeafspanSearchEntry.entries(from: scanned, reusing: existingEntries)
+                let builtTagIndex = LeafspanTagIndex.build(from: scanned, root: currentRoot)
+                let discoveredTemplates = LeafspanTemplateKit.discoverTemplates(in: currentRoot)
+                let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: currentRoot)
+                return (entries, builtTagIndex, discoveredTemplates, conflicts)
+            }
+            let (builtEntries, builtTagIndex, discoveredTemplates, detectedConflicts) = await withTaskCancellationHandler {
+                await indexWorker.value
+            } onCancel: {
+                indexWorker.cancel()
+            }
+            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            self.searchEntries = builtEntries
+            if self.tagIndex != builtTagIndex {
+                self.tagIndex = builtTagIndex
+                self.libraryRevision &+= 1
+            }
+            if self.availableTemplates != discoveredTemplates {
+                self.availableTemplates = discoveredTemplates
+            }
+            self.unresolvedCloudConflicts = detectedConflicts
+            if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.updateSearch(self.searchQuery)
             }
         }
     }
@@ -1353,53 +1364,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return
         }
 
-        switch accessStatus {
-        case .accessible:
-            reauthorizationRequiredPath = nil
-        case .permissionRevokedNeedsReauthorization(let lastKnownPath, _):
-            if didStart { access.endAccess(to: url) }
-            IPadWorkspaceBookmarkStore.clear()
-            reauthorizationRequiredPath = lastKnownPath
-            errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
-            root = nil
-            isLoadingWorkspace = false
-            isRestoringWorkspace = false
-            return
-        case .offlineOrEvicted(_, let detail):
-            if didStart { access.endAccess(to: url) }
-            errorMessage = detail
-            root = nil
-            isLoadingWorkspace = false
-            isRestoringWorkspace = false
-            return
-        case .missingDirectory(let lastKnownPath):
-            if didStart { access.endAccess(to: url) }
-            IPadWorkspaceBookmarkStore.clear()
-            reauthorizationRequiredPath = lastKnownPath
-            errorMessage = String(localized: "Workspace folder could not be found. Choose it again.")
-            root = nil
-            isLoadingWorkspace = false
-            isRestoringWorkspace = false
-            return
-        }
-
-        accessingURL = didStart ? url : nil
-        root = url
-        isRestoringWorkspace = false
-        UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "leafspan.ipad.workspace.lastPath")
-        openTabs = []
-        selectedDocument = nil
-        searchQuery = ""
-        searchResult = LeafspanWorkspaceSearch.Result()
-
-        if persistBookmark {
-            Task.detached(priority: .utility) {
-                try? IPadWorkspaceBookmarkStore.save(url)
-            }
-        }
-
-        loadFavorites()
-        refresh()
+        finalizeWorkspaceActivation(
+            url: url,
+            didStart: didStart,
+            accessStatus: accessStatus,
+            persistBookmark: persistBookmark
+        )
     }
 
     private func activateWorkspace(
@@ -1407,8 +1377,6 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         persistBookmark: Bool
     ) {
         releaseAccess()
-        isRestoringWorkspace = false
-
         let didStart = access.beginAccess(to: url)
         let accessStatus = LeafspanWorkspaceAccessEvaluator.evaluate(
             resolvedURL: url,
@@ -1416,6 +1384,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             securityScopeGranted: didStart,
             lastKnownPath: url.path
         )
+        finalizeWorkspaceActivation(
+            url: url,
+            didStart: didStart,
+            accessStatus: accessStatus,
+            persistBookmark: persistBookmark
+        )
+    }
+
+    private func finalizeWorkspaceActivation(
+        url: URL,
+        didStart: Bool,
+        accessStatus: LeafspanWorkspaceAccessStatus,
+        persistBookmark: Bool
+    ) {
+        isRestoringWorkspace = false
         switch accessStatus {
         case .accessible:
             reauthorizationRequiredPath = nil
@@ -1442,6 +1425,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             isLoadingWorkspace = false
             return
         }
+
         accessingURL = didStart ? url : nil
         root = url
         UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "leafspan.ipad.workspace.lastPath")

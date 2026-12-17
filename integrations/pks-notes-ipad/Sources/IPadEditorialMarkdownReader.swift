@@ -271,62 +271,19 @@ struct IPadEditorialMarkdownReader: View {
             IPadCalloutCard(kind: kind, bodyText: body, attributed: inlineAttributed(body))
 
         case .blockquote(let text):
-            HStack(alignment: .top, spacing: 14) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(appearance.theme.quoteBar)
-                    .frame(width: 3)
-
-                Text(inlineAttributed(text))
-                    .font(appearance.bodyFont())
-                    .foregroundStyle(appearance.theme.secondaryInk)
-                    .lineSpacing(appearance.readingScale.lineSpacing)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(appearance.theme.surface)
-            )
+            blockquoteBlockView(text)
 
         case .codeBlock(let language, let code):
             IPadCodeBlockCard(language: language, code: code)
 
         case .listItem(let marker, let text, let indentLevel, let taskChecked, let taskIndex):
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if let taskChecked {
-                    Button {
-                        if let taskIndex { onToggleTaskOccurrence?(taskIndex) }
-                    } label: {
-                        Image(systemName: taskChecked ? "checkmark.square.fill" : "square")
-                            .font(.system(size: appearance.readingScale.bodyPointSize, weight: .medium))
-                            .foregroundStyle(taskChecked ? appearance.theme.accent : appearance.theme.mutedInk)
-                            .frame(width: 24, height: 24, alignment: .center)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(onToggleTaskOccurrence == nil)
-                } else {
-                    Text(marker)
-                        .font(appearance.bodyFont(weight: .semibold))
-                        .foregroundStyle(appearance.theme.accent.opacity(0.85))
-                        .frame(minWidth: 16, alignment: .trailing)
-                }
-
-                Text(inlineAttributed(text))
-                    .font(appearance.bodyFont())
-                    .foregroundStyle(
-                        taskChecked == true
-                            ? appearance.theme.mutedInk
-                            : appearance.theme.ink
-                    )
-                    .strikethrough(taskChecked == true, color: appearance.theme.mutedInk)
-                    .lineSpacing(appearance.readingScale.lineSpacing - 1)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.leading, CGFloat(min(indentLevel, 4)) * 20)
+            listItemBlockView(
+                marker: marker,
+                text: text,
+                indentLevel: indentLevel,
+                taskChecked: taskChecked,
+                taskIndex: taskIndex
+            )
 
         case .table(let headers, let rows):
             IPadMarkdownTableCard(headers: headers, rows: rows)
@@ -355,6 +312,69 @@ struct IPadEditorialMarkdownReader: View {
             }
             .padding(.vertical, 10)
         }
+    }
+
+    private func blockquoteBlockView(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(appearance.theme.quoteBar)
+                .frame(width: 3)
+
+            Text(inlineAttributed(text))
+                .font(appearance.bodyFont())
+                .foregroundStyle(appearance.theme.secondaryInk)
+                .lineSpacing(appearance.readingScale.lineSpacing)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(appearance.theme.surface)
+        )
+    }
+
+    private func listItemBlockView(
+        marker: String,
+        text: String,
+        indentLevel: Int,
+        taskChecked: Bool?,
+        taskIndex: Int?
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if let taskChecked {
+                Button {
+                    if let taskIndex { onToggleTaskOccurrence?(taskIndex) }
+                } label: {
+                    Image(systemName: taskChecked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: appearance.readingScale.bodyPointSize, weight: .medium))
+                        .foregroundStyle(taskChecked ? appearance.theme.accent : appearance.theme.mutedInk)
+                        .frame(width: 24, height: 24, alignment: .center)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(onToggleTaskOccurrence == nil)
+            } else {
+                Text(marker)
+                    .font(appearance.bodyFont(weight: .semibold))
+                    .foregroundStyle(appearance.theme.accent.opacity(0.85))
+                    .frame(minWidth: 16, alignment: .trailing)
+            }
+
+            Text(inlineAttributed(text))
+                .font(appearance.bodyFont())
+                .foregroundStyle(
+                    taskChecked == true
+                        ? appearance.theme.mutedInk
+                        : appearance.theme.ink
+                )
+                .strikethrough(taskChecked == true, color: appearance.theme.mutedInk)
+                .lineSpacing(appearance.readingScale.lineSpacing - 1)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, CGFloat(min(indentLevel, 4)) * 20)
     }
 
     private static let wikiLinkRegex = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)(?:\\|([^\\]]+))?\\]\\]")
