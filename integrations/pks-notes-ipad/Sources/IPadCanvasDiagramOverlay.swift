@@ -560,6 +560,7 @@ struct IPadCanvasDiagramOverlay: View {
                         .frame(width: 20, height: 28)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.diagram.node.swatch.\(swatch.id)")
             }
         }
         .padding(.horizontal, 2)
@@ -570,21 +571,26 @@ struct IPadCanvasDiagramOverlay: View {
             Button { onAddConnectedStep(node) } label: {
                 Label(String(localized: "Add Connected Step"), systemImage: "arrow.down.right.circle")
             }
+            .accessibilityIdentifier("leafspan.diagram.node.addConnectedStep")
             Divider()
             Button { onStartConnect(node.id, .curved) } label: {
                 Label(String(localized: "Curved Arrow"), systemImage: "arrow.up.right")
             }
+            .accessibilityIdentifier("leafspan.diagram.node.connectCurved")
             Button { onStartConnect(node.id, .straight) } label: {
                 Label(String(localized: "Straight Arrow"), systemImage: "arrow.right")
             }
+            .accessibilityIdentifier("leafspan.diagram.node.connectStraight")
             Button { onStartConnect(node.id, .dashed) } label: {
                 Label(String(localized: "Dashed Arrow"), systemImage: "ellipsis")
             }
+            .accessibilityIdentifier("leafspan.diagram.node.connectDashed")
             if connectors.contains(where: { $0.fromNodeID == node.id || $0.toNodeID == node.id }) {
                 Divider()
                 Button(role: .destructive) { onDisconnectNode(node.id) } label: {
                     Label(String(localized: "Disconnect Arrows"), systemImage: "link.badge.minus")
                 }
+                .accessibilityIdentifier("leafspan.diagram.node.disconnect")
             }
         } label: {
             Image(systemName: "arrow.right.circle")
@@ -609,6 +615,7 @@ struct IPadCanvasDiagramOverlay: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Edit Shape"))
+                    .accessibilityIdentifier("leafspan.diagram.node.edit")
 
                     // Excalidraw pastel + ink swatches
                     nodeSwatchRow(for: node)
@@ -624,6 +631,7 @@ struct IPadCanvasDiagramOverlay: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Fill Style"))
+                        .accessibilityIdentifier("leafspan.diagram.node.fillStyle")
                     }
 
                     Button {
@@ -638,6 +646,7 @@ struct IPadCanvasDiagramOverlay: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Font Style"))
+                    .accessibilityIdentifier("leafspan.diagram.node.fontStyle")
 
                     nodeConnectMenu(for: node)
 
@@ -648,6 +657,8 @@ struct IPadCanvasDiagramOverlay: View {
                             .frame(width: 28, height: 30)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Duplicate"))
+                    .accessibilityIdentifier("leafspan.diagram.node.duplicate")
 
                     Button { onDeleteNode(node.id) } label: {
                         Image(systemName: "trash")
@@ -656,6 +667,8 @@ struct IPadCanvasDiagramOverlay: View {
                             .frame(width: 28, height: 30)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Delete"))
+                    .accessibilityIdentifier("leafspan.diagram.node.delete")
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)

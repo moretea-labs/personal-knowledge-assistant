@@ -56,6 +56,7 @@ struct IPadMindMapCanvasOverlay: View {
                         .foregroundStyle(undoManager?.canUndo == true ? theme.ink : theme.mutedInk)
                         .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
                         .accessibilityLabel(String(localized: "Undo"))
+                        .accessibilityIdentifier("leafspan.mindmap.canvas.undo")
 
                         Button {
                             undoManager?.redo()
@@ -71,6 +72,7 @@ struct IPadMindMapCanvasOverlay: View {
                         .foregroundStyle(undoManager?.canRedo == true ? theme.ink : theme.mutedInk)
                         .conditionalKeyboardShortcut(isActive, "z", modifiers: [.command, .shift])
                         .accessibilityLabel(String(localized: "Redo"))
+                        .accessibilityIdentifier("leafspan.mindmap.canvas.redo")
                     }
 
                     if hasCollapsedNodes {
@@ -83,6 +85,7 @@ struct IPadMindMapCanvasOverlay: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Expand All"))
+                        .accessibilityIdentifier("leafspan.mindmap.canvas.expandAll")
                     }
                 }
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -104,6 +107,7 @@ struct IPadMindMapCanvasOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Zoom Out"))
+                .accessibilityIdentifier("leafspan.mindmap.canvas.zoomOut")
 
                 Button(action: onFit) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -114,6 +118,7 @@ struct IPadMindMapCanvasOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Fit Mind Map"))
+                .accessibilityIdentifier("leafspan.mindmap.canvas.fit")
 
                 Button(action: onZoomIn) {
                     Image(systemName: "plus.magnifyingglass")
@@ -124,6 +129,7 @@ struct IPadMindMapCanvasOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Zoom In"))
+                .accessibilityIdentifier("leafspan.mindmap.canvas.zoomIn")
             }
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
@@ -144,6 +150,7 @@ struct IPadMindMapCanvasOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Child"))
+            .accessibilityIdentifier("leafspan.mindmap.canvas.addChild")
 
             Button(action: onAddSibling) {
                 Image(systemName: "plus")
@@ -154,6 +161,7 @@ struct IPadMindMapCanvasOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Sibling"))
+            .accessibilityIdentifier("leafspan.mindmap.canvas.addSibling")
 
             Button(action: onBeginRename) {
                 Image(systemName: "pencil")
@@ -164,17 +172,20 @@ struct IPadMindMapCanvasOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Rename"))
+            .accessibilityIdentifier("leafspan.mindmap.canvas.rename")
 
             Menu {
                 Button(action: onMoveUp) {
                     Label(String(localized: "Move Up"), systemImage: "arrow.up")
                 }
                 .disabled(!selectedAvailability.canMoveUp)
+                .accessibilityIdentifier("leafspan.mindmap.canvas.moveUp")
 
                 Button(action: onMoveDown) {
                     Label(String(localized: "Move Down"), systemImage: "arrow.down")
                 }
                 .disabled(!selectedAvailability.canMoveDown)
+                .accessibilityIdentifier("leafspan.mindmap.canvas.moveDown")
 
                 Divider()
 
@@ -182,11 +193,13 @@ struct IPadMindMapCanvasOverlay: View {
                     Label(String(localized: "Promote"), systemImage: "arrow.left")
                 }
                 .disabled(!selectedAvailability.canPromote)
+                .accessibilityIdentifier("leafspan.mindmap.canvas.promote")
 
                 Button(action: onDemote) {
                     Label(String(localized: "Demote"), systemImage: "arrow.right")
                 }
                 .disabled(!selectedAvailability.canDemote)
+                .accessibilityIdentifier("leafspan.mindmap.canvas.demote")
 
                 Divider()
 
@@ -194,11 +207,13 @@ struct IPadMindMapCanvasOverlay: View {
                     Label(String(localized: "Delete Node"), systemImage: "trash")
                 }
                 .disabled(!selectedAvailability.canDeleteLeaf)
+                .accessibilityIdentifier("leafspan.mindmap.canvas.deleteNode")
 
                 Button(role: .destructive, action: onRequestBranchDeletion) {
                     Label(String(localized: "Delete Branch"), systemImage: "trash.slash")
                 }
                 .disabled(!canDeleteSelectedBranch)
+                .accessibilityIdentifier("leafspan.mindmap.canvas.deleteBranch")
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(
@@ -223,6 +238,7 @@ struct IPadMindMapCanvasOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Clear Selection"))
+            .accessibilityIdentifier("leafspan.mindmap.canvas.clearSelection")
         }
         .font(.subheadline)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
