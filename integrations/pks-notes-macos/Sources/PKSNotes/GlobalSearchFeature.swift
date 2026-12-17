@@ -2274,6 +2274,8 @@ struct GlobalSearchSettingsView: View {
                             }
                             .buttonStyle(.borderless)
                             .help(chinese ? "刷新索引" : "Refresh Index")
+                            .accessibilityLabel(chinese ? "刷新索引" : "Refresh Index")
+                            .accessibilityIdentifier("leafspan.search.library.refresh.\(source.id)")
                             .disabled(librarySettings.workingSourceID != nil || librarySettings.isRefreshingAll)
                             Button(role: .destructive) {
                                 Task { await librarySettings.remove(source) }
@@ -2282,6 +2284,8 @@ struct GlobalSearchSettingsView: View {
                             }
                             .buttonStyle(.borderless)
                             .help(chinese ? "移除资料库" : "Remove Library")
+                            .accessibilityLabel(chinese ? "移除资料库" : "Remove Library")
+                            .accessibilityIdentifier("leafspan.search.library.remove.\(source.id)")
                             .disabled(librarySettings.workingSourceID != nil || librarySettings.isRefreshingAll)
                         }
                     }

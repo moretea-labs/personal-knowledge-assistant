@@ -292,6 +292,8 @@ private struct LocalLeafnoteEmbedPreview: View {
                 }
                 .buttonStyle(.plain)
                 .help(isChinese ? "刷新流程图预览" : "Refresh flowchart preview")
+                .accessibilityLabel(isChinese ? "刷新流程图预览" : "Refresh flowchart preview")
+                .accessibilityIdentifier("leafspan.flowchart.preview.refresh")
 
                 if let openInSecondarySplitPane {
                     Button {

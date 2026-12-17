@@ -210,6 +210,9 @@ struct SidebarTagsBrowserView: View {
                     .font(.system(size: 9, weight: .semibold))
             }
             .buttonStyle(.plain)
+            .help(language.text("Remove"))
+            .accessibilityLabel(language.text("Remove"))
+            .accessibilityIdentifier("leafspan.tags.filterChip.remove.\(text)")
         }
         .foregroundStyle(theme.brandAccent)
         .padding(.horizontal, 7)

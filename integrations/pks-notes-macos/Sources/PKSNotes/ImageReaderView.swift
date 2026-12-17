@@ -161,6 +161,8 @@ struct ImageReaderView: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Zoom Out"))
+                .accessibilityLabel(language.text("Zoom Out"))
+                .accessibilityIdentifier("leafspan.imageReader.zoomOut")
 
                 Text("\(percent)%")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -176,6 +178,8 @@ struct ImageReaderView: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Zoom In"))
+                .accessibilityLabel(language.text("Zoom In"))
+                .accessibilityIdentifier("leafspan.imageReader.zoomIn")
 
                 Divider().frame(height: 18)
 
