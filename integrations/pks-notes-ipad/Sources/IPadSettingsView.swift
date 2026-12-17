@@ -51,6 +51,7 @@ struct IPadSettingsView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Done")) { dismiss() }
                         .fontWeight(.semibold)
+                        .accessibilityIdentifier("leafspan.settings.done")
                 }
             }
             .overlay(alignment: .bottom) {
@@ -114,6 +115,7 @@ struct IPadSettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("leafspan.settings.appearanceMode")
 
             Picker(
                 String(localized: "Reading Theme"),
@@ -123,6 +125,7 @@ struct IPadSettingsView: View {
                     Text(preset.displayName).tag(preset)
                 }
             }
+            .accessibilityIdentifier("leafspan.settings.readingTheme")
 
             Picker(
                 String(localized: "Font Style"),
@@ -133,6 +136,7 @@ struct IPadSettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("leafspan.settings.fontStyle")
 
             Picker(
                 String(localized: "Text Size"),
@@ -143,6 +147,7 @@ struct IPadSettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("leafspan.settings.textSize")
         }
     }
 
@@ -154,6 +159,7 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Import .leafspan-theme…"), systemImage: "square.and.arrow.down")
             }
+            .accessibilityIdentifier("leafspan.settings.importTheme")
 
             Button {
                 do {
@@ -165,6 +171,7 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Export Starter Template…"), systemImage: "square.and.arrow.up")
             }
+            .accessibilityIdentifier("leafspan.settings.exportStarterTheme")
 
             if appearance.installedCommunityThemes.isEmpty {
                 Text(String(localized: "No imported community themes yet. Themes exported from Leafspan on macOS work directly here."))
@@ -205,6 +212,7 @@ struct IPadSettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityIdentifier("leafspan.settings.applyTheme.\(community.id)")
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -218,6 +226,7 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Delete"), systemImage: "trash")
             }
+            .accessibilityIdentifier("leafspan.settings.deleteTheme.\(community.id)")
         }
     }
 
@@ -234,6 +243,7 @@ struct IPadSettingsView: View {
                     .tag(LeafspanMarkdownEditorEngineMode.classicSource.rawValue)
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("leafspan.settings.editorEngine")
         }
     }
 
@@ -241,7 +251,9 @@ struct IPadSettingsView: View {
     private var pdfReadingSection: some View {
         Section(String(localized: "PDF Reading")) {
             Toggle(String(localized: "PDF Dark Comfort"), isOn: $pdfDarkComfort)
+                .accessibilityIdentifier("leafspan.settings.pdfDarkComfort")
             Toggle(String(localized: "Auto-enable PDF Dark Mode in Dark Appearance"), isOn: $pdfDarkFollowsAppearance)
+                .accessibilityIdentifier("leafspan.settings.pdfDarkFollowsAppearance")
         }
     }
 
@@ -251,10 +263,13 @@ struct IPadSettingsView: View {
         Section(isPhone ? String(localized: "Handwriting") : String(localized: "Handwriting & Apple Pencil")) {
             if !isPhone {
                 Toggle(String(localized: "Allow Finger Drawing"), isOn: $fingerDrawsPreference)
+                    .accessibilityIdentifier("leafspan.settings.fingerDraws")
             }
             Toggle(String(localized: "Pixel Eraser by Default"), isOn: $pixelEraserPreference)
+                .accessibilityIdentifier("leafspan.settings.pixelEraser")
             if !isPhone {
                 Toggle(String(localized: "PDF Markup: Apple Pencil Only"), isOn: $pdfInkPencilOnly)
+                    .accessibilityIdentifier("leafspan.settings.pdfInkPencilOnly")
             }
         }
     }
@@ -276,6 +291,7 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Switch Workspace…"), systemImage: "folder")
             }
+            .accessibilityIdentifier("leafspan.settings.switchWorkspace")
 
             Button {
                 IPadShelfThumbnailCache.shared.clearMemoryCaches()
@@ -283,6 +299,7 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Clear Thumbnail Cache"), systemImage: "trash.slash")
             }
+            .accessibilityIdentifier("leafspan.settings.clearThumbnailCache")
         }
     }
 
@@ -301,6 +318,7 @@ struct IPadSettingsView: View {
                 Button { showingProPaywall = true } label: {
                     Label(String(localized: "Upgrade to Leafspan Pro"), systemImage: "sparkles")
                 }
+                .accessibilityIdentifier("leafspan.settings.upgradePro")
             }
 
             Button {
@@ -311,6 +329,7 @@ struct IPadSettingsView: View {
             } label: {
                 Label(String(localized: "Restore Purchases"), systemImage: "arrow.clockwise")
             }
+            .accessibilityIdentifier("leafspan.settings.restorePurchases")
         }
     }
 

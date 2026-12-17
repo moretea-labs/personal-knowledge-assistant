@@ -25,6 +25,7 @@ struct IPadLibraryBatchActionBar: View {
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(appearance.theme.ink)
                     .padding(.leading, 6)
+                    .accessibilityIdentifier("leafspan.library.batch.count")
 
                 Button {
                     if allSelected {
@@ -41,6 +42,7 @@ struct IPadLibraryBatchActionBar: View {
                         .background(Capsule().fill(appearance.theme.selectionFill))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.library.batch.selectAll")
 
                 Rectangle()
                     .fill(appearance.theme.hairline)
@@ -72,6 +74,7 @@ struct IPadLibraryBatchActionBar: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(movableDocs.isEmpty)
+                .accessibilityIdentifier("leafspan.library.batch.favorite")
 
                 if let rootURL = workspace.root {
                     let excludedFolderIDs = selectedDocumentIDs
@@ -115,6 +118,7 @@ struct IPadLibraryBatchActionBar: View {
                             .padding(.vertical, 6)
                     }
                     .disabled(movableDocs.isEmpty)
+                    .accessibilityIdentifier("leafspan.library.batch.move")
                 }
 
                 Button(role: .destructive) {
@@ -128,6 +132,7 @@ struct IPadLibraryBatchActionBar: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(count == 0)
+                .accessibilityIdentifier("leafspan.library.batch.delete")
 
                 Rectangle()
                     .fill(appearance.theme.hairline)
@@ -144,6 +149,7 @@ struct IPadLibraryBatchActionBar: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("leafspan.library.batch.cancel")
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
