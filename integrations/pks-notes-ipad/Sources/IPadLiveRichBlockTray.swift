@@ -87,6 +87,7 @@ struct IPadLiveInlineRichBlockCard: View {
                             .foregroundStyle(theme.accent)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
                 }
 
                 Button {
@@ -111,6 +112,7 @@ struct IPadLiveInlineRichBlockCard: View {
                     .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
 
             if isEditingSource {
