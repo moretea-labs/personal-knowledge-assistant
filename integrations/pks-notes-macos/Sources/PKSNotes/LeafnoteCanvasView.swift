@@ -2770,73 +2770,22 @@ struct LeafnoteCanvasView: View {
         .overlay(alignment: .top) {
             if isSingleSelected && !isInlineEditing && !isDragging {
                 let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
-                HStack(spacing: 6) {
-                    Button {
-                        beginInlineEdit(for: node)
-                    } label: { Image(systemName: "pencil") }
-                    .help(language.text("Edit text (Double-click)"))
-                    .accessibilityLabel(language.text("Edit text (Double-click)"))
-                    .accessibilityIdentifier("leafspan.canvas.node.editText")
-
-                    Button {
-                        stylePopoverNodeID = (stylePopoverNodeID == node.id) ? nil : node.id
-                    } label: { Image(systemName: "paintpalette") }
-                    .help(language.text("Shape & style"))
-                    .accessibilityLabel(language.text("Shape & style"))
-                    .accessibilityIdentifier("leafspan.canvas.node.style")
-                    .popover(
-                        isPresented: Binding(
-                            get: { stylePopoverNodeID == node.id },
-                            set: { if !$0 && stylePopoverNodeID == node.id { stylePopoverNodeID = nil } }
-                        ),
-                        arrowEdge: .top
-                    ) {
-                        nodeStylePopover(for: node)
-                    }
-
-                    Button {
-                        _ = addConnectedStep(from: node)
-                    } label: { Image(systemName: "plus.circle") }
-                    .help(language.text("Add connected next step (Tab)"))
-                    .accessibilityLabel(language.text("Add connected next step (Tab)"))
-                    .accessibilityIdentifier("leafspan.canvas.node.addNextStep")
-
-                    Button {
-                        duplicateNode(node)
-                    } label: { Image(systemName: "plus.square.on.square") }
-                    .help(language.text("Duplicate shape (⌘D)"))
-                    .accessibilityLabel(language.text("Duplicate shape (⌘D)"))
-                    .accessibilityIdentifier("leafspan.canvas.node.duplicate")
-
-                    Button {
-                        connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id
-                    } label: { Image(systemName: "arrow.right.circle") }
-                    .help(language.text("Connect arrow to another shape"))
-                    .accessibilityLabel(language.text("Connect arrow to another shape"))
-                    .accessibilityIdentifier("leafspan.canvas.node.connect")
-
-                    if hasAttachedArrows {
-                        Button {
-                            disconnectArrows(for: node.id)
-                        } label: { Image(systemName: "link.badge.minus") }
-                        .help(language.text("Disconnect arrows"))
-                        .accessibilityLabel(language.text("Disconnect arrows"))
-                        .accessibilityIdentifier("leafspan.canvas.node.disconnect")
-                    }
-
-                    Button {
-                        deleteNode(node.id)
-                    } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                    .help(language.text("Delete shape (⌫)"))
-                    .accessibilityLabel(language.text("Delete shape (⌫)"))
-                    .accessibilityIdentifier("leafspan.canvas.node.delete")
+                LeafnoteCanvasNodeActionBar(
+                    language: language,
+                    hasAttachedArrows: hasAttachedArrows,
+                    isStylePopoverPresented: Binding(
+                        get: { stylePopoverNodeID == node.id },
+                        set: { if $0 { stylePopoverNodeID = node.id } else if stylePopoverNodeID == node.id { stylePopoverNodeID = nil } }
+                    ),
+                    onEditText: { beginInlineEdit(for: node) },
+                    onAddNextStep: { _ = addConnectedStep(from: node) },
+                    onDuplicate: { duplicateNode(node) },
+                    onConnect: { connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id },
+                    onDisconnect: { disconnectArrows(for: node.id) },
+                    onDelete: { deleteNode(node.id) }
+                ) {
+                    nodeStylePopover(for: node)
                 }
-                .buttonStyle(.borderless)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.6))
-                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
                 .offset(y: -38)
             }
         }
