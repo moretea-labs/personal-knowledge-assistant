@@ -100,6 +100,7 @@ struct FileTagEditorSheet: View {
                     commitDraftTag()
                 }
                 .disabled(draftTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("leafspan.tagEditor.add")
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -126,6 +127,9 @@ struct FileTagEditorSheet: View {
                                             .font(.system(size: 9, weight: .bold))
                                     }
                                     .buttonStyle(.plain)
+                                    .help(isChinese ? "移除标签" : "Remove Tag")
+                                    .accessibilityLabel(isChinese ? "移除标签 \(tag)" : "Remove tag \(tag)")
+                                    .accessibilityIdentifier("leafspan.tagEditor.remove.\(tag)")
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
@@ -174,12 +178,14 @@ struct FileTagEditorSheet: View {
                     dismissSheet()
                 }
                 .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("leafspan.tagEditor.cancel")
 
                 Button(isChinese ? "保存标签" : "Save Tags") {
                     saveAndClose()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSaving)
+                .accessibilityIdentifier("leafspan.tagEditor.save")
             }
         }
         .padding(18)
