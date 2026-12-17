@@ -1,5 +1,6 @@
 import LeafspanShared
 import SwiftUI
+import UIKit
 
 @main
 struct LeafspanIPadApp: App {
@@ -11,6 +12,14 @@ struct LeafspanIPadApp: App {
     @StateObject private var purchases = LeafspanProPurchases(
         isLocalQA: ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_WORKSPACE")
     )
+
+    init() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-LEAFSPAN_UITEST_WORKSPACE")
+            && !args.contains("-LEAFSPAN_UITEST_KEEP_ANIMATIONS") {
+            UIView.setAnimationsEnabled(false)
+        }
+    }
 
     var body: some Scene {
         WindowGroup(id: "workspace") {
