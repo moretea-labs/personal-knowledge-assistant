@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 /// Read-only importer for MindNode Classic binary-plist and Next Contents.data packages.
 /// Classic schemas are version 7/9; Next's verified Metadata.json fileFormatVersion is 1.
@@ -669,14 +670,14 @@ enum MindNodePackage {
 
     private static func readArchiveEntry(_ name: String, from archive: Data) throws -> Data {
         do {
-            return try BoundedZipArchive.readEntry(name, from: archive)
-        } catch BoundedZipArchive.Failure.tooLarge {
+            return try LeafspanBoundedZipArchive.readEntry(name, from: archive)
+        } catch LeafspanBoundedZipArchive.Failure.tooLarge {
             throw Failure.tooLarge
-        } catch BoundedZipArchive.Failure.unsupported {
+        } catch LeafspanBoundedZipArchive.Failure.unsupported {
             throw Failure.unsupported
-        } catch BoundedZipArchive.Failure.notFound {
+        } catch LeafspanBoundedZipArchive.Failure.notFound {
             throw Failure.malformed
-        } catch BoundedZipArchive.Failure.failedToRead {
+        } catch LeafspanBoundedZipArchive.Failure.failedToRead {
             throw Failure.malformed
         } catch {
             throw Failure.malformed

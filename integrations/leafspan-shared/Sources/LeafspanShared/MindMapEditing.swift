@@ -1052,12 +1052,8 @@ public enum LeafspanMindMapEditing {
         placement: LeafspanMindMapDropPlacement
     ) -> LeafspanMindMapMoveOutcome? {
         let parsed = LeafspanMindMapProjection.nodes(in: source)
-        guard let sourcePosition = parsed.firstIndex(
-            where: { $0.id == nodeID }
-        ),
-        let targetPosition = parsed.firstIndex(
-            where: { $0.id == targetID }
-        ) else {
+        guard let sourcePosition = parsed.firstIndex(where: { $0.id == nodeID }),
+              let targetPosition = parsed.firstIndex(where: { $0.id == targetID }) else {
             return nil
         }
 
@@ -1070,71 +1066,40 @@ public enum LeafspanMindMapEditing {
         }
 
         let count = contentLineCount(in: source, lines: lines)
-        let sourceEnd = subtreeEndLine(
-            at: sourcePosition,
-            nodes: parsed,
-            lineCount: count
-        )
-        guard !(nodeID..<sourceEnd).contains(targetID) else {
+        let sourceEnd = subtreeEndLine(at: sourcePosition, nodes: parsed, lineCount: count)
+        guard !(nodeID..<sourceEnd).contains(targetID) else { return nil }
+        let targetEnd = subtreeEndLine(at: targetPosition, nodes: parsed, lineCount: count)
+
+        guard let plan = LeafspanMindMapHeadingMoveSupport.insertionPlan(
+            targetID: targetID,
+            targetPosition: targetPosition,
+            targetLevel: targetLevel,
+            targetEnd: targetEnd,
+            placement: placement,
+            parsed: parsed,
+            lines: lines,
+            headingLevel: { headingLevel(in: $0) }
+        ) else {
             return nil
         }
-        let targetEnd = subtreeEndLine(
-            at: targetPosition,
-            nodes: parsed,
-            lineCount: count
-        )
 
-        let insertionLine: Int
-        let desiredLevel: Int
-        switch placement {
-        case .child:
-            desiredLevel = targetLevel + 1
-            guard desiredLevel <= 6 else { return nil }
-            // Keep the target's own list items, body and deeper headings in its
-            // section: insert before its first heading child that is not deeper
-            // than the moved section, or at the end of the target's subtree.
-            let targetDepth = parsed[targetPosition].depth
-            insertionLine = parsed[(targetPosition + 1)...]
-                .prefix(while: { $0.depth > targetDepth })
-                .first(where: { candidate in
-                    headingLevel(in: lines[candidate.id])
-                        .map { $0 <= desiredLevel } ?? false
-                })?.id ?? targetEnd
-        case .before:
-            desiredLevel = targetLevel
-            insertionLine = targetID
-        case .after:
-            desiredLevel = targetLevel
-            insertionLine = targetEnd
-        }
-
-        let delta = desiredLevel - sourceLevel
-        var moved = Array(lines[nodeID..<sourceEnd])
-        for candidate in parsed
-        where candidate.id >= nodeID && candidate.id < sourceEnd {
-            let offset = candidate.id - nodeID
-            guard moved.indices.contains(offset),
-                  let currentLevel = headingLevel(in: moved[offset]) else {
-                continue
-            }
-            guard let updated = replacingHeadingLevel(
-                in: moved[offset],
-                with: currentLevel + delta
-            ) else {
-                return nil
-            }
-            moved[offset] = updated
+        guard let moved = LeafspanMindMapHeadingMoveSupport.relevelSubtree(
+            Array(lines[nodeID..<sourceEnd]),
+            parsed: parsed,
+            sourceRange: nodeID..<sourceEnd,
+            delta: plan.desiredLevel - sourceLevel,
+            headingLevel: { headingLevel(in: $0) },
+            replacingHeadingLevel: { replacingHeadingLevel(in: $0, with: $1) }
+        ) else {
+            return nil
         }
 
         let removedCount = sourceEnd - nodeID
         lines.removeSubrange(nodeID..<sourceEnd)
-        let adjustedInsertion = insertionLine > nodeID
-            ? insertionLine - removedCount
-            : insertionLine
-        guard adjustedInsertion >= 0,
-              adjustedInsertion <= lines.count else {
-            return nil
-        }
+        let adjustedInsertion = plan.insertionLine > nodeID
+            ? plan.insertionLine - removedCount
+            : plan.insertionLine
+        guard adjustedInsertion >= 0, adjustedInsertion <= lines.count else { return nil }
         lines.insert(contentsOf: moved, at: adjustedInsertion)
         let updated = lines.joined(separator: "\n")
         if placement == .child {
@@ -1149,10 +1114,7 @@ public enum LeafspanMindMapEditing {
                 return nil
             }
         }
-        return .init(
-            source: updated,
-            movedNodeID: adjustedInsertion
-        )
+        return .init(source: updated, movedNodeID: adjustedInsertion)
     }
 
     private static func contentLineCount(

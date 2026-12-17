@@ -145,113 +145,35 @@ public enum LeafspanDiagramLayoutEngine {
     ) -> RoutedConnector {
         let directStart = edgeAnchor(center: fromCenter, size: fromSize, shape: fromShape, toward: toCenter)
         let directEnd = edgeAnchor(center: toCenter, size: toSize, shape: toShape, toward: fromCenter)
-
         let inflatedObstacles = obstacleRects.map { $0.insetBy(dx: -clearance, dy: -clearance) }
-        let dx = toCenter.x - fromCenter.x
-        let dy = toCenter.y - fromCenter.y
-        let preferVertical = abs(dy) >= abs(dx) * 0.65
+        let preferVertical = abs(toCenter.y - fromCenter.y) >= abs(toCenter.x - fromCenter.x) * 0.65
 
-        // Build candidate direct path segments to test against obstacles
-        let directCandidatePoints: [CGPoint]
-        if style == .elbow {
-            if abs(directStart.x - directEnd.x) < 3 || abs(directStart.y - directEnd.y) < 3 {
-                directCandidatePoints = [directStart, directEnd]
-            } else if preferVertical {
-                let midY = (directStart.y + directEnd.y) * 0.5
-                directCandidatePoints = [
-                    directStart,
-                    CGPoint(x: directStart.x, y: midY),
-                    CGPoint(x: directEnd.x, y: midY),
-                    directEnd,
-                ]
-            } else {
-                let midX = (directStart.x + directEnd.x) * 0.5
-                directCandidatePoints = [
-                    directStart,
-                    CGPoint(x: midX, y: directStart.y),
-                    CGPoint(x: midX, y: directEnd.y),
-                    directEnd,
-                ]
-            }
-        } else {
-            directCandidatePoints = [directStart, directEnd]
-        }
+        let directPoints = directConnectorWaypoints(
+            start: directStart,
+            end: directEnd,
+            style: style,
+            preferVertical: preferVertical
+        )
 
-        // Collect all obstacle rectangles hit by any segment of the direct candidate
-        var blockingUnion: CGRect?
-        for rect in inflatedObstacles {
-            var hits = false
-            for idx in 0..<(directCandidatePoints.count - 1) {
-                if segmentIntersectsRect(directCandidatePoints[idx], directCandidatePoints[idx + 1], rect: rect) {
-                    hits = true
-                    break
-                }
-            }
-            if hits {
-                blockingUnion = blockingUnion.map { $0.union(rect) } ?? rect
-            }
-        }
-
-        if let blocked = blockingUnion {
-            let gutterPad = max(18, clearance * 1.4)
-            let midX = (fromCenter.x + toCenter.x) * 0.5
-            let midY = (fromCenter.y + toCenter.y) * 0.5
-            if preferVertical {
-                let leftGutter = blocked.minX - gutterPad
-                let rightGutter = blocked.maxX + gutterPad
-                let gutterX = abs(midX - leftGutter) <= abs(rightGutter - midX) ? leftGutter : rightGutter
-                let exitStart = edgeAnchor(
-                    center: fromCenter,
-                    size: fromSize,
-                    shape: fromShape,
-                    toward: CGPoint(x: gutterX, y: fromCenter.y)
-                )
-                let enterEnd = edgeAnchor(
-                    center: toCenter,
-                    size: toSize,
-                    shape: toShape,
-                    toward: CGPoint(x: gutterX, y: toCenter.y)
-                )
-                let waypoints = [
-                    exitStart,
-                    CGPoint(x: gutterX, y: exitStart.y),
-                    CGPoint(x: gutterX, y: enterEnd.y),
-                    enterEnd,
-                ]
-                let labelPt = CGPoint(x: gutterX, y: (exitStart.y + enterEnd.y) * 0.5)
-                return RoutedConnector(waypoints: waypoints, labelPoint: labelPt, detoured: true)
-            } else {
-                let topGutter = blocked.minY - gutterPad
-                let bottomGutter = blocked.maxY + gutterPad
-                let gutterY = abs(midY - topGutter) <= abs(bottomGutter - midY) ? topGutter : bottomGutter
-                let exitStart = edgeAnchor(
-                    center: fromCenter,
-                    size: fromSize,
-                    shape: fromShape,
-                    toward: CGPoint(x: fromCenter.x, y: gutterY)
-                )
-                let enterEnd = edgeAnchor(
-                    center: toCenter,
-                    size: toSize,
-                    shape: toShape,
-                    toward: CGPoint(x: toCenter.x, y: gutterY)
-                )
-                let waypoints = [
-                    exitStart,
-                    CGPoint(x: exitStart.x, y: gutterY),
-                    CGPoint(x: enterEnd.x, y: gutterY),
-                    enterEnd,
-                ]
-                let labelPt = CGPoint(x: (exitStart.x + enterEnd.x) * 0.5, y: gutterY)
-                return RoutedConnector(waypoints: waypoints, labelPoint: labelPt, detoured: true)
-            }
+        if let blocked = blockingObstacleUnion(for: directPoints, in: inflatedObstacles) {
+            return detourConnector(
+                fromCenter: fromCenter,
+                fromSize: fromSize,
+                fromShape: fromShape,
+                toCenter: toCenter,
+                toSize: toSize,
+                toShape: toShape,
+                blocked: blocked,
+                preferVertical: preferVertical,
+                clearance: clearance
+            )
         }
 
         let labelPt: CGPoint
-        if directCandidatePoints.count == 4 {
+        if directPoints.count == 4 {
             labelPt = CGPoint(
-                x: (directCandidatePoints[1].x + directCandidatePoints[2].x) * 0.5,
-                y: (directCandidatePoints[1].y + directCandidatePoints[2].y) * 0.5
+                x: (directPoints[1].x + directPoints[2].x) * 0.5,
+                y: (directPoints[1].y + directPoints[2].y) * 0.5
             )
         } else {
             labelPt = CGPoint(
@@ -259,7 +181,105 @@ public enum LeafspanDiagramLayoutEngine {
                 y: (directStart.y + directEnd.y) * 0.5
             )
         }
-        return RoutedConnector(waypoints: directCandidatePoints, labelPoint: labelPt, detoured: false)
+        return RoutedConnector(waypoints: directPoints, labelPoint: labelPt, detoured: false)
+    }
+
+    private static func directConnectorWaypoints(
+        start: CGPoint,
+        end: CGPoint,
+        style: LeafspanCanvasConnectorStyle,
+        preferVertical: Bool
+    ) -> [CGPoint] {
+        guard style == .elbow, abs(start.x - end.x) >= 3, abs(start.y - end.y) >= 3 else {
+            return [start, end]
+        }
+        if preferVertical {
+            let midY = (start.y + end.y) * 0.5
+            return [start, CGPoint(x: start.x, y: midY), CGPoint(x: end.x, y: midY), end]
+        }
+        let midX = (start.x + end.x) * 0.5
+        return [start, CGPoint(x: midX, y: start.y), CGPoint(x: midX, y: end.y), end]
+    }
+
+    private static func blockingObstacleUnion(
+        for points: [CGPoint],
+        in obstacles: [CGRect]
+    ) -> CGRect? {
+        var blockingUnion: CGRect?
+        for rect in obstacles {
+            let hits = (0..<(points.count - 1)).contains { idx in
+                segmentIntersectsRect(points[idx], points[idx + 1], rect: rect)
+            }
+            if hits {
+                blockingUnion = blockingUnion.map { $0.union(rect) } ?? rect
+            }
+        }
+        return blockingUnion
+    }
+
+    private static func detourConnector(
+        fromCenter: CGPoint,
+        fromSize: CGSize,
+        fromShape: LeafspanCanvasNodeShape,
+        toCenter: CGPoint,
+        toSize: CGSize,
+        toShape: LeafspanCanvasNodeShape,
+        blocked: CGRect,
+        preferVertical: Bool,
+        clearance: CGFloat
+    ) -> RoutedConnector {
+        let gutterPad = max(18, clearance * 1.4)
+        if preferVertical {
+            let midX = (fromCenter.x + toCenter.x) * 0.5
+            let leftGutter = blocked.minX - gutterPad
+            let rightGutter = blocked.maxX + gutterPad
+            let gutterX = abs(midX - leftGutter) <= abs(rightGutter - midX) ? leftGutter : rightGutter
+            let exitStart = edgeAnchor(
+                center: fromCenter,
+                size: fromSize,
+                shape: fromShape,
+                toward: CGPoint(x: gutterX, y: fromCenter.y)
+            )
+            let enterEnd = edgeAnchor(
+                center: toCenter,
+                size: toSize,
+                shape: toShape,
+                toward: CGPoint(x: gutterX, y: toCenter.y)
+            )
+            let waypoints = [
+                exitStart,
+                CGPoint(x: gutterX, y: exitStart.y),
+                CGPoint(x: gutterX, y: enterEnd.y),
+                enterEnd,
+            ]
+            let labelPt = CGPoint(x: gutterX, y: (exitStart.y + enterEnd.y) * 0.5)
+            return RoutedConnector(waypoints: waypoints, labelPoint: labelPt, detoured: true)
+        }
+
+        let midY = (fromCenter.y + toCenter.y) * 0.5
+        let topGutter = blocked.minY - gutterPad
+        let bottomGutter = blocked.maxY + gutterPad
+        let gutterY = abs(midY - topGutter) <= abs(bottomGutter - midY) ? topGutter : bottomGutter
+        let exitStart = edgeAnchor(
+            center: fromCenter,
+            size: fromSize,
+            shape: fromShape,
+            toward: CGPoint(x: fromCenter.x, y: gutterY)
+        )
+        let enterEnd = edgeAnchor(
+            center: toCenter,
+            size: toSize,
+            shape: toShape,
+            toward: CGPoint(x: toCenter.x, y: gutterY)
+        )
+        let waypoints = [
+            exitStart,
+            CGPoint(x: exitStart.x, y: gutterY),
+            CGPoint(x: enterEnd.x, y: gutterY),
+            enterEnd,
+        ]
+        let labelPt = CGPoint(x: (exitStart.x + enterEnd.x) * 0.5, y: gutterY)
+        return RoutedConnector(waypoints: waypoints, labelPoint: labelPt, detoured: true)
     }
 
     public static func autoArrangeVertically(
@@ -483,89 +503,105 @@ public enum LeafspanDiagramMutator {
     ) -> NodePresetStyle {
         switch preset {
         case .sketch:
-            let fillHex: String? = switch shape {
-            case .sticky: "#FEF08A"
-            case .rounded: "#DBEAFE"
-            case .diamond: "#FEF3C7"
-            case .database: "#E0E7FF"
-            case .text: nil
-            default: "#F1F5F9"
-            }
-            let strokeHex: String? = switch shape {
-            case .sticky: "#D97706"
-            case .rounded: "#2563EB"
-            case .diamond: "#B45309"
-            case .database: "#4F46E5"
-            default: "#334155"
-            }
-            return NodePresetStyle(
-                fillHex: fillHex,
-                strokeHex: strokeHex,
-                fillStyle: (shape == .sticky || shape == .text) ? .solid : .hachure,
-                fontFamily: .handwritten,
-                roughness: 1.0,
-                connectorStyle: .curved
-            )
+            sketchStyle(for: shape)
         case .modern:
-            let fillHex: String? = switch shape {
-            case .sticky: "#FEF9C3"
-            case .rounded: "#EFF6FF"
-            case .text: nil
-            default: "#FFFFFF"
-            }
-            let strokeHex: String? = switch shape {
-            case .sticky: "#EAB308"
-            case .rounded: "#3B82F6"
-            default: "#CBD5E1"
-            }
-            return NodePresetStyle(
-                fillHex: fillHex,
-                strokeHex: strokeHex,
-                fillStyle: .solid,
-                fontFamily: .sans,
-                roughness: 0.0,
-                connectorStyle: .straight
-            )
+            modernStyle(for: shape)
         case .blueprint:
-            let fillHex: String? = switch shape {
-            case .sticky: "#FEF3C7"
-            case .rounded, .database: "#DBEAFE"
-            case .diamond, .hexagon: "#E0F2FE"
-            case .text: nil
-            default: "#F0F9FF"
-            }
-            let strokeHex: String? = switch shape {
-            case .sticky: "#D97706"
-            default: "#0284C7"
-            }
-            return NodePresetStyle(
-                fillHex: fillHex,
-                strokeHex: strokeHex,
-                fillStyle: .solid,
-                fontFamily: .code,
-                roughness: 0.0,
-                connectorStyle: .straight
-            )
+            blueprintStyle(for: shape)
         case .colorful:
-            let (fillHex, strokeHex): (String?, String?) = switch shape {
-            case .rounded: ("#CCFBF1", "#0D9488")
-            case .rectangle, .subprocess: ("#DBEAFE", "#2563EB")
-            case .diamond, .hexagon: ("#FEF3C7", "#D97706")
-            case .database: ("#EDE9FE", "#7C3AED")
-            case .parallelogram, .document: ("#FCE7F3", "#DB2777")
-            case .ellipse: ("#DCFCE7", "#16A34A")
-            case .sticky: ("#FEF08A", "#CA8A04")
-            case .text: (nil, nil)
-            }
-            return NodePresetStyle(
-                fillHex: fillHex,
-                strokeHex: strokeHex,
-                fillStyle: .solid,
-                fontFamily: .sans,
-                roughness: 0.35,
-                connectorStyle: .curved
-            )
+            colorfulStyle(for: shape)
         }
+    }
+
+    private static func sketchStyle(for shape: LeafspanCanvasNodeShape) -> NodePresetStyle {
+        let fillHex: String? = switch shape {
+        case .sticky: "#FEF08A"
+        case .rounded: "#DBEAFE"
+        case .diamond: "#FEF3C7"
+        case .database: "#E0E7FF"
+        case .text: nil
+        default: "#F1F5F9"
+        }
+        let strokeHex: String? = switch shape {
+        case .sticky: "#D97706"
+        case .rounded: "#2563EB"
+        case .diamond: "#B45309"
+        case .database: "#4F46E5"
+        default: "#334155"
+        }
+        return NodePresetStyle(
+            fillHex: fillHex,
+            strokeHex: strokeHex,
+            fillStyle: (shape == .sticky || shape == .text) ? .solid : .hachure,
+            fontFamily: .handwritten,
+            roughness: 1.0,
+            connectorStyle: .curved
+        )
+    }
+
+    private static func modernStyle(for shape: LeafspanCanvasNodeShape) -> NodePresetStyle {
+        let fillHex: String? = switch shape {
+        case .sticky: "#FEF9C3"
+        case .rounded: "#EFF6FF"
+        case .text: nil
+        default: "#FFFFFF"
+        }
+        let strokeHex: String? = switch shape {
+        case .sticky: "#EAB308"
+        case .rounded: "#3B82F6"
+        default: "#CBD5E1"
+        }
+        return NodePresetStyle(
+            fillHex: fillHex,
+            strokeHex: strokeHex,
+            fillStyle: .solid,
+            fontFamily: .sans,
+            roughness: 0.0,
+            connectorStyle: .straight
+        )
+    }
+
+    private static func blueprintStyle(for shape: LeafspanCanvasNodeShape) -> NodePresetStyle {
+        let fillHex: String? = switch shape {
+        case .sticky: "#FEF3C7"
+        case .rounded, .database: "#DBEAFE"
+        case .diamond, .hexagon: "#E0F2FE"
+        case .text: nil
+        default: "#F0F9FF"
+        }
+        let strokeHex: String? = switch shape {
+        case .sticky: "#D97706"
+        default: "#0284C7"
+        }
+        return NodePresetStyle(
+            fillHex: fillHex,
+            strokeHex: strokeHex,
+            fillStyle: .solid,
+            fontFamily: .code,
+            roughness: 0.0,
+            connectorStyle: .straight
+        )
+    }
+
+    private static func colorfulStyle(for shape: LeafspanCanvasNodeShape) -> NodePresetStyle {
+        let (fillHex, strokeHex): (String?, String?) = switch shape {
+        case .rounded: ("#CCFBF1", "#0D9488")
+        case .rectangle, .subprocess: ("#DBEAFE", "#2563EB")
+        case .diamond, .hexagon: ("#FEF3C7", "#D97706")
+        case .database: ("#EDE9FE", "#7C3AED")
+        case .parallelogram, .document: ("#FCE7F3", "#DB2777")
+        case .ellipse: ("#DCFCE7", "#16A34A")
+        case .sticky: ("#FEF08A", "#CA8A04")
+        case .text: (nil, nil)
+        }
+        return NodePresetStyle(
+            fillHex: fillHex,
+            strokeHex: strokeHex,
+            fillStyle: .solid,
+            fontFamily: .sans,
+            roughness: 0.35,
+            connectorStyle: .curved
+        )
     }
 
     /// Applies one connector line style across all existing connectors on `pageID`.

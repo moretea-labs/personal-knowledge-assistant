@@ -562,6 +562,27 @@ public enum LeafspanStarterGuideKit {
         ]
     }
 
+    private struct SamplePDFPalette {
+        let background: CGColor
+        let accent: CGColor
+        let ink: CGColor
+        let muted: CGColor
+        let rule: CGColor
+        let calloutFill: CGColor
+
+        static let editorial: SamplePDFPalette = {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            return SamplePDFPalette(
+                background: CGColor(colorSpace: colorSpace, components: [0.992, 0.988, 0.978, 1.0])!,
+                accent: CGColor(colorSpace: colorSpace, components: [0.16, 0.45, 0.36, 1.0])!,
+                ink: CGColor(colorSpace: colorSpace, components: [0.12, 0.13, 0.15, 1.0])!,
+                muted: CGColor(colorSpace: colorSpace, components: [0.38, 0.41, 0.45, 1.0])!,
+                rule: CGColor(colorSpace: colorSpace, components: [0.86, 0.85, 0.82, 1.0])!,
+                calloutFill: CGColor(colorSpace: colorSpace, components: [0.94, 0.97, 0.95, 1.0])!
+            )
+        }()
+    }
+
     private static func drawSamplePDFPage(
         _ page: SamplePDFPage,
         pageNumber: Int,
@@ -569,55 +590,81 @@ public enum LeafspanStarterGuideKit {
         in ctx: CGContext,
         bounds: CGRect
     ) {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bgColor = CGColor(colorSpace: colorSpace, components: [0.992, 0.988, 0.978, 1.0])!
-        let accentColor = CGColor(colorSpace: colorSpace, components: [0.16, 0.45, 0.36, 1.0])!
-        let inkColor = CGColor(colorSpace: colorSpace, components: [0.12, 0.13, 0.15, 1.0])!
-        let mutedColor = CGColor(colorSpace: colorSpace, components: [0.38, 0.41, 0.45, 1.0])!
-        let ruleColor = CGColor(colorSpace: colorSpace, components: [0.86, 0.85, 0.82, 1.0])!
-        let calloutFill = CGColor(colorSpace: colorSpace, components: [0.94, 0.97, 0.95, 1.0])!
-
-        // Warm editorial paper background
-        ctx.setFillColor(bgColor)
-        ctx.fill(bounds)
-
-        // Top subtle accent bar
-        ctx.setFillColor(accentColor)
-        ctx.fill(CGRect(x: 0, y: bounds.height - 6, width: bounds.width, height: 6))
-
+        let palette = SamplePDFPalette.editorial
         let marginX: CGFloat = 54
         let contentWidth = bounds.width - marginX * 2
-        var cursorY = bounds.height - 54
 
-        // Kicker
+        // Warm editorial paper background and top accent bar
+        ctx.setFillColor(palette.background)
+        ctx.fill(bounds)
+        ctx.setFillColor(palette.accent)
+        ctx.fill(CGRect(x: 0, y: bounds.height - 6, width: bounds.width, height: 6))
+
+        var cursorY = drawSamplePDFHeader(
+            page,
+            in: ctx,
+            bounds: bounds,
+            marginX: marginX,
+            contentWidth: contentWidth,
+            palette: palette
+        )
+
+        for section in page.sections {
+            cursorY = drawSamplePDFSection(
+                section,
+                in: ctx,
+                marginX: marginX,
+                topY: cursorY,
+                contentWidth: contentWidth,
+                palette: palette
+            )
+        }
+
+        drawSamplePDFFooter(
+            page.footer,
+            pageNumber: pageNumber,
+            totalPages: totalPages,
+            in: ctx,
+            bounds: bounds,
+            marginX: marginX,
+            contentWidth: contentWidth,
+            palette: palette
+        )
+    }
+
+    private static func drawSamplePDFHeader(
+        _ page: SamplePDFPage,
+        in ctx: CGContext,
+        bounds: CGRect,
+        marginX: CGFloat,
+        contentWidth: CGFloat,
+        palette: SamplePDFPalette
+    ) -> CGFloat {
+        var cursorY = bounds.height - 54
         cursorY = drawTextBlock(
             page.kicker,
             font: LeafspanSketchFont.ctFont(for: .sans, size: 9.5, bold: true),
-            color: accentColor,
+            color: palette.accent,
             lineSpacing: 3,
             in: ctx,
             x: marginX,
             topY: cursorY,
             width: contentWidth
         ) - 10
-
-        // Title
         cursorY = drawTextBlock(
             page.title,
             font: LeafspanSketchFont.ctFont(for: .sans, size: 22, bold: true),
-            color: inkColor,
+            color: palette.ink,
             lineSpacing: 5,
             in: ctx,
             x: marginX,
             topY: cursorY,
             width: contentWidth
         ) - 10
-
-        // Subtitle
         cursorY = drawTextBlock(
             page.subtitle,
             font: LeafspanSketchFont.ctFont(for: .sans, size: 11.5, bold: false),
-            color: mutedColor,
+            color: palette.muted,
             lineSpacing: 5,
             in: ctx,
             x: marginX,
@@ -625,89 +672,105 @@ public enum LeafspanStarterGuideKit {
             width: contentWidth
         ) - 18
 
-        // Divider line
-        ctx.setStrokeColor(ruleColor)
+        ctx.setStrokeColor(palette.rule)
         ctx.setLineWidth(0.75)
         ctx.move(to: CGPoint(x: marginX, y: cursorY))
         ctx.addLine(to: CGPoint(x: bounds.width - marginX, y: cursorY))
         ctx.strokePath()
-        cursorY -= 24
+        return cursorY - 24
+    }
 
-        // Sections
-        for section in page.sections {
+    private static func drawSamplePDFSection(
+        _ section: SamplePDFSection,
+        in ctx: CGContext,
+        marginX: CGFloat,
+        topY: CGFloat,
+        contentWidth: CGFloat,
+        palette: SamplePDFPalette
+    ) -> CGFloat {
+        var cursorY = drawTextBlock(
+            section.heading,
+            font: LeafspanSketchFont.ctFont(for: .sans, size: 14.5, bold: true),
+            color: palette.ink,
+            lineSpacing: 4,
+            in: ctx,
+            x: marginX,
+            topY: topY,
+            width: contentWidth
+        ) - 10
+
+        for paragraph in section.paragraphs {
             cursorY = drawTextBlock(
-                section.heading,
-                font: LeafspanSketchFont.ctFont(for: .sans, size: 14.5, bold: true),
-                color: inkColor,
-                lineSpacing: 4,
+                paragraph,
+                font: LeafspanSketchFont.ctFont(for: .sans, size: 11.5, bold: false),
+                color: palette.ink,
+                lineSpacing: 6,
                 in: ctx,
                 x: marginX,
                 topY: cursorY,
                 width: contentWidth
-            ) - 10
-
-            for paragraph in section.paragraphs {
-                cursorY = drawTextBlock(
-                    paragraph,
-                    font: LeafspanSketchFont.ctFont(for: .sans, size: 11.5, bold: false),
-                    color: inkColor,
-                    lineSpacing: 6,
-                    in: ctx,
-                    x: marginX,
-                    topY: cursorY,
-                    width: contentWidth
-                ) - 12
-            }
-
-            if let callout = section.callout {
-                let calloutPadX: CGFloat = 14
-                let calloutPadY: CGFloat = 11
-                let calloutFont = LeafspanSketchFont.ctFont(for: .sans, size: 10.5, bold: false)
-                let calloutHeight = measureTextBlockHeight(
-                    callout,
-                    font: calloutFont,
-                    lineSpacing: 5,
-                    width: contentWidth - calloutPadX * 2 - 4
-                )
-                let boxHeight = calloutHeight + calloutPadY * 2
-                let boxRect = CGRect(x: marginX, y: cursorY - boxHeight, width: contentWidth, height: boxHeight)
-
-                ctx.setFillColor(calloutFill)
-                let rounded = CGPath(roundedRect: boxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-                ctx.addPath(rounded)
-                ctx.fillPath()
-
-                ctx.setFillColor(accentColor)
-                ctx.fill(CGRect(x: boxRect.minX, y: boxRect.minY, width: 3.5, height: boxRect.height))
-
-                _ = drawTextBlock(
-                    callout,
-                    font: calloutFont,
-                    color: accentColor,
-                    lineSpacing: 5,
-                    in: ctx,
-                    x: marginX + calloutPadX + 4,
-                    topY: cursorY - calloutPadY,
-                    width: contentWidth - calloutPadX * 2 - 4
-                )
-                cursorY -= (boxHeight + 18)
-            } else {
-                cursorY -= 12
-            }
+            ) - 12
         }
 
-        // Footer
+        guard let callout = section.callout else {
+            return cursorY - 12
+        }
+
+        let calloutPadX: CGFloat = 14
+        let calloutPadY: CGFloat = 11
+        let calloutFont = LeafspanSketchFont.ctFont(for: .sans, size: 10.5, bold: false)
+        let calloutWidth = contentWidth - calloutPadX * 2 - 4
+        let calloutHeight = measureTextBlockHeight(
+            callout,
+            font: calloutFont,
+            lineSpacing: 5,
+            width: calloutWidth
+        )
+        let boxHeight = calloutHeight + calloutPadY * 2
+        let boxRect = CGRect(x: marginX, y: cursorY - boxHeight, width: contentWidth, height: boxHeight)
+
+        ctx.setFillColor(palette.calloutFill)
+        let rounded = CGPath(roundedRect: boxRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        ctx.addPath(rounded)
+        ctx.fillPath()
+
+        ctx.setFillColor(palette.accent)
+        ctx.fill(CGRect(x: boxRect.minX, y: boxRect.minY, width: 3.5, height: boxRect.height))
+
+        _ = drawTextBlock(
+            callout,
+            font: calloutFont,
+            color: palette.accent,
+            lineSpacing: 5,
+            in: ctx,
+            x: marginX + calloutPadX + 4,
+            topY: cursorY - calloutPadY,
+            width: calloutWidth
+        )
+        return cursorY - (boxHeight + 18)
+    }
+
+    private static func drawSamplePDFFooter(
+        _ footer: String,
+        pageNumber: Int,
+        totalPages: Int,
+        in ctx: CGContext,
+        bounds: CGRect,
+        marginX: CGFloat,
+        contentWidth: CGFloat,
+        palette: SamplePDFPalette
+    ) {
         let footerY: CGFloat = 46
-        ctx.setStrokeColor(ruleColor)
+        ctx.setStrokeColor(palette.rule)
         ctx.setLineWidth(0.5)
         ctx.move(to: CGPoint(x: marginX, y: footerY + 14))
         ctx.addLine(to: CGPoint(x: bounds.width - marginX, y: footerY + 14))
         ctx.strokePath()
 
         _ = drawTextBlock(
-            "\(page.footer)   (\(pageNumber)/\(totalPages))",
+            "\(footer)   (\(pageNumber)/\(totalPages))",
             font: LeafspanSketchFont.ctFont(for: .sans, size: 9, bold: false),
-            color: mutedColor,
+            color: palette.muted,
             lineSpacing: 2,
             in: ctx,
             x: marginX,

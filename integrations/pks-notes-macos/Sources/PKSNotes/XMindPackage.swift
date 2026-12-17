@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -83,14 +84,14 @@ enum XMindPackage {
     /// Preserve XMind-specific error reporting while sharing the bounded ZIP reader.
     private static func readZipEntry(_ name: String, from bytes: Data) throws -> Data {
         do {
-            return try BoundedZipArchive.readEntry(name, from: bytes)
-        } catch BoundedZipArchive.Failure.tooLarge {
+            return try LeafspanBoundedZipArchive.readEntry(name, from: bytes)
+        } catch LeafspanBoundedZipArchive.Failure.tooLarge {
             throw Failure.tooLarge
-        } catch BoundedZipArchive.Failure.unsupported {
+        } catch LeafspanBoundedZipArchive.Failure.unsupported {
             throw Failure.unsupported
-        } catch BoundedZipArchive.Failure.notFound {
+        } catch LeafspanBoundedZipArchive.Failure.notFound {
             throw Failure.missingEntry
-        } catch BoundedZipArchive.Failure.failedToRead {
+        } catch LeafspanBoundedZipArchive.Failure.failedToRead {
             throw Failure.failedToRead
         } catch {
             throw Failure.malformed

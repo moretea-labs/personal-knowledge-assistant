@@ -98,136 +98,168 @@ public enum LeafspanLocalGraphBuilder {
             normalizedPosition: CGPoint(x: 0.5, y: 0.5)
         )
 
-        struct AccumulatedNeighbor {
-            let id: String
-            var title: String
-            var targetPath: String?
-            var hasOutgoing = false
-            var hasIncoming = false
-            var sharedTags: [String] = []
-
-            var relation: LeafspanGraphRelationKind {
-                if hasOutgoing && hasIncoming { return .bidirectional }
-                if hasOutgoing { return .outgoing }
-                if hasIncoming { return .incoming }
-                return .sharedTag
-            }
-
-            var priority: Int {
-                switch relation {
-                case .bidirectional: return 4
-                case .outgoing: return 3
-                case .incoming: return 2
-                case .sharedTag: return 1
-                case .center: return 5
-                }
-            }
-        }
-
         var map: [String: AccumulatedNeighbor] = [:]
+        mergeLinkNeighbors(outgoing, into: &map, centerID: centerID, isOutgoing: true)
+        mergeLinkNeighbors(incoming, into: &map, centerID: centerID, isOutgoing: false)
+        if let tagIndex {
+            mergeSharedTagNeighbors(tagIndex, into: &map, centerID: centerID)
+        }
 
-        for item in outgoing where item.id != centerID && !item.id.isEmpty {
+        let selected = selectRankedNeighbors(from: map.values, limit: cap)
+        let layout = layoutGraph(selected: selected, centerID: centerID)
+        return LeafspanLocalGraph(center: centerNode, neighbors: layout.nodes, edges: layout.edges)
+    }
+
+    private struct AccumulatedNeighbor {
+        let id: String
+        var title: String
+        var targetPath: String?
+        var hasOutgoing = false
+        var hasIncoming = false
+        var sharedTags: [String] = []
+
+        var relation: LeafspanGraphRelationKind {
+            if hasOutgoing && hasIncoming { return .bidirectional }
+            if hasOutgoing { return .outgoing }
+            if hasIncoming { return .incoming }
+            return .sharedTag
+        }
+
+        var priority: Int {
+            switch relation {
+            case .bidirectional: return 4
+            case .outgoing: return 3
+            case .incoming: return 2
+            case .sharedTag: return 1
+            case .center: return 5
+            }
+        }
+    }
+
+    private static func mergeLinkNeighbors(
+        _ items: [NeighborInput],
+        into map: inout [String: AccumulatedNeighbor],
+        centerID: String,
+        isOutgoing: Bool
+    ) {
+        for item in items where item.id != centerID && !item.id.isEmpty {
             var acc = map[item.id] ?? AccumulatedNeighbor(id: item.id, title: item.title, targetPath: item.targetPath)
-            acc.hasOutgoing = true
+            if isOutgoing {
+                acc.hasOutgoing = true
+            } else {
+                acc.hasIncoming = true
+            }
             if acc.targetPath == nil { acc.targetPath = item.targetPath }
             map[item.id] = acc
         }
+    }
 
-        for item in incoming where item.id != centerID && !item.id.isEmpty {
-            var acc = map[item.id] ?? AccumulatedNeighbor(id: item.id, title: item.title, targetPath: item.targetPath)
-            acc.hasIncoming = true
-            if acc.targetPath == nil { acc.targetPath = item.targetPath }
-            map[item.id] = acc
+    private static func mergeSharedTagNeighbors(
+        _ tagIndex: LeafspanTagIndex,
+        into map: inout [String: AccumulatedNeighbor],
+        centerID: String
+    ) {
+        guard let centerMeta = tagIndex.metadata(forPath: centerID),
+              !centerMeta.allTags.isEmpty else {
+            return
+        }
+        let centerTagSet = Set(centerMeta.allTags.map { $0.lowercased() })
+        var displayByLower: [String: String] = [:]
+        for tag in centerMeta.allTags {
+            displayByLower[tag.lowercased()] = tag
         }
 
-        if let tagIndex,
-           let centerMeta = tagIndex.metadata(forPath: centerID),
-           !centerMeta.allTags.isEmpty {
-            let centerTagSet = Set(centerMeta.allTags.map { $0.lowercased() })
-            var displayByLower: [String: String] = [:]
-            for tag in centerMeta.allTags {
-                displayByLower[tag.lowercased()] = tag
-            }
-
-            for (path, meta) in tagIndex.documentsByPath where path != centerID {
-                let overlap = meta.allTags
-                    .map { $0.lowercased() }
-                    .filter { centerTagSet.contains($0) }
-                guard !overlap.isEmpty else { continue }
-                let uniqueSorted = Array(Set(overlap)).sorted().map { displayByLower[$0] ?? $0 }
-                let url = URL(fileURLWithPath: path)
-                let fallbackTitle = url.deletingPathExtension().lastPathComponent
-                var acc = map[path] ?? AccumulatedNeighbor(
-                    id: path,
-                    title: meta.frontmatter?.title ?? fallbackTitle,
-                    targetPath: path
-                )
-                acc.sharedTags = uniqueSorted
-                map[path] = acc
-            }
+        for (path, meta) in tagIndex.documentsByPath where path != centerID {
+            let overlap = meta.allTags
+                .map { $0.lowercased() }
+                .filter { centerTagSet.contains($0) }
+            guard !overlap.isEmpty else { continue }
+            let uniqueSorted = Array(Set(overlap)).sorted().map { displayByLower[$0] ?? $0 }
+            let url = URL(fileURLWithPath: path)
+            let fallbackTitle = url.deletingPathExtension().lastPathComponent
+            var acc = map[path] ?? AccumulatedNeighbor(
+                id: path,
+                title: meta.frontmatter?.title ?? fallbackTitle,
+                targetPath: path
+            )
+            acc.sharedTags = uniqueSorted
+            map[path] = acc
         }
+    }
 
-        let ranked = map.values.sorted { lhs, rhs in
+    private static func selectRankedNeighbors(
+        from candidates: Dictionary<String, AccumulatedNeighbor>.Values,
+        limit: Int
+    ) -> [AccumulatedNeighbor] {
+        let ranked = candidates.sorted { lhs, rhs in
             if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
             if lhs.sharedTags.count != rhs.sharedTags.count { return lhs.sharedTags.count > rhs.sharedTags.count }
             let titleCmp = lhs.title.localizedStandardCompare(rhs.title)
             if titleCmp != .orderedSame { return titleCmp == .orderedAscending }
             return lhs.id < rhs.id
         }
+        return Array(ranked.prefix(limit))
+    }
 
-        let selected = Array(ranked.prefix(cap))
+    private static func layoutGraph(
+        selected: [AccumulatedNeighbor],
+        centerID: String
+    ) -> (nodes: [LeafspanGraphNode], edges: [LeafspanGraphEdge]) {
         let count = selected.count
-
         var neighborNodes: [LeafspanGraphNode] = []
         var edges: [LeafspanGraphEdge] = []
         neighborNodes.reserveCapacity(count)
         edges.reserveCapacity(count)
 
         for (index, item) in selected.enumerated() {
-            let angle = (Double(index) / Double(max(1, count))) * (.pi * 2.0) - (.pi / 2.0)
-            let radiusX: Double
-            let radiusY: Double
-            if count <= 6 {
-                radiusX = 0.36
-                radiusY = 0.34
-            } else {
-                let outer = (index % 2 == 0)
-                radiusX = outer ? 0.39 : 0.31
-                radiusY = outer ? 0.37 : 0.29
-            }
-            let x = min(0.92, max(0.08, 0.5 + cos(angle) * radiusX))
-            let y = min(0.88, max(0.12, 0.5 + sin(angle) * radiusY))
-
             let node = LeafspanGraphNode(
                 id: item.id,
                 title: item.title,
                 relation: item.relation,
                 sharedTags: item.sharedTags,
                 targetPath: item.targetPath,
-                normalizedPosition: CGPoint(x: x, y: y)
+                normalizedPosition: normalizedRadialPosition(index: index, count: count)
             )
             neighborNodes.append(node)
-
-            let edge: LeafspanGraphEdge
-            switch item.relation {
-            case .incoming:
-                edge = LeafspanGraphEdge(
-                    id: "\(item.id)->\(centerID)",
-                    fromID: item.id,
-                    toID: centerID,
-                    relation: .incoming
-                )
-            default:
-                edge = LeafspanGraphEdge(
-                    id: "\(centerID)->\(item.id)",
-                    fromID: centerID,
-                    toID: item.id,
-                    relation: item.relation
-                )
-            }
-            edges.append(edge)
+            edges.append(makeEdge(for: item, centerID: centerID))
         }
 
-        return LeafspanLocalGraph(center: centerNode, neighbors: neighborNodes, edges: edges)
+        return (neighborNodes, edges)
+    }
+
+    private static func normalizedRadialPosition(index: Int, count: Int) -> CGPoint {
+        let angle = (Double(index) / Double(max(1, count))) * (.pi * 2.0) - (.pi / 2.0)
+        let radiusX: Double
+        let radiusY: Double
+        if count <= 6 {
+            radiusX = 0.36
+            radiusY = 0.34
+        } else {
+            let outer = (index % 2 == 0)
+            radiusX = outer ? 0.39 : 0.31
+            radiusY = outer ? 0.37 : 0.29
+        }
+        let x = min(0.92, max(0.08, 0.5 + cos(angle) * radiusX))
+        let y = min(0.88, max(0.12, 0.5 + sin(angle) * radiusY))
+        return CGPoint(x: x, y: y)
+    }
+
+    private static func makeEdge(for item: AccumulatedNeighbor, centerID: String) -> LeafspanGraphEdge {
+        switch item.relation {
+        case .incoming:
+            return LeafspanGraphEdge(
+                id: "\(item.id)->\(centerID)",
+                fromID: item.id,
+                toID: centerID,
+                relation: .incoming
+            )
+        default:
+            return LeafspanGraphEdge(
+                id: "\(centerID)->\(item.id)",
+                fromID: centerID,
+                toID: item.id,
+                relation: item.relation
+            )
+        }
     }
 }
