@@ -123,6 +123,9 @@ struct SidebarShortNotesView: View {
                 }
                 .buttonStyle(.plain)
                 .help(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge into a long note")
+                .accessibilityLabel(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge")
+                .accessibilityAddTraits(isSelectingForMerge ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.shortNotes.mergeMode")
 
                 Button {
                     NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil)
@@ -134,6 +137,8 @@ struct SidebarShortNotesView: View {
                 }
                 .buttonStyle(.plain)
                 .help(isChinese ? "语音闪记（⌃⌥Space）" : "Voice Quick Capture (⌃⌥Space)")
+                .accessibilityLabel(isChinese ? "语音闪记" : "Voice Quick Capture")
+                .accessibilityIdentifier("leafspan.shortNotes.voiceCapture")
 
                 Spacer(minLength: 4)
 
@@ -159,6 +164,7 @@ struct SidebarShortNotesView: View {
                 .buttonStyle(.plain)
                 .disabled(root == nil || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
+                .accessibilityIdentifier("leafspan.shortNotes.capture")
             }
         }
         .padding(.horizontal, 8)
@@ -176,6 +182,7 @@ struct SidebarShortNotesView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.mini)
             .disabled(mergeSelection.count < 2)
+            .accessibilityIdentifier("leafspan.shortNotes.mergeConfirm")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -197,6 +204,7 @@ struct SidebarShortNotesView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
+            .accessibilityIdentifier("leafspan.shortNotes.migrateLegacy")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -223,6 +231,8 @@ struct SidebarShortNotesView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityIdentifier("leafspan.shortNotes.tag.\(tag)")
                 }
             }
             .padding(.horizontal, 8)
