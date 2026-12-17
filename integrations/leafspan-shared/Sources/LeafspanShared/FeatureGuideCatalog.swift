@@ -16,7 +16,7 @@ public struct LeafspanFeatureGuideCard: Identifiable, Equatable, Sendable {
     public func badge(chinese: Bool) -> String? { chinese ? badgeZH : badgeEN }
 }
 
-/// Shared v1.4 feature guide catalog rendered across macOS, iPadOS, and iPhone.
+/// Shared v1.5 feature guide catalog rendered across macOS, iPadOS, and iPhone.
 public enum LeafspanFeatureGuideCatalog {
     public static let cards: [LeafspanFeatureGuideCard] = [
         LeafspanFeatureGuideCard(

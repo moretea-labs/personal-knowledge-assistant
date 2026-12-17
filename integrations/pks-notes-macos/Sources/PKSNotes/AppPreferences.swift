@@ -851,6 +851,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "selected": "个已选",
         "Duplicate": "复制",
         "Clear": "取消选择",
+        "Remove": "移除",
         "Move & Pan": "自由移动（拖节点/拖空白）",
         "Box Select": "框选多选",
         "Elbow": "折线",
