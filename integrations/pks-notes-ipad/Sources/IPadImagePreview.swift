@@ -136,6 +136,7 @@ struct LocalImagePreview: View {
                         imageReloadToken &+= 1
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("leafspan.imagePreview.refresh")
                 }
             } else {
                 ProgressView()
@@ -179,6 +180,7 @@ struct LocalImagePreview: View {
                                         .padding(.vertical, 7)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityIdentifier("leafspan.imagePreview.annotate")
 
                                 if effectiveScale > 1.05 {
                                     Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
@@ -200,6 +202,7 @@ struct LocalImagePreview: View {
                                     }
                                     .buttonStyle(.plain)
                                     .conditionalKeyboardShortcut(isActive, "0", modifiers: .command)
+                                    .accessibilityIdentifier("leafspan.imagePreview.resetZoom")
                                 }
 
                                 Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
@@ -217,6 +220,7 @@ struct LocalImagePreview: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(String(localized: "Copy Image"))
+                                .accessibilityIdentifier("leafspan.imagePreview.copy")
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -240,7 +244,9 @@ struct LocalImagePreview: View {
                     isAnnotating = false
                 }
             }
+            .accessibilityIdentifier("leafspan.imagePreview.discardConfirm")
             Button(String(localized: "Cancel"), role: .cancel) {}
+                .accessibilityIdentifier("leafspan.imagePreview.discardCancel")
         }
         .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)") {
             loadedImage = nil
@@ -296,6 +302,7 @@ struct LocalImagePreview: View {
                                         )
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityIdentifier("leafspan.imagePreview.ink.color.\(swatch.idx)")
                             }
                         }
                     }
@@ -313,6 +320,7 @@ struct LocalImagePreview: View {
                                         .frame(width: 24, height: 24)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityIdentifier("leafspan.imagePreview.ink.width.\(tier)")
                             }
                         }
                     }
@@ -335,6 +343,7 @@ struct LocalImagePreview: View {
                     .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
                     .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
                     .accessibilityLabel(String(localized: "Undo"))
+                    .accessibilityIdentifier("leafspan.imagePreview.ink.undo")
 
                     Button {
                         if drawing.strokes.isEmpty {
@@ -355,6 +364,7 @@ struct LocalImagePreview: View {
                     .buttonStyle(.plain)
                     .disabled(isSavingAnnotation)
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("leafspan.imagePreview.ink.cancel")
 
                     Button {
                         saveAnnotatedImage()
@@ -368,6 +378,7 @@ struct LocalImagePreview: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
+                    .accessibilityIdentifier("leafspan.imagePreview.ink.save")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -389,6 +400,7 @@ struct LocalImagePreview: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityIdentifier("leafspan.imagePreview.ink.tool.\(index)")
     }
 
     private func saveAnnotatedImage() {
