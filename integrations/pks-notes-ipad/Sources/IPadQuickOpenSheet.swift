@@ -46,6 +46,7 @@ struct IPadQuickOpenSheet: View {
                                 .foregroundStyle(appearance.theme.mutedInk)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Clear Search"))
                         .accessibilityIdentifier("leafspan.quickOpen.clear")
                     }
                 }

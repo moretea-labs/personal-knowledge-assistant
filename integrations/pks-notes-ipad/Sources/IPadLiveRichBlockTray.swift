@@ -628,6 +628,8 @@ struct IPadTableEditorSheet: View {
                                     Image(systemName: alignmentIcon(table.alignments.indices.contains(col) ? table.alignments[col] : .none))
                                         .font(.system(size: 13))
                                 }
+                                .accessibilityLabel(String(localized: "Cycle Alignment"))
+                                .accessibilityIdentifier("leafspan.tableEditor.col.align.\(col)")
 
                                 if table.headers.count > 1 {
                                     Button {
@@ -637,6 +639,8 @@ struct IPadTableEditorSheet: View {
                                             .font(.system(size: 13))
                                             .foregroundStyle(.secondary)
                                     }
+                                    .accessibilityLabel(String(localized: "Remove Column"))
+                                    .accessibilityIdentifier("leafspan.tableEditor.col.remove.\(col)")
                                 }
                             }
                             .frame(width: 150)

@@ -2507,6 +2507,8 @@ struct IPadHandwrittenNoteView: View {
                         } label: {
                             Image(systemName: "plus")
                         }
+                        .accessibilityLabel(String(localized: "Add Page"))
+                        .accessibilityIdentifier("leafspan.handwritten.pages.add")
                     }
                 }
             }

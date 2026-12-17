@@ -73,6 +73,7 @@ struct IPadPDFSearchSheet: View {
                                 .foregroundStyle(theme.mutedInk)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Clear Search"))
                         .accessibilityIdentifier("leafspan.pdf.search.clear")
                     }
                 }
