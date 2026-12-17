@@ -123,6 +123,7 @@ struct LiveMarkdownRichBlockTray: View {
                             .foregroundStyle(theme.linkColor)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.richBlockTray.table.edit")
                 }
                 Button {
                     onFocusRange(block.range)
@@ -133,6 +134,8 @@ struct LiveMarkdownRichBlockTray: View {
                 }
                 .buttonStyle(.plain)
                 .help(isChinese ? "定位到源码" : "Edit Source")
+                .accessibilityLabel(isChinese ? "定位到源码" : "Edit Source")
+                .accessibilityIdentifier("leafspan.richBlockTray.focusSource")
             }
 
             switch block.kind {
@@ -362,11 +365,13 @@ struct LiveMarkdownTableEditorSheet: View {
                 } label: {
                     Label(isChinese ? "加一列" : "Add Column", systemImage: "plus.rectangle.on.rectangle")
                 }
+                .accessibilityIdentifier("leafspan.tableEditor.addColumn")
                 Button {
                     table = table.addingRow()
                 } label: {
                     Label(isChinese ? "加一行" : "Add Row", systemImage: "plus")
                 }
+                .accessibilityIdentifier("leafspan.tableEditor.addRow")
             }
 
             ScrollView([.horizontal, .vertical]) {
@@ -392,6 +397,9 @@ struct LiveMarkdownTableEditorSheet: View {
                                         .font(.system(size: 11))
                                 }
                                 .buttonStyle(.borderless)
+                                .help(isChinese ? "切换对齐方式" : "Cycle Alignment")
+                                .accessibilityLabel(isChinese ? "切换对齐方式" : "Cycle Alignment")
+                                .accessibilityIdentifier("leafspan.tableEditor.col.align.\(col)")
 
                                 if table.headers.count > 1 {
                                     Button {
@@ -402,6 +410,9 @@ struct LiveMarkdownTableEditorSheet: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     .buttonStyle(.borderless)
+                                    .help(isChinese ? "删除列" : "Remove Column")
+                                    .accessibilityLabel(isChinese ? "删除列" : "Remove Column")
+                                    .accessibilityIdentifier("leafspan.tableEditor.col.remove.\(col)")
                                 }
                             }
                             .frame(width: 150)
@@ -435,6 +446,9 @@ struct LiveMarkdownTableEditorSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
+                            .help(isChinese ? "删除行" : "Remove Row")
+                            .accessibilityLabel(isChinese ? "删除行" : "Remove Row")
+                            .accessibilityIdentifier("leafspan.tableEditor.row.remove.\(rowIdx)")
                         }
                     }
                 }
@@ -445,11 +459,13 @@ struct LiveMarkdownTableEditorSheet: View {
                 Spacer()
                 Button(isChinese ? "取消" : "Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("leafspan.tableEditor.cancel")
                 Button(isChinese ? "应用到文档" : "Apply") {
                     onSave(table)
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("leafspan.tableEditor.apply")
             }
         }
         .padding(18)
