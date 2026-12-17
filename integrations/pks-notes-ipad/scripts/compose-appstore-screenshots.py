@@ -58,6 +58,11 @@ def make_gradient(w, h, top_rgb, bot_rgb, glow_rgb=None):
 
 
 def wrap_text(draw, text, font, max_w):
+    if "\n" in text:
+        out = []
+        for part in text.split("\n"):
+            out.extend(wrap_text(draw, part, font, max_w))
+        return out
     if " " in text and not any("\u4e00" <= ch <= "\u9fff" for ch in text):
         words = text.split(" ")
         lines, cur = [], ""
@@ -247,33 +252,33 @@ SPECS = {
     "en-US": [
         ("01_library_workspace.png", "01_local_markdown_workspace.png", {
             **LIGHT_WARM,
-            "badge": "LOCAL-FIRST WORKSPACE",
-            "title": "Own Your Notes in Plain Markdown",
-            "subtitle": "Keep Markdown, PDFs, and sketches in your own folders—no account, no cloud lock-in.",
+            "badge": "LOCAL-FIRST · ONE-TIME PURCHASE",
+            "title": "Local Markdown Notes, Yours Forever",
+            "subtitle": "Keep .md notes & PDFs offline in local folders with iCloud sync and zero subscriptions.",
         }),
-        ("02_markdown_editorial_reader.png", "02_markdown_editorial_reader.png", {
+        ("03_pdf_study_split.png", "02_pdf_study_split.png", {
+            **LIGHT_SKY,
+            "badge": "PDF NOTES & MARKUP",
+            "title": "Read & Markup PDFs in Split View",
+            "subtitle": "Highlight passages, sketch with Apple Pencil ink, and cite into linked Markdown notes.",
+        }),
+        ("05_editable_mind_maps_pro.png", "03_editable_mind_maps_pro.png", {
+            **LIGHT_PAPER,
+            "badge": "EDITABLE MIND MAPS · LEAFSPAN PRO",
+            "title": "Editable Mind Maps, Synced with Markdown",
+            "subtitle": "Brainstorm visually and restructure branches directly from the same local .md file.",
+        }),
+        ("02_markdown_editorial_reader.png", "04_markdown_editorial_reader.png", {
             **LIGHT_PAPER,
             "badge": "EDITORIAL MARKDOWN",
             "title": "Rich Markdown, Math & Mermaid",
             "subtitle": "Clean reading typography with live Mermaid diagrams, KaTeX equations, and outlines.",
         }),
-        ("03_pdf_study_split.png", "03_pdf_study_split.png", {
-            **LIGHT_SKY,
-            "badge": "PDF READING & ANNOTATION",
-            "title": "Read & Annotate PDFs on iPad",
-            "subtitle": "Search, highlight, draw with Apple Pencil ink, and link Markdown study notes to any paper.",
-        }),
-        ("04_apple_pencil_handwritten.png", "04_apple_pencil_handwritten.png", {
+        ("04_apple_pencil_handwritten.png", "05_apple_pencil_handwritten.png", {
             **LIGHT_WARM,
             "badge": "APPLE PENCIL & DIAGRAMS",
             "title": "Sketch Freely on Paged Paper",
             "subtitle": "Combine PencilKit handwriting with structured flowchart shapes in portable .leafnote files.",
-        }),
-        ("05_editable_mind_maps_pro.png", "05_editable_mind_maps_pro.png", {
-            **LIGHT_PAPER,
-            "badge": "LEAFSPAN PRO · ONE-TIME PURCHASE",
-            "title": "Editable Mind Maps from Markdown",
-            "subtitle": "Visualize and reorganize ideas as mind maps backed directly by the same .md file.",
         }),
         ("06_quick_open_dark_mode.png", "06_quick_open_dark_mode.png", {
             **DARK_FOREST,
@@ -292,33 +297,33 @@ SPECS = {
     "zh-Hans": [
         ("01_library_workspace.png", "01_local_markdown_workspace.png", {
             **LIGHT_WARM,
-            "badge": "本地优先知识工作区",
-            "title": "纯文本 Markdown，笔记完全归你",
-            "subtitle": "笔记、PDF 与手写稿直接保存在自选文件夹中，无需账号，无云端锁定",
+            "badge": "本地优先 · 一次买断无订阅",
+            "title": "本地 Markdown 笔记，买断制无订阅",
+            "subtitle": "纯文本 .md 与 PDF 离线存于本地文件夹，支持 iCloud 同步，笔记完全归你所有",
         }),
-        ("02_markdown_editorial_reader.png", "02_markdown_editorial_reader.png", {
+        ("03_pdf_study_split.png", "02_pdf_study_split.png", {
+            **LIGHT_SKY,
+            "badge": "PDF 批注与阅读笔记",
+            "title": "PDF 精读与批注，划词即刻记笔记",
+            "subtitle": "支持全文检索、重点高亮与 Apple Pencil 墨迹标注，边读论文边写关联 Markdown 笔记",
+        }),
+        ("05_editable_mind_maps_pro.png", "03_editable_mind_maps_pro.png", {
+            **LIGHT_PAPER,
+            "badge": "可编辑思维导图 · LEAFSPAN PRO",
+            "title": "可编辑思维导图，Markdown 双向同步",
+            "subtitle": "大纲与思维导图共用同一份本地 .md 文件，可视化发散与结构化写作实时联动",
+        }),
+        ("02_markdown_editorial_reader.png", "04_markdown_editorial_reader.png", {
             **LIGHT_PAPER,
             "badge": "出版级 MARKDOWN 阅读与写作",
             "title": "富文本排版、图表与数学公式",
             "subtitle": "原生渲染 Mermaid 流程图、KaTeX 数学公式与代码块，专注沉浸阅读",
         }),
-        ("03_pdf_study_split.png", "03_pdf_study_split.png", {
-            **LIGHT_SKY,
-            "badge": "PDF 深度研读与批注",
-            "title": "大屏读论文，随时墨迹批注",
-            "subtitle": "支持全文检索、重点高亮、Apple Pencil 墨迹标注与关联研读笔记",
-        }),
-        ("04_apple_pencil_handwritten.png", "04_apple_pencil_handwritten.png", {
+        ("04_apple_pencil_handwritten.png", "05_apple_pencil_handwritten.png", {
             **LIGHT_WARM,
             "badge": "APPLE PENCIL 手写与流程图",
             "title": "自由墨迹，结合结构化流程图",
             "subtitle": "在 .leafnote 多页画布中畅快书写，一键插入节点与连线梳理思路",
-        }),
-        ("05_editable_mind_maps_pro.png", "05_editable_mind_maps_pro.png", {
-            **LIGHT_PAPER,
-            "badge": "LEAFSPAN PRO · 一次买断",
-            "title": "基于 Markdown 的可编辑思维导图",
-            "subtitle": "大纲与思维导图共用同一份 .md 文件，可视化发散与结构化写作实时同步",
         }),
         ("06_quick_open_dark_mode.png", "06_quick_open_dark_mode.png", {
             **DARK_FOREST,
@@ -335,7 +340,6 @@ SPECS = {
         }),
     ],
 }
-
 
 def main():
     root = Path("integrations/pks-notes-ipad/.build/appstore/screenshots")
