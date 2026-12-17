@@ -89,6 +89,7 @@ struct IPadShortNotesFeedView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
+            .accessibilityIdentifier("leafspan.shortNotes.migrateLegacy")
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.surface))
@@ -121,6 +122,7 @@ struct IPadShortNotesFeedView: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("leafspan.shortNotes.emptyQuickNote")
 
                 Button {
                     onQuickCapture(true)
@@ -129,6 +131,7 @@ struct IPadShortNotesFeedView: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 .buttonStyle(.bordered)
+                .accessibilityIdentifier("leafspan.shortNotes.emptyVoiceNote")
             }
             .padding(.top, 4)
         }
@@ -146,6 +149,7 @@ struct IPadShortNotesFeedView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .accessibilityIdentifier("leafspan.shortNotes.mergeCancel")
 
             Text(String(format: String(localized: "%d selected"), mergeSelection.count))
                 .font(.caption.weight(.semibold).monospacedDigit())
@@ -162,6 +166,7 @@ struct IPadShortNotesFeedView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .disabled(mergeSelection.count < 2)
+            .accessibilityIdentifier("leafspan.shortNotes.mergeConfirm")
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.surface))
