@@ -250,23 +250,23 @@ DARK_FOREST = {
 
 SPECS = {
     "en-US": [
-        ("01_library_workspace.png", "01_local_markdown_workspace.png", {
-            **LIGHT_WARM,
-            "badge": "LOCAL-FIRST · ONE-TIME PURCHASE",
-            "title": "Local Markdown Notes, Yours Forever",
-            "subtitle": "Keep .md notes & PDFs offline in local folders with iCloud sync and zero subscriptions.",
-        }),
-        ("03_pdf_study_split.png", "02_pdf_study_split.png", {
+        ("03_pdf_study_split.png", "01_pdf_study_split.png", {
             **LIGHT_SKY,
             "badge": "PDF NOTES & MARKUP",
-            "title": "Read & Markup PDFs in Split View",
-            "subtitle": "Highlight passages, sketch with Apple Pencil ink, and cite into linked Markdown notes.",
+            "title": "Read PDFs & Take Notes Side by Side",
+            "subtitle": "Highlight key passages and capture thoughts in one view",
         }),
-        ("05_editable_mind_maps_pro.png", "03_editable_mind_maps_pro.png", {
+        ("05_editable_mind_maps_pro.png", "02_editable_mind_maps_pro.png", {
             **LIGHT_PAPER,
             "badge": "EDITABLE MIND MAPS · LEAFSPAN PRO",
-            "title": "Editable Mind Maps, Synced with Markdown",
-            "subtitle": "Brainstorm visually and restructure branches directly from the same local .md file.",
+            "title": "Turn Your Notes Into Clear Mind Maps",
+            "subtitle": "See the big picture and reorganize ideas visually",
+        }),
+        ("01_library_workspace.png", "03_local_markdown_workspace.png", {
+            **LIGHT_WARM,
+            "badge": "CLEAN NOTES & FAST SEARCH",
+            "title": "Write Clean Notes, Find Anything Fast",
+            "subtitle": "Organize daily notes and long-form writing in your own library",
         }),
         ("02_markdown_editorial_reader.png", "04_markdown_editorial_reader.png", {
             **LIGHT_PAPER,
@@ -295,23 +295,23 @@ SPECS = {
         }),
     ],
     "zh-Hans": [
-        ("01_library_workspace.png", "01_local_markdown_workspace.png", {
-            **LIGHT_WARM,
-            "badge": "本地优先 · 一次买断无订阅",
-            "title": "本地 Markdown 笔记，买断制无订阅",
-            "subtitle": "纯文本 .md 与 PDF 离线存于本地文件夹，支持 iCloud 同步，笔记完全归你所有",
-        }),
-        ("03_pdf_study_split.png", "02_pdf_study_split.png", {
+        ("03_pdf_study_split.png", "01_pdf_study_split.png", {
             **LIGHT_SKY,
             "badge": "PDF 批注与阅读笔记",
-            "title": "PDF 精读与批注，划词即刻记笔记",
-            "subtitle": "支持全文检索、重点高亮与 Apple Pencil 墨迹标注，边读论文边写关联 Markdown 笔记",
+            "title": "边读 PDF 边记笔记，重点随手收",
+            "subtitle": "看论文、读资料划词即摘录，灵感随时记在旁边",
         }),
-        ("05_editable_mind_maps_pro.png", "03_editable_mind_maps_pro.png", {
+        ("05_editable_mind_maps_pro.png", "02_editable_mind_maps_pro.png", {
             **LIGHT_PAPER,
             "badge": "可编辑思维导图 · LEAFSPAN PRO",
-            "title": "可编辑思维导图，Markdown 双向同步",
-            "subtitle": "大纲与思维导图共用同一份本地 .md 文件，可视化发散与结构化写作实时联动",
+            "title": "笔记一键变导图，思路瞬间理清",
+            "subtitle": "写完大纲自动长出导图，拖拽节点就能重排想法",
+        }),
+        ("01_library_workspace.png", "03_local_markdown_workspace.png", {
+            **LIGHT_WARM,
+            "badge": "清爽笔记 · 本地归档",
+            "title": "清爽记笔记，写完随时找得到",
+            "subtitle": "长文写作、日常归档全在一处，所有笔记长久留存",
         }),
         ("02_markdown_editorial_reader.png", "04_markdown_editorial_reader.png", {
             **LIGHT_PAPER,
