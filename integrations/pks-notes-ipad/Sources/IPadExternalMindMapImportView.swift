@@ -45,6 +45,7 @@ struct ExternalMindMapImportView: View {
                         systemImage: "exclamationmark.triangle",
                         description: Text(loadError)
                     )
+                    .accessibilityIdentifier("leafspan.mindmapImport.error")
                 } else if isLoaded {
                     IPadMindMapPreview(
                         markdown: $markdown,
@@ -109,6 +110,7 @@ struct ExternalMindMapImportView: View {
                             systemImage: "square.and.arrow.down"
                         )
                     }
+                    .accessibilityIdentifier("leafspan.mindmapImport.importAsMarkdown")
                 }
             }
         }
