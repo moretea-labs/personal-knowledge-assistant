@@ -145,6 +145,8 @@ struct LeafspanDiagramSurface: View {
             }
             .buttonStyle(.plain)
             .help(isChinese ? "在内容区展开" : "Expand in content area")
+            .accessibilityLabel(isChinese ? "在内容区展开" : "Expand in content area")
+            .accessibilityIdentifier("leafspan.diagram.expand")
         }
     }
 

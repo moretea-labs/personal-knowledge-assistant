@@ -2766,11 +2766,15 @@ struct LeafnoteCanvasView: View {
                         beginInlineEdit(for: node)
                     } label: { Image(systemName: "pencil") }
                     .help(language.text("Edit text (Double-click)"))
+                    .accessibilityLabel(language.text("Edit text (Double-click)"))
+                    .accessibilityIdentifier("leafspan.canvas.node.editText")
 
                     Button {
                         stylePopoverNodeID = (stylePopoverNodeID == node.id) ? nil : node.id
                     } label: { Image(systemName: "paintpalette") }
                     .help(language.text("Shape & style"))
+                    .accessibilityLabel(language.text("Shape & style"))
+                    .accessibilityIdentifier("leafspan.canvas.node.style")
                     .popover(
                         isPresented: Binding(
                             get: { stylePopoverNodeID == node.id },
@@ -2785,28 +2789,38 @@ struct LeafnoteCanvasView: View {
                         _ = addConnectedStep(from: node)
                     } label: { Image(systemName: "plus.circle") }
                     .help(language.text("Add connected next step (Tab)"))
+                    .accessibilityLabel(language.text("Add connected next step (Tab)"))
+                    .accessibilityIdentifier("leafspan.canvas.node.addNextStep")
 
                     Button {
                         duplicateNode(node)
                     } label: { Image(systemName: "plus.square.on.square") }
                     .help(language.text("Duplicate shape (⌘D)"))
+                    .accessibilityLabel(language.text("Duplicate shape (⌘D)"))
+                    .accessibilityIdentifier("leafspan.canvas.node.duplicate")
 
                     Button {
                         connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id
                     } label: { Image(systemName: "arrow.right.circle") }
                     .help(language.text("Connect arrow to another shape"))
+                    .accessibilityLabel(language.text("Connect arrow to another shape"))
+                    .accessibilityIdentifier("leafspan.canvas.node.connect")
 
                     if hasAttachedArrows {
                         Button {
                             disconnectArrows(for: node.id)
                         } label: { Image(systemName: "link.badge.minus") }
                         .help(language.text("Disconnect arrows"))
+                        .accessibilityLabel(language.text("Disconnect arrows"))
+                        .accessibilityIdentifier("leafspan.canvas.node.disconnect")
                     }
 
                     Button {
                         deleteNode(node.id)
                     } label: { Image(systemName: "trash").foregroundStyle(.red) }
                     .help(language.text("Delete shape (⌫)"))
+                    .accessibilityLabel(language.text("Delete shape (⌫)"))
+                    .accessibilityIdentifier("leafspan.canvas.node.delete")
                 }
                 .buttonStyle(.borderless)
                 .padding(.horizontal, 9)
