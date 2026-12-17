@@ -192,6 +192,7 @@ struct MindMapCanvas: View {
                 afterSelectionID: afterSelectionID,
                 action: action
             )
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
         }
         selectionTargetsPendingProjection = false
         projectionMutationPending = true

@@ -193,6 +193,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
             }
 
             if host.draftRevision() == revision || !host.isDirty() {
+                AppReviewPromptPolicy.shared.recordPositiveMilestone()
                 return true
             }
             // A newer edit arrived while the disk write was in flight. Explicit
@@ -225,14 +226,16 @@ final class WorkspaceDocumentPersistenceCoordinator {
             lineEnding: lineEnding,
             cloudConflictChecker: host.cloudConflictChecker
         )
-        _ = applyWriteOutcome(
+        if applyWriteOutcome(
             outcome,
             note: note,
             snapshot: snapshot,
             lineEnding: lineEnding,
             expectedRevision: nil,
             host: host
-        )
+        ) {
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
+        }
     }
 
     /// Preserve a conflicted draft using the existing exclusive note writer.

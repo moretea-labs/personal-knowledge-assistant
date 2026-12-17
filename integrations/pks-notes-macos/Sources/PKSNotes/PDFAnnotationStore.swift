@@ -321,6 +321,7 @@ final class PDFAnnotationStore: ObservableObject {
         list.append(entry)
         annotationsByPDF[key] = list
         scheduleSave(for: root)
+        AppReviewPromptPolicy.shared.recordPositiveMilestone()
         return entry
     }
 

@@ -825,6 +825,7 @@ struct MarkdownFilePreview: View {
                     workspace.refresh()
                 }
                 saveFailed = false
+                AppReviewPromptPolicy.shared.recordPositiveMilestone()
             } catch {
                 saveFailed = true
             }

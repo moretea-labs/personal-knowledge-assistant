@@ -3011,6 +3011,7 @@ final class NotesModel: ObservableObject {
                 parentFolders: [targetDir],
                 globalIndexHandled: indexPatched
             )
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
             openFile(candidate)
             return candidate
         } catch {
@@ -3134,6 +3135,7 @@ final class NotesModel: ObservableObject {
                 parentFolders: [folder],
                 globalIndexHandled: indexPatched
             )
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return true
         } catch {
             try? handle.close()

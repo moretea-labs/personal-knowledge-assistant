@@ -774,6 +774,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created)
             selectedDocument = created
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
             errorMessage = error.localizedDescription
@@ -807,6 +808,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             applyLocalInsert(created)
             if result.isShortNote { refreshShortNotes() }
             if openAfterSave { selectedDocument = created }
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
             errorMessage = error.localizedDescription
@@ -1139,6 +1141,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created)
             selectedDocument = created
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
             errorMessage = error.localizedDescription
@@ -1237,6 +1240,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if selectImmediately {
                 selectedDocument = created
             }
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
             errorMessage = error.localizedDescription

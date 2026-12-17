@@ -704,6 +704,7 @@ struct IPadMindMapPreview: View {
         }
 
         onCommit(transaction)
+        AppReviewPromptPolicy.shared.recordPositiveMilestone()
         nodes = projected
         collapsed = Set(oldCollapsed.compactMap {
             mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)

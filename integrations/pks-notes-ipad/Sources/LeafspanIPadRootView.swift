@@ -1,5 +1,7 @@
 import LeafspanShared
+import StoreKit
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct LeafspanIPadRootView: View {
@@ -60,7 +62,76 @@ struct LeafspanIPadRootView: View {
     @State private var showingProPaywall = false
     @State private var deletingDocument: LeafspanDocument?
     @State private var pendingInitialDocumentURL: URL?
+    @State private var hasSeenActiveScene = false
+    @State private var reviewPromptTask: Task<Void, Never>?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.requestReview) private var requestReview
+
+    private var isAnyAppModalPresented: Bool {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap(\.windows)
+            .compactMap(\.rootViewController)
+            .contains { Self.containsPresentedController($0) }
+    }
+
+    private static func containsPresentedController(_ controller: UIViewController) -> Bool {
+        controller.presentedViewController != nil
+            || controller.children.contains(where: Self.containsPresentedController)
+    }
+
+    private var reviewPresentationReadiness: AppReviewPromptPolicy.PresentationReadiness {
+        AppReviewPromptPolicy.PresentationReadiness(
+            hasCompletedInitialLaunch: hasSeenActiveScene,
+            isActiveScene: scenePhase == .active,
+            hasLoadedWorkspace: workspace.root != nil,
+            isLoading: workspace.isLoadingWorkspace || workspace.isRestoringWorkspace,
+            hasError: workspace.errorMessage != nil,
+            isEditingOrTyping: workspace.selectedDocument != nil,
+            hasPendingMutations: workspace.isSearching,
+            isPresentingAnotherFlow: activeTextPrompt != nil
+                || isCreatingHandwritten
+                || showsAppearancePopover
+                || showingProPaywall
+                || platform.isSettingsPresented
+                || platform.isQuickOpenPresented
+                || platform.isDocumentImporterPresented
+                || platform.isWorkspacePickerPresented
+                || platform.shareRequest != nil
+                || deletingDocument != nil
+                || isAnyAppModalPresented
+        )
+    }
+
+    private func scheduleReviewConsideration() {
+        reviewPromptTask?.cancel()
+        reviewPromptTask = Task { @MainActor in
+            await considerReviewAtNaturalPause()
+        }
+    }
+
+    private func considerReviewAtNaturalPause() async {
+        guard AppReviewPromptPolicy.shared.canRequestNow(when: reviewPresentationReadiness) else {
+            return
+        }
+
+        do {
+            try await Task.sleep(for: .seconds(2))
+        } catch {
+            return
+        }
+
+        guard !Task.isCancelled,
+              AppReviewPromptPolicy.shared.claimRequestIfEligible(
+                  when: reviewPresentationReadiness
+              ) else {
+            return
+        }
+
+        requestReview()
+    }
 
         var body: some View {
             contentStack
@@ -209,6 +280,27 @@ struct LeafspanIPadRootView: View {
         }
         .onChange(of: workspace.selectedDocument?.id) { _, _ in
             foundation.activatePrimary(workspace.selectedDocument)
+            if workspace.selectedDocument == nil {
+                if hasSeenActiveScene {
+                    scheduleReviewConsideration()
+                }
+            } else {
+                reviewPromptTask?.cancel()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                if hasSeenActiveScene {
+                    scheduleReviewConsideration()
+                } else {
+                    hasSeenActiveScene = true
+                }
+            } else {
+                reviewPromptTask?.cancel()
+            }
+        }
+        .onDisappear {
+            reviewPromptTask?.cancel()
         }
         .onChange(of: platform.isAppearanceRequested) { _, requested in
             guard requested else { return }

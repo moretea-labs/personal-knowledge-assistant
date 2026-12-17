@@ -835,8 +835,10 @@ struct PDFFilePreview: View {
         pdfSaveTask?.cancel(); hasPendingPDFSave = true; let targetURL = url
         pdfSaveTask = Task {
             try? await Task.sleep(for: .milliseconds(300)); guard !Task.isCancelled else { return }; hasPendingPDFSave = false
-            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) { IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL) }
-            else { hasPendingPDFSave = true; pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") }
+            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) {
+                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
+                AppReviewPromptPolicy.shared.recordPositiveMilestone()
+            } else { hasPendingPDFSave = true; pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") }
         }
     }
 }
