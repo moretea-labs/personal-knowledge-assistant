@@ -3721,6 +3721,7 @@ struct NotesWindow: View {
                 .foregroundStyle(.secondary)
                 .keyboardShortcut(.cancelAction)
                 .help(language.text("Cancel (Esc)"))
+                .accessibilityLabel(language.text("Cancel"))
                 .disabled(pdfCaptureTask != nil)
                 .accessibilityIdentifier("pks-quick-open-cancel")
             }
@@ -3919,6 +3920,9 @@ struct NotesWindow: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .keyboardShortcut(.cancelAction)
+                .help(language.text("Cancel (Esc)"))
+                .accessibilityLabel(language.text("Cancel"))
+                .accessibilityIdentifier("pks-mindmap-section-picker-cancel")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
