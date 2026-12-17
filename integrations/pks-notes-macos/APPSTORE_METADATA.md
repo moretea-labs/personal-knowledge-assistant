@@ -85,7 +85,7 @@ annotate,reader,highlight,research,study,outline,editor,offline,writing,backlink
 
 **iPadOS**
 
-annotate,reader,highlight,research,study,outline,editor,offline,writing,backlinks,sketch,knowledge
+notebook,annotate,reader,highlight,handwriting,pencil,study,student,journal,outline,sketch,offline
 
 ### Promotional text draft
 
@@ -125,11 +125,11 @@ Leafspan Pro 为一次性 App 内购买，解锁高级知识功能：
 
 **macOS**
 
-文献阅读,论文,摘录,高亮,离线,双向链接,知识管理,本地文件,大纲,读书笔记
+笔记本,知识库,知识管理,双链,反向链接,大纲,论文,文献,摘录,高亮,写作,白板,手绘,脑图,卡片盒,本地文件,离线,读书,学习,考研,无纸化,流程图,公式
 
 **iPadOS**
 
-文献阅读,论文,摘录,高亮,手写,双向链接,知识管理,本地文件,大纲,读书笔记
+笔记本,记事本,无纸化,手账,手写,手写笔,论文,文献,阅读器,考研,学习,复习,读书,脑图,大纲,画板,白板,备忘录,写作,日记,文档,知识库,双链,离线,摘录,高亮,流程图,公式
 
 ### Promotional text draft
 
