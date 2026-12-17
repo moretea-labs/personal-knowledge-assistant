@@ -649,6 +649,7 @@ private struct IPadInlineLeafnoteCard: View {
                                 .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.editorial.sketchCard.split")
                     }
 
                     if let onOpen {
@@ -663,6 +664,7 @@ private struct IPadInlineLeafnoteCard: View {
                                 .background(Capsule(style: .continuous).fill(appearance.theme.accent))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.editorial.sketchCard.open")
                     }
                 } else {
                     Button {
@@ -747,17 +749,20 @@ private struct IPadInlineLeafnoteCard: View {
                     Button { onSplit(doc) } label: {
                         Label(String(localized: "Split Edit"), systemImage: "rectangle.split.2x1")
                     }
+                    .accessibilityIdentifier("leafspan.editorial.sketchCard.context.split")
                 }
                 if let onOpen {
                     Button { onOpen(doc) } label: {
                         Label(String(localized: "Open"), systemImage: "arrow.up.right.square")
                     }
+                    .accessibilityIdentifier("leafspan.editorial.sketchCard.context.open")
                 }
                 Button {
                     UIPasteboard.general.string = "![[\(doc.url.lastPathComponent)]]"
                 } label: {
                     Label(String(localized: "Copy Markdown Embed"), systemImage: "link")
                 }
+                .accessibilityIdentifier("leafspan.editorial.sketchCard.context.copyEmbed")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanThumbnailDidInvalidate)) { note in
