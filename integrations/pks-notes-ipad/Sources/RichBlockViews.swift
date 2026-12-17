@@ -61,6 +61,7 @@ struct IPadRichBlockSurface: View {
                                 : "chevron.left.forwardslash.chevron.right"
                         )
                     }
+                    .accessibilityIdentifier("leafspan.richBlock.toggleSource")
 
                     Button {
                         platform.copyText(block.source)
@@ -70,6 +71,7 @@ struct IPadRichBlockSurface: View {
                             systemImage: "doc.on.doc"
                         )
                     }
+                    .accessibilityIdentifier("leafspan.richBlock.copyCode")
 
                     if !showingSource && block.kind == .mermaid {
                         Divider()
@@ -83,6 +85,7 @@ struct IPadRichBlockSurface: View {
                                     systemImage: "flowchart"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.convertToCanvas")
                         }
 
                         Button {
@@ -93,6 +96,7 @@ struct IPadRichBlockSurface: View {
                                 systemImage: "photo.on.rectangle"
                             )
                         }
+                        .accessibilityIdentifier("leafspan.richBlock.copyImage")
 
                         Button {
                             exportPNG()
@@ -102,6 +106,7 @@ struct IPadRichBlockSurface: View {
                                 systemImage: "square.and.arrow.down"
                             )
                         }
+                        .accessibilityIdentifier("leafspan.richBlock.exportPNG")
 
                         Button {
                             exportSVG()
@@ -111,6 +116,7 @@ struct IPadRichBlockSurface: View {
                                 systemImage: "curlybraces.square"
                             )
                         }
+                        .accessibilityIdentifier("leafspan.richBlock.exportSVG")
                     }
                 } label: {
                     controlIcon("ellipsis")
@@ -121,6 +127,7 @@ struct IPadRichBlockSurface: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Expand in Content Area"))
+                .accessibilityIdentifier("leafspan.richBlock.expand")
             }
             .padding(.top, 4)
             .padding(.trailing, 4)
@@ -276,6 +283,7 @@ struct IPadRichBlockExpandedView: View {
                                     : "chevron.left.forwardslash.chevron.right"
                             )
                         }
+                        .accessibilityIdentifier("leafspan.richBlock.expanded.toggleSource")
 
                         Button {
                             platform.copyText(block.source)
@@ -285,6 +293,7 @@ struct IPadRichBlockExpandedView: View {
                                 systemImage: "doc.on.doc"
                             )
                         }
+                        .accessibilityIdentifier("leafspan.richBlock.expanded.copyCode")
 
                         if !showingSource && block.kind == .mermaid {
                             Divider()
@@ -297,6 +306,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "photo.on.rectangle"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.copyImage")
 
                             Button {
                                 exportPNG()
@@ -306,6 +316,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "square.and.arrow.down"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.exportPNG")
 
                             Button {
                                 exportSVG()
@@ -315,6 +326,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "curlybraces.square"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.exportSVG")
 
                             Divider()
 
@@ -326,6 +338,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "minus.magnifyingglass"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.zoomOut")
 
                             Button {
                                 controller.zoomIn()
@@ -335,6 +348,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "plus.magnifyingglass"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.zoomIn")
 
                             Button {
                                 controller.fitDiagramToViewport()
@@ -344,6 +358,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "arrow.down.right.and.arrow.up.left"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.fit")
 
                             Button {
                                 controller.resetZoom()
@@ -353,6 +368,7 @@ struct IPadRichBlockExpandedView: View {
                                     systemImage: "1.magnifyingglass"
                                 )
                             }
+                            .accessibilityIdentifier("leafspan.richBlock.expanded.actualSize")
                         }
                     } label: {
                         expandedControlIcon("ellipsis")
@@ -363,6 +379,7 @@ struct IPadRichBlockExpandedView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Close"))
+                    .accessibilityIdentifier("leafspan.richBlock.expanded.close")
                 }
                 .padding(.top, 8)
                 .padding(.trailing, 8)
