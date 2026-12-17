@@ -951,7 +951,7 @@ struct IPadHandwrittenNoteView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("leafspan.handwritten.addPage")
+                    .accessibilityIdentifier("leafspan.handwritten.centerViewport")
                 } else {
                     Button {
                         currentPageIndex = max(0, currentPageIndex - 1)
