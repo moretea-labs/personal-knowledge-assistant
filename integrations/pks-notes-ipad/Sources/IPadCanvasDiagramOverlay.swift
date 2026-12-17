@@ -28,6 +28,7 @@ struct IPadCanvasDiagramOverlay: View {
     var onQuickAddAtPoint: ((CGPoint) -> Void)? = nil
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var dragOffsets: [String: CGSize] = [:]
     @State private var resizeDeltas: [String: CGSize] = [:]
     @State private var activeGuideX: CGFloat?
@@ -130,7 +131,7 @@ struct IPadCanvasDiagramOverlay: View {
                     let size = effectiveSize(for: node)
 
                     let placeBarBelow = (screenPos.y - size.height / 2) < 145
-                    let barHalfW: CGFloat = 215
+                    let barHalfW: CGFloat = min(215, max(120, (geo.size.width - 24) / 2))
                     let minCenterX = barHalfW + 12
                     let maxCenterX = max(minCenterX, geo.size.width - barHalfW - 12)
                     let barOffsetX = min(maxCenterX, max(minCenterX, screenPos.x)) - screenPos.x
@@ -138,7 +139,7 @@ struct IPadCanvasDiagramOverlay: View {
                     nodeView(node, size: size, isSelected: isSelected, isConnectSource: isConnectSource)
                         .overlay(alignment: placeBarBelow ? .bottom : .top) {
                             if isSelected && !isReadOnly {
-                                nodeActionBar(for: node)
+                                nodeActionBar(for: node, maxWidth: geo.size.width)
                                     .offset(x: barOffsetX, y: placeBarBelow ? 54 : -54)
                             }
                         }
@@ -541,113 +542,127 @@ struct IPadCanvasDiagramOverlay: View {
         }
     }
 
-    private func nodeActionBar(for node: LeafspanCanvasNode) -> some View {
-        IPadFloatingGlassPill(cornerRadius: 14) {
-            HStack(spacing: 4) {
-                Button { onEditNode(node) } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Edit Shape"))
-
-                // Excalidraw pastel + ink swatches
-                HStack(spacing: 5) {
-                    ForEach(LeafspanDiagramPalette.swatches) { swatch in
-                        let active = node.fillColorHex == swatch.fillHex
-                        Button {
-                            onStyleNode(node.id, swatch.fillHex, swatch.strokeHex)
-                        } label: {
-                            Circle()
-                                .fill(swatch.previewColor)
-                                .frame(width: 14, height: 14)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(appearance.theme.ink, lineWidth: active ? 1.8 : 0)
-                                        .padding(-2)
-                                )
-                                .frame(width: 20, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 2)
-
-                if node.shape != .text {
-                    Button {
-                        onCycleFillStyle(node.id)
-                    } label: {
-                        Image(systemName: fillStyleSymbol(node.effectiveFillStyle))
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(appearance.theme.accent)
-                            .frame(width: 28, height: 30)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Fill Style"))
-                }
-
+    private func nodeSwatchRow(for node: LeafspanCanvasNode) -> some View {
+        HStack(spacing: 5) {
+            ForEach(LeafspanDiagramPalette.swatches) { swatch in
+                let active = node.fillColorHex == swatch.fillHex
                 Button {
-                    onCycleFontFamily(node.id)
+                    onStyleNode(node.id, swatch.fillHex, swatch.strokeHex)
                 } label: {
-                    Text(fontFamilyBadge(node.effectiveFontFamily))
-                        .font(.system(size: 11, weight: .bold, design: node.effectiveFontFamily == .code ? .monospaced : .rounded))
-                        .foregroundStyle(appearance.theme.ink)
-                        .padding(.horizontal, 6)
-                        .frame(height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(appearance.theme.surface))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Font Style"))
-
-                Menu {
-                    Button { onAddConnectedStep(node) } label: {
-                        Label(String(localized: "Add Connected Step"), systemImage: "arrow.down.right.circle")
-                    }
-                    Divider()
-                    Button { onStartConnect(node.id, .curved) } label: {
-                        Label(String(localized: "Curved Arrow"), systemImage: "arrow.up.right")
-                    }
-                    Button { onStartConnect(node.id, .straight) } label: {
-                        Label(String(localized: "Straight Arrow"), systemImage: "arrow.right")
-                    }
-                    Button { onStartConnect(node.id, .dashed) } label: {
-                        Label(String(localized: "Dashed Arrow"), systemImage: "ellipsis")
-                    }
-                    if connectors.contains(where: { $0.fromNodeID == node.id || $0.toNodeID == node.id }) {
-                        Divider()
-                        Button(role: .destructive) { onDisconnectNode(node.id) } label: {
-                            Label(String(localized: "Disconnect Arrows"), systemImage: "link.badge.minus")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.right.circle")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(connectingFromNodeID == node.id ? Color.orange : appearance.theme.accent)
-                        .frame(width: 30, height: 30)
-                } primaryAction: {
-                    onStartConnect(node.id, .curved)
-                }
-
-                Button { onDuplicateNode(node) } label: {
-                    Image(systemName: "plus.square.on.square")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 28, height: 30)
-                }
-                .buttonStyle(.plain)
-
-                Button { onDeleteNode(node.id) } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color.red.opacity(0.85))
-                        .frame(width: 28, height: 30)
+                    Circle()
+                        .fill(swatch.previewColor)
+                        .frame(width: 14, height: 14)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(appearance.theme.ink, lineWidth: active ? 1.8 : 0)
+                                .padding(-2)
+                        )
+                        .frame(width: 20, height: 28)
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func nodeConnectMenu(for node: LeafspanCanvasNode) -> some View {
+        Menu {
+            Button { onAddConnectedStep(node) } label: {
+                Label(String(localized: "Add Connected Step"), systemImage: "arrow.down.right.circle")
+            }
+            Divider()
+            Button { onStartConnect(node.id, .curved) } label: {
+                Label(String(localized: "Curved Arrow"), systemImage: "arrow.up.right")
+            }
+            Button { onStartConnect(node.id, .straight) } label: {
+                Label(String(localized: "Straight Arrow"), systemImage: "arrow.right")
+            }
+            Button { onStartConnect(node.id, .dashed) } label: {
+                Label(String(localized: "Dashed Arrow"), systemImage: "ellipsis")
+            }
+            if connectors.contains(where: { $0.fromNodeID == node.id || $0.toNodeID == node.id }) {
+                Divider()
+                Button(role: .destructive) { onDisconnectNode(node.id) } label: {
+                    Label(String(localized: "Disconnect Arrows"), systemImage: "link.badge.minus")
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.right.circle")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(connectingFromNodeID == node.id ? Color.orange : appearance.theme.accent)
+                .frame(width: 30, height: 30)
+        } primaryAction: {
+            onStartConnect(node.id, .curved)
+        }
+    }
+
+    private func nodeActionBar(for node: LeafspanCanvasNode, maxWidth: CGFloat) -> some View {
+        let isCompact = horizontalSizeClass == .compact
+        return IPadFloatingGlassPill(cornerRadius: 14) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    Button { onEditNode(node) } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Edit Shape"))
+
+                    // Excalidraw pastel + ink swatches
+                    nodeSwatchRow(for: node)
+
+                    if node.shape != .text {
+                        Button {
+                            onCycleFillStyle(node.id)
+                        } label: {
+                            Image(systemName: fillStyleSymbol(node.effectiveFillStyle))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(appearance.theme.accent)
+                                .frame(width: 28, height: 30)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Fill Style"))
+                    }
+
+                    Button {
+                        onCycleFontFamily(node.id)
+                    } label: {
+                        Text(fontFamilyBadge(node.effectiveFontFamily))
+                            .font(.system(size: 11, weight: .bold, design: node.effectiveFontFamily == .code ? .monospaced : .rounded))
+                            .foregroundStyle(appearance.theme.ink)
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(appearance.theme.surface))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Font Style"))
+
+                    nodeConnectMenu(for: node)
+
+                    Button { onDuplicateNode(node) } label: {
+                        Image(systemName: "plus.square.on.square")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(appearance.theme.ink)
+                            .frame(width: 28, height: 30)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { onDeleteNode(node.id) } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.red.opacity(0.85))
+                            .frame(width: 28, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+            }
+            .scrollDisabled(!isCompact)
+            .frame(maxWidth: isCompact ? max(220, maxWidth - 24) : nil)
+            .fixedSize(horizontal: !isCompact, vertical: true)
         }
     }
 }

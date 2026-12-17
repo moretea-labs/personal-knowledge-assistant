@@ -147,6 +147,10 @@ struct IPadShortNotesFeedView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
+            Text(String(format: String(localized: "%d selected"), mergeSelection.count))
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(appearance.theme.secondaryInk)
+
             Spacer(minLength: 8)
 
             Button {

@@ -118,6 +118,8 @@ struct IPadDictationSummaryButton: View {
         .padding(16)
         .frame(minWidth: 320)
         .background(theme.canvas)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .task {
             if !engine.isRecording && transcript.isEmpty {
                 await engine.startRecording(existingText: transcript) { updated in

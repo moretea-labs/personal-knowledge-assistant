@@ -8,6 +8,7 @@ struct LocalImagePreview: View {
     var isActive: Bool = true
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var loadedImage: UIImage?
     @State private var didFail = false
     @State private var imageReloadToken = 0
@@ -270,105 +271,109 @@ struct LocalImagePreview: View {
             (3, Color(red: 0.12, green: 0.15, blue: 0.20)),
         ]
         return IPadFloatingGlassPill(cornerRadius: 20) {
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
-                    toolButton(index: 0, icon: "pencil.tip", label: String(localized: "Pen"))
-                    toolButton(index: 1, icon: "highlighter", label: String(localized: "Marker"))
-                    toolButton(index: 2, icon: "eraser", label: String(localized: "Eraser"))
-                }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        toolButton(index: 0, icon: "pencil.tip", label: String(localized: "Pen"))
+                        toolButton(index: 1, icon: "highlighter", label: String(localized: "Marker"))
+                        toolButton(index: 2, icon: "eraser", label: String(localized: "Eraser"))
+                    }
 
-                if inkToolKind != 2 {
-                    Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-                    HStack(spacing: 7) {
-                        ForEach(swatches, id: \.idx) { swatch in
-                            Button {
-                                inkColorIndex = swatch.idx
-                            } label: {
-                                Circle()
-                                    .fill(swatch.preview)
-                                    .frame(width: 20, height: 20)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(appearance.theme.accent, lineWidth: inkColorIndex == swatch.idx ? 2.2 : 0)
-                                            .padding(-2.5)
-                                    )
+                    if inkToolKind != 2 {
+                        Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                        HStack(spacing: 7) {
+                            ForEach(swatches, id: \.idx) { swatch in
+                                Button {
+                                    inkColorIndex = swatch.idx
+                                } label: {
+                                    Circle()
+                                        .fill(swatch.preview)
+                                        .frame(width: 20, height: 20)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(appearance.theme.accent, lineWidth: inkColorIndex == swatch.idx ? 2.2 : 0)
+                                                .padding(-2.5)
+                                        )
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                }
 
-                if inkToolKind == 0 {
-                    Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-                    HStack(spacing: 3) {
-                        ForEach(0..<2, id: \.self) { tier in
-                            Button {
-                                inkWidthTier = tier
-                            } label: {
-                                Circle()
-                                    .fill(inkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                    .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
-                                    .frame(width: 24, height: 24)
+                    if inkToolKind == 0 {
+                        Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                        HStack(spacing: 3) {
+                            ForEach(0..<2, id: \.self) { tier in
+                                Button {
+                                    inkWidthTier = tier
+                                } label: {
+                                    Circle()
+                                        .fill(inkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                        .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
+                                        .frame(width: 24, height: 24)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                }
 
-                Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
+                    Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
 
-                Button {
-                    if let prev = drawingHistory.popLast() {
-                        drawing = prev
-                    } else if !drawing.strokes.isEmpty {
-                        drawing = PKDrawing()
-                    }
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(drawing.strokes.isEmpty && drawingHistory.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
-                .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
-                .accessibilityLabel(String(localized: "Undo"))
-
-                Button {
-                    if drawing.strokes.isEmpty {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                            drawingHistory.removeAll()
-                            isAnnotating = false
+                    Button {
+                        if let prev = drawingHistory.popLast() {
+                            drawing = prev
+                        } else if !drawing.strokes.isEmpty {
+                            drawing = PKDrawing()
                         }
-                    } else {
-                        confirmsDiscardAnnotation = true
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(drawing.strokes.isEmpty && drawingHistory.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                            .frame(width: 28, height: 28)
                     }
-                } label: {
-                    Text(String(localized: "Cancel"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                }
-                .buttonStyle(.plain)
-                .disabled(isSavingAnnotation)
-                .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.plain)
+                    .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
+                    .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
+                    .accessibilityLabel(String(localized: "Undo"))
 
-                Button {
-                    saveAnnotatedImage()
-                } label: {
-                    Text(String(localized: "Save"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                    Button {
+                        if drawing.strokes.isEmpty {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                drawingHistory.removeAll()
+                                isAnnotating = false
+                            }
+                        } else {
+                            confirmsDiscardAnnotation = true
+                        }
+                    } label: {
+                        Text(String(localized: "Cancel"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSavingAnnotation)
+                    .keyboardShortcut(.cancelAction)
+
+                    Button {
+                        saveAnnotatedImage()
+                    } label: {
+                        Text(String(localized: "Save"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
                 }
-                .buttonStyle(.plain)
-                .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .scrollDisabled(horizontalSizeClass != .compact)
+            .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
         }
     }
 
