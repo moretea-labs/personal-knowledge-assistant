@@ -266,20 +266,12 @@ public enum MarkdownEditing {
         let formattedLines = lines.enumerated().map { offset, line -> String in
             let absoluteLine = firstLine + offset
             if codeLines[absoluteLine] {
-                let codeIndentColumns: Int
-                switch kind {
-                case .ordered:
-                    codeIndentColumns = 3
-                case .bullet, .task:
-                    codeIndentColumns = 2
-                }
-                let codeIndent = String(repeating: " ", count: codeIndentColumns)
-                if removesExistingList {
-                    return line.hasPrefix(codeIndent)
-                        ? String(line.dropFirst(codeIndentColumns))
-                        : line
-                }
-                return hasExistingList ? line : codeIndent + line
+                return formatCodeBlockListLine(
+                    line,
+                    kind: kind,
+                    removesExistingList: removesExistingList,
+                    hasExistingList: hasExistingList
+                )
             }
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lines.count > 1 { return line }
 
@@ -299,30 +291,11 @@ public enum MarkdownEditing {
                 }
                 return indentation + "- [ ] " + content
             case .ordered:
-                let sourceColumns = indentationColumns(from: indentation)
-                while let last = orderedLevels.last, last.sourceColumns > sourceColumns {
-                    orderedLevels.removeLast()
-                }
-                if orderedLevels.last?.sourceColumns != sourceColumns {
-                    let outputColumns: Int
-                    if let parent = orderedLevels.last {
-                        // A child begins at the actual content column of its
-                        // parent, including the wider "10. " marker.
-                        outputColumns = parent.outputColumns + String(parent.nextNumber - 1).count + 2
-                    } else {
-                        // Preserve the previous fallback for a selected
-                        // indented item without its parent in the selection.
-                        outputColumns = (sourceColumns / 2) * 3
-                    }
-                    orderedLevels.append(.init(
-                        sourceColumns: sourceColumns, outputColumns: outputColumns, nextNumber: 1
-                    ))
-                }
-                let lastIndex = orderedLevels.count - 1
-                let number = orderedLevels[lastIndex].nextNumber
-                orderedLevels[lastIndex].nextNumber += 1
-                return String(repeating: " ", count: orderedLevels[lastIndex].outputColumns)
-                    + "\(number). " + content
+                return formatOrderedListLine(
+                    indentation: indentation,
+                    content: content,
+                    orderedLevels: &orderedLevels
+                )
             }
         }
 
@@ -336,6 +309,53 @@ public enum MarkdownEditing {
                 length: (replacement as NSString).length
             )
         )
+    }
+
+    private static func formatCodeBlockListLine(
+        _ line: String,
+        kind: ListOutputKind,
+        removesExistingList: Bool,
+        hasExistingList: Bool
+    ) -> String {
+        let codeIndentColumns = kind == .ordered ? 3 : 2
+        let codeIndent = String(repeating: " ", count: codeIndentColumns)
+        if removesExistingList {
+            return line.hasPrefix(codeIndent)
+                ? String(line.dropFirst(codeIndentColumns))
+                : line
+        }
+        return hasExistingList ? line : codeIndent + line
+    }
+
+    private static func formatOrderedListLine(
+        indentation: String,
+        content: String,
+        orderedLevels: inout [OrderedListLevel]
+    ) -> String {
+        let sourceColumns = indentationColumns(from: indentation)
+        while let last = orderedLevels.last, last.sourceColumns > sourceColumns {
+            orderedLevels.removeLast()
+        }
+        if orderedLevels.last?.sourceColumns != sourceColumns {
+            let outputColumns: Int
+            if let parent = orderedLevels.last {
+                // A child begins at the actual content column of its
+                // parent, including the wider "10. " marker.
+                outputColumns = parent.outputColumns + String(parent.nextNumber - 1).count + 2
+            } else {
+                // Preserve the previous fallback for a selected
+                // indented item without its parent in the selection.
+                outputColumns = (sourceColumns / 2) * 3
+            }
+            orderedLevels.append(.init(
+                sourceColumns: sourceColumns, outputColumns: outputColumns, nextNumber: 1
+            ))
+        }
+        let lastIndex = orderedLevels.count - 1
+        let number = orderedLevels[lastIndex].nextNumber
+        orderedLevels[lastIndex].nextNumber += 1
+        return String(repeating: " ", count: orderedLevels[lastIndex].outputColumns)
+            + "\(number). " + content
     }
 
     private static func indentationColumns(from indentation: String) -> Int {
