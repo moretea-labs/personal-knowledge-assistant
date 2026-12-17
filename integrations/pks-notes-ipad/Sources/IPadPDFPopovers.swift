@@ -66,12 +66,14 @@ struct IPadPDFSearchSheet: View {
                         .onSubmit {
                             onSearch(query)
                         }
+                        .accessibilityIdentifier("leafspan.pdf.search.field")
                     if !query.isEmpty {
                         Button(action: onClear) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(theme.mutedInk)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.pdf.search.clear")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -181,6 +183,7 @@ struct IPadPDFHighlightsSheet: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(String(localized: "Copy All"), action: onCopyAll)
                             .font(.subheadline.weight(.medium))
+                            .accessibilityIdentifier("leafspan.pdf.highlights.copyAll")
                     }
                 }
             }
@@ -233,6 +236,7 @@ struct IPadPDFHighlightsSheet: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Edit Note"))
+            .accessibilityIdentifier("leafspan.pdf.highlights.editNote")
 
             Button {
                 onQuoteToNote(item)
@@ -245,6 +249,7 @@ struct IPadPDFHighlightsSheet: View {
             .buttonStyle(.plain)
             .draggable(formatCitation(item.excerpt, item.pageNumber))
             .accessibilityLabel(String(localized: "Quote to Note"))
+            .accessibilityIdentifier("leafspan.pdf.highlights.quoteToNote")
 
             Button(role: .destructive) {
                 onDeleteHighlight(item)
@@ -256,6 +261,7 @@ struct IPadPDFHighlightsSheet: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Delete"))
+            .accessibilityIdentifier("leafspan.pdf.highlights.delete")
         }
         .padding(10)
         .background(theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -282,6 +288,7 @@ struct IPadPDFNoteEditorSheet: View {
                         .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 TextEditor(text: $text)
+                    .accessibilityIdentifier("leafspan.pdf.noteEditor.text")
                     .font(.body)
                     .foregroundStyle(theme.ink)
                     .scrollContentBackground(.hidden)
@@ -295,10 +302,12 @@ struct IPadPDFNoteEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel"), action: onCancel)
+                        .accessibilityIdentifier("leafspan.pdf.noteEditor.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save"), action: onSave)
                         .fontWeight(.semibold)
+                        .accessibilityIdentifier("leafspan.pdf.noteEditor.save")
                 }
             }
         }
