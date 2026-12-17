@@ -4354,7 +4354,7 @@ struct NotesWindow: View {
         }
         .draggable(row.item.url)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("pks-note-\(row.item.name)")
+        .accessibilityIdentifier("pks-note-row-\(row.item.name)")
     }
 
     @ViewBuilder
