@@ -878,6 +878,7 @@ struct IPadHandwrittenNoteView: View {
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
                 .modifier(HandwrittenConditionalShortcut(enabled: isActive, key: "z", modifiers: .command))
+                .accessibilityLabel(String(localized: "Undo"))
                 .accessibilityIdentifier("leafspan.handwritten.undo")
 
                 Button {
@@ -891,6 +892,7 @@ struct IPadHandwrittenNoteView: View {
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
                 .modifier(HandwrittenConditionalShortcut(enabled: isActive, key: "z", modifiers: [.command, .shift]))
+                .accessibilityLabel(String(localized: "Redo"))
                 .accessibilityIdentifier("leafspan.handwritten.redo")
 
                 dividerBar

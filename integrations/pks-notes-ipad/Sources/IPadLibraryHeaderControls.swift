@@ -396,6 +396,7 @@ struct IPadLibrarySearchField: View {
                         .foregroundStyle(appearance.theme.mutedInk)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear Search"))
                 .accessibilityIdentifier("leafspan.library.searchClear")
             }
         }

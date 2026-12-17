@@ -669,6 +669,8 @@ struct IPadDocumentHost: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Close Tab"))
+            .accessibilityIdentifier("leafspan.document.tab.close.\(tab.id)")
         }
         .padding(.leading, 10)
         .padding(.trailing, 5)

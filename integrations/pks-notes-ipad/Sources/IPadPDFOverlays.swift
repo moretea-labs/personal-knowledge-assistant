@@ -106,6 +106,9 @@ struct IPadPDFInkToolbar: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(tier == 0 ? String(localized: "Fine Stroke") : String(localized: "Medium Stroke"))
+                .accessibilityAddTraits(widthTier == tier ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.pdf.ink.width.\(tier)")
             }
         }
     }
