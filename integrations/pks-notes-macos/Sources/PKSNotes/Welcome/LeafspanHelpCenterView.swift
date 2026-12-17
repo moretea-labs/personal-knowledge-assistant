@@ -92,6 +92,7 @@ struct LeafspanHelpCenterView: View {
                     ShortcutEntry(title: isChinese ? "新建思维导图" : "New Mind Map", keys: "⌥⌘N", detail: nil),
                     ShortcutEntry(title: isChinese ? "新建流程图白板" : "New Whiteboard", keys: "⌥⌘W", detail: nil),
                     ShortcutEntry(title: isChinese ? "帮助与快捷键" : "Help & Shortcuts", keys: "⌘/", detail: nil),
+                    ShortcutEntry(title: isChinese ? "全局悬浮语音闪记" : "Global Voice Flash Capture", keys: "⌃⌥Space", detail: isChinese ? "随时呼出离线语音速记窗；空格暂停或继续，Esc 收起" : "Open the offline voice HUD anywhere; Space pauses or resumes, Esc dismisses"),
                 ]
             ),
             ShortcutGroup(
@@ -220,6 +221,9 @@ struct LeafspanHelpCenterView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .help(isChinese ? "清空筛选词" : "Clear filter")
+                            .accessibilityLabel(isChinese ? "清空筛选词" : "Clear filter")
+                            .accessibilityIdentifier("pks-help-center-clear-search")
                         }
                     }
                     .padding(.horizontal, 10)
