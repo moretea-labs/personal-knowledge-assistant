@@ -87,6 +87,7 @@ struct IPadDocumentInfoView: View {
                     .frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.bordered)
+                .accessibilityIdentifier("leafspan.docInfo.copyPath")
 
                 if document.kind == .markdown {
                     VStack(alignment: .leading, spacing: 10) {
@@ -132,6 +133,7 @@ struct IPadDocumentInfoView: View {
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityIdentifier("leafspan.docInfo.outlink.\(linkDoc.url.lastPathComponent)")
 
                                         if let onOpenBacklinkInSplit {
                                             Button {
@@ -145,6 +147,7 @@ struct IPadDocumentInfoView: View {
                                             }
                                             .buttonStyle(.plain)
                                             .accessibilityLabel(String(localized: "Open in Split View"))
+                                            .accessibilityIdentifier("leafspan.docInfo.outlinkSplit.\(linkDoc.url.lastPathComponent)")
                                         }
                                     }
                                     .padding(.horizontal, 12)
@@ -238,6 +241,7 @@ struct IPadDocumentInfoView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityIdentifier("leafspan.docInfo.backlink.\(linkDoc.url.lastPathComponent)")
 
                                     if let onOpenBacklinkInSplit {
                                         Button {
@@ -251,6 +255,7 @@ struct IPadDocumentInfoView: View {
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Open in Split View"))
+                                        .accessibilityIdentifier("leafspan.docInfo.backlinkSplit.\(linkDoc.url.lastPathComponent)")
                                     }
                                 }
                                 .padding(.horizontal, 12)
