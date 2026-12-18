@@ -71,31 +71,32 @@ public enum LeafspanDiagramStyle {
         func selector(_ value: String) -> String { prefix + value }
 
         return """
-        \(selector(".node rect")) { rx: 12px; ry: 12px; }
+        \(selector(".node rect")) { rx: 10px; ry: 10px; }
         \(selector(".node rect")),
         \(selector(".node polygon")),
         \(selector(".node path")) {
-          stroke-width: 0.75px !important;
+          stroke-width: 1px !important;
         }
         \(selector(".flowchart-link")),
         \(selector(".edgePath path")) {
-          stroke-width: 1px !important;
-          opacity: 0.68 !important;
+          stroke-width: 1.2px !important;
+          opacity: 0.78 !important;
         }
         \(selector("marker path")),
         \(selector(".marker")) {
-          opacity: 0.72 !important;
+          opacity: 0.82 !important;
         }
         \(selector(".nodeLabel")),
-        \(selector(".label")),
-        \(selector("foreignObject div")),
-        \(selector("text")) {
+        \(selector(".node .label")),
+        \(selector(".node foreignObject div")) {
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif !important;
           font-size: 13px !important;
           font-weight: 500 !important;
           letter-spacing: -0.01em;
-          fill: \(inkColor) !important;
           color: \(inkColor) !important;
+        }
+        \(selector("svg")) {
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
         }
         \(selector(".edgeLabel")),
         \(selector(".edgeLabel p")),
@@ -211,7 +212,12 @@ public enum LeafspanRichRenderHTML {
             const h = Math.ceil(
               document.getElementById('root').getBoundingClientRect().height
             );
-            window.webkit.messageHandlers.leafspanHeight.postMessage(h);
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.leafspanHeight) {
+              window.webkit.messageHandlers.leafspanHeight.postMessage(h);
+            }
+          }
+          if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(report).observe(root);
           }
           report();
           if (document.fonts && document.fonts.ready) {
@@ -230,15 +236,9 @@ public enum LeafspanRichRenderHTML {
         interactionMode: LeafspanRichBlockInteractionMode
     ) -> String {
         let escaped = jsonEscaped(source)
-        let nodeBackground = palette.isDark
-            ? "rgba(122,162,247,0.13)"
-            : "rgba(46,125,233,0.085)"
-        let border = palette.isDark
-            ? "rgba(165,185,220,0.20)"
-            : "rgba(57,94,135,0.14)"
-        let edge = palette.isDark
-            ? "rgba(214,220,230,0.55)"
-            : "rgba(69,79,91,0.48)"
+        let nodeBackground = palette.isDark ? "#1E2A3D" : "#EBF3FD"
+        let border = palette.isDark ? "#3B4F6B" : "#C5D7EC"
+        let edge = palette.isDark ? "#9AA8BE" : "#5F6C7B"
         let interactive = interactionMode == .interactive
         let overflowY = interactive ? "auto" : "hidden"
         let svgMaxWidth = interactive ? "none" : "100%"
@@ -289,63 +289,76 @@ public enum LeafspanRichRenderHTML {
         <script>
           const src = \(escaped);
           const root = document.getElementById('root');
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: 'strict',
-            theme: 'base',
-            flowchart: {
-              curve: 'step',
-              nodeSpacing: 46,
-              rankSpacing: 50,
-              padding: 12,
-              useMaxWidth: \(useMaxWidth),
-              htmlLabels: false
-            },
-            themeVariables: {
-              darkMode: \(palette.isDark ? "true" : "false"),
-              background: 'transparent',
-              primaryColor: '\(nodeBackground)',
-              primaryTextColor: '\(palette.inkHex)',
-              primaryBorderColor: '\(border)',
-              lineColor: '\(edge)',
-              secondaryColor: '\(palette.backgroundHex)',
-              tertiaryColor: '\(nodeBackground)',
-              textColor: '\(palette.inkHex)',
-              mainBkg: '\(nodeBackground)',
-              nodeBorder: '\(border)',
-              edgeLabelBackground: 'transparent',
-              clusterBkg: 'transparent',
-              clusterBorder: '\(border)',
-              fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
-              fontSize: '13px'
-            }
-          });
           function report() {
             const h = Math.ceil(
               document.getElementById('root').getBoundingClientRect().height
             );
-            window.webkit.messageHandlers.leafspanHeight.postMessage(h);
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.leafspanHeight) {
+              window.webkit.messageHandlers.leafspanHeight.postMessage(h);
+            }
+          }
+          if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(report).observe(root);
           }
           (async () => {
+            const renderId = 'leafspan-mmd-' + Math.floor(Math.random() * 1e9);
             try {
-              const { svg } = await mermaid.render(
-                'leafspan-mmd-' + Math.floor(Math.random() * 1e9),
-                src
-              );
+              if (typeof mermaid === 'undefined') {
+                throw new Error('Mermaid runtime unavailable');
+              }
+              mermaid.initialize({
+                startOnLoad: false,
+                securityLevel: 'strict',
+                theme: 'base',
+                flowchart: {
+                  curve: 'basis',
+                  nodeSpacing: 44,
+                  rankSpacing: 48,
+                  padding: 12,
+                  useMaxWidth: \(useMaxWidth),
+                  htmlLabels: true
+                },
+                sequence: { useMaxWidth: \(useMaxWidth) },
+                gantt: { useMaxWidth: \(useMaxWidth) },
+                themeVariables: {
+                  darkMode: \(palette.isDark ? "true" : "false"),
+                  background: '\(palette.canvasHex)',
+                  primaryColor: '\(nodeBackground)',
+                  primaryTextColor: '\(palette.inkHex)',
+                  primaryBorderColor: '\(border)',
+                  lineColor: '\(edge)',
+                  secondaryColor: '\(palette.backgroundHex)',
+                  tertiaryColor: '\(nodeBackground)',
+                  textColor: '\(palette.inkHex)',
+                  mainBkg: '\(nodeBackground)',
+                  nodeBorder: '\(border)',
+                  edgeLabelBackground: '\(palette.canvasHex)',
+                  clusterBkg: '\(palette.backgroundHex)',
+                  clusterBorder: '\(border)',
+                  fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+                  fontSize: '13px'
+                }
+              });
+              const { svg, bindFunctions } = await mermaid.render(renderId, src);
               root.innerHTML = svg;
+              if (typeof bindFunctions === 'function') {
+                bindFunctions(root);
+              }
               const rendered = root.querySelector('svg');
               if (rendered) {
                 rendered.setAttribute('role', 'img');
                 rendered.setAttribute('aria-label', 'Mermaid diagram');
               }
             } catch (e) {
+              const orphan = document.getElementById('d' + renderId);
+              if (orphan) { orphan.remove(); }
               root.innerHTML = '<div class="err">' + String(e) + '</div>';
             }
             report();
             if (document.fonts && document.fonts.ready) {
               document.fonts.ready.then(report);
             }
-            setTimeout(report, 120);
+            setTimeout(report, 150);
           })();
         </script>
         </body>

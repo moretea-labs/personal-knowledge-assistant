@@ -118,7 +118,7 @@ struct IPadLiveMarkdownEditor: View {
     }
 
     private func refreshRichBlocks() {
-        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("|") else {
+        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("~~~") || text.contains("|") else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             return
         }

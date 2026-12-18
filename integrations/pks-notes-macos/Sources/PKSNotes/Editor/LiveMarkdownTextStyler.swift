@@ -66,8 +66,19 @@ enum MacLiveMarkdownStyler {
                 monoFont: monoFont,
                 hiddenFont: hiddenFont
             )
+            let lineFontSize = fontSize(for: line.kind, theme: theme)
+            let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
             for span in line.inlineSpans {
-                applyInlineSpan(span, to: textStorage, isActiveLine: isActive, theme: theme, hiddenFont: hiddenFont, monoFont: monoFont)
+                applyInlineSpan(
+                    span,
+                    to: textStorage,
+                    isActiveLine: isActive,
+                    baseFontSize: lineFontSize,
+                    preserveBold: isHeadingLine,
+                    theme: theme,
+                    hiddenFont: hiddenFont,
+                    monoFont: monoFont
+                )
             }
         }
     }
@@ -94,17 +105,50 @@ enum MacLiveMarkdownStyler {
         }
     }
 
+    private static func indentLevel(for line: LeafspanLiveMarkdownLine, in nsText: NSString) -> Int {
+        let raw = nsText.substring(with: line.lineRange)
+        var spaces = 0
+        for ch in raw {
+            if ch == " " { spaces += 1 }
+            else if ch == "\t" { spaces += 2 }
+            else { break }
+        }
+        return min(6, spaces / 2)
+    }
+
+    private static func blockquoteDepth(for line: LeafspanLiveMarkdownLine, in nsText: NSString) -> Int {
+        guard let prefix = line.syntaxPrefixRange else { return 1 }
+        let raw = nsText.substring(with: prefix)
+        return max(1, min(6, raw.filter { $0 == ">" }.count))
+    }
+
+    private static func fontSize(for kind: LeafspanLiveMarkdownLineKind, theme: LeafspanLiveMarkdownTheme) -> CGFloat {
+        if case .heading(let level) = kind {
+            let scale: CGFloat = switch level {
+            case 1: 1.65
+            case 2: 1.38
+            case 3: 1.20
+            case 4: 1.10
+            default: 1.03
+            }
+            return (theme.bodyFontSize * scale).rounded()
+        }
+        return theme.bodyFontSize
+    }
+
     private static func applyListStyle(
         _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
         to storage: NSTextStorage,
         isActive: Bool,
         theme: LeafspanLiveMarkdownTheme
     ) {
+        let level = CGFloat(indentLevel(for: line, in: nsText))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-        p.firstLineHeadIndent = 6
-        p.headIndent = 22
+        p.firstLineHeadIndent = 6 + level * 16
+        p.headIndent = 22 + level * 16
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
         if let prefix = line.syntaxPrefixRange {
             storage.addAttribute(.foregroundColor, value: isActive ? theme.syntaxRevealColor : theme.accentColor, range: prefix)
@@ -113,16 +157,18 @@ enum MacLiveMarkdownStyler {
 
     private static func applyBlockquoteStyle(
         _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
         to storage: NSTextStorage,
         isActive: Bool,
         theme: LeafspanLiveMarkdownTheme,
         hiddenFont: NSFont
     ) {
+        let depth = CGFloat(blockquoteDepth(for: line, in: nsText))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
         p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
-        p.firstLineHeadIndent = 14
-        p.headIndent = 14
+        p.firstLineHeadIndent = 14 * depth
+        p.headIndent = 14 * depth
         storage.addAttributes([.paragraphStyle: p, .foregroundColor: theme.mutedInkColor], range: line.lineRange)
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
     }
@@ -234,11 +280,11 @@ enum MacLiveMarkdownStyler {
         case .heading(let level):
             applyHeading(line, level: level, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
         case .taskItem(let checked, let checkboxRange):
-            applyTaskItem(line, checked: checked, checkboxRange: checkboxRange, to: storage, isActive: isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+            applyTaskItem(line, nsText: nsText, checked: checked, checkboxRange: checkboxRange, to: storage, isActive: isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
         case .bulletList, .orderedList:
-            applyListStyle(line, to: storage, isActive: isActive, theme: theme)
+            applyListStyle(line, nsText: nsText, to: storage, isActive: isActive, theme: theme)
         case .blockquote:
-            applyBlockquoteStyle(line, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
+            applyBlockquoteStyle(line, nsText: nsText, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
         case .codeFence(let isOpeningFence):
             applyCodeFenceStyle(
                 line,
@@ -278,7 +324,25 @@ enum MacLiveMarkdownStyler {
                 .paragraphStyle: p
             ], range: line.lineRange)
         case .horizontalRule:
-            storage.addAttribute(.foregroundColor, value: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.35), range: line.lineRange)
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacingBefore = 8
+            p.paragraphSpacing = 8
+            p.alignment = isActive ? .natural : .center
+            var attrs: [NSAttributedString.Key: Any] = [
+                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.28),
+                .paragraphStyle: p
+            ]
+            if !isActive {
+                attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.strikethroughColor] = theme.mutedInkColor.withAlphaComponent(0.45)
+            }
+            storage.addAttributes(attrs, range: line.lineRange)
+        case .referenceDefinition:
+            let refFont = NSFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2.5), weight: .regular)
+            storage.addAttributes([
+                .font: refFont,
+                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.50)
+            ], range: line.lineRange)
         }
     }
 
@@ -314,6 +378,7 @@ enum MacLiveMarkdownStyler {
 
     private static func applyTaskItem(
         _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
         checked: Bool,
         checkboxRange: NSRange,
         to storage: NSTextStorage,
@@ -322,11 +387,12 @@ enum MacLiveMarkdownStyler {
         monoFont: NSFont,
         hiddenFont: NSFont
     ) {
+        let level = CGFloat(indentLevel(for: line, in: nsText))
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-        p.firstLineHeadIndent = 6
-        p.headIndent = 24
+        p.firstLineHeadIndent = 6 + level * 16
+        p.headIndent = 24 + level * 16
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
         storage.addAttributes([.font: monoFont, .foregroundColor: checked ? theme.accentColor : theme.mutedInkColor], range: checkboxRange)
@@ -361,13 +427,18 @@ enum MacLiveMarkdownStyler {
         _ span: LeafspanLiveMarkdownInlineSpan,
         to storage: NSTextStorage,
         isActiveLine: Bool,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
         theme: LeafspanLiveMarkdownTheme,
         hiddenFont: NSFont,
         monoFont: NSFont
     ) {
+        let spanMonoFont = baseFontSize > theme.bodyFontSize
+            ? NSFont.monospacedSystemFont(ofSize: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
+            : monoFont
         func styleMarker(_ range: NSRange) {
             if isActiveLine {
-                storage.addAttributes([.font: monoFont, .foregroundColor: theme.syntaxRevealColor], range: range)
+                storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.syntaxRevealColor], range: range)
             } else {
                 storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear], range: range)
             }
@@ -375,13 +446,13 @@ enum MacLiveMarkdownStyler {
 
         switch span {
         case .bold(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: true, italic: false), range: content)
+            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: false), range: content)
             styleMarker(lead); styleMarker(trail)
         case .italic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: true), range: content)
+            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: preserveBold, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
+            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .strikethrough(let content, let lead, let trail):
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
@@ -390,10 +461,10 @@ enum MacLiveMarkdownStyler {
             storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineCode(let content, let lead, let trail):
-            storage.addAttributes([.font: monoFont, .foregroundColor: theme.codeTextColor, .backgroundColor: theme.codeBackgroundColor], range: content)
+            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .backgroundColor: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
-            storage.addAttributes([.font: monoFont, .foregroundColor: theme.accentColor, .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
+            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.accentColor, .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
             styleMarker(lead); styleMarker(trail)
         case .image(let alt, _, let lead, let trail):
             if alt.length > 0 {

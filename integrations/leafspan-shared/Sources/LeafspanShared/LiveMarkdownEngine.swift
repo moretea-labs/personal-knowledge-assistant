@@ -134,9 +134,15 @@ public enum LeafspanLiveMarkdownEngine {
             } else if fence.char == state.activeFenceChar && fence.count >= state.activeFenceCount && fence.infoIsEmpty {
                 state.inCodeFence = false
                 state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .codeFence(isOpening: false), syntaxPrefixRange: lineRange, inlineSpans: []))
-                if state.activeFenceLanguage == "mermaid" {
+                if let richKind = LeafspanRichBlockKind.detect(language: state.activeFenceLanguage) {
                     let blockRange = NSRange(location: state.activeFenceOrigin, length: NSMaxRange(lineRange) - state.activeFenceOrigin)
-                    state.richBlocks.append(LeafspanLiveRichBlock(id: "mermaid-\(blockRange.location)-\(blockRange.length)", range: blockRange, kind: .mermaid(source: state.activeFenceBody.joined(separator: "\n"))))
+                    let body = state.activeFenceBody.joined(separator: "\n")
+                    switch richKind {
+                    case .mermaid:
+                        state.richBlocks.append(LeafspanLiveRichBlock(id: "mermaid-\(blockRange.location)-\(blockRange.length)", range: blockRange, kind: .mermaid(source: body)))
+                    case .math:
+                        state.richBlocks.append(LeafspanLiveRichBlock(id: "math-\(blockRange.location)-\(blockRange.length)", range: blockRange, kind: .math(source: body)))
+                    }
                 }
                 state.activeFenceLanguage = ""
                 state.activeFenceBody.removeAll(keepingCapacity: true)
@@ -256,20 +262,7 @@ public enum LeafspanLiveMarkdownEngine {
 
     // MARK: - Private Line & Inline Parsing
 
-    private static let inlineCodeRegex = try? NSRegularExpression(pattern: #"`([^`\n]+)`"#)
-    private static let inlineMathRegex = try? NSRegularExpression(pattern: #"(?<!\\)(?<!\$)\$(?!\$)(?=\S)([^$\n]+?)(?<=\S)(?<!\\)\$(?!\$)(?!\d)"#)
-    private static let leafnoteEmbedRegex = try? NSRegularExpression(pattern: #"!\[\[([^\]\n|#]+?\.leafnote)(?:#([^\]\n|]+))?(?:\|([^\]\n]+))?\]\]"#, options: [.caseInsensitive])
-    private static let markdownImageRegex = try? NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(([^)\n]+)\)"#)
-    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)"#)
-    private static let markdownReferenceLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\[([^\]\n]+)\]"#)
     private static let referenceDefinitionRegex = try? NSRegularExpression(pattern: #"^\s{0,3}\[([^\]]+)\]:\s*(?:<([^>\s]+)>|(\S+))"#)
-    private static let wikiLinkRegex = try? NSRegularExpression(pattern: #"\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]"#)
-    private static let boldItalicRegex = try? NSRegularExpression(pattern: #"(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let boldRegex = try? NSRegularExpression(pattern: #"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let strikeRegex = try? NSRegularExpression(pattern: #"~~(?=\S)(.+?)(?<=\S)~~"#)
-    private static let highlightRegex = try? NSRegularExpression(pattern: #"==(?=\S)(.+?)(?<=\S)=="#)
-    private static let italicRegex = try? NSRegularExpression(pattern: #"(?<!\*)\*(?!\*)(?=\S)([^*\n]+?)(?<=\S)(?<!\*)\*(?!\*)"#)
-    private static let underscoreItalicRegex = try? NSRegularExpression(pattern: #"(?<![_\p{L}\p{N}])_(?!_)(?=\S)([^_\n]+?)(?<=\S)(?<!_)_(?![_\p{L}\p{N}])"#)
 
     private struct LineClassification {
         let kind: LeafspanLiveMarkdownLineKind
@@ -346,9 +339,9 @@ public enum LeafspanLiveMarkdownEngine {
             }
         }
 
-        // Blockquote: >
+        // Blockquote: >, >>, > > (supports arbitrary nesting)
         if trimmed.hasPrefix(">") {
-            let prefixLen = trimmed.hasPrefix("> ") ? 2 : 1
+            let prefixLen = blockquotePrefixUTF16Length(in: trimmed)
             return LineClassification(
                 kind: .blockquote,
                 syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen),
@@ -356,7 +349,39 @@ public enum LeafspanLiveMarkdownEngine {
             )
         }
 
+        // Reference link definition: [id]: https://example.com
+        if indentUTF16 <= 3,
+           let defRegex = Self.referenceDefinitionRegex,
+           defRegex.firstMatch(in: content, range: NSRange(location: 0, length: (content as NSString).length)) != nil {
+            let fullLen = (content as NSString).length
+            return LineClassification(
+                kind: .referenceDefinition,
+                syntaxPrefixRange: NSRange(location: lineOrigin, length: fullLen),
+                inlineStartOffset: fullLen
+            )
+        }
+
         return LineClassification(kind: .paragraph, syntaxPrefixRange: nil, inlineStartOffset: 0)
+    }
+
+    private static func blockquotePrefixUTF16Length(in trimmed: String) -> Int {
+        let chars = Array(trimmed)
+        var idx = 0
+        var lastMarkerEnd = 0
+        while idx < chars.count {
+            if chars[idx] == ">" {
+                idx += 1
+                if idx < chars.count && chars[idx] == " " {
+                    idx += 1
+                }
+                lastMarkerEnd = idx
+            } else if chars[idx] == " " && idx + 1 < chars.count && chars[idx + 1] == ">" {
+                idx += 1
+            } else {
+                break
+            }
+        }
+        return (String(chars[0..<lastMarkerEnd]) as NSString).length
     }
 
     private static func parseInlineSpans(
@@ -365,200 +390,12 @@ public enum LeafspanLiveMarkdownEngine {
         prefixLength: Int,
         referenceDefinitions: [String: String] = [:]
     ) -> [LeafspanLiveMarkdownInlineSpan] {
-        let ns = content as NSString
-        guard ns.length > prefixLength else { return [] }
-        let searchRange = NSRange(location: prefixLength, length: ns.length - prefixLength)
-        var spans: [LeafspanLiveMarkdownInlineSpan] = []
-        var occupied = IndexSet()
-        collectInlineCodeAndEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, occupied: &occupied, into: &spans)
-        collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, occupied: &occupied, into: &spans)
-        collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, occupied: &occupied, into: &spans)
-        collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, occupied: &occupied, into: &spans)
-        return spans
-    }
-
-    private static func collectInlineCodeAndEmbeds(
-        in content: String,
-        ns: NSString,
-        searchRange: NSRange,
-        lineOrigin: Int,
-        occupied: inout IndexSet,
-        into spans: inout [LeafspanLiveMarkdownInlineSpan]
-    ) {
-        if let codeRegex = Self.inlineCodeRegex {
-            for m in codeRegex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let inner = m.range(at: 1)
-                guard canClaim(full, length: ns.length, occupied: occupied), inner.length > 0 else { continue }
-                claim(full, in: &occupied)
-                spans.append(.inlineCode(
-                    contentRange: shift(inner, by: lineOrigin),
-                    leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                    trailingSyntax: shift(NSRange(location: NSMaxRange(full) - 1, length: 1), by: lineOrigin)
-                ))
-            }
-        }
-        if let embedRegex = Self.leafnoteEmbedRegex {
-            for m in embedRegex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let pathRange = m.range(at: 1)
-                let fragmentRange = m.range(at: 2)
-                let captionRange = m.range(at: 3)
-                guard canClaim(full, length: ns.length, occupied: occupied), pathRange.length > 0 else { continue }
-                claim(full, in: &occupied)
-                let rawPath = ns.substring(with: pathRange).trimmingCharacters(in: .whitespaces)
-                let fragment = (fragmentRange.location != NSNotFound && fragmentRange.length > 0)
-                    ? ns.substring(with: fragmentRange).trimmingCharacters(in: .whitespaces)
-                    : nil
-                let fullPath = fragment.map { "\(rawPath)#\($0)" } ?? rawPath
-                let visibleRange = (captionRange.location != NSNotFound && captionRange.length > 0) ? captionRange : pathRange
-                let leadLen = visibleRange.location - full.location
-                let trailStart = NSMaxRange(visibleRange)
-                spans.append(.image(
-                    altRange: shift(visibleRange, by: lineOrigin),
-                    path: fullPath,
-                    leadingSyntax: shift(NSRange(location: full.location, length: leadLen), by: lineOrigin),
-                    trailingSyntax: shift(NSRange(location: trailStart, length: NSMaxRange(full) - trailStart), by: lineOrigin)
-                ))
-            }
-        }
-        if let imageRegex = Self.markdownImageRegex {
-            for m in imageRegex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let alt = m.range(at: 1)
-                let pathRange = m.range(at: 2)
-                guard canClaim(full, length: ns.length, occupied: occupied), pathRange.length > 0 else { continue }
-                claim(full, in: &occupied)
-                let leadLen = alt.location - full.location // `![`
-                let trailStart = NSMaxRange(alt)
-                spans.append(.image(
-                    altRange: shift(alt, by: lineOrigin),
-                    path: ns.substring(with: pathRange).trimmingCharacters(in: .whitespaces),
-                    leadingSyntax: shift(NSRange(location: full.location, length: leadLen), by: lineOrigin),
-                    trailingSyntax: shift(NSRange(location: trailStart, length: NSMaxRange(full) - trailStart), by: lineOrigin)
-                ))
-            }
-        }
-    }
-
-    private static func collectInlineLinks(
-        in content: String,
-        ns: NSString,
-        searchRange: NSRange,
-        lineOrigin: Int,
-        referenceDefinitions: [String: String],
-        occupied: inout IndexSet,
-        into spans: inout [LeafspanLiveMarkdownInlineSpan]
-    ) {
-        if let linkRegex = Self.markdownLinkRegex {
-            for m in linkRegex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let label = m.range(at: 1)
-                let urlRange = m.range(at: 2)
-                guard canClaim(full, length: ns.length, occupied: occupied), label.length > 0, urlRange.length > 0 else { continue }
-                claim(full, in: &occupied)
-                spans.append(.link(
-                    labelRange: shift(label, by: lineOrigin),
-                    urlString: ns.substring(with: urlRange),
-                    leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                    trailingSyntax: shift(NSRange(location: NSMaxRange(label), length: NSMaxRange(full) - NSMaxRange(label)), by: lineOrigin)
-                ))
-            }
-        }
-        if !referenceDefinitions.isEmpty, let refLinkRegex = Self.markdownReferenceLinkRegex {
-            for m in refLinkRegex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let label = m.range(at: 1)
-                let refRange = m.range(at: 2)
-                guard canClaim(full, length: ns.length, occupied: occupied), label.length > 0, refRange.length > 0 else { continue }
-                let refKey = ns.substring(with: refRange).trimmingCharacters(in: .whitespaces).lowercased()
-                guard let resolvedURL = referenceDefinitions[refKey] else { continue }
-                claim(full, in: &occupied)
-                spans.append(.link(
-                    labelRange: shift(label, by: lineOrigin),
-                    urlString: resolvedURL,
-                    leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                    trailingSyntax: shift(NSRange(location: NSMaxRange(label), length: NSMaxRange(full) - NSMaxRange(label)), by: lineOrigin)
-                ))
-            }
-        }
-        if let wikiRegex = Self.wikiLinkRegex {
-            for m in wikiRegex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let targetRange = m.range(at: 1)
-                let aliasRange = m.range(at: 2)
-                guard canClaim(full, length: ns.length, occupied: occupied), targetRange.length > 0 else { continue }
-                claim(full, in: &occupied)
-                let visibleRange = aliasRange.location != NSNotFound && aliasRange.length > 0 ? aliasRange : targetRange
-                spans.append(.wikiLink(
-                    labelRange: shift(visibleRange, by: lineOrigin),
-                    target: ns.substring(with: targetRange),
-                    leadingSyntax: shift(NSRange(location: full.location, length: visibleRange.location - full.location), by: lineOrigin),
-                    trailingSyntax: shift(NSRange(location: NSMaxRange(visibleRange), length: NSMaxRange(full) - NSMaxRange(visibleRange)), by: lineOrigin)
-                ))
-            }
-        }
-    }
-
-    private static func collectInlineMath(
-        in content: String,
-        ns: NSString,
-        searchRange: NSRange,
-        lineOrigin: Int,
-        occupied: inout IndexSet,
-        into spans: inout [LeafspanLiveMarkdownInlineSpan]
-    ) {
-        guard let mathRegex = Self.inlineMathRegex else { return }
-        for m in mathRegex.matches(in: content, range: searchRange) {
-            let full = m.range
-            let inner = m.range(at: 1)
-            guard canClaim(full, length: ns.length, occupied: occupied), inner.length > 0 else { continue }
-            claim(full, in: &occupied)
-            spans.append(.inlineMath(
-                contentRange: shift(inner, by: lineOrigin),
-                leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                trailingSyntax: shift(NSRange(location: NSMaxRange(full) - 1, length: 1), by: lineOrigin)
-            ))
-        }
-    }
-
-    private static func collectInlineEmphasis(
-        in content: String,
-        searchRange: NSRange,
-        lineOrigin: Int,
-        length: Int,
-        occupied: inout IndexSet,
-        into spans: inout [LeafspanLiveMarkdownInlineSpan]
-    ) {
-        let rules: [(NSRegularExpression?, Int, (NSRange, NSRange, NSRange) -> LeafspanLiveMarkdownInlineSpan)] = [
-            (Self.boldItalicRegex, 2, { .boldItalic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.boldRegex, 2, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.strikeRegex, 1, { .strikethrough(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.highlightRegex, 1, { .highlight(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.italicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.underscoreItalicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) })
-        ]
-        for (regex, group, builder) in rules {
-            guard let regex else { continue }
-            for m in regex.matches(in: content, range: searchRange) {
-                let full = m.range
-                let inner = m.range(at: group)
-                guard canClaim(full, length: length, occupied: occupied), inner.length > 0 else { continue }
-                claim(full, in: &occupied)
-                let markerLen = (full.length - inner.length) / 2
-                let lead = shift(NSRange(location: full.location, length: markerLen), by: lineOrigin)
-                let trail = shift(NSRange(location: NSMaxRange(full) - markerLen, length: markerLen), by: lineOrigin)
-                spans.append(builder(shift(inner, by: lineOrigin), lead, trail))
-            }
-        }
-    }
-
-    private static func canClaim(_ range: NSRange, length: Int, occupied: IndexSet) -> Bool {
-        range.location >= 0 && range.length > 0 && NSMaxRange(range) <= length && !occupied.intersects(integersIn: range.location..<NSMaxRange(range))
-    }
-
-    private static func claim(_ range: NSRange, in occupied: inout IndexSet) {
-        occupied.insert(integersIn: range.location..<NSMaxRange(range))
+        LiveMarkdownInlineParser.parse(
+            in: content,
+            lineOrigin: lineOrigin,
+            prefixLength: prefixLength,
+            referenceDefinitions: referenceDefinitions
+        )
     }
 
     private struct CodeFenceInfo {
@@ -847,9 +684,6 @@ public enum LeafspanLiveMarkdownEngine {
             idx += 1
         }
         return LeafspanFrontmatterTagEditor.normalizedTags(collected)
-    }
-    private static func shift(_ range: NSRange, by origin: Int) -> NSRange {
-        NSRange(location: origin + range.location, length: range.length)
     }
 }
 

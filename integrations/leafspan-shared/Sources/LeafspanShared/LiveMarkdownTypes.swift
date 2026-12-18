@@ -43,6 +43,7 @@ public enum LeafspanLiveMarkdownLineKind: Equatable, Sendable {
     case mathBlockBody
     case tableRow(isSeparator: Bool)
     case horizontalRule
+    case referenceDefinition
     case paragraph
 }
 

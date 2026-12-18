@@ -321,4 +321,94 @@ struct LiveMarkdownEngineTests {
         #expect(remapped.contains(updatedBlock.id))
         #expect(remapped.contains("unrelated-block"))
     }
+
+    @Test("Parses fenced math blocks, nested blockquotes, autolinks, reference links, escapes, and nested inline emphasis")
+    func parsesExtendedBasicMarkdownAndFencedMath() {
+        let md = """
+        > > Nested quote with <https://leafspan.app>
+        See [Docs][] and [Guide] plus ``code with `tick` ``.
+        Escaped \\*stars\\* stay literal, while **bold with `code` and *italic*** nests cleanly.
+
+        ```latex
+        E = mc^2
+        ```
+
+        [Docs]: https://leafspan.app/docs
+        [Guide]: https://leafspan.app/guide
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let ns = md as NSString
+
+        // Nested blockquote consumes both `> > ` markers
+        #expect(doc.lines[0].kind == .blockquote)
+        if let prefix = doc.lines[0].syntaxPrefixRange {
+            #expect(ns.substring(with: prefix) == "> > ")
+        } else {
+            Issue.record("Expected nested blockquote syntaxPrefixRange")
+        }
+        let autolinks = doc.lines[0].inlineSpans.compactMap { span -> String? in
+            if case .link(_, let url, _, _) = span { return url }
+            return nil
+        }
+        #expect(autolinks == ["https://leafspan.app"])
+
+        // Collapsed & shortcut reference links + multi-backtick inline code
+        let line1Links = doc.lines[1].inlineSpans.compactMap { span -> String? in
+            if case .link(_, let url, _, _) = span { return url }
+            return nil
+        }
+        #expect(line1Links == ["https://leafspan.app/docs", "https://leafspan.app/guide"])
+        let line1Code = doc.lines[1].inlineSpans.compactMap { span -> String? in
+            if case .inlineCode(let content, _, _) = span { return ns.substring(with: content) }
+            return nil
+        }
+        #expect(line1Code == ["code with `tick` "])
+
+        // Escaped stars are not italic; nested bold + italic + inlineCode all present
+        let line2Spans = doc.lines[2].inlineSpans
+        let hasBold = line2Spans.contains { if case .bold = $0 { return true }; return false }
+        let hasItalic = line2Spans.contains {
+            if case .italic(let r, _, _) = $0 { return ns.substring(with: r) == "italic" }
+            return false
+        }
+        let hasEscapedItalic = line2Spans.contains {
+            if case .italic(let r, _, _) = $0 { return ns.substring(with: r) == "stars" }
+            return false
+        }
+        let hasCode = line2Spans.contains {
+            if case .inlineCode(let r, _, _) = $0 { return ns.substring(with: r) == "code" }
+            return false
+        }
+        #expect(hasBold)
+        #expect(hasItalic)
+        #expect(!hasEscapedItalic)
+        #expect(hasCode)
+
+        // Fenced ```latex block emits .math rich block
+        let mathBlocks = doc.richBlocks.compactMap { block -> String? in
+            if case .math(let src) = block.kind { return src }
+            return nil
+        }
+        #expect(mathBlocks == ["E = mc^2"])
+
+        // Reference definition lines are classified cleanly
+        let refDefLines = doc.lines.filter { $0.kind == .referenceDefinition }
+        #expect(refDefLines.count == 2)
+    }
+
+    @Test("Mermaid HTML renderer uses solid hex themeVariables, ResizeObserver, and safe error cleanup")
+    func mermaidRichRenderHTMLHardening() {
+        let html = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85",
+            palette: .dark,
+            interactionMode: .embedded
+        )
+        #expect(html.contains("ResizeObserver"))
+        #expect(html.contains("typeof mermaid === 'undefined'"))
+        #expect(html.contains("primaryColor: '#1E2A3D'"))
+        #expect(!html.contains("primaryColor: 'rgba("))
+        #expect(html.contains("htmlLabels: true"))
+        #expect(html.contains("orphan.remove()"))
+    }
 }
