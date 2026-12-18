@@ -26,6 +26,13 @@ struct VoiceCaptureKitTests {
             pageNumber: 12
         )
         #expect(summary == "> **Voice Summary** (Concurrency Paper · p.12): 核心结论是减少主线程阻塞。")
+        let zhSummary = LeafspanVoiceCaptureFormatting.formatDictationSummary(
+            "核心结论是减少主线程阻塞。",
+            sourceTitle: "并发论文",
+            pageNumber: 12,
+            chinese: true
+        )
+        #expect(zhSummary == "> **语音总结** (并发论文 · p.12): 核心结论是减少主线程阻塞。")
     }
 
     #if canImport(Speech) && canImport(AVFoundation) && (os(macOS) || os(iOS))

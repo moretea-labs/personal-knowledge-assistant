@@ -48,10 +48,12 @@ public enum LeafspanVoiceCaptureFormatting {
     public static func formatDictationSummary(
         _ spoken: String,
         sourceTitle: String? = nil,
-        pageNumber: Int? = nil
+        pageNumber: Int? = nil,
+        chinese: Bool = false
     ) -> String {
         let clean = normalizeTranscript(spoken)
         guard !clean.isEmpty else { return "" }
+        let label = chinese ? "语音总结" : "Voice Summary"
         var metaParts: [String] = []
         if let sourceTitle, !sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             metaParts.append(sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -60,9 +62,9 @@ public enum LeafspanVoiceCaptureFormatting {
             metaParts.append("p.\(pageNumber)")
         }
         if metaParts.isEmpty {
-            return "> **Voice Summary**: \(clean)"
+            return "> **\(label)**: \(clean)"
         }
-        return "> **Voice Summary** (\(metaParts.joined(separator: " · "))): \(clean)"
+        return "> **\(label)** (\(metaParts.joined(separator: " · "))): \(clean)"
     }
 }
 

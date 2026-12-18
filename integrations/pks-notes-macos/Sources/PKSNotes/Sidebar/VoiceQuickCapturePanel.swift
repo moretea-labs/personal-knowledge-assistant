@@ -396,6 +396,10 @@ struct VoiceQuickCaptureHUDView: View {
                 Text(msg).font(.caption).foregroundStyle(.red)
             } else if let errorMessage {
                 Text(errorMessage).font(.caption).foregroundStyle(.red)
+            } else if workspaceRoot == nil, destination != .cursorInsert {
+                Text(isChinese ? "请先在 Leafspan 中打开一个工作区，才能保存到短笔记。" : "Open a workspace in Leafspan first to save to Short Note.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
             } else {
                 Text(
                     destination == .cursorInsert && liveCursorStream.isAvailable

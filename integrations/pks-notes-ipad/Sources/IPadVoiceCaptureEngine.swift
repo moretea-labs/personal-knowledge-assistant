@@ -99,10 +99,12 @@ struct IPadDictationSummaryButton: View {
 
                 Button(String(localized: "Insert Summary")) {
                     engine.stopRecording()
+                    let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
                     let formatted = LeafspanVoiceCaptureFormatting.formatDictationSummary(
                         transcript,
                         sourceTitle: sourceTitle,
-                        pageNumber: pageNumber
+                        pageNumber: pageNumber,
+                        chinese: isChinese
                     )
                     if !formatted.isEmpty {
                         onInsertSummary(formatted)

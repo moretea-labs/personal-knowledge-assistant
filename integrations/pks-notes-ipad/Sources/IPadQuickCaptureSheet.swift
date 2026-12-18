@@ -263,29 +263,28 @@ struct IPadLibraryQuickCaptureFAB: View {
 
     let onQuickNote: () -> Void
     let onVoiceNote: () -> Void
+    var onHoldVoiceCaptured: ((String) -> Void)? = nil
     let onNewLongNote: () -> Void
     let onNewHandwritten: () -> Void
 
+    @StateObject private var holdVoiceEngine = IPadVoiceCaptureEngine()
+    @State private var isPressingMic = false
+    @State private var isHoldRecordingActive = false
+    @State private var isCancellingHold = false
+    @State private var holdTranscript = ""
+    @State private var holdArmTask: Task<Void, Never>?
+
     var body: some View {
-        HStack(spacing: 10) {
-            Button(action: onVoiceNote) {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(appearance.theme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(
-                        Circle()
-                            .fill(appearance.theme.surface)
-                            .shadow(color: Color.black.opacity(0.12), radius: 8, y: 3)
-                    )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                    )
+        VStack(alignment: .trailing, spacing: 10) {
+            if isHoldRecordingActive {
+                holdRecordingHUD
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Voice Note"))
-            .accessibilityIdentifier("leafspan.library.voiceCaptureFAB")
+
+            HStack(spacing: 10) {
+                voiceMicButton
+                    .accessibilityLabel(String(localized: "Voice Note"))
+                    .accessibilityIdentifier("leafspan.library.voiceCaptureFAB")
 
             Button(action: onQuickNote) {
                 HStack(spacing: 6) {
@@ -320,8 +319,149 @@ struct IPadLibraryQuickCaptureFAB: View {
                 }
             }
             .accessibilityIdentifier("leafspan.library.quickCaptureFAB")
+            }
         }
         .padding(.trailing, 16)
         .padding(.bottom, 16)
+        .animation(.easeOut(duration: 0.16), value: isHoldRecordingActive)
+        .onDisappear {
+            holdArmTask?.cancel()
+            holdArmTask = nil
+            holdVoiceEngine.stopRecording()
+        }
+    }
+
+    private var voiceMicButton: some View {
+        Image(systemName: isHoldRecordingActive ? (isCancellingHold ? "xmark" : "waveform") : "mic.fill")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(isHoldRecordingActive ? Color.white : appearance.theme.accent)
+            .frame(width: isHoldRecordingActive ? 52 : 44, height: isHoldRecordingActive ? 52 : 44)
+            .background(
+                Circle()
+                    .fill(isHoldRecordingActive ? (isCancellingHold ? Color.red : appearance.theme.accent) : appearance.theme.surface)
+                    .shadow(color: Color.black.opacity(isHoldRecordingActive ? 0.22 : 0.12), radius: isHoldRecordingActive ? 12 : 8, y: 3)
+            )
+            .overlay(
+                Circle()
+                    .strokeBorder(isHoldRecordingActive ? Color.white.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+            )
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isPressingMic {
+                            isPressingMic = true
+                            holdArmTask?.cancel()
+                            holdArmTask = Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(220))
+                                guard !Task.isCancelled, isPressingMic else { return }
+                                startHoldVoiceCapture()
+                            }
+                        }
+                        if isHoldRecordingActive {
+                            let shouldCancel = value.translation.height < -60
+                            if shouldCancel != isCancellingHold {
+                                isCancellingHold = shouldCancel
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                        }
+                    }
+                    .onEnded { _ in
+                        let wasHold = isHoldRecordingActive
+                        let cancelled = isCancellingHold
+                        isPressingMic = false
+                        holdArmTask?.cancel()
+                        holdArmTask = nil
+                        if wasHold {
+                            finishHoldVoiceCapture(cancelled: cancelled)
+                        } else {
+                            onVoiceNote()
+                        }
+                    }
+            )
+    }
+
+    private var holdRecordingHUD: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(isCancellingHold ? Color.orange : Color.red)
+                    .frame(width: 8, height: 8)
+                Text(
+                    isCancellingHold
+                        ? String(localized: "Release to cancel")
+                        : String(localized: "Release to save · Slide up to cancel")
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(isCancellingHold ? Color.red : appearance.theme.ink)
+                Spacer(minLength: 8)
+                if holdVoiceEngine.isRecording && !isCancellingHold {
+                    HStack(spacing: 2.5) {
+                        ForEach(0..<8, id: \.self) { idx in
+                            let scale = max(0.25, min(1.0, holdVoiceEngine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
+                            Capsule()
+                                .fill(appearance.theme.accent)
+                                .frame(width: 3, height: 12 * scale)
+                        }
+                    }
+                }
+            }
+            Text(
+                holdTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? String(localized: "Listening… speak now")
+                    : holdTranscript
+            )
+            .font(.subheadline)
+            .foregroundStyle(holdTranscript.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+            .lineLimit(3)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 290, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(appearance.theme.surface)
+                .shadow(color: Color.black.opacity(0.16), radius: 14, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(isCancellingHold ? Color.red.opacity(0.45) : appearance.theme.hairline, lineWidth: 0.75)
+        )
+    }
+
+    @MainActor
+    private func startHoldVoiceCapture() {
+        guard !isHoldRecordingActive else { return }
+        isHoldRecordingActive = true
+        isCancellingHold = false
+        holdTranscript = ""
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task { @MainActor in
+            await holdVoiceEngine.startRecording(existingText: "") { updated in
+                holdTranscript = updated
+            }
+        }
+    }
+
+    @MainActor
+    private func finishHoldVoiceCapture(cancelled: Bool) {
+        isHoldRecordingActive = false
+        isCancellingHold = false
+        if cancelled {
+            holdVoiceEngine.stopRecording()
+            holdTranscript = ""
+            return
+        }
+        Task { @MainActor in
+            await holdVoiceEngine.finishRecording(gracePeriodMs: 320)
+            let captured = holdTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            holdTranscript = ""
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if let onHoldVoiceCaptured {
+                onHoldVoiceCaptured(captured)
+            } else if !captured.isEmpty {
+                onVoiceNote()
+            }
+        }
     }
 }
