@@ -63,6 +63,7 @@ struct IPadLiveInlineRichBlockCard: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var draftSource: String = ""
+    @State private var expandedRichBlock: IPadExpandedRichBlock?
 
     private var palette: LeafspanRichRenderPalette {
         colorScheme == .dark ? .dark : .light
@@ -88,6 +89,21 @@ struct IPadLiveInlineRichBlockCard: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
+                }
+
+                if !isEditingSource, let expandable = expandableRichBlock(for: block.kind) {
+                    Button {
+                        expandedRichBlock = expandable
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.ink.opacity(0.68))
+                            .padding(5)
+                            .background(Circle().fill(theme.canvas.opacity(0.75)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Expand"))
+                    .accessibilityIdentifier("leafspan.liveRichBlock.expand")
                 }
 
                 Button {
@@ -149,6 +165,29 @@ struct IPadLiveInlineRichBlockCard: View {
             if editing {
                 draftSource = rawSource
             }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { expandedRichBlock != nil },
+                set: { if !$0 { expandedRichBlock = nil } }
+            )
+        ) {
+            if let expanded = expandedRichBlock {
+                IPadRichBlockExpandedView(block: expanded) {
+                    expandedRichBlock = nil
+                }
+            }
+        }
+    }
+
+    private func expandableRichBlock(for kind: LeafspanLiveRichBlockKind) -> IPadExpandedRichBlock? {
+        switch kind {
+        case .mermaid(let source):
+            return IPadExpandedRichBlock(kind: .mermaid, source: source)
+        case .math(let source):
+            return IPadExpandedRichBlock(kind: .math, source: source)
+        case .image, .leafnoteEmbed, .table:
+            return nil
         }
     }
 
@@ -224,6 +263,15 @@ struct IPadLiveInlineRichBlockCard: View {
     }
 }
 
+private func liveTableAlignment(for column: Int, in table: LeafspanLiveMarkdownTable) -> Alignment {
+    guard table.alignments.indices.contains(column) else { return .leading }
+    switch table.alignments[column] {
+    case .center: return .center
+    case .right: return .trailing
+    case .left, .none: return .leading
+    }
+}
+
 private struct IPadLiveInlineTableView: View {
     let table: LeafspanLiveMarkdownTable
     let theme: IPadActiveTheme
@@ -232,11 +280,11 @@ private struct IPadLiveInlineTableView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
-                    ForEach(Array(table.headers.enumerated()), id: \.offset) { _, header in
+                    ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, header in
                         Text(header)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.ink)
-                            .frame(minWidth: 88, alignment: .leading)
+                            .frame(minWidth: 88, alignment: liveTableAlignment(for: colIdx, in: table))
                     }
                 }
                 .padding(.horizontal, 10)
@@ -252,7 +300,7 @@ private struct IPadLiveInlineTableView: View {
                             Text(cell)
                                 .font(.system(size: 13))
                                 .foregroundStyle(theme.ink.opacity(0.86))
-                                .frame(minWidth: 88, alignment: .leading)
+                                .frame(minWidth: 88, alignment: liveTableAlignment(for: colIdx, in: table))
                         }
                     }
                     .padding(.horizontal, 10)
@@ -279,6 +327,7 @@ struct IPadLiveRichBlockTray: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isCollapsed = false
     @State private var editingTable: LeafspanLiveMarkdownTable?
+    @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
 
     private var unfocusedBlocks: [LeafspanLiveRichBlock] {
@@ -286,7 +335,7 @@ struct IPadLiveRichBlockTray: View {
     }
 
     private func refreshRichBlocks() {
-        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("|") else {
+        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("~~~") || text.contains("|") else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             return
         }
@@ -355,6 +404,18 @@ struct IPadLiveRichBlockTray: View {
                     )
                 }
             }
+            .sheet(
+                isPresented: Binding(
+                    get: { expandedRichBlock != nil },
+                    set: { if !$0 { expandedRichBlock = nil } }
+                )
+            ) {
+                if let expanded = expandedRichBlock {
+                    IPadRichBlockExpandedView(block: expanded) {
+                        expandedRichBlock = nil
+                    }
+                }
+            }
         }
         }
         .onAppear { refreshRichBlocks() }
@@ -379,6 +440,26 @@ struct IPadLiveRichBlockTray: View {
                             .foregroundStyle(theme.accent)
                     }
                     .buttonStyle(.plain)
+                } else if case .mermaid(let source) = block.kind {
+                    Button {
+                        expandedRichBlock = IPadExpandedRichBlock(kind: .mermaid, source: source)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.ink.opacity(0.62))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Expand"))
+                } else if case .math(let source) = block.kind {
+                    Button {
+                        expandedRichBlock = IPadExpandedRichBlock(kind: .math, source: source)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.ink.opacity(0.62))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Expand"))
                 }
                 Button {
                     onFocusRange(block.range)
@@ -454,7 +535,7 @@ struct IPadLiveRichBlockTray: View {
         case .mermaid:
             return "Mermaid"
         case .table:
-            return "Table"
+            return String(localized: "Table")
         }
     }
 
@@ -592,26 +673,33 @@ private struct IPadLiveTableMiniPreview: View {
     let theme: IPadActiveTheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                ForEach(Array(table.headers.prefix(4).enumerated()), id: \.offset) { _, header in
-                    Text(header)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            Divider()
-            ForEach(Array(table.rows.prefix(3).enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 6) {
-                    ForEach(Array(row.prefix(4).enumerated()), id: \.offset) { _, cell in
-                        Text(cell)
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.ink.opacity(0.8))
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    ForEach(Array(table.headers.prefix(6).enumerated()), id: \.offset) { col, header in
+                        Text(header)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.ink)
                             .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minWidth: 64, maxWidth: .infinity, alignment: liveTableAlignment(for: col, in: table))
                     }
+                }
+                Divider()
+                ForEach(Array(table.rows.prefix(5).enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 8) {
+                        ForEach(Array(row.prefix(6).enumerated()), id: \.offset) { col, cell in
+                            Text(cell)
+                                .font(.system(size: 11))
+                                .foregroundStyle(theme.ink.opacity(0.8))
+                                .lineLimit(1)
+                                .frame(minWidth: 64, maxWidth: .infinity, alignment: liveTableAlignment(for: col, in: table))
+                        }
+                    }
+                }
+                if table.rows.count > 5 || table.headers.count > 6 {
+                    Text("+\(max(0, table.rows.count - 5)) / +\(max(0, table.headers.count - 6))")
+                        .font(.system(size: 10))
+                        .foregroundStyle(theme.ink.opacity(0.5))
                 }
             }
         }
