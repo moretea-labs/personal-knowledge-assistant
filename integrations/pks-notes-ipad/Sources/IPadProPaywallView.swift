@@ -3,10 +3,13 @@ import StoreKit
 import SwiftUI
 
 struct IPadProPaywallView: View {
+    var highlightedFeature: LeafspanProFeature? = nil
+
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var chinese: Bool {
         locale.identifier.lowercased().hasPrefix("zh")
@@ -16,6 +19,22 @@ struct IPadProPaywallView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let highlightedFeature,
+                       let benefit = LeafspanProAccess.benefits.first(where: { $0.feature == highlightedFeature }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: benefit.symbol)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appearance.theme.accent)
+                            Text(benefit.title(chinese: chinese))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(appearance.theme.ink)
+                            Spacer()
+                            LeafspanProBadge()
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.accent.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.28), lineWidth: 1))
+                    }
                     heroCard
                     trustStrip
                     benefitsCard
@@ -158,8 +177,8 @@ struct IPadProPaywallView: View {
             VStack(spacing: 0) {
                 HStack {
                     Text(chinese ? "能力项" : "Capability").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(chinese ? "免费版" : "Free").frame(width: 64, alignment: .center)
-                    Text("Pro").frame(width: 68, alignment: .center).foregroundStyle(appearance.theme.accent)
+                    Text(chinese ? "免费版" : "Free").frame(width: horizontalSizeClass == .compact ? 54 : 64, alignment: .center)
+                    Text("Pro").frame(width: horizontalSizeClass == .compact ? 58 : 68, alignment: .center).foregroundStyle(appearance.theme.accent)
                 }
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(appearance.theme.mutedInk)
@@ -178,11 +197,11 @@ struct IPadProPaywallView: View {
                         Text(row.freeTier(chinese: chinese))
                             .font(.caption2.weight(row.includedInFree ? .medium : .regular))
                             .foregroundStyle(row.includedInFree ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(width: 64, alignment: .center)
+                            .frame(width: horizontalSizeClass == .compact ? 54 : 64, alignment: .center)
                         Text(row.proTier(chinese: chinese))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(appearance.theme.accent)
-                            .frame(width: 68, alignment: .center)
+                            .frame(width: horizontalSizeClass == .compact ? 58 : 68, alignment: .center)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)

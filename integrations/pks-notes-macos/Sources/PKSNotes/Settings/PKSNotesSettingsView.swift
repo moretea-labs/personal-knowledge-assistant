@@ -52,7 +52,7 @@ struct PKSNotesSettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 470, height: 700)
+        .frame(width: 600, height: 700)
     }
 
     private func settingsPaneButton(

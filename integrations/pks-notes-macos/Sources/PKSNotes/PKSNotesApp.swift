@@ -6881,6 +6881,7 @@ struct NotesWindow: View {
                     onChooseWorkspace: { model.chooseWorkspace() },
                     onNewNote: { beginNewNote() },
                     onNewMindMap: { beginNewMindMap() },
+                    onVoiceCapture: { VoiceQuickCapturePanelPresenter.toggle(model: model, language: language, theme: theme) },
                     onQuickOpen: { openQuickPicker() },
                     onCreateStarterGuide: { createStarterGuideInWorkspace() },
                     onOpenHelp: { showingHelpCenter = true },

@@ -58,6 +58,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 HStack(spacing: 4) {
                     pageNavigationControls
                     divider
+                    highlightMenu
                     IPadDictationSummaryButton(
                         theme: theme,
                         compact: true,

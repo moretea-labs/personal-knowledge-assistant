@@ -147,7 +147,7 @@ public enum LeafspanStarterGuideKit {
             return """
             # 欢迎使用 Leafspan
 
-            Leafspan 是一个以**本地纯文件**为核心的知识工作台：所有 Markdown 笔记、思维导图、PDF 批注引文与手绘白板都直接保存在你自己的文件夹中，零云端锁定，可配合 iCloud Drive 或系统云盘在 Mac、iPad 与 iPhone 三端之间自然流转。
+            Leafspan 是一个以**本地纯文件**为核心的知识工作台：默认提供**所见即所得**无干扰写作（可一键切换经典源码）、**三端离线语音闪记**（Mac `⌃⌥Space` / iPhone 按住麦克风 1 秒直存）、**PDF 双栏框选摘录**、思维导图与无限画布白板，所有文件都直接保存在你自己的文件夹中，零云端锁定。
 
             ## 1. 一键体验：Markdown 秒变思维导图
             - 点击顶部工具栏的**思维导图图标**，这篇文档会立刻展开为可交互思维导图。
@@ -200,7 +200,9 @@ public enum LeafspanStarterGuideKit {
 
             - [x] 打开这份上手指南并切换为思维导图看一眼
             - [ ] 打开 `\(pdfFilename)` 试着划一段高亮并添加到 [[\(studyStem)]]
-            - [ ] 打开 `\(flowFilename)` 试试切换整体手绘风格
+            - [ ] 打开 `\(flowFilename)` 试试切换整体手绘风格，或直接点击下方嵌入画布卡片：
+
+            ![[\(flowFilename)#page-1|产品思考流程]]
 
             > 提示：本指南存放在独立子文件夹中，熟悉后可随时删除，不会影响你的任何原有文件。
 
@@ -211,7 +213,7 @@ public enum LeafspanStarterGuideKit {
         return """
         # Welcome to Leafspan
 
-        Leafspan is a **local-first** knowledge workspace: every Markdown note, mind map, PDF annotation, and infinite-canvas whiteboard lives directly in your own folders with zero vendor lock-in—syncing naturally across Mac, iPad, and iPhone via iCloud Drive or system File Providers.
+        Leafspan is a **local-first** knowledge workspace: write in clean **Live Preview** by default (or switch to Classic Source in one click), capture thoughts with **offline voice quick capture** (Mac `⌃⌥Space` / iPhone hold-to-talk), study PDFs with box excerpts, and sketch on infinite whiteboards—all stored as plain files across Mac, iPad, and iPhone.
 
         ## 1. One Click: Markdown to Mind Map
         - Click the **Mind Map** icon in the toolbar to project this note into an interactive mind map.

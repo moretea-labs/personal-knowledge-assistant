@@ -14,11 +14,12 @@ struct IPadSettingsView: View {
     @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
-    @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = false
+    @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
     @State private var showingThemeImporter = false
     @State private var showingProPaywall = false
+    @State private var showingFeatureGuide = false
     @State private var statusBanner: String?
     @State private var errorMessage: String?
 
@@ -43,6 +44,7 @@ struct IPadSettingsView: View {
                 pdfReadingSection
                 handwritingSection
                 workspaceSection
+                helpSection
                 proSection
             }
             .navigationTitle(String(localized: "Settings"))
@@ -85,6 +87,19 @@ struct IPadSettingsView: View {
                 case .failure(let error):
                     errorMessage = error.localizedDescription
                 }
+            }
+            .sheet(isPresented: $showingFeatureGuide) {
+                IPadFeatureGuideView(
+                    onCreateStarterGuide: {
+                        showingFeatureGuide = false
+                        Task { _ = await workspace.createStarterGuide() }
+                    },
+                    onShowProPaywall: {
+                        showingFeatureGuide = false
+                        showingProPaywall = true
+                    }
+                )
+                .environmentObject(appearance)
             }
             .sheet(isPresented: $showingProPaywall) {
                 IPadProPaywallView()
@@ -239,7 +254,9 @@ struct IPadSettingsView: View {
             ) {
                 Text(String(localized: "Live Preview (Default)"))
                     .tag(LeafspanMarkdownEditorEngineMode.livePreview.rawValue)
-                Text(String(localized: "Classic Source & Split"))
+                Text(UIDevice.current.userInterfaceIdiom == .phone
+                     ? String(localized: "Classic Source")
+                     : String(localized: "Classic Source & Split"))
                     .tag(LeafspanMarkdownEditorEngineMode.classicSource.rawValue)
             }
             .pickerStyle(.segmented)
@@ -300,6 +317,18 @@ struct IPadSettingsView: View {
                 Label(String(localized: "Clear Thumbnail Cache"), systemImage: "trash.slash")
             }
             .accessibilityIdentifier("leafspan.settings.clearThumbnailCache")
+        }
+    }
+
+    @ViewBuilder
+    private var helpSection: some View {
+        Section(String(localized: "Help & Guide")) {
+            Button {
+                showingFeatureGuide = true
+            } label: {
+                Label(String(localized: "Feature Guide & What's New"), systemImage: "book.pages")
+            }
+            .accessibilityIdentifier("leafspan.settings.featureGuide")
         }
     }
 

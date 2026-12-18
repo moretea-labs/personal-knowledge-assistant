@@ -143,7 +143,7 @@ enum PDFStudyNoteTarget {
         guard externalBody == nil,
               let note,
               let root,
-              ["md", "markdown"].contains(note.pathExtension.lowercased()),
+              ["md", "markdown", "leafnote"].contains(note.pathExtension.lowercased()),
               WorkspaceFiles.contains(note, in: root),
               WorkspaceFiles.contains(pdf, in: root) else { return nil }
         return note
@@ -1095,6 +1095,7 @@ struct NativePDFPreview: View {
     @State private var copiedSelectionQuote = false
     @State private var isRegionExcerptMode = false
     @State private var copiedRegionExcerpt = false
+    @State private var regionExcerptToast: String?
     private struct QuickNoteDraft {
         let page: Int
         let quote: String
@@ -1188,7 +1189,8 @@ struct NativePDFPreview: View {
                     .opacity(pdfDarkFilterEnabled ? 0.90 : 1.0)
                     .accessibilityIdentifier("pks-pdf-canvas")
                     .overlay(alignment: .bottom) {
-                        if (controller.hasSelectedText || showingQuickNotePopover), let root {
+                        if let toast = regionExcerptToast { MacPDFRegionExcerptToast(message: toast) }
+                        else if (controller.hasSelectedText || showingQuickNotePopover), let root {
                             pdfSelectionFloatingBar(root: root)
                                 .padding(.bottom, 18)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -1978,9 +1980,8 @@ struct NativePDFPreview: View {
     }
 
     private func handleMacRegionExcerpt(image: NSImage, pageNumber: Int) {
-        isRegionExcerptMode = false
-        let (pdfURL, workspaceRoot) = (url, root)
-        Task { guard await MacPDFRegionExcerptRenderer.persistAndInsertAsync(image: image, pageNumber: pageNumber, pdfURL: pdfURL, root: workspaceRoot) else { return }; copiedRegionExcerpt = true; try? await Task.sleep(for: .milliseconds(1200)); copiedRegionExcerpt = false }
+        isRegionExcerptMode = false; let (pdfURL, workspaceRoot, lang) = (url, root, language)
+        Task { guard let msg = await MacPDFRegionExcerptRenderer.persistAndInsertToastAsync(image: image, pageNumber: pageNumber, pdfURL: pdfURL, root: workspaceRoot, language: lang) else { return }; copiedRegionExcerpt = true; regionExcerptToast = msg; try? await Task.sleep(for: .milliseconds(2000)); copiedRegionExcerpt = false; regionExcerptToast = nil }
     }
 
     private var unavailableView: some View {

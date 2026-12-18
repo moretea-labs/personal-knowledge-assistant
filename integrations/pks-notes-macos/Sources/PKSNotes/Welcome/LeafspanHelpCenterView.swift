@@ -120,6 +120,8 @@ struct LeafspanHelpCenterView: View {
                 title: isChinese ? "Markdown 写作" : "Markdown Editing",
                 icon: "doc.text",
                 items: [
+                    ShortcutEntry(title: isChinese ? "切换所见即所得 / 经典源码" : "Switch Live Preview / Classic Source", keys: "⌘⇧E", detail: isChinese ? "一键在所见即所得与经典源码分栏之间无损切换" : "Toggle cleanly between Live Preview and Classic Source"),
+                    ShortcutEntry(title: isChinese ? "阅读 / 编辑 / 分栏模式" : "Read / Edit / Split Modes", keys: "⌘1 / ⌘2 / ⌘3", detail: nil),
                     ShortcutEntry(title: isChinese ? "加粗 / 斜体" : "Bold / Italic", keys: "⌘B / ⌘I", detail: nil),
                     ShortcutEntry(title: isChinese ? "行内代码" : "Inline Code", keys: "⌘E", detail: nil),
                     ShortcutEntry(title: isChinese ? "插入链接" : "Insert Link", keys: "⌘K", detail: nil),

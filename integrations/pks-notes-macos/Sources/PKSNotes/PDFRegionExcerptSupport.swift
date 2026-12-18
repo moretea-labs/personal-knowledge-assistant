@@ -102,9 +102,15 @@ enum MacPDFRegionExcerptRenderer {
         return nil
     }
 
-    static func persistAndInsertAsync(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?) async -> Bool {
+    enum Outcome {
+        case failed
+        case insertedIntoNote
+        case copiedToClipboard
+    }
+
+    static func persistAndInsertAsync(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?) async -> Outcome {
         guard let root, let tiff = image.tiffRepresentation else {
-            return false
+            return .failed
         }
         let targetDir = pdfURL.deletingLastPathComponent()
         let markdown: String? = await Task.detached(priority: .userInitiated) {
@@ -120,19 +126,42 @@ enum MacPDFRegionExcerptRenderer {
                 root: root
             )
         }.value
-        guard let markdown else { return false }
+        guard let markdown else { return .failed }
 
         if let textView = MarkdownNativeCommand.activeTextView()
             ?? findEditableEditorTextView(in: NSApp.keyWindow?.contentView) {
             _ = MarkdownNativeCommand.replaceSelection(markdown, in: textView)
+            return .insertedIntoNote
         } else {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(markdown, forType: .string)
+            return .copiedToClipboard
         }
-        return true
+    }
+    static func persistAndInsertToastAsync(image: NSImage, pageNumber: Int, pdfURL: URL, root: URL?, language: AppLanguage) async -> String? {
+        let out = await persistAndInsertAsync(image: image, pageNumber: pageNumber, pdfURL: pdfURL, root: root)
+        guard out != .failed else { return nil }
+        return language.text(out == .insertedIntoNote ? "Box excerpt inserted into study note" : "Box excerpt saved · Link copied to clipboard")
     }
 }
 
+
+
+struct MacPDFRegionExcerptToast: View {
+    let message: String
+
+    var body: some View {
+        Text(message)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            .padding(.bottom, 18)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+}
 
 struct MacPDFUnavailableView: View {
     let url: URL
@@ -193,6 +222,36 @@ final class StudyPDFView: PDFView {
     private func clearRegionSelectionBox() {
         regionDragStartPoint = nil
         regionSelectionLayer?.isHidden = true
+    }
+
+    private var hoverTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if !isRegionExcerptMode, let region = citedRegion(at: event.locationInWindow) {
+            let noteName = region.sourceNote.deletingPathExtension().lastPathComponent
+            let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+            toolTip = isChinese
+                ? "按住 Option 点击跳转回引用笔记：\(noteName)"
+                : "Option-click to jump to citing note: \(noteName)"
+        } else if toolTip != nil {
+            toolTip = nil
+        }
+        super.mouseMoved(with: event)
     }
 
     override func resetCursorRects() {

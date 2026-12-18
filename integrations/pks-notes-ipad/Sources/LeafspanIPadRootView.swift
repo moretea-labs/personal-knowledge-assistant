@@ -195,9 +195,12 @@ struct LeafspanIPadRootView: View {
                         }
                     },
                     onCreateHandwritten: { parentURL in
-                        newFolderParentURL = parentURL
-                        newHandwrittenTitle = ""
-                        isCreatingHandwritten = true
+                        Task {
+                            _ = await workspace.createNewHandwrittenNote(
+                                title: "",
+                                inDirectory: parentURL
+                            )
+                        }
                     },
                     onCreateMindMap: { parentURL in
                         guard purchases.allows(.mindMap) else {

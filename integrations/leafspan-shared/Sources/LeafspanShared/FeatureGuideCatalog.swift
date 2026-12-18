@@ -22,8 +22,8 @@ public enum LeafspanFeatureGuideCatalog {
         LeafspanFeatureGuideCard(
             id: "livePreview",
             icon: "sparkles.rectangle.stack",
-            titleEN: "Typora Live Preview & Dual-Mode Switch",
-            titleZH: "Typora 所见即所得与经典源码切换",
+            titleEN: "Live Preview & Dual-Mode Switch",
+            titleZH: "所见即所得与经典源码切换",
             summaryEN: "Write in clean live-rendered Markdown by default—inactive lines hide syntax, the active cursor line reveals markers, checkboxes toggle in place, and YAML folds into a tag bar. Switch to Classic Source & Split in one click.",
             summaryZH: "默认即时所见即所得渲染：非光标行隐藏语法、光标行轻量显现、原地勾选复选框并折叠 YAML 标签栏；保留「经典源码与分栏」一键无损切换。",
             badgeEN: "v1.5 New",
@@ -112,11 +112,11 @@ public enum LeafspanFeatureGuideCatalog {
             icon: "doc.richtext",
             titleEN: "PDF Annotations, Drag Citations & Click-Back",
             titleZH: "PDF 精读批注、拖拽引文与页码回跳",
-            summaryEN: "Highlight PDFs in 4 colors, drag passages into Markdown to generate [p.N] click-back anchors, and export all study highlights to Markdown in one click with Pro.",
-            summaryZH: "支持 4 色高亮与文字/手写批注，拖拽摘录自动生成 [p.N] 回跳锚点；Pro 支持将整份 PDF 批注一键汇总导出为 Markdown。",
+            summaryEN: "Highlight PDFs in 4 colors, add text or Apple Pencil notes, and drag passages into Markdown to generate clickable [p.N] backlinks—free forever.",
+            summaryZH: "支持 4 色高亮、文字与手写批注，拖拽摘录自动生成可点击 [p.N] 回跳锚点，基础精读批注永久免费。",
             badgeEN: nil,
             badgeZH: nil,
-            isPro: true
+            isPro: false
         ),
         LeafspanFeatureGuideCard(
             id: "splitAndSearch",

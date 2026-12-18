@@ -46,6 +46,12 @@ struct IPadLibraryNewDocumentMenu: View {
                     Label(String(localized: "Quick Note"), systemImage: "bolt.fill")
                 }
                 .accessibilityIdentifier("leafspan.library.quickCapture")
+                if let onVoiceCapture {
+                    Button { onVoiceCapture() } label: {
+                        Label(String(localized: "Voice Note"), systemImage: "mic.fill")
+                    }
+                    .accessibilityIdentifier("leafspan.library.voiceCapture")
+                }
             }
             Button { onCreateHandwritten(currentFolderURL) } label: {
                 Label(String(localized: "Handwritten Canvas"), systemImage: "pencil.and.scribble")

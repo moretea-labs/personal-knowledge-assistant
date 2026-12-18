@@ -499,6 +499,7 @@ final class DataLifecycleTests: XCTestCase {
         let idB = try LeafspanFileIdentityResolver.resolve(url: noteB, workspaceRoot: root, includeContentHash: true)
 
         let journal = LeafspanOfflineWriteJournal(workspaceRoot: root)
+        XCTAssertFalse(journal.journalURL.path.hasPrefix(root.path))
         try journal.enqueue(
             relativePath: "NoteA.md",
             content: "Offline Edit A",
@@ -605,6 +606,7 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertTrue(parity.sharedCapabilities.contains("offline_write_journal_and_non_lww_replay"))
         XCTAssertTrue(parity.macOSOnlyCapabilities.contains("embedded_pks_rust_fts_semantic_index"))
         XCTAssertTrue(parity.iPadOSOnlyCapabilities.contains("apple_pencil_kit_handwritten_studio"))
+        XCTAssertTrue(parity.iPhoneOnlyCapabilities.contains("hold_to_talk_voice_capture_fab"))
     }
 
     func testStorageInventoryDiagnosticsAndPrivacySafeRedaction() throws {

@@ -120,7 +120,7 @@ struct ProSettingsView: View {
                 .padding(.vertical, 14)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(width: 580, height: 640)
+        .frame(minWidth: 540, maxWidth: 600, minHeight: 580, maxHeight: 680)
         .task { await purchases.start() }
     }
 

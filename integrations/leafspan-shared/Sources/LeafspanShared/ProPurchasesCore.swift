@@ -171,10 +171,10 @@ public enum LeafspanProAccess {
             id: "pdfStudyExport",
             feature: .pdfStudyExport,
             symbol: "doc.text.magnifyingglass",
-            titleEN: "PDF Study Highlights & Citation Export",
-            titleZH: "PDF 学习批注与页码引用汇总导出",
-            detailEN: "Compile PDF highlights and study annotations into structured Markdown notes with deep page links.",
-            detailZH: "一键将 PDF 高亮与学习批注汇总导出为带精准页码跳转链接的结构化 Markdown 笔记。"
+            titleEN: "PDF Box Excerpts, Mistake Organizer & Citation Export",
+            titleZH: "PDF 框选公式摘录、错题本联动与批注汇总导出",
+            detailEN: "Drag-box PDF formulas and problems with clickable [p.N] backlinks, collect items into Mistake Notes, and export all study highlights to Markdown.",
+            detailZH: "框选 PDF 题目与公式生成可点击 [p.N] 回链、一键收集错题本，并将整份 PDF 批注汇总导出为结构化 Markdown。"
         ),
         LeafspanProBenefit(
             id: "indexedLibraries",
@@ -246,6 +246,16 @@ public enum LeafspanProAccess {
             freeTierZH: "—",
             proTierEN: "Pro",
             proTierZH: "Pro 解锁",
+            includedInFree: false
+        ),
+        LeafspanProComparisonRow(
+            id: "indexedLibraries",
+            capabilityEN: "Multi-Folder Local Full-Text Search (Mac)",
+            capabilityZH: "多目录扩展本地全文检索（Mac）",
+            freeTierEN: "1 Workspace",
+            freeTierZH: "当前库",
+            proTierEN: "Unlimited",
+            proTierZH: "多目录扩展",
             includedInFree: false
         )
     ]

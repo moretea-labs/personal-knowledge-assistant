@@ -9,6 +9,7 @@ struct WelcomeDeskView: View {
     let onChooseWorkspace: () -> Void
     let onNewNote: () -> Void
     let onNewMindMap: () -> Void
+    var onVoiceCapture: (() -> Void)? = nil
     let onQuickOpen: () -> Void
     var onCreateStarterGuide: (() -> Void)? = nil
     var onOpenHelp: (() -> Void)? = nil
@@ -101,6 +102,36 @@ struct WelcomeDeskView: View {
                         hoveredAction = hovering ? "new-map" : (hoveredAction == "new-map" ? nil : hoveredAction)
                     }
                     .pointingHandCursor()
+
+                    if let onVoiceCapture {
+                        Button(action: onVoiceCapture) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "mic.fill")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Text(language.text("Voice Capture"))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("⌥⇧V")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(
+                                Color.primary.opacity(
+                                    hoveredAction == "voice-capture"
+                                        ? (colorScheme == .dark ? 0.11 : 0.07)
+                                        : (colorScheme == .dark ? 0.06 : 0.038)
+                                ),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { hovering in
+                            hoveredAction = hovering ? "voice-capture" : (hoveredAction == "voice-capture" ? nil : hoveredAction)
+                        }
+                        .pointingHandCursor()
+                    }
 
                     Button(action: onQuickOpen) {
                         HStack(spacing: 7) {
@@ -303,8 +334,7 @@ struct WelcomeDeskView: View {
                 }
             }
 
-            if model.favoriteNotes.isEmpty && model.savedDrafts.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
                     Text(language.text("Shortcuts"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -323,7 +353,6 @@ struct WelcomeDeskView: View {
                         .pointingHandCursor()
                     }
                 }
-            }
         }
     }
 

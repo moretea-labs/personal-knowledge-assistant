@@ -410,9 +410,16 @@ public struct LeafspanOfflineWriteJournal: Sendable {
         let canonical = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
         self.workspaceRoot = canonical
         self.workspaceID = LeafspanWorkspaceIdentity.computeID(for: canonical)
-        self.journalURL = journalURL ?? canonical
-            .appendingPathComponent(".leafspan", isDirectory: true)
-            .appendingPathComponent("offline-pending.json", isDirectory: false)
+        if let journalURL {
+            self.journalURL = journalURL
+        } else {
+            let localBase = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.journalURL = localBase
+                .appendingPathComponent("Leafspan", isDirectory: true)
+                .appendingPathComponent("offline-journals", isDirectory: true)
+                .appendingPathComponent("\(self.workspaceID).json", isDirectory: false)
+        }
     }
 
     public func pendingEntries(fileManager: FileManager = .default) -> [LeafspanOfflineWriteEntry] {
@@ -586,6 +593,7 @@ public struct LeafspanPlatformParityContract: Codable, Equatable, Sendable {
     public let sharedCapabilities: [String]
     public let macOSOnlyCapabilities: [String]
     public let iPadOSOnlyCapabilities: [String]
+    public let iPhoneOnlyCapabilities: [String]
     public let allowsUnauthorizedCloudAccounts: Bool
 
     public static func current() -> LeafspanPlatformParityContract {
@@ -609,6 +617,11 @@ public struct LeafspanPlatformParityContract: Codable, Equatable, Sendable {
                 "apple_pencil_kit_handwritten_studio",
                 "ui_document_picker_workspace_bookmark",
                 "scene_phase_background_flush"
+            ],
+            iPhoneOnlyCapabilities: [
+                "hold_to_talk_voice_capture_fab",
+                "compact_short_note_capture_and_review",
+                "compact_pdf_highlight_pill"
             ],
             allowsUnauthorizedCloudAccounts: false
         )

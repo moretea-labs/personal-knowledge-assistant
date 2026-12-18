@@ -269,6 +269,25 @@ struct IPadLibraryHubView: View {
                         IPadLibraryQuickCaptureFAB(
                             onQuickNote: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false) },
                             onVoiceNote: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: true) },
+                            onHoldVoiceCaptured: { spoken in
+                                let trimmed = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty else {
+                                    showShelfToast(String(localized: "No speech detected"))
+                                    return
+                                }
+                                guard let targetDir = currentFolder?.url ?? workspace.root else { return }
+                                let root = workspace.root
+                                Task {
+                                    do {
+                                        _ = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
+                                            body: trimmed, title: "", tags: [],
+                                            targetDirectory: targetDir, workspaceRoot: root, source: "voice-hold"
+                                        )
+                                        workspace.refresh()
+                                        showShelfToast(String(localized: "Saved Voice Note"))
+                                    } catch { workspace.errorMessage = error.localizedDescription }
+                                }
+                            },
                             onNewLongNote: { onCreateNote(currentFolder?.url) },
                             onNewHandwritten: { onCreateHandwritten(currentFolder?.url) }
                         )
@@ -415,11 +434,7 @@ struct IPadLibraryHubView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         Color.clear.frame(height: 0).id("shelf-top-anchor")
-                        if isCompact && selectedSection == .recent && selectedTag == nil && !isSearchActive {
-                            compactRecentActionStrip
-                                .padding(.horizontal, 16)
-                                .padding(.top, 12)
-                        }
+
                         if displayMode == .grid {
                             let folders = slice.filter { $0.kind == .folder }
                             let files = slice.filter { $0.kind != .folder }

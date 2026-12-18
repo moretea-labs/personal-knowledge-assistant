@@ -50,7 +50,7 @@ struct PDFFilePreview: View {
     @State private var pdfInkWidthTier = 0
     @State private var editingPDFNoteTarget: IPadPDFNoteDraft?
     @State private var editingPDFNoteText = ""
-    @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = false
+    @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage("leafspan.ipad.pdfLastMarkupColor") private var pdfLastMarkupColorKey = "yellow"
     @AppStorage("leafspan.ipad.pdfLastMarkupType") private var pdfLastMarkupTypeKey = "highlight"
 
@@ -526,7 +526,6 @@ struct PDFFilePreview: View {
     }
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
-        isRegionExcerptMode = false
         guard let workspaceRoot else { return }
         let pdfURL = url
         Task {

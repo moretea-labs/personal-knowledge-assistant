@@ -192,7 +192,7 @@ public extension LeafspanDocumentKind {
         case .markdown:
             [.read, .edit, .search, .outline, .linkNavigation, .companion, .export]
         case .pdf:
-            [.read, .search, .zoom, .linkNavigation, .companion, .export]
+            [.read, .search, .zoom, .linkNavigation, .companion, .annotate, .export]
         case .image:
             [.read, .zoom, .export]
         case .mindMap:
