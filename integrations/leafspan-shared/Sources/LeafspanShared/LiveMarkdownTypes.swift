@@ -30,6 +30,14 @@ public struct LeafspanLiveFrontmatterSummary: Equatable, Sendable {
     }
 }
 
+public enum LeafspanCalloutKind: String, Equatable, Sendable {
+    case note
+    case tip
+    case important
+    case warning
+    case caution
+}
+
 public enum LeafspanLiveMarkdownLineKind: Equatable, Sendable {
     case frontmatter
     case heading(level: Int)
@@ -37,6 +45,7 @@ public enum LeafspanLiveMarkdownLineKind: Equatable, Sendable {
     case bulletList
     case orderedList
     case blockquote
+    case calloutHeader(kind: LeafspanCalloutKind)
     case codeFence(isOpening: Bool)
     case codeBlockBody
     case mathBlockDelimiter(isOpening: Bool)
@@ -44,6 +53,7 @@ public enum LeafspanLiveMarkdownLineKind: Equatable, Sendable {
     case tableRow(isSeparator: Bool)
     case horizontalRule
     case referenceDefinition
+    case footnoteDefinition
     case paragraph
 }
 
@@ -58,6 +68,7 @@ public enum LeafspanLiveMarkdownInlineSpan: Equatable, Sendable {
     case image(altRange: NSRange, path: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case link(labelRange: NSRange, urlString: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
     case wikiLink(labelRange: NSRange, target: String, leadingSyntax: NSRange, trailingSyntax: NSRange)
+    case footnoteReference(labelRange: NSRange, leadingSyntax: NSRange, trailingSyntax: NSRange)
 }
 
 public enum LeafspanTableAlignment: String, Codable, Equatable, Sendable {

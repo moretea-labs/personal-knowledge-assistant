@@ -339,9 +339,18 @@ public enum LeafspanLiveMarkdownEngine {
             }
         }
 
-        // Blockquote: >, >>, > > (supports arbitrary nesting)
+        // Blockquote or GFM Callout: > [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION]
         if trimmed.hasPrefix(">") {
             let prefixLen = blockquotePrefixUTF16Length(in: trimmed)
+            let nsTrimmed = trimmed as NSString
+            if prefixLen < nsTrimmed.length,
+               let callout = parseCalloutKind(from: nsTrimmed.substring(from: prefixLen)) {
+                return LineClassification(
+                    kind: .calloutHeader(kind: callout.kind),
+                    syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen),
+                    inlineStartOffset: indentUTF16 + prefixLen + callout.tagUTF16Length
+                )
+            }
             return LineClassification(
                 kind: .blockquote,
                 syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen),
@@ -349,7 +358,18 @@ public enum LeafspanLiveMarkdownEngine {
             )
         }
 
-        // Reference link definition: [id]: https://example.com
+        // Footnote definition: [^id]: explanation text
+        if indentUTF16 <= 3,
+           let fnMatch = Self.footnoteDefinitionRegex?.firstMatch(in: content, range: NSRange(location: 0, length: (content as NSString).length)) {
+            let prefixRange = NSRange(location: lineOrigin + fnMatch.range.location, length: fnMatch.range.length)
+            return LineClassification(
+                kind: .footnoteDefinition,
+                syntaxPrefixRange: prefixRange,
+                inlineStartOffset: NSMaxRange(fnMatch.range)
+            )
+        }
+
+        // Reference link definition: [id]: https:example.com
         if indentUTF16 <= 3,
            let defRegex = Self.referenceDefinitionRegex,
            defRegex.firstMatch(in: content, range: NSRange(location: 0, length: (content as NSString).length)) != nil {
@@ -382,6 +402,25 @@ public enum LeafspanLiveMarkdownEngine {
             }
         }
         return (String(chars[0..<lastMarkerEnd]) as NSString).length
+    }
+
+    private static let calloutHeaderRegex = try? NSRegularExpression(
+        pattern: #"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+|$)"#,
+        options: [.caseInsensitive]
+    )
+    private static let footnoteDefinitionRegex = try? NSRegularExpression(
+        pattern: #"^\s{0,3}\[\^[^\]\s]+\]:(?:\s+|$)"#
+    )
+
+    private static func parseCalloutKind(from remainder: String) -> (kind: LeafspanCalloutKind, tagUTF16Length: Int)? {
+        let ns = remainder as NSString
+        guard let regex = Self.calloutHeaderRegex,
+              let match = regex.firstMatch(in: remainder, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let rawKind = ns.substring(with: match.range(at: 1)).lowercased()
+        guard let kind = LeafspanCalloutKind(rawValue: rawKind) else { return nil }
+        return (kind, match.range.length)
     }
 
     private static func parseInlineSpans(

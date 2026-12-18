@@ -12,6 +12,7 @@ enum LiveMarkdownInlineParser {
     private static let markdownShortcutRefLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\](?![(\[])"#)
     private static let autolinkRegex = try? NSRegularExpression(pattern: #"<((?:https?://|mailto:)[^>\s\n]+)>"#, options: [.caseInsensitive])
     private static let wikiLinkRegex = try? NSRegularExpression(pattern: #"\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]"#)
+    private static let footnoteRefRegex = try? NSRegularExpression(pattern: #"(?<!!)\[\^([^\]\s]+)\](?!:)"#)
     private static let boldItalicRegex = try? NSRegularExpression(pattern: #"(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1"#)
     private static let boldRegex = try? NSRegularExpression(pattern: #"(\*\*|__)(?=\S)(.+?)(?<=\S)\1(?!\*)"#)
     private static let strikeRegex = try? NSRegularExpression(pattern: #"~~(?=\S)(.+?)(?<=\S)~~"#)
@@ -35,6 +36,7 @@ enum LiveMarkdownInlineParser {
         var mathSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var emphasisSpans: [LeafspanLiveMarkdownInlineSpan] = []
         collectInlineCodeAndEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &codeAndEmbedSpans)
+        collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &linkSpans)
         collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, escaped: escaped, occupied: &occupied, into: &linkSpans)
         collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &mathSpans)
         collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, escaped: escaped, occupied: &occupied, into: &emphasisSpans)
@@ -253,6 +255,31 @@ enum LiveMarkdownInlineParser {
                     trailingSyntax: shift(NSRange(location: NSMaxRange(visibleRange), length: NSMaxRange(full) - NSMaxRange(visibleRange)), by: lineOrigin)
                 ))
             }
+        }
+    }
+
+    private static func collectFootnoteReferences(
+        in content: String,
+        ns: NSString,
+        searchRange: NSRange,
+        lineOrigin: Int,
+        escaped: IndexSet,
+        occupied: inout IndexSet,
+        into spans: inout [LeafspanLiveMarkdownInlineSpan]
+    ) {
+        guard let fnRegex = Self.footnoteRefRegex else { return }
+        for m in fnRegex.matches(in: content, range: searchRange) {
+            let full = m.range
+            let label = m.range(at: 1)
+            guard !escaped.contains(full.location),
+                  canClaim(full, length: ns.length, occupied: occupied),
+                  label.length > 0 else { continue }
+            claim(full, in: &occupied)
+            spans.append(.footnoteReference(
+                labelRange: shift(label, by: lineOrigin),
+                leadingSyntax: shift(NSRange(location: full.location, length: 2), by: lineOrigin),
+                trailingSyntax: shift(NSRange(location: NSMaxRange(full) - 1, length: 1), by: lineOrigin)
+            ))
         }
     }
 

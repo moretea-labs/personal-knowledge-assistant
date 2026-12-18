@@ -200,13 +200,19 @@ public enum LeafspanRichRenderHTML {
           const expr = \(escaped);
           const root = document.getElementById('root');
           try {
+            if (typeof katex === 'undefined') {
+              throw new Error('KaTeX runtime unavailable');
+            }
             katex.render(expr, root, {
               displayMode: true,
               throwOnError: false,
               strict: false
             });
           } catch (e) {
-            root.innerHTML = '<div class="err">' + String(e) + '</div>';
+            const err = document.createElement('div');
+            err.className = 'err';
+            err.textContent = String(e);
+            root.replaceChildren(err);
           }
           function report() {
             const h = Math.ceil(
@@ -320,6 +326,14 @@ public enum LeafspanRichRenderHTML {
                 },
                 sequence: { useMaxWidth: \(useMaxWidth) },
                 gantt: { useMaxWidth: \(useMaxWidth) },
+                er: { useMaxWidth: \(useMaxWidth) },
+                journey: { useMaxWidth: \(useMaxWidth) },
+                class: { useMaxWidth: \(useMaxWidth) },
+                state: { useMaxWidth: \(useMaxWidth) },
+                pie: { useMaxWidth: \(useMaxWidth) },
+                gitGraph: { useMaxWidth: \(useMaxWidth) },
+                mindmap: { useMaxWidth: \(useMaxWidth) },
+                timeline: { useMaxWidth: \(useMaxWidth) },
                 themeVariables: {
                   darkMode: \(palette.isDark ? "true" : "false"),
                   background: '\(palette.canvasHex)',
@@ -352,7 +366,10 @@ public enum LeafspanRichRenderHTML {
             } catch (e) {
               const orphan = document.getElementById('d' + renderId);
               if (orphan) { orphan.remove(); }
-              root.innerHTML = '<div class="err">' + String(e) + '</div>';
+              const err = document.createElement('div');
+              err.className = 'err';
+              err.textContent = String(e);
+              root.replaceChildren(err);
             }
             report();
             if (document.fonts && document.fonts.ready) {

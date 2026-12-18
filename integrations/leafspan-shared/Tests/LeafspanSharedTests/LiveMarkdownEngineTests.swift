@@ -411,4 +411,49 @@ struct LiveMarkdownEngineTests {
         #expect(html.contains("htmlLabels: true"))
         #expect(html.contains("orphan.remove()"))
     }
+
+    @Test("GFM callout headers and footnote references/definitions parse cleanly")
+    func calloutsAndFootnotesParsing() {
+        let md = """
+        > [!NOTE] Architecture **Note**
+        > Body line inside callout.
+        > [!TIP] Quick tip
+        > [!WARNING] Watch out
+        > [!IMPORTANT] Must read
+        > [!CAUTION] Irreversible action
+
+        Here is a claim[^1] and another[^ref-a].
+
+        [^1]: First footnote with **bold** text.
+        [^ref-a]: Second footnote explanation.
+        """
+
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let callouts = doc.lines.compactMap { line -> LeafspanCalloutKind? in
+            if case .calloutHeader(let kind) = line.kind { return kind }
+            return nil
+        }
+        #expect(callouts == [.note, .tip, .warning, .important, .caution])
+
+        let noteLine = doc.lines.first { $0.kind == .calloutHeader(kind: .note) }
+        #expect(noteLine != nil)
+        #expect(noteLine?.inlineSpans.contains(where: {
+            if case .bold = $0 { return true }
+            return false
+        }) == true)
+
+        let claimLine = doc.lines.first { (md as NSString).substring(with: $0.lineRange).contains("Here is a claim") }
+        let fnRefs = claimLine?.inlineSpans.filter {
+            if case .footnoteReference = $0 { return true }
+            return false
+        } ?? []
+        #expect(fnRefs.count == 2)
+
+        let fnDefs = doc.lines.filter { $0.kind == .footnoteDefinition }
+        #expect(fnDefs.count == 2)
+        #expect(fnDefs[0].inlineSpans.contains(where: {
+            if case .bold = $0 { return true }
+            return false
+        }))
+    }
 }

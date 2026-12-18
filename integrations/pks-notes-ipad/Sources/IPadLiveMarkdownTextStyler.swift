@@ -284,6 +284,8 @@ enum IPadLiveMarkdownStyler {
             applyListStyle(line, nsText: nsText, to: storage, isActive: isActive, theme: theme)
         case .blockquote:
             applyBlockquoteStyle(line, nsText: nsText, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
+        case .calloutHeader(let kind):
+            applyCalloutHeaderStyle(line, kind: kind, to: storage, isActive: isActive, theme: theme, hiddenFont: hiddenFont)
         case .codeFence:
             applyCodeFenceStyle(
                 line,
@@ -342,6 +344,75 @@ enum IPadLiveMarkdownStyler {
                 .font: refFont,
                 .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.50)
             ], range: line.lineRange)
+        case .footnoteDefinition:
+            applyFootnoteDefinitionStyle(line, to: storage, isActive: isActive, theme: theme)
+        }
+    }
+
+    private static func applyFootnoteDefinitionStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: IPadLiveMarkdownTheme
+    ) {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = max(2, theme.lineSpacing * 0.65)
+        p.paragraphSpacing = max(3, theme.lineSpacing * 0.45)
+        p.firstLineHeadIndent = 6
+        p.headIndent = 20
+        let fnBodyFont = makeBodyFont(size: max(11.5, theme.bodyFontSize - 1.5), serif: theme.useSerifFont, bold: false, italic: false)
+        storage.addAttributes([
+            .font: fnBodyFont,
+            .foregroundColor: theme.mutedInkColor,
+            .paragraphStyle: p
+        ], range: line.lineRange)
+        if let prefix = line.syntaxPrefixRange {
+            let fnTagFont = UIFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2), weight: .semibold)
+            storage.addAttributes([
+                .font: fnTagFont,
+                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.accentColor
+            ], range: prefix)
+        }
+    }
+
+    private static func calloutTint(for kind: LeafspanCalloutKind, theme: IPadLiveMarkdownTheme) -> UIColor {
+        switch kind {
+        case .note: return theme.accentColor
+        case .tip: return UIColor.systemGreen
+        case .important: return UIColor.systemPurple
+        case .warning: return UIColor.systemOrange
+        case .caution: return UIColor.systemRed
+        }
+    }
+
+    private static func applyCalloutHeaderStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        kind: LeafspanCalloutKind,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: IPadLiveMarkdownTheme,
+        hiddenFont: UIFont
+    ) {
+        let tint = calloutTint(for: kind, theme: theme)
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = theme.lineSpacing
+        p.paragraphSpacingBefore = 6
+        p.paragraphSpacing = 4
+        p.firstLineHeadIndent = 14
+        p.headIndent = 14
+        let headerFont = makeBodyFont(size: theme.bodyFontSize, serif: false, bold: true, italic: false)
+        storage.addAttributes([
+            .font: headerFont,
+            .foregroundColor: tint,
+            .backgroundColor: tint.withAlphaComponent(0.10),
+            .paragraphStyle: p
+        ], range: line.lineRange)
+        if let prefix = line.syntaxPrefixRange {
+            if isActive {
+                storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
+            } else {
+                storage.addAttributes([.font: hiddenFont, .foregroundColor: UIColor.clear], range: prefix)
+            }
         }
     }
 
@@ -490,6 +561,15 @@ enum IPadLiveMarkdownStyler {
                 attrs[.link] = url
             }
             storage.addAttributes(attrs, range: label)
+            styleMarker(lead); styleMarker(trail)
+        case .footnoteReference(let label, let lead, let trail):
+            let fnFont = UIFont.systemFont(ofSize: max(10, baseFontSize - 4), weight: .semibold)
+            storage.addAttributes([
+                .font: fnFont,
+                .foregroundColor: theme.accentColor,
+                .backgroundColor: theme.accentColor.withAlphaComponent(0.12),
+                .baselineOffset: 4
+            ], range: label)
             styleMarker(lead); styleMarker(trail)
         }
     }
