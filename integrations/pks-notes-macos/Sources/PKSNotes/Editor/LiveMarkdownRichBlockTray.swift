@@ -15,6 +15,7 @@ struct LiveMarkdownRichBlockTray: View {
     @AppStorage(AppLanguage.defaultsKey) private var languageRaw = AppLanguage.system.rawValue
 
     @State private var isCollapsed = false
+    @State private var isExpandedStack = false
     @State private var editingTable: LeafspanLiveMarkdownTable?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
 
@@ -55,19 +56,49 @@ struct LiveMarkdownRichBlockTray: View {
                     .buttonStyle(.plain)
 
                     Spacer()
+
+                    if !isCollapsed {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                isExpandedStack.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isExpandedStack ? "rectangle.split.3x1" : "rectangle.stack")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(theme.ink.opacity(0.65))
+                        }
+                        .buttonStyle(.plain)
+                        .help(isExpandedStack
+                              ? (isChinese ? "切换为横向紧凑条" : "Switch to compact strip")
+                              : (isChinese ? "切换为纵向大图预览" : "Switch to expanded stack"))
+                        .accessibilityIdentifier("leafspan.richBlockTray.toggleLayout")
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
 
                 if !isCollapsed {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 10) {
-                            ForEach(blocks) { block in
-                                blockCard(block)
+                    if isExpandedStack {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(blocks) { block in
+                                    blockCard(block, expanded: true)
+                                }
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 10)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 10)
+                        .frame(maxHeight: 360)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 10) {
+                                ForEach(blocks) { block in
+                                    blockCard(block, expanded: false)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 10)
+                        }
                     }
                 }
             }
@@ -106,7 +137,7 @@ struct LiveMarkdownRichBlockTray: View {
     }
 
     @ViewBuilder
-    private func blockCard(_ block: LeafspanLiveRichBlock) -> some View {
+    private func blockCard(_ block: LeafspanLiveRichBlock, expanded: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
@@ -166,21 +197,22 @@ struct LiveMarkdownRichBlockTray: View {
                 LeafspanRichWebBlockView(
                     kind: .math,
                     source: source,
-                    theme: theme,
-                    viewportHeight: 88
+                    theme: theme
                 )
-                .frame(width: 280, height: 88)
+                .frame(minWidth: expanded ? 360 : 300, maxWidth: expanded ? .infinity : 440)
+                .frame(maxHeight: expanded ? 220 : 140)
             case .mermaid(let source):
-                LeafspanRichWebBlockView(
-                    kind: .mermaid,
+                LeafspanDiagramSurface(
                     source: source,
                     theme: theme,
-                    viewportHeight: 150
+                    isChinese: isChinese
                 )
-                .frame(width: 300, height: 150)
+                .frame(minWidth: expanded ? 420 : 380, maxWidth: expanded ? .infinity : 540)
+                .frame(maxHeight: expanded ? 320 : 240)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             case .table(let table):
                 LiveTableMiniPreview(table: table, theme: theme)
-                    .frame(minWidth: 220, maxWidth: 320)
+                    .frame(minWidth: 240, maxWidth: expanded ? .infinity : 420)
                     .contentShape(Rectangle())
                     .onTapGesture { editingTable = table }
             }
@@ -324,27 +356,43 @@ private struct LiveTableMiniPreview: View {
     let table: LeafspanLiveMarkdownTable
     let theme: NotesTheme
 
+    private func alignment(for column: Int) -> Alignment {
+        guard table.alignments.indices.contains(column) else { return .leading }
+        switch table.alignments[column] {
+        case .center: return .center
+        case .right: return .trailing
+        case .left, .none: return .leading
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                ForEach(Array(table.headers.prefix(4).enumerated()), id: \.offset) { _, header in
-                    Text(header)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.ink)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            Divider()
-            ForEach(Array(table.rows.prefix(3).enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 6) {
-                    ForEach(Array(row.prefix(4).enumerated()), id: \.offset) { _, cell in
-                        Text(cell)
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.ink.opacity(0.8))
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    ForEach(Array(table.headers.prefix(6).enumerated()), id: \.offset) { col, header in
+                        Text(header)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.ink)
                             .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minWidth: 68, maxWidth: .infinity, alignment: alignment(for: col))
                     }
+                }
+                Divider()
+                ForEach(Array(table.rows.prefix(5).enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 8) {
+                        ForEach(Array(row.prefix(6).enumerated()), id: \.offset) { col, cell in
+                            Text(cell)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(theme.ink.opacity(0.84))
+                                .lineLimit(1)
+                                .frame(minWidth: 68, maxWidth: .infinity, alignment: alignment(for: col))
+                        }
+                    }
+                }
+                if table.rows.count > 5 {
+                    Text("+\(table.rows.count - 5)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.ink.opacity(0.45))
                 }
             }
         }
