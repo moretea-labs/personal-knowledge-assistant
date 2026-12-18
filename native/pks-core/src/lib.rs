@@ -99,19 +99,8 @@ struct SemanticCache {
 // repeats through the persistent native handle used by the long-running PKS
 // server process). Same revision-invalidation discipline as SemanticCache:
 // SQLite remains canonical, this is purely a derived, rebuildable view.
-#[derive(Debug, Clone)]
-struct LiteralCandidate {
-    hit: SearchResult,
-    text: String,
-    source_id: String,
-}
-
-#[derive(Debug)]
-struct LiteralCache {
-    revision: (i64, i64),
-    key: String,
-    candidates: Vec<LiteralCandidate>,
-}
+mod literal_cache;
+use literal_cache::{LiteralCache, LiteralCandidate};
 
 // Bounded single-view cache for the metadata() catalog scan used by every
 // auto-mode search. At real corpus scale (7,500+ documents) this is a full
@@ -498,7 +487,7 @@ impl PksHandle {
                 .literal_cache
                 .borrow()
                 .as_ref()
-                .is_some_and(|cache| cache.key == literal_key && cache.revision == literal_revision);
+                .is_some_and(|cache| cache.is_fresh(&literal_key, literal_revision));
             if !cache_hit {
                 let predicate = vec!["instr(c.text,?)>0"; phrases.len()].join(" AND ");
                 let sql = format!(
@@ -523,6 +512,7 @@ impl PksHandle {
                 }
                 *self.literal_cache.borrow_mut() = Some(LiteralCache {
                     revision: literal_revision,
+                    cached_at: std::time::Instant::now(),
                     key: literal_key,
                     candidates,
                 });
@@ -1850,6 +1840,7 @@ mod tests {
         assert_ne!(first_rev, new_rev);
     }
 
+
     #[test]
     fn fts_and_literal_pushdown_filters_survive_crowding_by_other_sources() {
         let handle = db();
@@ -1935,3 +1926,6 @@ mod tests {
         assert_eq!(han_filtered.results[0].document_id, "target_doc");
     }
 }
+
+#[cfg(test)]
+mod literal_cache_tests;

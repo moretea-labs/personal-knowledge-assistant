@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Leafspan (personal-knowledge-system) Swift/SwiftUI & TS performance/concurrency ratchet gate.
+
+Fast (<1s, 0-Simulator) static ratchet scanning:
+  - integrations/**/*.swift (excluding *Tests*): SwiftUI/Concurrency/MainThread redlines
+  - src/**/*.ts: event-loop blocking sync child-process calls
+
+Ratchet policy:
+  - Per-file, per-rule counts are baselined in scripts/perf_hygiene_baseline.json.
+  - Any increase above baseline OR any violation in a new file FAILS the gate.
+  - Run `--update-baseline` after cleanup to lock in gains.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SWIFT_ROOT = ROOT / "integrations"
+TS_ROOT = ROOT / "src"
+BASELINE_PATH = ROOT / "scripts" / "perf_hygiene_baseline.json"
+
+RULES = (
+    "UNBOUNDED_ANIMATION_MODIFIER",
+    "FOREACH_INDICES_DYNAMIC",
+    "UNSTRUCTURED_TASK_IN_BODY",
+    "MAIN_THREAD_BLOCKING_CALL",
+    "NON_PRIVATE_VIEW_STATE",
+    "SYNC_CHILD_PROCESS_IN_RUNTIME",
+)
+
+RE_ANIMATION = re.compile(r"\.animation\s*\(([^)\n]*)\)")
+RE_FOREACH_INDICES = re.compile(r"\bForEach\s*\([^)\n]*\.indices\b")
+RE_TASK_SPAWN = re.compile(r"\bTask\s*(?:\.detached)?\s*\{")
+RE_ACTION_CONTEXT = re.compile(
+    r"\b(?:Button|action:|onTapGesture|onAppear|onDisappear|onChange|onReceive|onSubmit|refreshable|task\b|func\s+)"
+)
+RE_BLOCKING = re.compile(
+    r"\b(?:DispatchSemaphore\s*\(|Thread\.sleep\s*\(|usleep\s*\(|\.waitUntilExit\s*\()"
+)
+RE_NON_PRIVATE_STATE = re.compile(r"^\s*@(?:State|FocusState)\s+var\b")
+RE_VIEW_BODY = re.compile(r"\bvar\s+body\s*:\s*some\s+View\b")
+RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
+
+
+def strip_comment(line: str) -> str:
+    idx = line.find("//")
+    return line[:idx] if idx >= 0 else line
+
+
+def scan_swift(path: Path) -> list[tuple[str, int, str]]:
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    findings: list[tuple[str, int, str]] = []
+    in_body_depth = 0
+    in_body = False
+    for idx, raw in enumerate(lines):
+        lineno = idx + 1
+        if "perf-hygiene:ignore" in raw:
+            continue
+        line = strip_comment(raw)
+        if not line.strip():
+            continue
+        if RE_VIEW_BODY.search(line):
+            in_body = True
+            in_body_depth = line.count("{") - line.count("}")
+        elif in_body:
+            in_body_depth += line.count("{") - line.count("}")
+            if in_body_depth <= 0:
+                in_body = False
+                in_body_depth = 0
+        for m in RE_ANIMATION.finditer(line):
+            inner = m.group(1)
+            if "value:" not in inner and "body:" not in inner and inner.strip():
+                findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, line.strip()[:100]))
+        if RE_FOREACH_INDICES.search(line):
+            findings.append(("FOREACH_INDICES_DYNAMIC", lineno, line.strip()[:100]))
+        if in_body and RE_TASK_SPAWN.search(line):
+            recent = "\n".join(strip_comment(l) for l in lines[max(0, idx - 5) : idx + 1])
+            if not RE_ACTION_CONTEXT.search(recent):
+                findings.append(("UNSTRUCTURED_TASK_IN_BODY", lineno, line.strip()[:100]))
+        if RE_BLOCKING.search(line):
+            findings.append(("MAIN_THREAD_BLOCKING_CALL", lineno, line.strip()[:100]))
+        if RE_NON_PRIVATE_STATE.search(line):
+            findings.append(("NON_PRIVATE_VIEW_STATE", lineno, line.strip()[:100]))
+    return findings
+
+
+def scan_ts(path: Path) -> list[tuple[str, int, str]]:
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    findings: list[tuple[str, int, str]] = []
+    for idx, raw in enumerate(lines):
+        if "perf-hygiene:ignore" in raw:
+            continue
+        line = strip_comment(raw)
+        if RE_TS_SYNC_SPAWN.search(line):
+            findings.append(("SYNC_CHILD_PROCESS_IN_RUNTIME", idx + 1, line.strip()[:100]))
+    return findings
+
+
+def collect_all():
+    counts: dict[str, dict[str, int]] = {}
+    details: dict[str, list[tuple[str, int, str]]] = {}
+    if SWIFT_ROOT.exists():
+        for path in sorted(SWIFT_ROOT.rglob("*.swift")):
+            rel = path.relative_to(ROOT).as_posix()
+            if "/.build/" in rel or "Tests/" in rel or path.name.endswith("Tests.swift"):
+                continue
+            ff = scan_swift(path)
+            if ff:
+                by_rule: dict[str, int] = defaultdict(int)
+                for r, _, _ in ff:
+                    by_rule[r] += 1
+                counts[rel] = dict(sorted(by_rule.items()))
+                details[rel] = ff
+    if TS_ROOT.exists():
+        for path in sorted(TS_ROOT.rglob("*.ts")):
+            rel = path.relative_to(ROOT).as_posix()
+            ff = scan_ts(path)
+            if ff:
+                by_rule = defaultdict(int)
+                for r, _, _ in ff:
+                    by_rule[r] += 1
+                counts[rel] = dict(sorted(by_rule.items()))
+                details[rel] = ff
+    return counts, details
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Leafspan perf & concurrency hygiene ratchet gate")
+    parser.add_argument("--update-baseline", action="store_true")
+    parser.add_argument("--report", action="store_true")
+    args = parser.parse_args()
+
+    counts, details = collect_all()
+    totals = {r: 0 for r in RULES}
+    for per_file in counts.values():
+        for r, n in per_file.items():
+            totals[r] = totals.get(r, 0) + n
+
+    if args.update_baseline:
+        BASELINE_PATH.write_text(
+            json.dumps({"schemaVersion": 1, "policy": "ratchet_only_down", "totals": totals, "files": counts}, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        print(f"Updated {BASELINE_PATH.relative_to(ROOT)} (total findings: {sum(totals.values())})")
+        for r in RULES:
+            print(f"  {r}: {totals[r]}")
+        return 0
+
+    if args.report:
+        print(f"Total perf/concurrency findings: {sum(totals.values())} across {len(counts)} files")
+        for r in RULES:
+            print(f"  {r}: {totals[r]}")
+        return 0
+
+    if not BASELINE_PATH.exists():
+        print(f"ERROR: Missing baseline {BASELINE_PATH}. Run with --update-baseline first.", file=sys.stderr)
+        return 1
+
+    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8")).get("files", {})
+    regressions = []
+    for rel, per_rule in counts.items():
+        base_rules = baseline.get(rel, {})
+        for rule, cur_n in per_rule.items():
+            base_n = int(base_rules.get(rule, 0))
+            if cur_n > base_n:
+                sample_lines = [str(ln) for r, ln, _ in details[rel] if r == rule][:5]
+                regressions.append(f"  REGRESSION {rel} [{rule}]: {cur_n} > baseline {base_n} (lines: {', '.join(sample_lines)})")
+    if regressions:
+        print("FAIL: Leafspan perf & concurrency regressions detected:", file=sys.stderr)
+        for line in regressions:
+            print(line, file=sys.stderr)
+        return 1
+
+    base_total = sum(sum(v.values()) for v in baseline.values())
+    cur_total = sum(totals.values())
+    print(f"PASS: Leafspan perf & concurrency ratchet gate ({cur_total}/{base_total} tracked debt)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
