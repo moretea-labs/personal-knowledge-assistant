@@ -385,7 +385,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         private var lastThemeSignature: String = ""
         private var lastStyledTextHash: Int = 0
         private var lastStyledLength: Int = -1
-        private var lastStyledActiveLine: Int = -1
+        private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
 
         init(parent: LiveMarkdownNSTextViewRepresentable) {
             self.parent = parent
@@ -450,30 +450,15 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             return false
         }
 
-        private func activeLineIndex(in text: String, location: Int) -> Int {
-            let ns = text as NSString
-            guard ns.length > 0 else { return 0 }
-            let clamped = max(0, min(location, ns.length))
-            var line = 0
-            var idx = 0
-            while idx < clamped {
-                if ns.character(at: idx) == 10 { // '\n'
-                    line += 1
-                }
-                idx += 1
-            }
-            return line
-        }
-
         func restyleIfNeeded(_ textView: NSTextView) {
             let currentText = textView.string
             let textHash = currentText.hashValue
             let textLen = (currentText as NSString).length
-            let activeLine = activeLineIndex(in: currentText, location: textView.selectedRange().location)
+            let activeBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: textView.selectedRange())
             let sig = themeSignature()
             if textHash == lastStyledTextHash,
                textLen == lastStyledLength,
-               activeLine == lastStyledActiveLine,
+               activeBounds == lastStyledActiveBounds,
                sig == lastThemeSignature {
                 return
             }
@@ -486,7 +471,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             let currentText = textView.string
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
-            lastStyledActiveLine = activeLineIndex(in: currentText, location: savedSelection.location)
+            lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
             lastThemeSignature = themeSignature()
             let liveTheme = makeLiveTheme()
             MacLiveMarkdownStyler.applyLiveStyling(
@@ -494,18 +479,39 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 selection: savedSelection,
                 theme: liveTheme
             )
-            let typingFont: NSFont
+            let fallbackFont: NSFont
             if parent.theme.typography.design == .serif,
                let descriptor = NSFont.systemFont(ofSize: parent.fontSize).fontDescriptor.withDesign(.serif),
                let serifFont = NSFont(descriptor: descriptor, size: parent.fontSize) {
-                typingFont = serifFont
+                fallbackFont = serifFont
             } else {
-                typingFont = NSFont.systemFont(ofSize: parent.fontSize)
+                fallbackFont = NSFont.systemFont(ofSize: parent.fontSize)
             }
-            textView.typingAttributes = [
-                .font: typingFont,
-                .foregroundColor: NSColor(parent.theme.ink)
+            let baseParagraph = NSMutableParagraphStyle()
+            baseParagraph.lineSpacing = parent.lineSpacing
+            baseParagraph.paragraphSpacing = max(4, parent.lineSpacing * 0.65)
+            var resolvedTyping: [NSAttributedString.Key: Any] = [
+                .font: fallbackFont,
+                .foregroundColor: NSColor(parent.theme.ink),
+                .paragraphStyle: baseParagraph
             ]
+            if storage.length > 0 {
+                let sampleIndex = savedSelection.location > 0
+                    ? min(savedSelection.location - 1, storage.length - 1)
+                    : 0
+                let attrs = storage.attributes(at: sampleIndex, effectiveRange: nil)
+                if let sampledFont = attrs[.font] as? NSFont, sampledFont.pointSize >= 1.0 {
+                    resolvedTyping[.font] = sampledFont
+                }
+                if let sampledColor = attrs[.foregroundColor] as? NSColor, sampledColor != .clear {
+                    resolvedTyping[.foregroundColor] = sampledColor
+                }
+                if let sampledParagraph = attrs[.paragraphStyle] as? NSParagraphStyle,
+                   sampledParagraph.maximumLineHeight == 0 || sampledParagraph.maximumLineHeight >= 1.0 {
+                    resolvedTyping[.paragraphStyle] = sampledParagraph
+                }
+            }
+            textView.typingAttributes = resolvedTyping
         }
 
         private func themeSignature() -> String {

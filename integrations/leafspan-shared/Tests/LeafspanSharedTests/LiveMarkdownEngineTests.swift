@@ -281,4 +281,44 @@ struct LiveMarkdownEngineTests {
             Issue.record("Expected second rich block to be .leafnoteEmbed")
         }
     }
+
+    @Test("Tracks both start and end line bounds across multi-line selections and collapses")
+    func activeLineBoundsTracksMultiLineSelection() {
+        let md = "# Heading\n**Bold line**\n- [ ] Task\nPlain tail"
+        let singleCaret = LeafspanLiveMarkdownEngine.activeLineBounds(in: md, selection: NSRange(location: 12, length: 0))
+        let multiLine = LeafspanLiveMarkdownEngine.activeLineBounds(in: md, selection: NSRange(location: 12, length: 20))
+        let collapsed = LeafspanLiveMarkdownEngine.activeLineBounds(in: md, selection: NSRange(location: 12, length: 0))
+
+        #expect(singleCaret == LeafspanLiveActiveLineBounds(startLine: 1, endLine: 1))
+        #expect(multiLine == LeafspanLiveActiveLineBounds(startLine: 1, endLine: 2))
+        #expect(multiLine != singleCaret)
+        #expect(collapsed == singleCaret)
+    }
+
+    @Test("Remaps inline rich-block editing IDs when source edits change block length")
+    func remapsEditingBlockIDsAcrossSourceLengthChange() {
+        let original = "Intro\n\n$$\nx + 1\n$$\n\nOutro"
+        let originalDoc = LeafspanLiveMarkdownEngine.parse(original)
+        guard let block = originalDoc.richBlocks.first else {
+            Issue.record("Expected initial math rich block")
+            return
+        }
+        let editingIDs: Set<String> = [block.id, "unrelated-block"]
+        let updatedSource = "$$\nx + 1 = 2\n$$"
+        let updatedText = (original as NSString).replacingCharacters(in: block.range, with: updatedSource)
+        let updatedDoc = LeafspanLiveMarkdownEngine.parse(updatedText)
+        guard let updatedBlock = updatedDoc.richBlocks.first else {
+            Issue.record("Expected updated math rich block")
+            return
+        }
+        #expect(updatedBlock.id != block.id)
+        let remapped = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+            editingIDs,
+            editedBlock: block,
+            updatedBlocks: updatedDoc.richBlocks
+        )
+        #expect(!remapped.contains(block.id))
+        #expect(remapped.contains(updatedBlock.id))
+        #expect(remapped.contains("unrelated-block"))
+    }
 }

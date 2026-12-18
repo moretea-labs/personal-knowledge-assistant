@@ -854,6 +854,16 @@ public enum LeafspanLiveMarkdownEngine {
 }
 
 
+public struct LeafspanLiveActiveLineBounds: Equatable, Sendable {
+    public let startLine: Int
+    public let endLine: Int
+
+    public init(startLine: Int, endLine: Int) {
+        self.startLine = startLine
+        self.endLine = endLine
+    }
+}
+
 public extension LeafspanLiveMarkdownEngine {
     static func selectionIntersects(_ selection: NSRange, range: NSRange) -> Bool {
         let selStart = selection.location
@@ -864,6 +874,49 @@ public extension LeafspanLiveMarkdownEngine {
             return selStart >= rStart && selStart < rEnd
         }
         return selStart < rEnd && selEnd > rStart
+    }
+
+    /// Computes both start and end line indices for a UTF-16 selection range so multi-line
+    /// selections and selection collapses always trigger live-preview syntax reveal updates.
+    static func activeLineBounds(in text: String, selection: NSRange) -> LeafspanLiveActiveLineBounds {
+        let ns = text as NSString
+        guard ns.length > 0 else {
+            return LeafspanLiveActiveLineBounds(startLine: 0, endLine: 0)
+        }
+        let clampedStart = max(0, min(selection.location, ns.length))
+        let clampedEnd = max(clampedStart, min(selection.location + max(0, selection.length), ns.length))
+        var line = 0
+        var startLine = 0
+        var idx = 0
+        while idx < clampedEnd {
+            if idx == clampedStart {
+                startLine = line
+            }
+            if ns.character(at: idx) == 10 { // '\n'
+                line += 1
+            }
+            idx += 1
+        }
+        if clampedStart == clampedEnd {
+            startLine = line
+        }
+        return LeafspanLiveActiveLineBounds(startLine: startLine, endLine: line)
+    }
+
+    /// Migrates an active inline rich-block editing ID when editing the block changes its
+    /// UTF-16 length (and therefore its `range`-encoded `id`).
+    static func remappingEditingBlockIDs(
+        _ editingIDs: Set<String>,
+        editedBlock: LeafspanLiveRichBlock,
+        updatedBlocks: [LeafspanLiveRichBlock]
+    ) -> Set<String> {
+        guard editingIDs.contains(editedBlock.id) else { return editingIDs }
+        var next = editingIDs
+        next.remove(editedBlock.id)
+        if let replacement = updatedBlocks.first(where: { $0.range.location == editedBlock.range.location }) {
+            next.insert(replacement.id)
+        }
+        return next
     }
 }
 
