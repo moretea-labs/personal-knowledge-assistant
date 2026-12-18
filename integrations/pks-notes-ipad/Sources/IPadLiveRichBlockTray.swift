@@ -295,7 +295,7 @@ private struct IPadLiveInlineTableView: View {
 
                 ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
                     HStack(spacing: 12) {
-                        ForEach(Array(table.headers.indices), id: \.self) { colIdx in
+                        ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
                             let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
                             Text(cell)
                                 .font(.system(size: 13))
@@ -735,7 +735,7 @@ struct IPadTableEditorSheet: View {
                                 TextField(
                                     "",
                                     text: Binding(
-                                        get: { table.headers[col] },
+                                        get: { table.headers.indices.contains(col) ? table.headers[col] : "" },
                                         set: { table = table.updatingHeader(at: col, to: $0) }
                                     )
                                 )
@@ -772,7 +772,7 @@ struct IPadTableEditorSheet: View {
                     // Body rows
                     ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
                         HStack(spacing: 8) {
-                            ForEach(Array(table.headers.indices), id: \.self) { colIdx in
+                            ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
                                 TextField(
                                     "",
                                     text: Binding(

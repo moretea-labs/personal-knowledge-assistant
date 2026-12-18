@@ -15,9 +15,6 @@
     "integrations/pks-notes-ipad/Sources/IPadLibraryShelfComponents.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
     },
-    "integrations/pks-notes-ipad/Sources/IPadLiveRichBlockTray.swift": {
-      "FOREACH_INDICES_DYNAMIC": 2
-    },
     "integrations/pks-notes-ipad/Sources/IPadPDFPreview.swift": {
       "UNSTRUCTURED_TASK_IN_BODY": 1
     },
@@ -32,9 +29,6 @@
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/DiagramSurface.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownRichBlockTray.swift": {
-      "FOREACH_INDICES_DYNAMIC": 1
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchPanelLayout.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
@@ -62,18 +56,15 @@
     },
     "integrations/pks-notes-macos/scripts/generate-app-icon.swift": {
       "MAIN_THREAD_BLOCKING_CALL": 1
-    },
-    "src/parsers/index.ts": {
-      "SYNC_CHILD_PROCESS_IN_RUNTIME": 1
     }
   },
   "policy": "ratchet_only_down",
   "schemaVersion": 1,
   "totals": {
-    "FOREACH_INDICES_DYNAMIC": 5,
+    "FOREACH_INDICES_DYNAMIC": 2,
     "MAIN_THREAD_BLOCKING_CALL": 1,
     "NON_PRIVATE_VIEW_STATE": 0,
-    "SYNC_CHILD_PROCESS_IN_RUNTIME": 1,
+    "SYNC_CHILD_PROCESS_IN_RUNTIME": 0,
     "UNBOUNDED_ANIMATION_MODIFIER": 12,
     "UNSTRUCTURED_TASK_IN_BODY": 10
   }
