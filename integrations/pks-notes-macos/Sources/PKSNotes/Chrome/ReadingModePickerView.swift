@@ -63,7 +63,7 @@ struct ReadingModePickerView: View {
                          : "Split is unavailable while PDF Study is open")
                       : (showingMindMap && choice == .split
                          ? language.text("Show Markdown Beside Map")
-                         : "\(language.text(choice.rawValue)) Markdown"))
+                         : language.text(choice.rawValue)))
                 .accessibilityLabel(language.text(choice.rawValue))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("pks-mode-\(choice.rawValue.lowercased())")

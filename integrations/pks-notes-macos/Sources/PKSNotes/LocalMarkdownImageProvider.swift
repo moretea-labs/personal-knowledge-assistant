@@ -33,7 +33,7 @@ struct LocalMarkdownImageProvider: ImageProvider {
         }
     }
 
-    private static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
+    static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
         if let direct = WorkspaceFiles.resolve(url, from: note, in: root) {
             return direct
         }
@@ -210,7 +210,7 @@ private struct LocalAttachmentImage: View {
     }
 }
 
-private struct LocalLeafnoteEmbedPreview: View {
+struct LocalLeafnoteEmbedPreview: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.openInSecondarySplitPane) private var openInSecondarySplitPane
     let file: URL

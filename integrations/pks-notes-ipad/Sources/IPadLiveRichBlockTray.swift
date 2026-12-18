@@ -117,7 +117,7 @@ struct IPadLiveInlineRichBlockCard: View {
 
             if isEditingSource {
                 TextEditor(text: Binding(
-                    get: { draftSource.isEmpty ? rawSource : draftSource },
+                    get: { draftSource },
                     set: { newValue in
                         draftSource = newValue
                         onUpdateSource(newValue)
@@ -145,6 +145,11 @@ struct IPadLiveInlineRichBlockCard: View {
         .onAppear {
             draftSource = rawSource
         }
+        .onChange(of: isEditingSource) { _, editing in
+            if editing {
+                draftSource = rawSource
+            }
+        }
     }
 
     @ViewBuilder
@@ -159,6 +164,15 @@ struct IPadLiveInlineRichBlockCard: View {
                 theme: theme
             )
             .frame(maxWidth: .infinity, maxHeight: 320)
+        case .leafnoteEmbed(let path, let pageIndex, let caption):
+            IPadInlineLeafnoteCard(
+                target: path,
+                caption: caption.isEmpty ? nil : caption,
+                pageAnchor: pageIndex > 0 ? "page-\(pageIndex + 1)" : nil,
+                sourceURL: currentNoteURL,
+                onOpen: nil,
+                onSplit: nil
+            )
         case .math(let source):
             IPadLiveWebRichBlockCard(
                 kind: .math,
@@ -187,6 +201,9 @@ struct IPadLiveInlineRichBlockCard: View {
         case .image(let alt, let path):
             if !alt.isEmpty { return alt }
             return URL(fileURLWithPath: path).lastPathComponent
+        case .leafnoteEmbed(let path, let pageIndex, let caption):
+            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
+            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
         case .math:
             return "LaTeX"
         case .mermaid:
@@ -199,6 +216,7 @@ struct IPadLiveInlineRichBlockCard: View {
     private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
         switch kind {
         case .image: "photo"
+        case .leafnoteEmbed: "pencil.and.scribble"
         case .math: "function"
         case .mermaid: "point.3.connected.trianglepath.dotted"
         case .table: "tablecells"
@@ -383,6 +401,16 @@ struct IPadLiveRichBlockTray: View {
                     theme: theme
                 )
                 .frame(width: 210, height: 112)
+            case .leafnoteEmbed(let path, let pageIndex, let caption):
+                IPadInlineLeafnoteCard(
+                    target: path,
+                    caption: caption.isEmpty ? nil : caption,
+                    pageAnchor: pageIndex > 0 ? "page-\(pageIndex + 1)" : nil,
+                    sourceURL: currentNoteURL,
+                    onOpen: nil,
+                    onSplit: nil
+                )
+                .frame(width: 270)
             case .math(let source):
                 IPadLiveWebRichBlockCard(
                     kind: .math,
@@ -418,6 +446,9 @@ struct IPadLiveRichBlockTray: View {
         case .image(let alt, let path):
             if !alt.isEmpty { return alt }
             return URL(fileURLWithPath: path).lastPathComponent
+        case .leafnoteEmbed(let path, let pageIndex, let caption):
+            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
+            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
         case .math:
             return "LaTeX"
         case .mermaid:
@@ -430,6 +461,7 @@ struct IPadLiveRichBlockTray: View {
     private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
         switch kind {
         case .image: "photo"
+        case .leafnoteEmbed: "pencil.and.scribble"
         case .math: "function"
         case .mermaid: "point.3.connected.trianglepath.dotted"
         case .table: "tablecells"

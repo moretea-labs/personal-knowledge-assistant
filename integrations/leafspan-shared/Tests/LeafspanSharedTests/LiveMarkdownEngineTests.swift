@@ -222,4 +222,63 @@ struct LiveMarkdownEngineTests {
         }
         #expect(mathSpans == ["E = mc^2"])
     }
+
+    @Test("Parses underscore italics without corrupting snake_case identifiers")
+    func parsesUnderscoreItalicsSafely() {
+        let md = "Use _italic_ and _中文斜体_ but keep snake_case_name and __bold__ intact."
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let spans = doc.lines.first?.inlineSpans ?? []
+        let italics = spans.compactMap { span -> String? in
+            guard case .italic(let content, _, _) = span else { return nil }
+            return (md as NSString).substring(with: content)
+        }
+        let bolds = spans.compactMap { span -> String? in
+            guard case .bold(let content, _, _) = span else { return nil }
+            return (md as NSString).substring(with: content)
+        }
+        #expect(italics == ["italic", "中文斜体"])
+        #expect(bolds == ["bold"])
+    }
+
+    @Test("Resolves reference-style PDF citation links such as [p.1][pdf-1]")
+    func resolvesReferenceStylePDFCitationLinks() {
+        let md = """
+        See [p.1][pdf-1] and [missing][unknown].
+
+        [pdf-1]: ./Sample.pdf#page=1
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let spans = doc.lines.first?.inlineSpans ?? []
+        let links = spans.compactMap { span -> (String, String)? in
+            guard case .link(let labelRange, let url, _, _) = span else { return nil }
+            return ((md as NSString).substring(with: labelRange), url)
+        }
+        #expect(links.count == 1)
+        #expect(links.first?.0 == "p.1")
+        #expect(links.first?.1 == "./Sample.pdf#page=1")
+    }
+
+    @Test("Parses ![[Diagram.leafnote]] embeds into .leafnoteEmbed rich blocks")
+    func parsesLeafnoteEmbedRichBlocks() {
+        let md = """
+        ![[Architecture.leafnote#page-2|System Flow]]
+        ![[QuickSketch.leafnote]]
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        #expect(doc.richBlocks.count == 2)
+        if case .leafnoteEmbed(let path, let pageIndex, let caption) = doc.richBlocks[0].kind {
+            #expect(path == "Architecture.leafnote")
+            #expect(pageIndex == 1)
+            #expect(caption == "System Flow")
+        } else {
+            Issue.record("Expected first rich block to be .leafnoteEmbed")
+        }
+        if case .leafnoteEmbed(let path, let pageIndex, let caption) = doc.richBlocks[1].kind {
+            #expect(path == "QuickSketch.leafnote")
+            #expect(pageIndex == 0)
+            #expect(caption == "QuickSketch.leafnote")
+        } else {
+            Issue.record("Expected second rich block to be .leafnoteEmbed")
+        }
+    }
 }

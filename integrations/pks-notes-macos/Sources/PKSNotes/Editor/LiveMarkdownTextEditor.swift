@@ -263,7 +263,7 @@ private struct LiveMarkdownTagCapsuleBar: View {
                         Image(systemName: "tag")
                             .font(.system(size: 10.5, weight: .semibold))
                         if frontmatter.tags.isEmpty {
-                            Text("YAML (\(frontmatter.propertyCount))")
+                            Text("\(AppLanguage.current.text("Properties")) (\(frontmatter.propertyCount))")
                                 .font(.system(size: 11, weight: .medium))
                         }
                     }

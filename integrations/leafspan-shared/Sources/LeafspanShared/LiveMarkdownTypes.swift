@@ -203,6 +203,7 @@ public struct LeafspanLiveMarkdownTable: Equatable, Sendable {
 
 public enum LeafspanLiveRichBlockKind: Equatable, Sendable {
     case image(alt: String, path: String)
+    case leafnoteEmbed(path: String, pageIndex: Int, caption: String)
     case math(source: String)
     case mermaid(source: String)
     case table(LeafspanLiveMarkdownTable)

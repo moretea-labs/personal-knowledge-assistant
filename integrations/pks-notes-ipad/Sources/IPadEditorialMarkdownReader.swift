@@ -585,7 +585,7 @@ private struct IPadCalloutCard: View {
 }
 
 
-private struct IPadInlineLeafnoteCard: View {
+struct IPadInlineLeafnoteCard: View {
     let target: String
     let caption: String?
     let pageAnchor: String?

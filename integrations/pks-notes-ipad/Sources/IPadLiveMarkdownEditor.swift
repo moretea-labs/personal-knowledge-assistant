@@ -151,10 +151,12 @@ struct IPadLiveMarkdownEditor: View {
                     onOpenLink: onOpenLink
                 )
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(segments) { segment in
-                            switch segment {
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(segments) { segment in
+                                Group {
+                                    switch segment {
                             case .text(_, let range, let slice):
                                 IPadLiveMarkdownUITextViewRepresentable(
                                     text: Binding(
@@ -205,8 +207,10 @@ struct IPadLiveMarkdownEditor: View {
                                         editingTable = table
                                     }
                                 )
+                                    }
+                                }
+                                .id(segment.id)
                             }
-                        }
                         if case .rich = segments.last {
                             Button {
                                 text += "\n\n"
@@ -223,6 +227,23 @@ struct IPadLiveMarkdownEditor: View {
                         }
                     }
                     .padding(.bottom, 24)
+                    }
+                    .onChange(of: requestedFocusRange) { _, targetRange in
+                        guard let targetRange else { return }
+                        let targetLoc = targetRange.location
+                        if let targetSeg = segments.first(where: { seg in
+                            switch seg {
+                            case .text(_, let range, _):
+                                return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
+                            case .rich(let block):
+                                return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
+                            }
+                        }) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                scrollProxy.scrollTo(targetSeg.id, anchor: .center)
+                            }
+                        }
+                    }
                 }
             }
             IPadWikiLinkSuggestionBar(
@@ -296,7 +317,7 @@ private struct IPadLiveMarkdownTagCapsuleBar: View {
                         Image(systemName: "tag")
                             .font(.system(size: 11, weight: .semibold))
                         if frontmatter.tags.isEmpty {
-                            Text("YAML (\(frontmatter.propertyCount))")
+                            Text("\(String(localized: "Properties")) (\(frontmatter.propertyCount))")
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                     }

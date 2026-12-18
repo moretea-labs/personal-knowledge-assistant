@@ -148,6 +148,20 @@ struct LiveMarkdownRichBlockTray: View {
                     theme: theme
                 )
                 .frame(width: 220, height: 120)
+            case .leafnoteEmbed(let path, let pageIndex, _):
+                if let currentNoteURL, let workspaceRoot,
+                   let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                   let url = URL(string: encoded),
+                   let localURL = LocalMarkdownImageProvider.resolveLocalAttachment(url, from: currentNoteURL, in: workspaceRoot) {
+                    LocalLeafnoteEmbedPreview(file: localURL, pageIndex: pageIndex)
+                        .frame(width: 300, height: 160)
+                        .clipped()
+                } else {
+                    Label(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, systemImage: "pencil.and.scribble")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 220, height: 80)
+                }
             case .math(let source):
                 LeafspanRichWebBlockView(
                     kind: .math,
@@ -187,6 +201,9 @@ struct LiveMarkdownRichBlockTray: View {
         case .image(let alt, let path):
             if !alt.isEmpty { return alt }
             return URL(fileURLWithPath: path).lastPathComponent
+        case .leafnoteEmbed(let path, let pageIndex, let caption):
+            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
+            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
         case .math:
             return "LaTeX"
         case .mermaid:
@@ -199,6 +216,7 @@ struct LiveMarkdownRichBlockTray: View {
     private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
         switch kind {
         case .image: "photo"
+        case .leafnoteEmbed: "pencil.and.scribble"
         case .math: "function"
         case .mermaid: "point.3.connected.trianglepath.dotted"
         case .table: "tablecells"
