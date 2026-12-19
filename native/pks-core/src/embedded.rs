@@ -658,7 +658,7 @@ impl PksHandle {
             && let Ok(src) =
                 Connection::open_with_flags(live, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         {
-            embedded_helpers::copy_preserved_user_records(&src, &db);
+            embedded_helpers::copy_preserved_user_records_logged(&src, &db, live);
         }
 
         Ok((Self::from_connection(db), shadow_path))

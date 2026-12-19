@@ -1,8 +1,18 @@
 use super::*;
 use rusqlite::{Connection, Transaction, params};
 
-pub(super) fn copy_preserved_user_records(src: &Connection, dst: &Connection) {
-    let _ = dst.execute_batch("BEGIN IMMEDIATE;");
+pub(super) fn copy_preserved_user_records_logged(src: &Connection, dst: &Connection, live: &Path) {
+    if let Err(err) = copy_preserved_user_records(src, dst) {
+        eprintln!(
+            "warn: failed to copy preserved user records from live db {}: {}",
+            live.display(),
+            err
+        );
+    }
+}
+
+pub(super) fn copy_preserved_user_records(src: &Connection, dst: &Connection) -> rusqlite::Result<()> {
+    dst.execute_batch("BEGIN IMMEDIATE;")?;
     let copy_res = (|| -> rusqlite::Result<()> {
         copy_corrections(src, dst)?;
         copy_verified_medical_observations(src, dst)?;
@@ -10,9 +20,11 @@ pub(super) fn copy_preserved_user_records(src: &Connection, dst: &Connection) {
         dst.execute_batch("COMMIT;")?;
         Ok(())
     })();
-    if copy_res.is_err() {
+    if let Err(err) = copy_res {
         let _ = dst.execute_batch("ROLLBACK;");
+        return Err(err);
     }
+    Ok(())
 }
 
 fn copy_corrections(src: &Connection, dst: &Connection) -> rusqlite::Result<()> {
@@ -32,7 +44,8 @@ fn copy_corrections(src: &Connection, dst: &Connection) -> rusqlite::Result<()> 
             r.get::<_, String>(6)?,
         ))
     })?;
-    for row in rows.flatten() {
+    for row in rows {
+        let row = row?;
         dst.execute(
             "INSERT OR REPLACE INTO corrections(id,target_id,field,old_value,new_value,reason,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![row.0, row.1, row.2, row.3, row.4, row.5, row.6],
@@ -62,7 +75,8 @@ fn copy_verified_medical_observations(src: &Connection, dst: &Connection) -> rus
             r.get::<_, String>(10)?,
         ))
     })?;
-    for row in rows.flatten() {
+    for row in rows {
+        let row = row?;
         dst.execute(
             "INSERT OR REPLACE INTO medical_observations(id,observation_type,value,unit,observed_at,source_document_id,source_anchor,extraction_method,confidence,verified,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
@@ -94,7 +108,8 @@ fn copy_user_correction_records(src: &Connection, dst: &Connection) -> rusqlite:
             r.get::<_, String>(10)?,
         ))
     })?;
-    for row in rows.flatten() {
+    for row in rows {
+        let row = row?;
         dst.execute(
             "INSERT OR REPLACE INTO structured_records(id,domain,record_type,entity_key,data_json,source_document_id,authority,confidence,observed_at,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![

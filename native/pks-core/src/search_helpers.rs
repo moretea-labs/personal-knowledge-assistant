@@ -116,6 +116,9 @@ pub(super) fn insert_metadata_hit(
     score: f64,
     reason: &str,
 ) {
+    if limit == 0 {
+        return;
+    }
     if out.len() >= limit {
         let worst = out.last().unwrap();
         match score.total_cmp(&worst.score) {
@@ -368,5 +371,49 @@ pub(super) fn consider_semantic_candidate(
     );
     if top_k.len() > limit {
         top_k.pop();
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_row(id: &str, title: &str) -> CatalogRow {
+        let uri = format!("file:///{id}.md");
+        CatalogRow {
+            id: id.to_string(),
+            title: title.to_string(),
+            title_key: normalize(title),
+            path_key: normalize(&uri),
+            uri,
+            source_type: "local".to_string(),
+            source_id: "src-1".to_string(),
+            document_type: Some("note".to_string()),
+            modified_at: None,
+            aliases: Vec::new(),
+            tags: Vec::new(),
+            is_pdf: false,
+            index_status: Some("indexed".to_string()),
+        }
+    }
+
+    #[test]
+    fn insert_metadata_hit_limit_zero_is_noop() {
+        let mut out = Vec::new();
+        let row = sample_row("doc-1", "Alpha");
+        insert_metadata_hit(&mut out, 0, &row, 0.9, "metadata");
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn insert_metadata_hit_respects_limit_and_ordering() {
+        let mut out = Vec::new();
+        insert_metadata_hit(&mut out, 2, &sample_row("doc-1", "Low"), 0.5, "metadata");
+        insert_metadata_hit(&mut out, 2, &sample_row("doc-2", "High"), 0.9, "metadata");
+        insert_metadata_hit(&mut out, 2, &sample_row("doc-3", "Mid"), 0.7, "metadata");
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].document_id, "doc-2");
+        assert_eq!(out[1].document_id, "doc-3");
     }
 }
