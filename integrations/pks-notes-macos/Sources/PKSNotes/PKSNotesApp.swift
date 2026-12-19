@@ -8423,7 +8423,8 @@ struct NotesWindow: View {
             showingMindMapSourcePane = false
             if MindMapInitialSelectionResolver.shouldCaptureEditorCaret(from: modeBeforeMindMap),
                let textView = MarkdownNativeCommand.activeTextView()
-                    ?? markdownTextView(in: NSApp.keyWindow?.contentView) {
+                    ?? markdownTextView(in: NSApp.keyWindow?.contentView),
+               textView.string == model.draft {
                 // Capture intent only from a visible editing surface. Read mode
                 // keeps NSTextView mounted but hidden; its stale caret must never
                 // pull the newly opened map to the last Markdown node.

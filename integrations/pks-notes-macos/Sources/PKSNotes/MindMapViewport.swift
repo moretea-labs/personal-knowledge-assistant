@@ -197,6 +197,48 @@ enum MindMapViewportRenderingPolicy {
     }
 }
 
+/// Prevents the initial `selectedID` / `mapContentVersion` updates emitted by a
+/// document load from immediately overriding `focusOnRoot`'s opening overview.
+struct MindMapInitialFocusGuard: Equatable {
+    private var pendingInitialOpen = false
+    private var contentVersion: Int?
+    private var selectionID: Int?
+
+    mutating func beginInitialOpen(selectionID: Int?) {
+        pendingInitialOpen = true
+        contentVersion = nil
+        self.selectionID = selectionID
+    }
+
+    mutating func recordInitialFocus(contentVersion: Int, selectionID: Int?) {
+        pendingInitialOpen = false
+        self.contentVersion = contentVersion
+        self.selectionID = selectionID
+    }
+
+    mutating func reset() {
+        pendingInitialOpen = false
+        contentVersion = nil
+        selectionID = nil
+    }
+
+    mutating func shouldSuppressSelectionReveal(_ selected: Int?) -> Bool {
+        if pendingInitialOpen { return true }
+        guard let suppressed = selectionID else { return false }
+        if selected == suppressed { return true }
+        selectionID = nil
+        contentVersion = nil
+        return false
+    }
+
+    func shouldSuppressLayoutReveal(contentVersion version: Int, selectedID: Int? = nil, isEditing: Bool = false) -> Bool {
+        if isEditing { return false }
+        if pendingInitialOpen || contentVersion == version { return true }
+        guard let suppressed = selectionID else { return false }
+        return selectedID == suppressed
+    }
+}
+
 /// A transparent, non-hit-testing receiver for macOS trackpad two-finger
 /// scrolling and mouse-wheel panning. Node dragging/selection remain SwiftUI.
 struct MindMapWheelCapture: NSViewRepresentable {

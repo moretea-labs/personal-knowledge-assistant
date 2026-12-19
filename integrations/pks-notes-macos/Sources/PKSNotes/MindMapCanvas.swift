@@ -64,6 +64,7 @@ struct MindMapCanvas: View {
     @State private var wheelPanCommitTask: Task<Void, Never>?
     @State private var showingNodeDetails = false
     @State private var didInitializeViewport = false
+    @State private var initialFocusGuard = MindMapInitialFocusGuard()
     @State private var mapContentVersion = 0
     @State private var dragSessionID = UUID()
     @State private var gestureBaseZoom: CGFloat?
@@ -805,29 +806,14 @@ struct MindMapCanvas: View {
                     }
                 }
                 .onChange(of: selectedID) { _, selected in
-                    guard let selected,
-                          let position = mapLayout.placements.first(where: { $0.id == selected }) else { return }
+                    guard !initialFocusGuard.shouldSuppressSelectionReveal(selected), let selected else { return }
                     syncMarkdownCaretFromMap(selected)
-                    guard shouldRevealNode(position) else { return }
-                    commitLivePinch()
-                    commitWheelPan()
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        viewportOffset = MindMapViewportGeometry.centeredOffset(
-                            for: position.center, mapSize: mapLayout.size, zoom: zoom
-                        )
-                    }
+                    revealNodeIfOffscreen(selected)
                 }
-                .onChange(of: mapContentVersion) { _, _ in
+                .onChange(of: mapContentVersion) { _, version in
                     guard let selected = editingNodeID ?? selectedID,
-                          let position = mapLayout.placements.first(where: { $0.id == selected }),
-                          shouldRevealNode(position) else { return }
-                    commitLivePinch()
-                    commitWheelPan()
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                        viewportOffset = MindMapViewportGeometry.centeredOffset(
-                            for: position.center, mapSize: mapLayout.size, zoom: zoom
-                        )
-                    }
+                          !initialFocusGuard.shouldSuppressLayoutReveal(contentVersion: version, selectedID: selected, isEditing: editingNodeID != nil) else { return }
+                    revealNodeIfOffscreen(selected)
                 }
             }
         }
@@ -1013,7 +999,7 @@ struct MindMapCanvas: View {
             if isInitialProjection {
                 rebasedSelectedID = MindMapInitialSelectionResolver.resolve(
                     preferredUTF16Offset: initialSelectionUTF16Offset,
-                    existingNodeID: selectedID,
+                    existingNodeID: documentChanged ? nil : selectedID,
                     lineStartOffsets: projection.lineStartOffsets,
                     nodes: projection.nodes
                 )
@@ -1058,6 +1044,7 @@ struct MindMapCanvas: View {
             nodeParentIDs = projection.parentIDs
             projectedRevision = sourceRevision
             projectedDocumentURL = documentURL
+            if documentChanged { initialFocusGuard.beginInitialOpen(selectionID: rebasedSelectedID) }
             selectedID = rebasedSelectedID
             selectionTargetsPendingProjection = false
             if initialSelectionUTF16Offset != nil {
@@ -1107,13 +1094,15 @@ struct MindMapCanvas: View {
             guard !Task.isCancelled else { return }
             if documentChanged && !restoredViewport {
                 didInitializeViewport = focusOnRoot(viewport: viewportSize)
+            } else if documentChanged && restoredViewport {
+                initialFocusGuard.recordInitialFocus(contentVersion: mapContentVersion, selectionID: selectedID)
             }
             restoredPresentationRevision = sourceRevision
             projectionMutationPending = false
             projectionReady = true
-            syncSelectedNodeFromMarkdownEditor(
-                NSApp.keyWindow?.firstResponder as? NSTextView
-            )
+            if !(documentChanged && !restoredViewport) {
+                syncSelectedNodeFromMarkdownEditor(NSApp.keyWindow?.firstResponder as? NSTextView)
+            }
             drainPendingNodeCreationCommands()
         }
         .onChange(of: collapsed) { oldValue, newValue in
@@ -1177,8 +1166,7 @@ struct MindMapCanvas: View {
             // Switching notes in place never triggers onDisappear. Save the
             // outgoing note's viewport and collapsed branches while this state
             // still describes it, before the projection task restores the next.
-            guard restoredPresentationIdentity == oldIdentity,
-                  let projectedRevision else { return }
+            guard restoredPresentationIdentity == oldIdentity, projectionReady, didInitializeViewport, let projectedRevision else { return }
             persistPresentation(identity: oldIdentity, revision: projectedRevision)
         }
         .onChange(of: selectedID) { _, selected in
@@ -3497,6 +3485,7 @@ struct MindMapCanvas: View {
         restoredPresentationRevision = nil
         restoredViewport = false
         didInitializeViewport = false
+        initialFocusGuard.reset()
         collapsed = []
 
         guard let snapshot = presentationStore.snapshot(for: presentationIdentity) else { return }
@@ -3511,7 +3500,8 @@ struct MindMapCanvas: View {
     }
 
     private func persistPresentation() {
-        persistPresentation(identity: presentationIdentity, revision: revision)
+        guard let identity = restoredPresentationIdentity, !identity.isEmpty, projectionReady, didInitializeViewport, projectionBelongsToSelectedDocument else { return }
+        persistPresentation(identity: identity, revision: projectedRevision ?? revision)
     }
 
     private func persistPresentation(identity: String, revision: UInt64) {
@@ -3572,7 +3562,15 @@ struct MindMapCanvas: View {
             )
         zoom = initial.zoom
         viewportOffset = initial.offset
+        cachedViewportVisibleNodeIDs = computeViewportVisibleNodeIDs()
+        refreshOverviewRenderingPolicy()
+        initialFocusGuard.recordInitialFocus(contentVersion: mapContentVersion, selectionID: selectedID)
         return true
+    }
+    private func revealNodeIfOffscreen(_ nodeID: Int) {
+        guard let position = mapLayout.placements.first(where: { $0.id == nodeID }), shouldRevealNode(position) else { return }
+        commitLivePinch(); commitWheelPan()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { viewportOffset = MindMapViewportGeometry.centeredOffset(for: position.center, mapSize: mapLayout.size, zoom: zoom) }
     }
 
     private func fitToContent(viewport: CGSize) -> Bool {

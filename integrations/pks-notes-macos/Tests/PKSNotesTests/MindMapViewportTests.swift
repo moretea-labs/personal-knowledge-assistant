@@ -948,4 +948,29 @@ extension MindMapViewportTests {
         XCTAssertEqual(viewport.height / 2 + offset.height + deepest.center.y - layout.size.height / 2,
                        viewport.height / 2, accuracy: 0.001)
     }
+
+    func testInitialFocusGuardSuppressesOnlyMatchingInitialSelectionAndLayout() {
+        var guardState = MindMapInitialFocusGuard()
+        guardState.beginInitialOpen(selectionID: 5)
+        XCTAssertTrue(guardState.shouldSuppressSelectionReveal(5))
+        XCTAssertTrue(guardState.shouldSuppressSelectionReveal(6))
+        XCTAssertTrue(guardState.shouldSuppressLayoutReveal(contentVersion: 1, selectedID: 5))
+
+        guardState.recordInitialFocus(contentVersion: 2, selectionID: 5)
+
+        XCTAssertTrue(guardState.shouldSuppressLayoutReveal(contentVersion: 2, selectedID: 5))
+        XCTAssertTrue(guardState.shouldSuppressLayoutReveal(contentVersion: 3, selectedID: 5))
+        XCTAssertFalse(guardState.shouldSuppressLayoutReveal(contentVersion: 3, selectedID: 5, isEditing: true))
+        XCTAssertFalse(guardState.shouldSuppressLayoutReveal(contentVersion: 3, selectedID: 6))
+
+        XCTAssertTrue(guardState.shouldSuppressSelectionReveal(5))
+        XCTAssertFalse(guardState.shouldSuppressSelectionReveal(6))
+        XCTAssertFalse(guardState.shouldSuppressSelectionReveal(5))
+        XCTAssertFalse(guardState.shouldSuppressLayoutReveal(contentVersion: 3, selectedID: 5))
+
+        guardState.recordInitialFocus(contentVersion: 4, selectionID: 9)
+        guardState.reset()
+        XCTAssertFalse(guardState.shouldSuppressLayoutReveal(contentVersion: 4, selectedID: 9))
+        XCTAssertFalse(guardState.shouldSuppressSelectionReveal(9))
+    }
 }
