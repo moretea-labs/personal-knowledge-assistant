@@ -296,15 +296,17 @@ private func liveTableAlignment(for column: Int, in table: LeafspanLiveMarkdownT
 private struct IPadLiveInlineTableView: View {
     let table: LeafspanLiveMarkdownTable
     let theme: IPadActiveTheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        if table.headers.count <= 5 {
+        let maxUnscrolledColumns = horizontalSizeClass == .compact ? 3 : 5
+        if table.headers.count <= maxUnscrolledColumns {
             tableContent
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 tableContent
-                    .frame(minWidth: CGFloat(table.headers.count) * 116, alignment: .leading)
+                    .frame(minWidth: CGFloat(table.headers.count) * 108, alignment: .leading)
             }
         }
     }

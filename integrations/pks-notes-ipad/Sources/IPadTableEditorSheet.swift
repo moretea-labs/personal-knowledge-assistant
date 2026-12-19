@@ -97,11 +97,13 @@ struct IPadTableEditorSheet: View {
                         } label: {
                             Label(String(localized: "Add Row"), systemImage: "plus")
                         }
+                        .accessibilityIdentifier("leafspan.tableEditor.addRow")
                         Button {
                             table = table.addingColumn(title: String(localized: "Column"))
                         } label: {
                             Label(String(localized: "Add Column"), systemImage: "plus.rectangle.on.rectangle")
                         }
+                        .accessibilityIdentifier("leafspan.tableEditor.addColumn")
                     }
                     .padding(.top, 6)
                 }
@@ -112,11 +114,13 @@ struct IPadTableEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel"), action: onCancel)
+                        .accessibilityIdentifier("leafspan.tableEditor.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Apply")) {
                         onSave(table)
                     }
+                    .accessibilityIdentifier("leafspan.tableEditor.apply")
                 }
             }
         }
