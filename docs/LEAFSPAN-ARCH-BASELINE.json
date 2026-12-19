@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "125e674070c18397547abb5140cbe712f345af74",
+  "git_revision": "9e6d90f451a5dcb14e21050c4840e38c7e8801e2",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -48,11 +48,11 @@
   "module_summary": {
     "LeafspanShared": {
       "files": 77,
-      "code_lines": 26003
+      "code_lines": 26093
     },
     "PKSNotes": {
-      "files": 106,
-      "code_lines": 53390
+      "files": 108,
+      "code_lines": 52952
     },
     "LeafspanIPad": {
       "files": 55,
@@ -105,12 +105,6 @@
       "kind": "view",
       "code_lines": 3558,
       "limit": 800
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapOutline.swift": {
-      "module": "PKSNotes",
-      "kind": "source",
-      "code_lines": 1409,
-      "limit": 1000
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift": {
       "module": "PKSNotes",
@@ -200,26 +194,6 @@
       "code_lines": 3547,
       "files": [
         "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift"
-      ],
-      "declarations": 1,
-      "extensions": 0
-    },
-    "PKSNotes::MindMapOutline": {
-      "module": "PKSNotes",
-      "type": "MindMapOutline",
-      "code_lines": 1378,
-      "files": [
-        "integrations/pks-notes-macos/Sources/PKSNotes/MindMapOutline.swift"
-      ],
-      "declarations": 1,
-      "extensions": 5
-    },
-    "PKSNotes::MindNodePackage": {
-      "module": "PKSNotes",
-      "type": "MindNodePackage",
-      "code_lines": 876,
-      "files": [
-        "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift"
       ],
       "declarations": 1,
       "extensions": 0
@@ -358,20 +332,6 @@
       "code_lines": 133,
       "complexity": 29
     },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift::MindNodePackage.readDocument": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift",
-      "method": "MindNodePackage.readDocument",
-      "code_lines": 209,
-      "complexity": 46
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift::MindNodePackage.readNextDocument": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindNodePackage.swift",
-      "method": "MindNodePackage.readNextDocument",
-      "code_lines": 277,
-      "complexity": 71
-    },
     "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.appendPDFReference": {
       "module": "PKSNotes",
       "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
@@ -476,13 +436,6 @@
       "method": "WorkspaceLinkRelocation.prepareRelatedSources",
       "code_lines": 133,
       "complexity": 35
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/XMindPackage.swift::XMindPackage.readJSON": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/XMindPackage.swift",
-      "method": "XMindPackage.readJSON",
-      "code_lines": 122,
-      "complexity": 34
     },
     "native/pks-core/src/embedded.rs::PksHandle.index_embedded_document": {
       "module": "pks-core",

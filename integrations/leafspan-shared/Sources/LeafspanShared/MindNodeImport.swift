@@ -32,17 +32,17 @@ public enum LeafspanMindNodeImport {
         let children: [ClassicTopic]
     }
 
-    private struct NextField {
-        let tag: Int
-        let number: UInt64?
-        let bytes: Data?
+    public struct WireField: Sendable {
+        public let tag: Int
+        public let number: UInt64?
+        public let bytes: Data?
     }
 
-    private struct NextMessage {
-        private let fields: [NextField]
+    public struct WireMessage: Sendable {
+        private let fields: [WireField]
 
-        init(_ data: Data, budget: inout Int) throws {
-            var result: [NextField] = []
+        public init(_ data: Data, budget: inout Int) throws {
+            var result: [WireField] = []
             var offset = 0
 
             while offset < data.count {
@@ -91,15 +91,15 @@ public enum LeafspanMindNodeImport {
             fields = result
         }
 
-        func data(_ tag: Int) -> Data? {
+        public func data(_ tag: Int) -> Data? {
             fields.first { $0.tag == tag }?.bytes
         }
 
-        func allData(_ tag: Int) -> [Data] {
+        public func allData(_ tag: Int) -> [Data] {
             fields.compactMap { $0.tag == tag ? $0.bytes : nil }
         }
 
-        func number(_ tag: Int) -> UInt64? {
+        public func number(_ tag: Int) -> UInt64? {
             fields.first { $0.tag == tag }?.number
         }
 
@@ -119,6 +119,8 @@ public enum LeafspanMindNodeImport {
             throw Failure.malformed
         }
     }
+
+    private typealias NextMessage = WireMessage
 
     private struct NextTopic {
         let title: String

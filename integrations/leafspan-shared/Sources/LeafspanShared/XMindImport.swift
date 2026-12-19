@@ -2,9 +2,9 @@ import Foundation
 
 /// Safe, read-only XMind import into Leafspan's canonical Markdown outline.
 ///
-/// The source archive is never modified or extracted to disk. Embedded images are
-/// preserved as textual references for now; attachment materialization remains a
-/// platform-level follow-up.
+/// The source archive is never modified or extracted to disk. Callers that
+/// materialize embedded images (e.g. macOS ImageIO normalization) supply an
+/// optional `resolveEmbeddedImage` hook; otherwise images stay textual references.
 public enum LeafspanXMindImport {
     public enum Failure: LocalizedError, Sendable {
         case unsupported
@@ -32,13 +32,30 @@ public enum LeafspanXMindImport {
         }
     }
 
+    public typealias EmbeddedImageResolver = (_ source: String, _ archive: Data) throws -> String?
+
     private struct Topic {
         let title: String
         let noteParagraphs: [String]
+        let imageMarkers: [String]
         let children: [Topic]
     }
 
+    private struct JSONParseContext {
+        let archive: Data
+        let allowEmptyTopicTitle: Bool
+        let resolveEmbeddedImage: EmbeddedImageResolver?
+    }
+
     public static func markdown(from url: URL) throws -> String {
+        try markdown(from: url, allowEmptyTopicTitle: false, resolveEmbeddedImage: nil)
+    }
+
+    public static func markdown(
+        from url: URL,
+        allowEmptyTopicTitle: Bool = false,
+        resolveEmbeddedImage: EmbeddedImageResolver? = nil
+    ) throws -> String {
         guard url.pathExtension.lowercased() == "xmind" else {
             throw Failure.unsupported
         }
@@ -58,13 +75,21 @@ public enum LeafspanXMindImport {
 
         do {
             let json = try readEntry("content.json", from: archive)
-            let roots = try parseJSON(json)
+            let context = JSONParseContext(
+                archive: archive,
+                allowEmptyTopicTitle: allowEmptyTopicTitle,
+                resolveEmbeddedImage: resolveEmbeddedImage
+            )
+            let roots = try parseJSON(json, context: context)
             guard !roots.isEmpty else { throw Failure.malformed }
             return makeOutline(roots)
         } catch Failure.missingEntry {
             do {
                 let xml = try readEntry("content.xml", from: archive)
-                let roots = try LegacyParser().parse(xml)
+                let roots = try LegacyParser(
+                    archive: archive,
+                    resolveEmbeddedImage: resolveEmbeddedImage
+                ).parse(xml)
                 guard !roots.isEmpty else { throw Failure.malformed }
                 return makeOutline(roots)
             } catch Failure.missingEntry {
@@ -89,14 +114,17 @@ public enum LeafspanXMindImport {
         }
     }
 
-    private static func parseJSON(_ data: Data) throws -> [Topic] {
+    private static func parseJSON(
+        _ data: Data,
+        context: JSONParseContext
+    ) throws -> [Topic] {
         guard let sheets = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw Failure.malformed
         }
 
         var count = 0
         return try sheets.map { sheet in
-            try parseJSONSheet(sheet, nodeCount: &count)
+            try parseJSONSheet(sheet, nodeCount: &count, context: context)
         }
     }
 
@@ -129,13 +157,23 @@ public enum LeafspanXMindImport {
         }
     }
 
-    private static func parseJSONSheet(_ sheet: [String: Any], nodeCount: inout Int) throws -> Topic {
+    private static func parseJSONSheet(
+        _ sheet: [String: Any],
+        nodeCount: inout Int,
+        context: JSONParseContext
+    ) throws -> Topic {
         guard let root = sheet["rootTopic"] as? [String: Any] else {
             throw Failure.malformed
         }
 
         var titles: [String: String] = [:]
-        let parsed = try walkJSONTopic(root, depth: 0, nodeCount: &nodeCount, topicTitles: &titles)
+        let parsed = try walkJSONTopic(
+            root,
+            depth: 0,
+            nodeCount: &nodeCount,
+            topicTitles: &titles,
+            context: context
+        )
         var paragraphs = parsed.noteParagraphs
 
         if let sheetTitle = sheet["title"] as? String {
@@ -150,6 +188,7 @@ public enum LeafspanXMindImport {
         return .init(
             title: parsed.title,
             noteParagraphs: paragraphs,
+            imageMarkers: parsed.imageMarkers,
             children: parsed.children
         )
     }
@@ -182,7 +221,8 @@ public enum LeafspanXMindImport {
         _ object: [String: Any],
         depth: Int,
         nodeCount: inout Int,
-        topicTitles: inout [String: String]
+        topicTitles: inout [String: String],
+        context: JSONParseContext
     ) throws -> Topic {
         guard depth < 64 else { throw Failure.tooDeep }
         nodeCount += 1
@@ -191,30 +231,39 @@ public enum LeafspanXMindImport {
             throw Failure.malformed
         }
 
-        let title = oneLine(rawTitle)
-        guard !title.isEmpty else { throw Failure.malformed }
+        let normalizedTitle = oneLine(rawTitle)
+        guard context.allowEmptyTopicTitle || !normalizedTitle.isEmpty else {
+            throw Failure.malformed
+        }
+        let title = context.allowEmptyTopicTitle ? rawTitle : normalizedTitle
 
         if let id = object["id"] as? String, !id.isEmpty {
-            topicTitles[id] = title
+            topicTitles[id] = normalizedTitle
         }
 
-        let paragraphs = extractJSONTopicParagraphs(from: object)
+        let content = try extractJSONTopicContent(from: object, context: context)
         let children = try extractJSONTopicChildren(
             from: object,
             depth: depth,
             nodeCount: &nodeCount,
-            topicTitles: &topicTitles
+            topicTitles: &topicTitles,
+            context: context
         )
 
         return .init(
             title: title,
-            noteParagraphs: paragraphs,
+            noteParagraphs: content.paragraphs,
+            imageMarkers: content.imageMarkers,
             children: children
         )
     }
 
-    private static func extractJSONTopicParagraphs(from object: [String: Any]) -> [String] {
+    private static func extractJSONTopicContent(
+        from object: [String: Any],
+        context: JSONParseContext
+    ) throws -> (paragraphs: [String], imageMarkers: [String]) {
         var paragraphs: [String] = []
+        var imageMarkers: [String] = []
         if let plain = ((object["notes"] as? [String: Any])?["plain"] as? [String: Any])?["content"] as? String {
             paragraphs.append(contentsOf: plain.components(separatedBy: .newlines).map(escapeInlineText))
         }
@@ -242,33 +291,46 @@ public enum LeafspanXMindImport {
         if let image = object["image"] as? [String: Any],
            let source = image["src"] as? String,
            !oneLine(source).isEmpty {
-            paragraphs.append(escapeInlineText("Image reference: \(oneLine(source))"))
+            if let marker = try context.resolveEmbeddedImage?(source, context.archive) {
+                imageMarkers.append(marker)
+            } else {
+                paragraphs.append(escapeInlineText("Image reference: \(oneLine(source))"))
+            }
         }
-        return paragraphs
+        return (paragraphs, imageMarkers)
     }
 
     private static func extractJSONTopicChildren(
         from object: [String: Any],
         depth: Int,
         nodeCount: inout Int,
-        topicTitles: inout [String: String]
+        topicTitles: inout [String: String],
+        context: JSONParseContext
     ) throws -> [Topic] {
         let groups = object["children"] as? [String: Any] ?? [:]
         var children: [Topic] = []
         for kind in ["attached", "detached", "summary", "callout"] {
             for child in groups[kind] as? [[String: Any]] ?? [] {
-                let parsed = try walkJSONTopic(child, depth: depth + 1, nodeCount: &nodeCount, topicTitles: &topicTitles)
+                let parsed = try walkJSONTopic(
+                    child,
+                    depth: depth + 1,
+                    nodeCount: &nodeCount,
+                    topicTitles: &topicTitles,
+                    context: context
+                )
                 switch kind {
                 case "summary":
                     children.append(.init(
                         title: "[Summary] " + parsed.title,
                         noteParagraphs: parsed.noteParagraphs,
+                        imageMarkers: parsed.imageMarkers,
                         children: parsed.children
                     ))
                 case "callout":
                     children.append(.init(
                         title: "[Callout] " + parsed.title,
                         noteParagraphs: parsed.noteParagraphs,
+                        imageMarkers: parsed.imageMarkers,
                         children: parsed.children
                     ))
                 default:
@@ -288,10 +350,17 @@ public enum LeafspanXMindImport {
             }
         }
 
+        func emitImages(_ markers: [String], indent: String) {
+            for marker in markers {
+                lines.append(indent + "![XMind image](" + marker + ")")
+            }
+        }
+
         func emit(_ topic: Topic, depth: Int) {
             let indent = String(repeating: "  ", count: depth)
             lines.append(indent + "- " + escapeInlineText(topic.title))
             emitNotes(topic.noteParagraphs, indent: indent + "  ")
+            emitImages(topic.imageMarkers, indent: indent + "  ")
             for child in topic.children {
                 emit(child, depth: depth + 1)
             }
@@ -300,6 +369,7 @@ public enum LeafspanXMindImport {
         if roots.count == 1 {
             lines.append("# " + escapeInlineText(roots[0].title))
             emitNotes(roots[0].noteParagraphs, indent: "")
+            emitImages(roots[0].imageMarkers, indent: "")
             for child in roots[0].children {
                 emit(child, depth: 0)
             }
@@ -355,15 +425,24 @@ public enum LeafspanXMindImport {
             var title = ""
             var note = ""
             var imageReferences: [String] = []
+            var imageMarkers: [String] = []
             var children: [MutableTopic] = []
         }
 
+        private let archive: Data
+        private let resolveEmbeddedImage: EmbeddedImageResolver?
         private var roots: [MutableTopic] = []
         private var stack: [MutableTopic] = []
         private var titleBuffer: String?
         private var noteBuffer: String?
         private var count = 0
         private var failure: Failure?
+        private var externalError: Error?
+
+        init(archive: Data, resolveEmbeddedImage: EmbeddedImageResolver?) {
+            self.archive = archive
+            self.resolveEmbeddedImage = resolveEmbeddedImage
+        }
 
         func parse(_ data: Data) throws -> [Topic] {
             let upper = String(decoding: data, as: UTF8.self).uppercased()
@@ -374,7 +453,11 @@ public enum LeafspanXMindImport {
             let parser = XMLParser(data: data)
             parser.delegate = self
             parser.shouldResolveExternalEntities = false
-            guard parser.parse(), failure == nil else {
+            let ok = parser.parse()
+            if let externalError {
+                throw externalError
+            }
+            guard ok, failure == nil else {
                 throw failure ?? .malformed
             }
 
@@ -386,6 +469,7 @@ public enum LeafspanXMindImport {
                 return .init(
                     title: node.title,
                     noteParagraphs: paragraphs,
+                    imageMarkers: node.imageMarkers,
                     children: node.children.map(freeze)
                 )
             }
@@ -431,9 +515,19 @@ public enum LeafspanXMindImport {
                     ?? attributeDict["src"]
                     ?? attributeDict["xlink:href"]
                     ?? attributeDict["href"]
-                if let value,
-                   !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    topic.imageReferences.append("Image reference: " + value)
+                guard let value,
+                      !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+                do {
+                    if let marker = try resolveEmbeddedImage?(value, archive) {
+                        topic.imageMarkers.append(marker)
+                    } else {
+                        topic.imageReferences.append("Image reference: " + value)
+                    }
+                } catch {
+                    externalError = error
+                    parser.abortParsing()
                 }
             default:
                 break

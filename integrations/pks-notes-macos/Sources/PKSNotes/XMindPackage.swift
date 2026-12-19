@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 /// Read-only XMind import from a bounded single ZIP entry. The original .xmind
 /// archive is never extracted to disk or modified. Content remains a Markdown
 /// outline once the user chooses to import it into Leafspan.
+///
+/// Parsing and Markdown outline emission are delegated to `LeafspanXMindImport`
+/// in `LeafspanShared`; this macOS wrapper adds bounded `ImageIO` PNG
+/// normalization for embedded `resources/` and `attachments/` entries.
 enum XMindPackage {
     enum Failure: LocalizedError {
         case unsupported, malformed, missingEntry, tooLarge, tooDeep, failedToRead, unsupportedAttachment
@@ -23,13 +27,6 @@ enum XMindPackage {
         }
     }
 
-    private struct Topic {
-        let title: String
-        let noteParagraphs: [String]
-        let imageMarkers: [String]
-        let children: [Topic]
-    }
-
     struct ImportedDocument {
         let markdown: String
         let images: [MindNodePackage.ImportedImage]
@@ -44,44 +41,34 @@ enum XMindPackage {
     }
 
     private static func readDocument(from url: URL, includeImages: Bool) throws -> ImportedDocument {
-        guard url.pathExtension.lowercased() == "xmind" else { throw Failure.unsupported }
-        guard let location = try? url.resourceValues(
-            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
-        ), location.isRegularFile == true, location.isSymbolicLink != true else {
-            throw Failure.malformed
-        }
-        guard let fileSize = location.fileSize,
-              fileSize <= 64 * 1_024 * 1_024,
-              let archive = try? Data(contentsOf: url, options: .mappedIfSafe),
-              archive.count <= 64 * 1_024 * 1_024 else { throw Failure.tooLarge }
-
-        let data: Data
-        let legacy: Bool
+        let imageImporter = EmbeddedImageImporter(includeImages: includeImages)
         do {
-            data = try readZipEntry("content.json", from: archive)
-            legacy = false
-        } catch Failure.missingEntry {
-            do {
-                data = try readZipEntry("content.xml", from: archive)
-                legacy = true
-            } catch Failure.missingEntry {
-                throw Failure.unsupported
-            }
+            let markdown = try LeafspanXMindImport.markdown(
+                from: url,
+                allowEmptyTopicTitle: true,
+                resolveEmbeddedImage: includeImages
+                    ? { source, archive in try imageImporter.marker(for: source, in: archive) }
+                    : nil
+            )
+            return ImportedDocument(markdown: markdown, images: imageImporter.images)
+        } catch let failure as Failure {
+            throw failure
+        } catch let shared as LeafspanXMindImport.Failure {
+            throw mapSharedFailure(shared)
         }
-
-        let imageImporter = EmbeddedImageImporter(archive: archive, includeImages: includeImages)
-        if legacy {
-            let sheets = try LegacyContentParser(imageImporter: imageImporter).parse(data)
-            guard !sheets.isEmpty else { throw Failure.malformed }
-            return ImportedDocument(markdown: makeOutline(sheets), images: imageImporter.images)
-        }
-
-        let sheets = try readJSON(data, imageImporter: imageImporter)
-        guard !sheets.isEmpty else { throw Failure.malformed }
-        return ImportedDocument(markdown: makeOutline(sheets), images: imageImporter.images)
     }
 
-    /// Preserve XMind-specific error reporting while sharing the bounded ZIP reader.
+    private static func mapSharedFailure(_ failure: LeafspanXMindImport.Failure) -> Failure {
+        switch failure {
+        case .unsupported: .unsupported
+        case .malformed: .malformed
+        case .missingEntry: .missingEntry
+        case .tooLarge: .tooLarge
+        case .tooDeep: .tooDeep
+        case .failedToRead: .failedToRead
+        }
+    }
+
     private static func readZipEntry(_ name: String, from bytes: Data) throws -> Data {
         do {
             return try LeafspanBoundedZipArchive.readEntry(name, from: bytes)
@@ -144,18 +131,16 @@ enum XMindPackage {
     /// One bounded importer owns archive image validation, normalization and deduplication
     /// for both current JSON and legacy XML package formats.
     private final class EmbeddedImageImporter {
-        let archive: Data
         let includeImages: Bool
         private(set) var images: [MindNodePackage.ImportedImage] = []
         private var markersByPath: [String: String] = [:]
         private var totalImageBytes = 0
 
-        init(archive: Data, includeImages: Bool) {
-            self.archive = archive
+        init(includeImages: Bool) {
             self.includeImages = includeImages
         }
 
-        func marker(for source: String) throws -> String? {
+        func marker(for source: String, in archive: Data) throws -> String? {
             guard includeImages,
                   let path = try XMindPackage.embeddedResourcePath(from: source) else { return nil }
             if let existing = markersByPath[path] { return existing }
@@ -186,266 +171,6 @@ enum XMindPackage {
             markersByPath[path] = marker
             totalImageBytes += png.count
             return marker
-        }
-    }
-
-    private static func readJSON(
-        _ data: Data,
-        imageImporter: EmbeddedImageImporter
-    ) throws -> [Topic] {
-        guard let sheets = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-        else { throw Failure.malformed }
-        var count = 0
-
-        func oneLine(_ value: String) -> String {
-            value.components(separatedBy: .newlines).joined(separator: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        func hrefParagraph(_ href: String) -> String {
-            let value = oneLine(href)
-            guard let url = URL(string: value), let scheme = url.scheme?.lowercased() else {
-                return MindMapOutline.escapeInlineText("Link reference: \(value)")
-            }
-            if scheme == "http" || scheme == "https" {
-                let target = value.replacingOccurrences(of: " ", with: "%20")
-                    .replacingOccurrences(of: ")", with: "%29")
-                return "[Open link](\(target))"
-            }
-            if scheme == "xmind" {
-                return MindMapOutline.escapeInlineText("XMind topic reference: \(url.fragment ?? value)")
-            }
-            if scheme == "xap" {
-                return MindMapOutline.escapeInlineText("Attachment reference: \(value)")
-            }
-            return MindMapOutline.escapeInlineText("Link reference: \(value)")
-        }
-
-        func walk(
-            _ object: [String: Any],
-            depth: Int,
-            topicTitles: inout [String: String]
-        ) throws -> Topic {
-            guard depth < 64 else { throw Failure.tooDeep }
-            count += 1
-            guard count <= 10_000,
-                  let title = object["title"] as? String else { throw Failure.malformed }
-            if let id = object["id"] as? String, !id.isEmpty {
-                topicTitles[id] = oneLine(title)
-            }
-
-            let plainNote = ((object["notes"] as? [String: Any])?["plain"] as? [String: Any])?["content"] as? String
-            var paragraphs = plainNote?.components(separatedBy: .newlines)
-                .map { MindMapOutline.escapeInlineText($0) } ?? []
-            var imageMarkers: [String] = []
-            if let labels = object["labels"] as? String, !oneLine(labels).isEmpty {
-                paragraphs.append(MindMapOutline.escapeInlineText("Labels: \(oneLine(labels))"))
-            }
-            if let markers = object["markers"] as? [[String: Any]] {
-                let markerIDs = markers.compactMap { $0["markerId"] as? String }
-                    .map(oneLine).filter { !$0.isEmpty }
-                if !markerIDs.isEmpty {
-                    paragraphs.append(MindMapOutline.escapeInlineText("Markers: \(markerIDs.joined(separator: ", "))"))
-                }
-            }
-            if let href = object["href"] as? String, !oneLine(href).isEmpty {
-                paragraphs.append(hrefParagraph(href))
-            }
-            if let image = object["image"] as? [String: Any],
-               let source = image["src"] as? String, !oneLine(source).isEmpty {
-                if let marker = try imageImporter.marker(for: source) {
-                    imageMarkers.append(marker)
-                } else {
-                    paragraphs.append(MindMapOutline.escapeInlineText("Image reference: \(oneLine(source))"))
-                }
-            }
-
-            let childGroups = object["children"] as? [String: Any] ?? [:]
-            var parsedChildren: [Topic] = []
-            for kind in ["attached", "detached", "summary", "callout"] {
-                for child in (childGroups[kind] as? [[String: Any]] ?? []) {
-                    let parsed = try walk(child, depth: depth + 1, topicTitles: &topicTitles)
-                    if kind == "summary" {
-                        parsedChildren.append(Topic(
-                            title: "[Summary] \(parsed.title)",
-                            noteParagraphs: parsed.noteParagraphs,
-                            imageMarkers: parsed.imageMarkers,
-                            children: parsed.children
-                        ))
-                    } else if kind == "callout" {
-                        parsedChildren.append(Topic(
-                            title: "[Callout] \(parsed.title)",
-                            noteParagraphs: parsed.noteParagraphs,
-                            imageMarkers: parsed.imageMarkers,
-                            children: parsed.children
-                        ))
-                    } else {
-                        parsedChildren.append(parsed)
-                    }
-                }
-            }
-            return Topic(
-                title: title, noteParagraphs: paragraphs,
-                imageMarkers: imageMarkers, children: parsedChildren
-            )
-        }
-
-        return try sheets.map { sheet in
-            guard let root = sheet["rootTopic"] as? [String: Any] else { throw Failure.malformed }
-            var topicTitles: [String: String] = [:]
-            let parsedRoot = try walk(root, depth: 0, topicTitles: &topicTitles)
-            var paragraphs = parsedRoot.noteParagraphs
-            if let title = sheet["title"] as? String, !oneLine(title).isEmpty {
-                paragraphs.insert(MindMapOutline.escapeInlineText("Sheet: \(oneLine(title))"), at: 0)
-            }
-            let relationships = sheet["relationships"] as? [[String: Any]] ?? []
-            guard relationships.count <= 10_000 else { throw Failure.tooLarge }
-            for relationship in relationships {
-                guard let firstID = relationship["end1Id"] as? String,
-                      let secondID = relationship["end2Id"] as? String else { continue }
-                let first = topicTitles[firstID] ?? firstID
-                let second = topicTitles[secondID] ?? secondID
-                let title = (relationship["title"] as? String).map(oneLine) ?? ""
-                let suffix = title.isEmpty ? "" : " — \(title)"
-                paragraphs.append(MindMapOutline.escapeInlineText("Relationship: \(first) ↔ \(second)\(suffix)"))
-            }
-            return Topic(
-                title: parsedRoot.title,
-                noteParagraphs: paragraphs,
-                imageMarkers: parsedRoot.imageMarkers,
-                children: parsedRoot.children
-            )
-        }
-    }
-
-    private static func makeOutline(_ roots: [Topic]) -> String {
-        var lines: [String] = []
-        func emitNote(_ paragraphs: [String], indent: String) {
-            for paragraph in paragraphs {
-                lines.append(indent + (paragraph.isEmpty ? ">" : "> " + paragraph))
-            }
-        }
-        func emitImages(_ markers: [String], indent: String) {
-            for marker in markers {
-                lines.append(indent + "![XMind image](" + marker + ")")
-            }
-        }
-        func emit(_ topic: Topic, depth: Int) {
-            let indent = String(repeating: "  ", count: depth)
-            lines.append(indent + "- " + MindMapOutline.escapeInlineText(topic.title))
-            emitNote(topic.noteParagraphs, indent: indent + "  ")
-            emitImages(topic.imageMarkers, indent: indent + "  ")
-            for child in topic.children { emit(child, depth: depth + 1) }
-        }
-        if roots.count == 1 {
-            lines.append("# " + MindMapOutline.escapeInlineText(roots[0].title))
-            emitNote(roots[0].noteParagraphs, indent: "")
-            emitImages(roots[0].imageMarkers, indent: "")
-            for child in roots[0].children { emit(child, depth: 0) }
-        } else {
-            lines.append("# Mind Maps")
-            for topic in roots { emit(topic, depth: 0) }
-        }
-        return lines.joined(separator: "\n") + "\n"
-    }
-
-    /// XMind legacy content.xml. Plain notes and embedded xap:attachments are
-    /// imported; styling and relationships remain in the untouched source archive.
-    private final class LegacyContentParser: NSObject, XMLParserDelegate {
-        private final class MutableTopic {
-            var title = ""
-            var note = ""
-            var imageReferences: [String] = []
-            var imageMarkers: [String] = []
-            var children: [MutableTopic] = []
-        }
-
-        private let imageImporter: EmbeddedImageImporter
-        private var roots: [MutableTopic] = []
-        private var stack: [MutableTopic] = []
-        private var titleBuffer: String?
-        private var noteBuffer: String?
-        private var count = 0
-        private var failure: Failure?
-
-        init(imageImporter: EmbeddedImageImporter) {
-            self.imageImporter = imageImporter
-        }
-
-        func parse(_ data: Data) throws -> [Topic] {
-            let parser = XMLParser(data: data)
-            parser.delegate = self
-            parser.shouldResolveExternalEntities = false
-            guard parser.parse(), failure == nil else { throw failure ?? .malformed }
-            func freeze(_ node: MutableTopic) -> Topic {
-                var paragraphs = node.note.isEmpty
-                    ? []
-                    : node.note.components(separatedBy: .newlines).map { MindMapOutline.escapeInlineText($0) }
-                paragraphs.append(contentsOf: node.imageReferences.map { MindMapOutline.escapeInlineText($0) })
-                return Topic(
-                    title: node.title,
-                    noteParagraphs: paragraphs,
-                    imageMarkers: node.imageMarkers,
-                    children: node.children.map(freeze)
-                )
-            }
-            return roots.map(freeze)
-        }
-
-        func parser(_ parser: XMLParser, didStartElement name: String,
-                    namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
-            let key = name.split(separator: ":").last.map(String.init) ?? name
-            switch key {
-            case "topic":
-                guard stack.count < 64 else { failure = .tooDeep; parser.abortParsing(); return }
-                count += 1
-                guard count <= 10_000 else { failure = .tooLarge; parser.abortParsing(); return }
-                let topic = MutableTopic()
-                if let parent = stack.last { parent.children.append(topic) }
-                else { roots.append(topic) }
-                stack.append(topic)
-            case "title":
-                if !stack.isEmpty { titleBuffer = "" }
-            case "plain":
-                if !stack.isEmpty { noteBuffer = "" }
-            case "img":
-                guard let topic = stack.last else { return }
-                let source = attributes["xhtml:src"] ?? attributes["src"]
-                    ?? attributes["xlink:href"] ?? attributes["href"]
-                guard let source, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    return
-                }
-                do {
-                    if let marker = try imageImporter.marker(for: source) {
-                        topic.imageMarkers.append(marker)
-                    } else {
-                        topic.imageReferences.append("Image reference: \(source)")
-                    }
-                } catch {
-                    failure = error as? Failure ?? .unsupportedAttachment
-                    parser.abortParsing()
-                }
-            default: break
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters value: String) {
-            if titleBuffer != nil { titleBuffer! += value }
-            if noteBuffer != nil { noteBuffer! += value }
-        }
-
-        func parser(_ parser: XMLParser, didEndElement name: String,
-                    namespaceURI: String?, qualifiedName: String?) {
-            let key = name.split(separator: ":").last.map(String.init) ?? name
-            if key == "title", let titleBuffer, let last = stack.last {
-                last.title = titleBuffer
-                self.titleBuffer = nil
-            } else if key == "plain", let noteBuffer, let last = stack.last {
-                last.note = noteBuffer
-                self.noteBuffer = nil
-            } else if key == "topic", !stack.isEmpty {
-                stack.removeLast()
-            }
         }
     }
 }
