@@ -264,45 +264,95 @@ public enum LeafspanOutlinkScanner: Sendable {
     private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"!?\[([^\]\n]*)\]\(([^)\s\n]+)(?:\s+"[^"]*")?\)"#)
     private static let bareWebRegex = try? NSRegularExpression(pattern: #"(?<![(\["'=/])https?://[^\s<>\)\]]+"#)
 
-    public static func extract(
-        from markdownContent: String,
-        source: LeafspanDocument,
-        candidates: [LeafspanDocument],
-        workspaceRoot: URL? = nil
-    ) -> LeafspanOutlinkScanResult {
-        let sourcePath = source.url.standardizedFileURL.path
-        let sourceDir = source.url.deletingLastPathComponent()
+    private struct CandidateIndex {
+        private static let candidateExtensions = ["md", "markdown", "pdf", "leafnote"]
 
-        var byStandardPath: [String: LeafspanDocument] = [:]
-        var byFilenameLower: [String: LeafspanDocument] = [:]
-        var byStemLower: [String: LeafspanDocument] = [:]
+        let byStandardPath: [String: LeafspanDocument]
+        let byFilenameLower: [String: LeafspanDocument]
+        let byStemLower: [String: LeafspanDocument]
 
-        for doc in candidates {
-            let stdPath = doc.url.standardizedFileURL.path
-            guard stdPath != sourcePath else { continue }
-            byStandardPath[stdPath] = doc
-            let filenameKey = doc.url.lastPathComponent.lowercased()
-            if byFilenameLower[filenameKey] == nil {
-                byFilenameLower[filenameKey] = doc
+        init(candidates: [LeafspanDocument], excludingSourcePath sourcePath: String) {
+            var paths: [String: LeafspanDocument] = [:]
+            var filenames: [String: LeafspanDocument] = [:]
+            var stems: [String: LeafspanDocument] = [:]
+
+            for doc in candidates {
+                let stdPath = doc.url.standardizedFileURL.path
+                guard stdPath != sourcePath else { continue }
+                paths[stdPath] = doc
+                let filenameKey = doc.url.lastPathComponent.lowercased()
+                if filenames[filenameKey] == nil {
+                    filenames[filenameKey] = doc
+                }
+                let stemKey = doc.name.lowercased()
+                if stems[stemKey] == nil {
+                    stems[stemKey] = doc
+                }
             }
-            let stemKey = doc.name.lowercased()
-            if byStemLower[stemKey] == nil {
-                byStemLower[stemKey] = doc
-            }
+
+            self.byStandardPath = paths
+            self.byFilenameLower = filenames
+            self.byStemLower = stems
         }
 
+        private func matchBaseOrWithExtensions(_ baseURL: URL) -> LeafspanDocument? {
+            if let hit = byStandardPath[baseURL.path] {
+                return hit
+            }
+            for ext in Self.candidateExtensions {
+                let withExt = baseURL.appendingPathExtension(ext).standardizedFileURL
+                if let hit = byStandardPath[withExt.path] {
+                    return hit
+                }
+            }
+            return nil
+        }
+
+        func resolveLocalTarget(_ rawTarget: String, sourceDir: URL, workspaceRoot: URL?) -> LeafspanDocument? {
+            let decoded = rawTarget.removingPercentEncoding ?? rawTarget
+            let withoutAnchor = decoded.split(separator: "#", maxSplits: 1).first.map(String.init) ?? decoded
+            let trimmed = withoutAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+
+            // 1. Relative to source document directory
+            let relativeToSource = URL(fileURLWithPath: trimmed, relativeTo: sourceDir).standardizedFileURL
+            if let hit = matchBaseOrWithExtensions(relativeToSource) {
+                return hit
+            }
+
+            // 2. Relative to workspace root
+            if let workspaceRoot {
+                let relRoot = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
+                let relativeToRoot = URL(fileURLWithPath: relRoot, relativeTo: workspaceRoot).standardizedFileURL
+                if let hit = matchBaseOrWithExtensions(relativeToRoot) {
+                    return hit
+                }
+            }
+
+            // 3. Filename or stem fallback
+            let lastComponent = (trimmed as NSString).lastPathComponent.lowercased()
+            if let hit = byFilenameLower[lastComponent] {
+                return hit
+            }
+            let stem = ((trimmed as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+            return byStemLower[stem]
+        }
+    }
+
+    private struct OutlinkAccumulator {
+        let sourcePath: String
         var matchedDocs: [LeafspanDocument] = []
         var seenDocPaths: Set<String> = []
         var webLinks: [LeafspanWebOutlink] = []
         var seenWebURLs: Set<String> = []
 
-        func recordDoc(_ doc: LeafspanDocument) {
+        mutating func recordDoc(_ doc: LeafspanDocument) {
             let std = doc.url.standardizedFileURL.path
             guard std != sourcePath, seenDocPaths.insert(std).inserted else { return }
             matchedDocs.append(doc)
         }
 
-        func recordWeb(_ raw: String, label: String? = nil) {
+        mutating func recordWeb(_ raw: String, label: String? = nil) {
             var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             while let last = cleaned.last, ".,;:!?".contains(last) {
                 cleaned.removeLast()
@@ -313,92 +363,106 @@ public enum LeafspanOutlinkScanner: Sendable {
             guard seenWebURLs.insert(url.absoluteString).inserted else { return }
             webLinks.append(LeafspanWebOutlink(url: url, label: label))
         }
+    }
 
-        func resolveLocalTarget(_ rawTarget: String) -> LeafspanDocument? {
-            let decoded = rawTarget.removingPercentEncoding ?? rawTarget
-            let withoutAnchor = decoded.split(separator: "#", maxSplits: 1).first.map(String.init) ?? decoded
-            let trimmed = withoutAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-
-            // 1. Relative to source document directory
-            let relativeToSource = URL(fileURLWithPath: trimmed, relativeTo: sourceDir).standardizedFileURL
-            if let hit = byStandardPath[relativeToSource.path] {
-                return hit
-            }
-            for ext in ["md", "markdown", "pdf", "leafnote"] {
-                let withExt = relativeToSource.appendingPathExtension(ext).standardizedFileURL
-                if let hit = byStandardPath[withExt.path] {
-                    return hit
-                }
-            }
-
-            // 2. Relative to workspace root
-            if let workspaceRoot {
-                let relRoot = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
-                let relativeToRoot = URL(fileURLWithPath: relRoot, relativeTo: workspaceRoot).standardizedFileURL
-                if let hit = byStandardPath[relativeToRoot.path] {
-                    return hit
-                }
-                for ext in ["md", "markdown", "pdf", "leafnote"] {
-                    let withExt = relativeToRoot.appendingPathExtension(ext).standardizedFileURL
-                    if let hit = byStandardPath[withExt.path] {
-                        return hit
-                    }
-                }
-            }
-
-            // 3. Filename or stem fallback
-            let lastComponent = (trimmed as NSString).lastPathComponent.lowercased()
-            if let hit = byFilenameLower[lastComponent] {
-                return hit
-            }
-            let stem = ((trimmed as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
-            if let hit = byStemLower[stem] {
-                return hit
-            }
-            return nil
-        }
+    public static func extract(
+        from markdownContent: String,
+        source: LeafspanDocument,
+        candidates: [LeafspanDocument],
+        workspaceRoot: URL? = nil
+    ) -> LeafspanOutlinkScanResult {
+        let sourcePath = source.url.standardizedFileURL.path
+        let sourceDir = source.url.deletingLastPathComponent()
+        let index = CandidateIndex(candidates: candidates, excludingSourcePath: sourcePath)
+        var accumulator = OutlinkAccumulator(sourcePath: sourcePath)
 
         let nsText = markdownContent as NSString
         let fullRange = NSRange(location: 0, length: nsText.length)
 
-        // 1. Wikilinks & embeds: [[Target]], [[Target|Alias]], [[Target#Anchor]], ![[Sketch.leafnote]]
-        if let regex = wikiLinkRegex {
-            for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
-                guard match.numberOfRanges >= 2 else { continue }
-                let inner = nsText.substring(with: match.range(at: 1))
-                let targetPart = inner.split(separator: "|", maxSplits: 1).first.map(String.init) ?? inner
-                if let doc = resolveLocalTarget(targetPart) {
-                    recordDoc(doc)
+        scanWikiLinks(
+            in: markdownContent,
+            nsText: nsText,
+            fullRange: fullRange,
+            index: index,
+            sourceDir: sourceDir,
+            workspaceRoot: workspaceRoot,
+            accumulator: &accumulator
+        )
+        scanMarkdownLinks(
+            in: markdownContent,
+            nsText: nsText,
+            fullRange: fullRange,
+            index: index,
+            sourceDir: sourceDir,
+            workspaceRoot: workspaceRoot,
+            accumulator: &accumulator
+        )
+        scanBareWebURLs(
+            in: markdownContent,
+            nsText: nsText,
+            fullRange: fullRange,
+            accumulator: &accumulator
+        )
+
+        return LeafspanOutlinkScanResult(documents: accumulator.matchedDocs, webLinks: accumulator.webLinks)
+    }
+
+    private static func scanWikiLinks(
+        in markdownContent: String,
+        nsText: NSString,
+        fullRange: NSRange,
+        index: CandidateIndex,
+        sourceDir: URL,
+        workspaceRoot: URL?,
+        accumulator: inout OutlinkAccumulator
+    ) {
+        guard let regex = wikiLinkRegex else { return }
+        for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
+            guard match.numberOfRanges >= 2 else { continue }
+            let inner = nsText.substring(with: match.range(at: 1))
+            let targetPart = inner.split(separator: "|", maxSplits: 1).first.map(String.init) ?? inner
+            if let doc = index.resolveLocalTarget(targetPart, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
+                accumulator.recordDoc(doc)
+            }
+        }
+    }
+
+    private static func scanMarkdownLinks(
+        in markdownContent: String,
+        nsText: NSString,
+        fullRange: NSRange,
+        index: CandidateIndex,
+        sourceDir: URL,
+        workspaceRoot: URL?,
+        accumulator: inout OutlinkAccumulator
+    ) {
+        guard let regex = markdownLinkRegex else { return }
+        for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
+            guard match.numberOfRanges >= 3 else { continue }
+            let label = nsText.substring(with: match.range(at: 1))
+            let dest = nsText.substring(with: match.range(at: 2))
+            let lowerDest = dest.lowercased()
+            if lowerDest.hasPrefix("http://") || lowerDest.hasPrefix("https://") {
+                accumulator.recordWeb(dest, label: label)
+            } else if !dest.hasPrefix("#"), !lowerDest.hasPrefix("mailto:") {
+                if let doc = index.resolveLocalTarget(dest, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
+                    accumulator.recordDoc(doc)
                 }
             }
         }
+    }
 
-        // 2. Standard Markdown links: [Label](dest)
-        if let regex = markdownLinkRegex {
-            for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
-                guard match.numberOfRanges >= 3 else { continue }
-                let label = nsText.substring(with: match.range(at: 1))
-                let dest = nsText.substring(with: match.range(at: 2))
-                if dest.lowercased().hasPrefix("http://") || dest.lowercased().hasPrefix("https://") {
-                    recordWeb(dest, label: label)
-                } else if !dest.hasPrefix("#"), !dest.lowercased().hasPrefix("mailto:") {
-                    if let doc = resolveLocalTarget(dest) {
-                        recordDoc(doc)
-                    }
-                }
-            }
+    private static func scanBareWebURLs(
+        in markdownContent: String,
+        nsText: NSString,
+        fullRange: NSRange,
+        accumulator: inout OutlinkAccumulator
+    ) {
+        guard let regex = bareWebRegex else { return }
+        for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
+            let raw = nsText.substring(with: match.range)
+            accumulator.recordWeb(raw)
         }
-
-        // 3. Bare web URLs
-        if let regex = bareWebRegex {
-            for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
-                let raw = nsText.substring(with: match.range)
-                recordWeb(raw)
-            }
-        }
-
-        return LeafspanOutlinkScanResult(documents: matchedDocs, webLinks: webLinks)
     }
 
     public static func scan(

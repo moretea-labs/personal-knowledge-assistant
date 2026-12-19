@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "fa64070219909a04a94dd80715cbb6f8a0e70cb2",
+  "git_revision": "49b1984f6e0a302e2e948b81760fe1a721e790bd",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -48,7 +48,7 @@
   "module_summary": {
     "LeafspanShared": {
       "files": 75,
-      "code_lines": 25320
+      "code_lines": 25512
     },
     "PKSNotes": {
       "files": 106,
@@ -56,7 +56,7 @@
     },
     "LeafspanIPad": {
       "files": 55,
-      "code_lines": 26756
+      "code_lines": 26762
     },
     "pks-core": {
       "files": 4,
@@ -346,33 +346,12 @@
       "code_lines": 133,
       "complexity": 21
     },
-    "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift::LeafspanSketchCGContextRenderer.drawDiagram": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift",
-      "method": "LeafspanSketchCGContextRenderer.drawDiagram",
-      "code_lines": 168,
-      "complexity": 31
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/WorkspacePathUtilities.swift::LeafspanOutlinkScanner.extract": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/WorkspacePathUtilities.swift",
-      "method": "LeafspanOutlinkScanner.extract",
-      "code_lines": 116,
-      "complexity": 45
-    },
     "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift::LeafspanWorkspaceSearch.search": {
       "module": "LeafspanShared",
       "path": "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift",
       "method": "LeafspanWorkspaceSearch.search",
       "code_lines": 198,
       "complexity": 59
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/XMindImport.swift::LeafspanXMindImport.parseJSON": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/XMindImport.swift",
-      "method": "LeafspanXMindImport.parseJSON",
-      "code_lines": 137,
-      "complexity": 34
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift::LucideIcon.fromSystemName": {
       "module": "PKSNotes",

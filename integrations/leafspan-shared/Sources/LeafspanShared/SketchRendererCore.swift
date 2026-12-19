@@ -300,6 +300,24 @@ public enum LeafspanSketchCGContextRenderer {
         return CGColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1.0)
     }
 
+    private struct DiagramRenderPalette {
+        let defaultInk = CGColor(red: 0.12, green: 0.14, blue: 0.17, alpha: 1.0)
+        let defaultAccent = CGColor(red: 0.18, green: 0.36, blue: 0.58, alpha: 1.0)
+        let stickyDefaultFill = CGColor(red: 1.0, green: 0.96, blue: 0.72, alpha: 1.0)
+        let stickyDefaultStroke = CGColor(red: 0.90, green: 0.55, blue: 0.12, alpha: 0.65)
+        let whiteColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+    }
+
+    private struct DiagramRenderTransform {
+        let scale: CGFloat
+        let originOffset: CGPoint
+        let compactThumbnail: Bool
+
+        func mapPoint(_ pt: CGPoint) -> CGPoint {
+            CGPoint(x: originOffset.x + pt.x * scale, y: originOffset.y + pt.y * scale)
+        }
+    }
+
     public static func drawDiagram(
         nodes: [LeafspanCanvasNode],
         connectors: [LeafspanCanvasConnector],
@@ -309,179 +327,268 @@ public enum LeafspanSketchCGContextRenderer {
         compactThumbnail: Bool = false
     ) {
         let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
-        let defaultInk = CGColor(red: 0.12, green: 0.14, blue: 0.17, alpha: 1.0)
-        let defaultAccent = CGColor(red: 0.18, green: 0.36, blue: 0.58, alpha: 1.0)
-        let stickyDefaultFill = CGColor(red: 1.0, green: 0.96, blue: 0.72, alpha: 1.0)
-        let stickyDefaultStroke = CGColor(red: 0.90, green: 0.55, blue: 0.12, alpha: 0.65)
-        let whiteColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+        let palette = DiagramRenderPalette()
+        let transform = DiagramRenderTransform(
+            scale: scale,
+            originOffset: originOffset,
+            compactThumbnail: compactThumbnail
+        )
 
-        func mapPt(_ pt: CGPoint) -> CGPoint {
-            CGPoint(x: originOffset.x + pt.x * scale, y: originOffset.y + pt.y * scale)
+        for conn in connectors {
+            drawConnector(conn, nodesByID: nodesByID, in: context, transform: transform, palette: palette)
         }
 
-        // 1. Connectors
-        for conn in connectors {
-            guard let from = nodesByID[conn.fromNodeID],
-                  let to = nodesByID[conn.toNodeID] else { continue }
-            let c1 = mapPt(CGPoint(x: from.x, y: from.y))
-            let c2 = mapPt(CGPoint(x: to.x, y: to.y))
-            let s1 = CGSize(width: max(18, CGFloat(from.width) * scale), height: max(12, CGFloat(from.height) * scale))
-            let s2 = CGSize(width: max(18, CGFloat(to.width) * scale), height: max(12, CGFloat(to.height) * scale))
+        for node in nodes {
+            drawNode(node, in: context, transform: transform, palette: palette)
+        }
+    }
 
-            let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
-            let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
-            let sketch = LeafspanSketchGeometry.connectorSketch(
+    private static func drawConnector(
+        _ conn: LeafspanCanvasConnector,
+        nodesByID: [String: LeafspanCanvasNode],
+        in context: CGContext,
+        transform: DiagramRenderTransform,
+        palette: DiagramRenderPalette
+    ) {
+        guard let from = nodesByID[conn.fromNodeID],
+              let to = nodesByID[conn.toNodeID] else { return }
+        let c1 = transform.mapPoint(CGPoint(x: from.x, y: from.y))
+        let c2 = transform.mapPoint(CGPoint(x: to.x, y: to.y))
+        let s1 = CGSize(
+            width: max(18, CGFloat(from.width) * transform.scale),
+            height: max(12, CGFloat(from.height) * transform.scale)
+        )
+        let s2 = CGSize(
+            width: max(18, CGFloat(to.width) * transform.scale),
+            height: max(12, CGFloat(to.height) * transform.scale)
+        )
+
+        let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
+        let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
+        let sketch = LeafspanSketchGeometry.connectorSketch(
+            from: start,
+            to: end,
+            style: conn.style,
+            seed: conn.id,
+            roughness: transform.compactThumbnail ? 0.65 : 1.0,
+            arrowLength: transform.compactThumbnail ? 6.5 : 11.5
+        )
+
+        context.saveGState()
+        context.setStrokeColor(palette.defaultInk.copy(alpha: 0.82) ?? palette.defaultInk)
+        context.setLineWidth(transform.compactThumbnail ? 1.2 : 2.0)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        if conn.style == .dashed {
+            let dash: [CGFloat] = transform.compactThumbnail ? [4, 3] : [7, 5]
+            context.setLineDash(phase: 0, lengths: dash)
+        }
+        context.addPath(sketch.curve.cgPath())
+        context.strokePath()
+
+        context.setLineDash(phase: 0, lengths: [])
+        context.setStrokeColor(palette.defaultInk)
+        context.addPath(sketch.arrowhead.cgPath())
+        context.strokePath()
+        context.restoreGState()
+
+        if !transform.compactThumbnail,
+           let rawLabel = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawLabel.isEmpty {
+            drawConnectorLabel(
+                rawLabel,
                 from: start,
                 to: end,
-                style: conn.style,
-                seed: conn.id,
-                roughness: compactThumbnail ? 0.65 : 1.0,
-                arrowLength: compactThumbnail ? 6.5 : 11.5
+                fontFamily: conn.effectiveFontFamily,
+                in: context,
+                palette: palette
             )
+        }
+    }
 
-            context.saveGState()
-            context.setStrokeColor(defaultInk.copy(alpha: 0.82) ?? defaultInk)
-            context.setLineWidth(compactThumbnail ? 1.2 : 2.0)
-            context.setLineCap(.round)
-            context.setLineJoin(.round)
-            if conn.style == .dashed {
-                let dash: [CGFloat] = compactThumbnail ? [4, 3] : [7, 5]
-                context.setLineDash(phase: 0, lengths: dash)
-            }
-            context.addPath(sketch.curve.cgPath())
-            context.strokePath()
+    private static func drawConnectorLabel(
+        _ rawLabel: String,
+        from start: CGPoint,
+        to end: CGPoint,
+        fontFamily: LeafspanCanvasFontFamily,
+        in context: CGContext,
+        palette: DiagramRenderPalette
+    ) {
+        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        let labelFont = LeafspanSketchFont.ctFont(for: fontFamily, size: 12.5, bold: false)
+        let textSize = LeafspanSketchFont.measureText(rawLabel, font: labelFont, maxWidth: 200)
+        let pillRect = CGRect(
+            x: mid.x - textSize.width / 2 - 7,
+            y: mid.y - textSize.height / 2 - 3,
+            width: textSize.width + 14,
+            height: textSize.height + 6
+        )
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        context.saveGState()
+        context.setFillColor(palette.whiteColor.copy(alpha: 0.95) ?? palette.whiteColor)
+        context.addPath(pillPath)
+        context.fillPath()
+        context.setStrokeColor(CGColor(red: 0.78, green: 0.80, blue: 0.84, alpha: 1.0))
+        context.setLineWidth(0.8)
+        context.addPath(pillPath)
+        context.strokePath()
+        context.restoreGState()
 
-            context.setLineDash(phase: 0, lengths: [])
-            context.setStrokeColor(defaultInk)
-            context.addPath(sketch.arrowhead.cgPath())
-            context.strokePath()
-            context.restoreGState()
+        drawCenteredText(
+            rawLabel,
+            font: labelFont,
+            color: palette.defaultInk,
+            in: pillRect.insetBy(dx: 7, dy: 3),
+            alignment: .center,
+            context: context
+        )
+    }
 
-            if !compactThumbnail,
-               let rawLabel = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !rawLabel.isEmpty {
-                let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-                let labelFont = LeafspanSketchFont.ctFont(for: conn.effectiveFontFamily, size: 12.5, bold: false)
-                let textSize = LeafspanSketchFont.measureText(rawLabel, font: labelFont, maxWidth: 200)
-                let pillRect = CGRect(
-                    x: mid.x - textSize.width / 2 - 7,
-                    y: mid.y - textSize.height / 2 - 3,
-                    width: textSize.width + 14,
-                    height: textSize.height + 6
-                )
-                let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-                context.saveGState()
-                context.setFillColor(whiteColor.copy(alpha: 0.95) ?? whiteColor)
-                context.addPath(pillPath)
-                context.fillPath()
-                context.setStrokeColor(CGColor(red: 0.78, green: 0.80, blue: 0.84, alpha: 1.0))
-                context.setLineWidth(0.8)
-                context.addPath(pillPath)
-                context.strokePath()
-                context.restoreGState()
+    private static func drawNode(
+        _ node: LeafspanCanvasNode,
+        in context: CGContext,
+        transform: DiagramRenderTransform,
+        palette: DiagramRenderPalette
+    ) {
+        let center = transform.mapPoint(CGPoint(x: node.x, y: node.y))
+        let w = max(transform.compactThumbnail ? 22 : 60, CGFloat(node.width) * transform.scale)
+        let h = max(transform.compactThumbnail ? 14 : 36, CGFloat(node.height) * transform.scale)
+        let rect = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+        let customFill = cgColor(fromHex: node.fillColorHex)
+        let customStroke = cgColor(fromHex: node.strokeColorHex)
+        let strokeColor = customStroke ?? (node.shape == .sticky ? palette.stickyDefaultStroke : palette.defaultInk)
+        let roughness = CGFloat(node.effectiveRoughness) * (transform.compactThumbnail ? 0.65 : 1.0)
+        let basePath = cgPath(for: node.shape, in: rect, scale: transform.scale)
 
-                drawCenteredText(
-                    rawLabel,
-                    font: labelFont,
-                    color: defaultInk,
-                    in: pillRect.insetBy(dx: 7, dy: 3),
-                    alignment: .center,
-                    context: context
-                )
-            }
+        drawNodeBackground(
+            for: node,
+            in: rect,
+            basePath: basePath,
+            customFill: customFill,
+            roughness: roughness,
+            context: context,
+            compactThumbnail: transform.compactThumbnail,
+            palette: palette
+        )
+
+        if node.shape != .text || customStroke != nil {
+            drawNodeOutline(
+                for: node,
+                in: rect,
+                strokeColor: strokeColor,
+                roughness: roughness,
+                context: context,
+                compactThumbnail: transform.compactThumbnail
+            )
         }
 
-        // 2. Nodes
-        for node in nodes {
-            let center = mapPt(CGPoint(x: node.x, y: node.y))
-            let w = max(compactThumbnail ? 22 : 60, CGFloat(node.width) * scale)
-            let h = max(compactThumbnail ? 14 : 36, CGFloat(node.height) * scale)
-            let rect = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
-            let customFill = cgColor(fromHex: node.fillColorHex)
-            let customStroke = cgColor(fromHex: node.strokeColorHex)
-            let strokeColor = customStroke ?? (node.shape == .sticky ? stickyDefaultStroke : defaultInk)
-            let fillStyle = node.effectiveFillStyle
-            let roughness = CGFloat(node.effectiveRoughness) * (compactThumbnail ? 0.65 : 1.0)
+        drawNodeTitle(for: node, in: rect, context: context, transform: transform, inkColor: palette.defaultInk)
+    }
 
-            let basePath = cgPath(for: node.shape, in: rect, scale: scale)
-
-            if node.shape != .text {
-                let paperWash: CGColor
-                if fillStyle == .solid {
-                    paperWash = customFill ?? (node.shape == .sticky ? stickyDefaultFill : whiteColor)
-                } else {
-                    let tint = customFill ?? (defaultAccent.copy(alpha: 0.14) ?? defaultAccent)
-                    paperWash = tint.copy(alpha: 0.24) ?? tint
-                }
-                context.saveGState()
-                context.setFillColor(paperWash)
-                context.addPath(basePath)
-                context.fillPath()
-                context.restoreGState()
-
-                if fillStyle == .hachure || fillStyle == .crossHatch {
-                    let baseHatch = customFill ?? (defaultAccent.copy(alpha: 0.32) ?? defaultAccent)
-                    let hatchColor = baseHatch.copy(alpha: 0.65) ?? baseHatch
-                    let hatch = LeafspanSketchGeometry.cachedHachureCGPath(
-                        for: node.shape,
-                        in: rect,
-                        seed: node.id,
-                        crossHatch: fillStyle == .crossHatch,
-                        roughness: roughness,
-                        spacing: compactThumbnail ? 5.5 : nil
-                    )
-                    context.saveGState()
-                    context.setStrokeColor(hatchColor)
-                    context.setLineWidth(compactThumbnail ? 0.9 : 1.35)
-                    context.setLineCap(.round)
-                    context.addPath(hatch)
-                    context.strokePath()
-                    context.restoreGState()
-                }
-            } else if let customFill {
+    private static func drawNodeBackground(
+        for node: LeafspanCanvasNode,
+        in rect: CGRect,
+        basePath: CGPath,
+        customFill: CGColor?,
+        roughness: CGFloat,
+        context: CGContext,
+        compactThumbnail: Bool,
+        palette: DiagramRenderPalette
+    ) {
+        guard node.shape != .text else {
+            if let customFill {
                 context.saveGState()
                 context.setFillColor(customFill.copy(alpha: 0.45) ?? customFill)
                 context.addPath(basePath)
                 context.fillPath()
                 context.restoreGState()
             }
-
-            if node.shape != .text || customStroke != nil {
-                let outlinePasses = LeafspanSketchGeometry.cachedShapeCGPaths(
-                    for: node.shape,
-                    in: rect,
-                    seed: node.id,
-                    roughness: roughness
-                )
-                for (passIdx, cgPath) in outlinePasses.enumerated() {
-                    context.saveGState()
-                    context.setStrokeColor(strokeColor.copy(alpha: passIdx == 0 ? 0.95 : 0.62) ?? strokeColor)
-                    context.setLineWidth(compactThumbnail ? 1.0 : (passIdx == 0 ? 1.75 : 1.35))
-                    context.setLineCap(.round)
-                    context.setLineJoin(.round)
-                    context.addPath(cgPath)
-                    context.strokePath()
-                    context.restoreGState()
-                }
-            }
-
-            let fontSize = compactThumbnail ? max(6.5, min(11, 13.5 * scale)) : 14.5
-            let font = LeafspanSketchFont.ctFont(
-                for: node.effectiveFontFamily,
-                size: fontSize,
-                bold: node.shape != .text
-            )
-            let padX: CGFloat = compactThumbnail ? 3 : (node.shape == .diamond ? 24 : 14)
-            let innerRect = rect.insetBy(dx: padX, dy: compactThumbnail ? 2 : 6)
-            drawCenteredText(
-                node.title,
-                font: font,
-                color: defaultInk,
-                in: innerRect,
-                alignment: node.shape == .sticky ? .left : .center,
-                context: context
-            )
+            return
         }
+
+        let fillStyle = node.effectiveFillStyle
+        let paperWash: CGColor
+        if fillStyle == .solid {
+            paperWash = customFill ?? (node.shape == .sticky ? palette.stickyDefaultFill : palette.whiteColor)
+        } else {
+            let tint = customFill ?? (palette.defaultAccent.copy(alpha: 0.14) ?? palette.defaultAccent)
+            paperWash = tint.copy(alpha: 0.24) ?? tint
+        }
+        context.saveGState()
+        context.setFillColor(paperWash)
+        context.addPath(basePath)
+        context.fillPath()
+        context.restoreGState()
+
+        guard fillStyle == .hachure || fillStyle == .crossHatch else { return }
+        let baseHatch = customFill ?? (palette.defaultAccent.copy(alpha: 0.32) ?? palette.defaultAccent)
+        let hatchColor = baseHatch.copy(alpha: 0.65) ?? baseHatch
+        let hatch = LeafspanSketchGeometry.cachedHachureCGPath(
+            for: node.shape,
+            in: rect,
+            seed: node.id,
+            crossHatch: fillStyle == .crossHatch,
+            roughness: roughness,
+            spacing: compactThumbnail ? 5.5 : nil
+        )
+        context.saveGState()
+        context.setStrokeColor(hatchColor)
+        context.setLineWidth(compactThumbnail ? 0.9 : 1.35)
+        context.setLineCap(.round)
+        context.addPath(hatch)
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    private static func drawNodeOutline(
+        for node: LeafspanCanvasNode,
+        in rect: CGRect,
+        strokeColor: CGColor,
+        roughness: CGFloat,
+        context: CGContext,
+        compactThumbnail: Bool
+    ) {
+        let outlinePasses = LeafspanSketchGeometry.cachedShapeCGPaths(
+            for: node.shape,
+            in: rect,
+            seed: node.id,
+            roughness: roughness
+        )
+        for (passIdx, cgPath) in outlinePasses.enumerated() {
+            context.saveGState()
+            context.setStrokeColor(strokeColor.copy(alpha: passIdx == 0 ? 0.95 : 0.62) ?? strokeColor)
+            context.setLineWidth(compactThumbnail ? 1.0 : (passIdx == 0 ? 1.75 : 1.35))
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.addPath(cgPath)
+            context.strokePath()
+            context.restoreGState()
+        }
+    }
+
+    private static func drawNodeTitle(
+        for node: LeafspanCanvasNode,
+        in rect: CGRect,
+        context: CGContext,
+        transform: DiagramRenderTransform,
+        inkColor: CGColor
+    ) {
+        let fontSize = transform.compactThumbnail ? max(6.5, min(11, 13.5 * transform.scale)) : 14.5
+        let font = LeafspanSketchFont.ctFont(
+            for: node.effectiveFontFamily,
+            size: fontSize,
+            bold: node.shape != .text
+        )
+        let padX: CGFloat = transform.compactThumbnail ? 3 : (node.shape == .diamond ? 24 : 14)
+        let innerRect = rect.insetBy(dx: padX, dy: transform.compactThumbnail ? 2 : 6)
+        drawCenteredText(
+            node.title,
+            font: font,
+            color: inkColor,
+            in: innerRect,
+            alignment: node.shape == .sticky ? .left : .center,
+            context: context
+        )
     }
 
     private static func cgPath(for shape: LeafspanCanvasNodeShape, in rect: CGRect, scale: CGFloat) -> CGPath {

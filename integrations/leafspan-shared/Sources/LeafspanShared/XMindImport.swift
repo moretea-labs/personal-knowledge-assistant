@@ -95,157 +95,188 @@ public enum LeafspanXMindImport {
         }
 
         var count = 0
-
-        func oneLine(_ value: String) -> String {
-            value
-                .components(separatedBy: .newlines)
-                .joined(separator: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        func hrefParagraph(_ href: String) -> String {
-            let value = oneLine(href)
-            guard let url = URL(string: value),
-                  let scheme = url.scheme?.lowercased() else {
-                return escapeInlineText("Link reference: \(value)")
-            }
-
-            switch scheme {
-            case "http", "https":
-                let target = value
-                    .replacingOccurrences(of: " ", with: "%20")
-                    .replacingOccurrences(of: ")", with: "%29")
-                return "[Open link](\(target))"
-            case "xmind":
-                return escapeInlineText("XMind topic reference: \(url.fragment ?? value)")
-            case "xap":
-                return escapeInlineText("Attachment reference: \(value)")
-            default:
-                return escapeInlineText("Link reference: \(value)")
-            }
-        }
-
-        func walk(
-            _ object: [String: Any],
-            depth: Int,
-            topicTitles: inout [String: String]
-        ) throws -> Topic {
-            guard depth < 64 else { throw Failure.tooDeep }
-            count += 1
-            guard count <= 10_000,
-                  let rawTitle = object["title"] as? String else {
-                throw Failure.malformed
-            }
-
-            let title = oneLine(rawTitle)
-            guard !title.isEmpty else { throw Failure.malformed }
-
-            if let id = object["id"] as? String, !id.isEmpty {
-                topicTitles[id] = title
-            }
-
-            var paragraphs: [String] = []
-            if let plain = ((object["notes"] as? [String: Any])?["plain"] as? [String: Any])?["content"] as? String {
-                paragraphs.append(contentsOf: plain.components(separatedBy: .newlines).map(escapeInlineText))
-            }
-
-            if let labels = object["labels"] as? String {
-                let value = oneLine(labels)
-                if !value.isEmpty {
-                    paragraphs.append(escapeInlineText("Labels: \(value)"))
-                }
-            }
-
-            if let markers = object["markers"] as? [[String: Any]] {
-                let ids = markers.compactMap { $0["markerId"] as? String }
-                    .map(oneLine)
-                    .filter { !$0.isEmpty }
-                if !ids.isEmpty {
-                    paragraphs.append(escapeInlineText("Markers: \(ids.joined(separator: ", "))"))
-                }
-            }
-
-            if let href = object["href"] as? String, !oneLine(href).isEmpty {
-                paragraphs.append(hrefParagraph(href))
-            }
-
-            if let image = object["image"] as? [String: Any],
-               let source = image["src"] as? String,
-               !oneLine(source).isEmpty {
-                paragraphs.append(escapeInlineText("Image reference: \(oneLine(source))"))
-            }
-
-            let groups = object["children"] as? [String: Any] ?? [:]
-            var children: [Topic] = []
-            for kind in ["attached", "detached", "summary", "callout"] {
-                for child in groups[kind] as? [[String: Any]] ?? [] {
-                    let parsed = try walk(child, depth: depth + 1, topicTitles: &topicTitles)
-                    switch kind {
-                    case "summary":
-                        children.append(.init(
-                            title: "[Summary] " + parsed.title,
-                            noteParagraphs: parsed.noteParagraphs,
-                            children: parsed.children
-                        ))
-                    case "callout":
-                        children.append(.init(
-                            title: "[Callout] " + parsed.title,
-                            noteParagraphs: parsed.noteParagraphs,
-                            children: parsed.children
-                        ))
-                    default:
-                        children.append(parsed)
-                    }
-                }
-            }
-
-            return .init(
-                title: title,
-                noteParagraphs: paragraphs,
-                children: children
-            )
-        }
-
         return try sheets.map { sheet in
-            guard let root = sheet["rootTopic"] as? [String: Any] else {
-                throw Failure.malformed
+            try parseJSONSheet(sheet, nodeCount: &count)
+        }
+    }
+
+    private static func oneLine(_ value: String) -> String {
+        value
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func hrefParagraph(_ href: String) -> String {
+        let value = oneLine(href)
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased() else {
+            return escapeInlineText("Link reference: \(value)")
+        }
+
+        switch scheme {
+        case "http", "https":
+            let target = value
+                .replacingOccurrences(of: " ", with: "%20")
+                .replacingOccurrences(of: ")", with: "%29")
+            return "[Open link](\(target))"
+        case "xmind":
+            return escapeInlineText("XMind topic reference: \(url.fragment ?? value)")
+        case "xap":
+            return escapeInlineText("Attachment reference: \(value)")
+        default:
+            return escapeInlineText("Link reference: \(value)")
+        }
+    }
+
+    private static func parseJSONSheet(_ sheet: [String: Any], nodeCount: inout Int) throws -> Topic {
+        guard let root = sheet["rootTopic"] as? [String: Any] else {
+            throw Failure.malformed
+        }
+
+        var titles: [String: String] = [:]
+        let parsed = try walkJSONTopic(root, depth: 0, nodeCount: &nodeCount, topicTitles: &titles)
+        var paragraphs = parsed.noteParagraphs
+
+        if let sheetTitle = sheet["title"] as? String {
+            let value = oneLine(sheetTitle)
+            if !value.isEmpty {
+                paragraphs.insert(escapeInlineText("Sheet: \(value)"), at: 0)
+            }
+        }
+
+        try appendJSONSheetRelationships(from: sheet, titles: titles, to: &paragraphs)
+
+        return .init(
+            title: parsed.title,
+            noteParagraphs: paragraphs,
+            children: parsed.children
+        )
+    }
+
+    private static func appendJSONSheetRelationships(
+        from sheet: [String: Any],
+        titles: [String: String],
+        to paragraphs: inout [String]
+    ) throws {
+        let relationships = sheet["relationships"] as? [[String: Any]] ?? []
+        guard relationships.count <= 10_000 else { throw Failure.tooLarge }
+
+        for relationship in relationships {
+            guard let firstID = relationship["end1Id"] as? String,
+                  let secondID = relationship["end2Id"] as? String else {
+                continue
             }
 
-            var titles: [String: String] = [:]
-            let parsed = try walk(root, depth: 0, topicTitles: &titles)
-            var paragraphs = parsed.noteParagraphs
-
-            if let sheetTitle = sheet["title"] as? String {
-                let value = oneLine(sheetTitle)
-                if !value.isEmpty {
-                    paragraphs.insert(escapeInlineText("Sheet: \(value)"), at: 0)
-                }
-            }
-
-            let relationships = sheet["relationships"] as? [[String: Any]] ?? []
-            guard relationships.count <= 10_000 else { throw Failure.tooLarge }
-
-            for relationship in relationships {
-                guard let firstID = relationship["end1Id"] as? String,
-                      let secondID = relationship["end2Id"] as? String else {
-                    continue
-                }
-
-                let first = titles[firstID] ?? firstID
-                let second = titles[secondID] ?? secondID
-                let title = (relationship["title"] as? String).map(oneLine) ?? ""
-                let suffix = title.isEmpty ? "" : " — " + title
-                paragraphs.append(
-                    escapeInlineText("Relationship: \(first) ↔ \(second)\(suffix)")
-                )
-            }
-
-            return .init(
-                title: parsed.title,
-                noteParagraphs: paragraphs,
-                children: parsed.children
+            let first = titles[firstID] ?? firstID
+            let second = titles[secondID] ?? secondID
+            let title = (relationship["title"] as? String).map(oneLine) ?? ""
+            let suffix = title.isEmpty ? "" : " — " + title
+            paragraphs.append(
+                escapeInlineText("Relationship: \(first) ↔ \(second)\(suffix)")
             )
         }
+    }
+
+    private static func walkJSONTopic(
+        _ object: [String: Any],
+        depth: Int,
+        nodeCount: inout Int,
+        topicTitles: inout [String: String]
+    ) throws -> Topic {
+        guard depth < 64 else { throw Failure.tooDeep }
+        nodeCount += 1
+        guard nodeCount <= 10_000,
+              let rawTitle = object["title"] as? String else {
+            throw Failure.malformed
+        }
+
+        let title = oneLine(rawTitle)
+        guard !title.isEmpty else { throw Failure.malformed }
+
+        if let id = object["id"] as? String, !id.isEmpty {
+            topicTitles[id] = title
+        }
+
+        let paragraphs = extractJSONTopicParagraphs(from: object)
+        let children = try extractJSONTopicChildren(
+            from: object,
+            depth: depth,
+            nodeCount: &nodeCount,
+            topicTitles: &topicTitles
+        )
+
+        return .init(
+            title: title,
+            noteParagraphs: paragraphs,
+            children: children
+        )
+    }
+
+    private static func extractJSONTopicParagraphs(from object: [String: Any]) -> [String] {
+        var paragraphs: [String] = []
+        if let plain = ((object["notes"] as? [String: Any])?["plain"] as? [String: Any])?["content"] as? String {
+            paragraphs.append(contentsOf: plain.components(separatedBy: .newlines).map(escapeInlineText))
+        }
+
+        if let labels = object["labels"] as? String {
+            let value = oneLine(labels)
+            if !value.isEmpty {
+                paragraphs.append(escapeInlineText("Labels: \(value)"))
+            }
+        }
+
+        if let markers = object["markers"] as? [[String: Any]] {
+            let ids = markers.compactMap { $0["markerId"] as? String }
+                .map(oneLine)
+                .filter { !$0.isEmpty }
+            if !ids.isEmpty {
+                paragraphs.append(escapeInlineText("Markers: \(ids.joined(separator: ", "))"))
+            }
+        }
+
+        if let href = object["href"] as? String, !oneLine(href).isEmpty {
+            paragraphs.append(hrefParagraph(href))
+        }
+
+        if let image = object["image"] as? [String: Any],
+           let source = image["src"] as? String,
+           !oneLine(source).isEmpty {
+            paragraphs.append(escapeInlineText("Image reference: \(oneLine(source))"))
+        }
+        return paragraphs
+    }
+
+    private static func extractJSONTopicChildren(
+        from object: [String: Any],
+        depth: Int,
+        nodeCount: inout Int,
+        topicTitles: inout [String: String]
+    ) throws -> [Topic] {
+        let groups = object["children"] as? [String: Any] ?? [:]
+        var children: [Topic] = []
+        for kind in ["attached", "detached", "summary", "callout"] {
+            for child in groups[kind] as? [[String: Any]] ?? [] {
+                let parsed = try walkJSONTopic(child, depth: depth + 1, nodeCount: &nodeCount, topicTitles: &topicTitles)
+                switch kind {
+                case "summary":
+                    children.append(.init(
+                        title: "[Summary] " + parsed.title,
+                        noteParagraphs: parsed.noteParagraphs,
+                        children: parsed.children
+                    ))
+                case "callout":
+                    children.append(.init(
+                        title: "[Callout] " + parsed.title,
+                        noteParagraphs: parsed.noteParagraphs,
+                        children: parsed.children
+                    ))
+                default:
+                    children.append(parsed)
+                }
+            }
+        }
+        return children
     }
 
     private static func makeOutline(_ roots: [Topic]) -> String {
