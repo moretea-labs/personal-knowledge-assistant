@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "43c2c80ad1b71054f777924a5c2ac5dfc51e123b",
+  "git_revision": "125e674070c18397547abb5140cbe712f345af74",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -47,16 +47,16 @@
   },
   "module_summary": {
     "LeafspanShared": {
-      "files": 75,
-      "code_lines": 25997
+      "files": 77,
+      "code_lines": 26003
     },
     "PKSNotes": {
       "files": 106,
-      "code_lines": 53368
+      "code_lines": 53390
     },
     "LeafspanIPad": {
       "files": 55,
-      "code_lines": 26762
+      "code_lines": 26782
     },
     "pks-core": {
       "files": 4,
@@ -64,12 +64,6 @@
     }
   },
   "file_violations": {
-    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift": {
-      "module": "LeafspanShared",
-      "kind": "source",
-      "code_lines": 1414,
-      "limit": 1000
-    },
     "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift": {
       "module": "LeafspanIPad",
       "kind": "view",
@@ -166,16 +160,6 @@
       "code_lines": 1336,
       "files": [
         "integrations/pks-notes-ipad/Sources/IPadWorkspaceCoordinator.swift"
-      ],
-      "declarations": 1,
-      "extensions": 0
-    },
-    "LeafspanShared::LeafspanMindMapEditing": {
-      "module": "LeafspanShared",
-      "type": "LeafspanMindMapEditing",
-      "code_lines": 1413,
-      "files": [
-        "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift"
       ],
       "declarations": 1,
       "extensions": 0
