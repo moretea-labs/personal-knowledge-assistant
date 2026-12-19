@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "8ecf0ebd41246acf16773dbb40bbd09289ecec20",
+  "git_revision": "fa64070219909a04a94dd80715cbb6f8a0e70cb2",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -47,8 +47,8 @@
   },
   "module_summary": {
     "LeafspanShared": {
-      "files": 74,
-      "code_lines": 25278
+      "files": 75,
+      "code_lines": 25320
     },
     "PKSNotes": {
       "files": 106,
@@ -176,16 +176,6 @@
       "code_lines": 1475,
       "files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift"
-      ],
-      "declarations": 1,
-      "extensions": 0
-    },
-    "LeafspanShared::LeafspanSketchGeometry": {
-      "module": "LeafspanShared",
-      "type": "LeafspanSketchGeometry",
-      "code_lines": 842,
-      "files": [
-        "integrations/leafspan-shared/Sources/LeafspanShared/SketchGeometry.swift"
       ],
       "declarations": 1,
       "extensions": 0
@@ -354,13 +344,6 @@
       "path": "integrations/leafspan-shared/Sources/LeafspanShared/SearchQualityAndScale.swift",
       "method": "LeafspanPDFContentExtractor.extract",
       "code_lines": 133,
-      "complexity": 21
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/SketchGeometry.swift::LeafspanSketchGeometry.clippedHatchSegments": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SketchGeometry.swift",
-      "method": "LeafspanSketchGeometry.clippedHatchSegments",
-      "code_lines": 122,
       "complexity": 21
     },
     "integrations/leafspan-shared/Sources/LeafspanShared/SketchRendererCore.swift::LeafspanSketchCGContextRenderer.drawDiagram": {
