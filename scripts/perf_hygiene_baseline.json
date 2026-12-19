@@ -1,14 +1,10 @@
 {
-  "files": {
-    "integrations/pks-notes-macos/scripts/generate-app-icon.swift": {
-      "MAIN_THREAD_BLOCKING_CALL": 1
-    }
-  },
+  "files": {},
   "policy": "ratchet_only_down",
   "schemaVersion": 1,
   "totals": {
     "FOREACH_INDICES_DYNAMIC": 0,
-    "MAIN_THREAD_BLOCKING_CALL": 1,
+    "MAIN_THREAD_BLOCKING_CALL": 0,
     "NON_PRIVATE_VIEW_STATE": 0,
     "SYNC_CHILD_PROCESS_IN_RUNTIME": 0,
     "UNBOUNDED_ANIMATION_MODIFIER": 0,

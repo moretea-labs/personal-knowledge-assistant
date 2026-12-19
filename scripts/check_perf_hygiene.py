@@ -2,7 +2,7 @@
 """Leafspan (personal-knowledge-system) Swift/SwiftUI & TS performance/concurrency ratchet gate.
 
 Fast (<1s, 0-Simulator) static ratchet scanning:
-  - integrations/**/*.swift (excluding *Tests*): SwiftUI/Concurrency/MainThread redlines
+  - integrations/**/*.swift (excluding *Tests* and offline /scripts/ CLI tools): SwiftUI/Concurrency/MainThread redlines
   - src/**/*.ts: event-loop blocking sync child-process calls
 
 Ratchet policy:
@@ -53,6 +53,137 @@ def strip_comment(line: str) -> str:
     return line[:idx] if idx >= 0 else line
 
 
+def sanitize_swift_lines(lines: list[str]) -> list[str]:
+    """Blank out Swift comments (// and nested /* ... */) and string contents with spaces.
+
+    Preserves exact line count and 1-to-1 column offsets so regex match indices align with raw lines.
+    """
+    out_lines: list[str] = []
+    block_comment_depth = 0
+    in_multiline_string = False
+
+    for raw in lines:
+        n = len(raw)
+        buf = [" "] * n
+        col = 0
+        in_string = False
+        escape = False
+
+        while col < n:
+            ch = raw[col]
+            nxt = raw[col + 1] if col + 1 < n else ""
+            nxt3 = raw[col : col + 3]
+
+            if block_comment_depth > 0:
+                if ch == "/" and nxt == "*":
+                    block_comment_depth += 1
+                    col += 2
+                    continue
+                if ch == "*" and nxt == "/":
+                    block_comment_depth -= 1
+                    col += 2
+                    continue
+                col += 1
+                continue
+
+            if in_multiline_string:
+                if escape:
+                    escape = False
+                    col += 1
+                    continue
+                if ch == "\\":
+                    escape = True
+                    col += 1
+                    continue
+                if nxt3 == '"""':
+                    in_multiline_string = False
+                    buf[col] = '"'
+                    buf[col + 1] = '"'
+                    buf[col + 2] = '"'
+                    col += 3
+                    continue
+                col += 1
+                continue
+
+            if in_string:
+                if escape:
+                    escape = False
+                    col += 1
+                    continue
+                if ch == "\\":
+                    escape = True
+                    col += 1
+                    continue
+                if ch == '"':
+                    in_string = False
+                    buf[col] = '"'
+                    col += 1
+                    continue
+                col += 1
+                continue
+
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                block_comment_depth += 1
+                col += 2
+                continue
+            if nxt3 == '"""':
+                in_multiline_string = True
+                buf[col] = '"'
+                buf[col + 1] = '"'
+                buf[col + 2] = '"'
+                col += 3
+                continue
+            if ch == '"':
+                in_string = True
+                buf[col] = '"'
+                col += 1
+                continue
+
+            buf[col] = ch
+            col += 1
+
+        out_lines.append("".join(buf))
+    return out_lines
+
+
+def _has_trailing_closure_after(
+    lines: list[str], line_idx: int, after_col: int, end_idx: int
+) -> bool:
+    """Check whether the next non-whitespace, non-comment token after `after_col` is `{`."""
+    block_comment_depth = 0
+    for idx in range(line_idx, end_idx):
+        raw = lines[idx]
+        col = after_col if idx == line_idx else 0
+        n = len(raw)
+        while col < n:
+            ch = raw[col]
+            nxt = raw[col + 1] if col + 1 < n else ""
+            if block_comment_depth > 0:
+                if ch == "/" and nxt == "*":
+                    block_comment_depth += 1
+                    col += 2
+                    continue
+                if ch == "*" and nxt == "/":
+                    block_comment_depth -= 1
+                    col += 2
+                    continue
+                col += 1
+                continue
+            if ch.isspace():
+                col += 1
+                continue
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                block_comment_depth += 1
+                col += 2
+                continue
+            return ch == "{"
+    return False
+
+
 def extract_balanced_animation_call(
     lines: list[str], start_idx: int, open_paren_col: int, max_lines: int = 20
 ) -> tuple[str, str, bool] | None:
@@ -62,8 +193,9 @@ def extract_balanced_animation_call(
     """
     depth = 0
     in_string = False
+    in_multiline_string = False
     escape = False
-    in_block_comment = False
+    block_comment_depth = 0
     top_level: list[str] = []
     full_inner: list[str] = []
     end_idx = min(len(lines), start_idx + max_lines)
@@ -72,14 +204,36 @@ def extract_balanced_animation_call(
         raw = lines[line_idx]
         col = open_paren_col if line_idx == start_idx else 0
         n = len(raw)
+        in_string = False
+        escape = False
         while col < n:
             ch = raw[col]
             nxt = raw[col + 1] if col + 1 < n else ""
-            if in_block_comment:
-                if ch == "*" and nxt == "/":
-                    in_block_comment = False
+            nxt3 = raw[col : col + 3]
+            if block_comment_depth > 0:
+                if ch == "/" and nxt == "*":
+                    block_comment_depth += 1
                     col += 2
                     continue
+                if ch == "*" and nxt == "/":
+                    block_comment_depth -= 1
+                    col += 2
+                    continue
+                col += 1
+                continue
+            if in_multiline_string:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif nxt3 == '"""':
+                    in_multiline_string = False
+                    if depth >= 1:
+                        full_inner.append('"""')
+                    col += 3
+                    continue
+                if depth >= 1:
+                    full_inner.append(ch)
                 col += 1
                 continue
             if in_string:
@@ -96,8 +250,14 @@ def extract_balanced_animation_call(
             if ch == "/" and nxt == "/":
                 break
             if ch == "/" and nxt == "*":
-                in_block_comment = True
+                block_comment_depth += 1
                 col += 2
+                continue
+            if nxt3 == '"""':
+                in_multiline_string = True
+                if depth >= 1:
+                    full_inner.append('"""')
+                col += 3
                 continue
             if ch == '"':
                 in_string = True
@@ -114,8 +274,9 @@ def extract_balanced_animation_call(
             if ch == ")":
                 depth -= 1
                 if depth == 0:
-                    rest = strip_comment(raw[col + 1 :]).lstrip()
-                    has_trailing_closure = rest.startswith("{")
+                    has_trailing_closure = _has_trailing_closure_after(
+                        lines, line_idx, col + 1, end_idx
+                    )
                     return "".join(top_level), "".join(full_inner), has_trailing_closure
                 full_inner.append(ch)
                 col += 1
@@ -134,6 +295,7 @@ def extract_balanced_animation_call(
 
 def scan_swift(path: Path) -> list[tuple[str, int, str]]:
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    sanitized = sanitize_swift_lines(lines)
     findings: list[tuple[str, int, str]] = []
     in_body_depth = 0
     in_body = False
@@ -141,7 +303,7 @@ def scan_swift(path: Path) -> list[tuple[str, int, str]]:
         lineno = idx + 1
         if "perf-hygiene:ignore" in raw:
             continue
-        line = strip_comment(raw)
+        line = sanitized[idx]
         if not line.strip():
             continue
         if RE_VIEW_BODY.search(line):
@@ -162,17 +324,17 @@ def scan_swift(path: Path) -> list[tuple[str, int, str]]:
                 and not has_trailing_closure
                 and not RE_ANIMATION_BOUND_LABEL.search(top_level)
             ):
-                findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, line.strip()[:100]))
+                findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, raw.strip()[:100]))
         if RE_FOREACH_INDICES.search(line):
-            findings.append(("FOREACH_INDICES_DYNAMIC", lineno, line.strip()[:100]))
+            findings.append(("FOREACH_INDICES_DYNAMIC", lineno, raw.strip()[:100]))
         if in_body and RE_TASK_SPAWN.search(line):
-            recent = "\n".join(strip_comment(l) for l in lines[max(0, idx - 5) : idx + 1])
+            recent = "\n".join(sanitized[max(0, idx - 5) : idx + 1])
             if not RE_ACTION_CONTEXT.search(recent):
-                findings.append(("UNSTRUCTURED_TASK_IN_BODY", lineno, line.strip()[:100]))
+                findings.append(("UNSTRUCTURED_TASK_IN_BODY", lineno, raw.strip()[:100]))
         if RE_BLOCKING.search(line):
-            findings.append(("MAIN_THREAD_BLOCKING_CALL", lineno, line.strip()[:100]))
+            findings.append(("MAIN_THREAD_BLOCKING_CALL", lineno, raw.strip()[:100]))
         if RE_NON_PRIVATE_STATE.search(line):
-            findings.append(("NON_PRIVATE_VIEW_STATE", lineno, line.strip()[:100]))
+            findings.append(("NON_PRIVATE_VIEW_STATE", lineno, raw.strip()[:100]))
     return findings
 
 
@@ -188,13 +350,22 @@ def scan_ts(path: Path) -> list[tuple[str, int, str]]:
     return findings
 
 
+def should_scan_swift_rel(rel: str) -> bool:
+    return (
+        "/.build/" not in rel
+        and "Tests/" not in rel
+        and not rel.endswith("Tests.swift")
+        and "/scripts/" not in rel
+    )
+
+
 def collect_all():
     counts: dict[str, dict[str, int]] = {}
     details: dict[str, list[tuple[str, int, str]]] = {}
     if SWIFT_ROOT.exists():
         for path in sorted(SWIFT_ROOT.rglob("*.swift")):
             rel = path.relative_to(ROOT).as_posix()
-            if "/.build/" in rel or "Tests/" in rel or path.name.endswith("Tests.swift"):
+            if not should_scan_swift_rel(rel):
                 continue
             ff = scan_swift(path)
             if ff:

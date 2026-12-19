@@ -1,8 +1,16 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_perf_hygiene import extract_balanced_animation_call, scan_swift
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from check_perf_hygiene import (
+    extract_balanced_animation_call,
+    sanitize_swift_lines,
+    scan_swift,
+    should_scan_swift_rel,
+)
 
 
 class PerfHygieneAnimationTests(unittest.TestCase):
@@ -87,6 +95,57 @@ struct DemoView: View {
         top_level, _, has_trailing = extracted
         self.assertIn("value:", top_level)
         self.assertFalse(has_trailing)
+
+    def test_nested_block_comments_and_commented_trailing_closure(self) -> None:
+        src = """
+struct DemoView: View {
+    var body: some View {
+        Text("Hi")
+            .animation(.easeOut(duration: 0.2) /* outer /* inner ) */ still comment */, value: flag)
+            .animation(.easeOut(duration: 0.2)) /* iOS 17 */ { content in
+                content.opacity(1)
+            }
+            .animation(.easeOut(duration: 0.2))
+            { content in
+                content.opacity(1)
+            }
+    }
+}
+"""
+        findings = [f for f in self._scan_text(src) if f[0] == "UNBOUNDED_ANIMATION_MODIFIER"]
+        self.assertEqual(findings, [])
+
+    def test_comments_and_string_literals_do_not_cause_false_positives_or_misses(self) -> None:
+        src = """
+struct DemoView: View {
+    var body: some View {
+        /* .animation(.default)
+           Task { doWork() }
+           DispatchSemaphore(value: 0)
+        */
+        let decoy = ".animation(.default)"
+        Text("https://example.com").animation(.default)
+    }
+}
+"""
+        findings = self._scan_text(src)
+        self.assertEqual([(f[0], f[1]) for f in findings], [("UNBOUNDED_ANIMATION_MODIFIER", 9)])
+
+    def test_sanitize_swift_lines_preserves_column_offsets(self) -> None:
+        raw = [
+            'Text("https://example.com").animation(.default)',
+            "/* outer /* inner */ still */ .animation(.default)",
+        ]
+        sanitized = sanitize_swift_lines(raw)
+        self.assertEqual([len(x) for x in sanitized], [len(x) for x in raw])
+        self.assertEqual(sanitized[0].index(".animation("), raw[0].index(".animation("))
+        self.assertEqual(sanitized[1].index(".animation("), raw[1].index(".animation("))
+
+    def test_should_scan_swift_rel_excludes_offline_scripts_and_tests(self) -> None:
+        self.assertFalse(should_scan_swift_rel("integrations/pks-notes-macos/scripts/generate-app-icon.swift"))
+        self.assertFalse(should_scan_swift_rel("integrations/leafspan-shared/Tests/FooTests.swift"))
+        self.assertFalse(should_scan_swift_rel("integrations/pks-notes-macos/.build/checkouts/Foo.swift"))
+        self.assertTrue(should_scan_swift_rel("integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift"))
 
 
 if __name__ == "__main__":
