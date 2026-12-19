@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "5518a75a477f365f7ce7713a3bf029b7b850c966",
+  "git_revision": "29decc251a1e2605cb143854d01c648d3cff3942",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -48,7 +48,7 @@
   "module_summary": {
     "LeafspanShared": {
       "files": 75,
-      "code_lines": 25763
+      "code_lines": 25889
     },
     "PKSNotes": {
       "files": 106,
@@ -283,13 +283,6 @@
     }
   },
   "method_violations": {
-    "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownHTMLExporter.swift::LeafspanMarkdownHTMLExporter.renderBlocks": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownHTMLExporter.swift",
-      "method": "LeafspanMarkdownHTMLExporter.renderBlocks",
-      "code_lines": 182,
-      "complexity": 58
-    },
     "integrations/leafspan-shared/Sources/LeafspanShared/MindMapCore.swift::LeafspanMindMapProjection.lineIndexMap": {
       "module": "LeafspanShared",
       "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindMapCore.swift",
@@ -303,20 +296,6 @@
       "method": "LeafspanMindMapEditing.moveListSubtreeWithOutcome",
       "code_lines": 159,
       "complexity": 27
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift::LeafspanMindNodeImport.classicMarkdown": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift",
-      "method": "LeafspanMindNodeImport.classicMarkdown",
-      "code_lines": 133,
-      "complexity": 30
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift::LeafspanMindNodeImport.readNext": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindNodeImport.swift",
-      "method": "LeafspanMindNodeImport.readNext",
-      "code_lines": 226,
-      "complexity": 45
     },
     "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift::LeafspanWorkspaceSearch.search": {
       "module": "LeafspanShared",

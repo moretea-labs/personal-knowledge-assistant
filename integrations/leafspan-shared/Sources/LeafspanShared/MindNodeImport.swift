@@ -208,6 +208,16 @@ public enum LeafspanMindNodeImport {
     }
 
     private static func classicMarkdown(from data: Data) throws -> String {
+        let roots = try parseClassicRoots(from: data)
+        var seen = 0
+        let topics = try roots.flatMap {
+            try parseClassicVisibleTopics($0, depth: 0, seen: &seen)
+        }
+        guard !topics.isEmpty else { throw Failure.malformed }
+        return formatClassicMarkdown(rootsCount: roots.count, topics: topics)
+    }
+
+    private static func parseClassicRoots(from data: Data) throws -> [[String: Any]] {
         guard data.count <= 12 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
@@ -227,156 +237,201 @@ public enum LeafspanMindNodeImport {
             throw Failure.unsupported
         }
 
-        let roots = try maps.map { map -> [String: Any] in
+        return try maps.map { map -> [String: Any] in
             guard let node = map["mainNode"] as? [String: Any] else {
                 throw Failure.malformed
             }
             return node
         }
+    }
 
-        var seen = 0
-        func visibleTopics(
-            _ node: [String: Any],
-            depth: Int
-        ) throws -> [ClassicTopic] {
-            seen += 1
-            guard seen <= 10_000 else { throw Failure.tooLarge }
-            guard depth < 64 else { throw Failure.tooDeep }
+    private static func parseClassicTaskMarker(from node: [String: Any]) throws -> String? {
+        guard let rawTask = node["task"] else { return nil }
+        guard let task = rawTask as? [String: Any],
+              let state = task["state"] as? Int else {
+            throw Failure.malformed
+        }
+        switch state {
+        case 0:
+            return nil
+        case 1:
+            return "[ ]"
+        case 2:
+            return "[x]"
+        default:
+            throw Failure.malformed
+        }
+    }
 
-            let taskMarker: String?
-            if let rawTask = node["task"] {
-                guard let task = rawTask as? [String: Any],
-                      let state = task["state"] as? Int else {
-                    throw Failure.malformed
-                }
-                switch state {
-                case 0:
-                    taskMarker = nil
-                case 1:
-                    taskMarker = "[ ]"
-                case 2:
-                    taskMarker = "[x]"
-                default:
-                    throw Failure.malformed
-                }
-            } else {
-                taskMarker = nil
-            }
+    private static func parseClassicSubnodes(from node: [String: Any]) throws -> [[String: Any]] {
+        guard let value = node["subnodes"] else { return [] }
+        guard let children = value as? [[String: Any]] else {
+            throw Failure.malformed
+        }
+        return children
+    }
 
-            let childObjects: [[String: Any]]
-            if let value = node["subnodes"] {
-                guard let children = value as? [[String: Any]] else {
-                    throw Failure.malformed
-                }
-                childObjects = children
-            } else {
-                childObjects = []
-            }
+    private static func parseClassicVisibleTopics(
+        _ node: [String: Any],
+        depth: Int,
+        seen: inout Int
+    ) throws -> [ClassicTopic] {
+        seen += 1
+        guard seen <= 10_000 else { throw Failure.tooLarge }
+        guard depth < 64 else { throw Failure.tooDeep }
 
-            let children = try childObjects.flatMap {
-                try visibleTopics($0, depth: depth + 1)
-            }
+        let taskMarker = try parseClassicTaskMarker(from: node)
+        let childObjects = try parseClassicSubnodes(from: node)
+        let children = try childObjects.flatMap {
+            try parseClassicVisibleTopics($0, depth: depth + 1, seen: &seen)
+        }
 
-            guard let titleValue = node["title"] as? [String: Any],
-                  let html = titleValue["text"] as? String else {
-                if node["note"] != nil || node["task"] != nil {
-                    throw Failure.malformed
-                }
-                return children
-            }
-
-            let title = plainText(fromHTML: html)
-            guard title.count <= 10_000 else {
+        guard let titleValue = node["title"] as? [String: Any],
+              let html = titleValue["text"] as? String else {
+            if node["note"] != nil || node["task"] != nil {
                 throw Failure.malformed
             }
-            if title.isEmpty {
-                if node["note"] != nil || node["task"] != nil {
-                    throw Failure.malformed
-                }
-                return children
+            return children
+        }
+
+        let title = plainText(fromHTML: html)
+        guard title.count <= 10_000 else {
+            throw Failure.malformed
+        }
+        if title.isEmpty {
+            if node["note"] != nil || node["task"] != nil {
+                throw Failure.malformed
             }
-
-            let noteHTML = (node["note"] as? [String: Any])?["text"] as? String
-            let notes = noteHTML.map(noteParagraphs) ?? []
-
-            return [
-                .init(
-                    title: title,
-                    notes: notes,
-                    taskMarker: taskMarker,
-                    children: children
-                )
-            ]
+            return children
         }
 
-        let topics = try roots.flatMap {
-            try visibleTopics($0, depth: 0)
-        }
-        guard !topics.isEmpty else { throw Failure.malformed }
+        let noteHTML = (node["note"] as? [String: Any])?["text"] as? String
+        let notes = noteHTML.map(noteParagraphs) ?? []
+        return [
+            .init(
+                title: title,
+                notes: notes,
+                taskMarker: taskMarker,
+                children: children
+            )
+        ]
+    }
 
+    private static func emitClassicNotes(
+        _ notes: [String],
+        indent: String,
+        into lines: inout [String]
+    ) {
+        for note in notes {
+            lines.append(indent + (note.isEmpty ? ">" : "> " + escape(note)))
+        }
+    }
+
+    private static func emitClassicTopic(
+        _ topic: ClassicTopic,
+        depth: Int,
+        into lines: inout [String]
+    ) {
+        let indent = String(repeating: "  ", count: depth)
+        let task = topic.taskMarker.map { $0 + " " } ?? ""
+        lines.append(indent + "- " + task + escape(topic.title))
+        emitClassicNotes(topic.notes, indent: indent + "  ", into: &lines)
+        for child in topic.children {
+            emitClassicTopic(child, depth: depth + 1, into: &lines)
+        }
+    }
+
+    private static func formatClassicMarkdown(
+        rootsCount: Int,
+        topics: [ClassicTopic]
+    ) -> String {
         var lines: [String] = []
-
-        func emitNotes(_ notes: [String], indent: String) {
-            for note in notes {
-                lines.append(indent + (note.isEmpty ? ">" : "> " + escape(note)))
-            }
-        }
-
-        func emit(_ topic: ClassicTopic, depth: Int) {
-            let indent = String(repeating: "  ", count: depth)
-            let task = topic.taskMarker.map { $0 + " " } ?? ""
-            lines.append(indent + "- " + task + escape(topic.title))
-            emitNotes(topic.notes, indent: indent + "  ")
-            for child in topic.children {
-                emit(child, depth: depth + 1)
-            }
-        }
-
-        if roots.count == 1, topics.count == 1 {
+        if rootsCount == 1, topics.count == 1 {
             let root = topics[0]
             if let taskMarker = root.taskMarker {
                 lines.append("- " + taskMarker + " " + escape(root.title))
-                emitNotes(root.notes, indent: "  ")
+                emitClassicNotes(root.notes, indent: "  ", into: &lines)
                 for child in root.children {
-                    emit(child, depth: 1)
+                    emitClassicTopic(child, depth: 1, into: &lines)
                 }
             } else {
                 lines.append("# " + escape(root.title))
-                emitNotes(root.notes, indent: "")
+                emitClassicNotes(root.notes, indent: "", into: &lines)
                 for child in root.children {
-                    emit(child, depth: 0)
+                    emitClassicTopic(child, depth: 0, into: &lines)
                 }
             }
         } else {
             lines.append("# Mind Maps")
             for topic in topics {
-                emit(topic, depth: 0)
+                emitClassicTopic(topic, depth: 0, into: &lines)
             }
         }
-
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private static func readNext(from url: URL) throws -> String {
-        func readFile(_ name: String, limit: Int) throws -> Data {
-            let file = url.appendingPathComponent(name)
-            let values = try file.resourceValues(
-                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
-            )
-            guard values.isRegularFile == true,
-                  values.isSymbolicLink != true,
-                  let size = values.fileSize,
-                  size > 0,
-                  size <= limit else {
-                throw Failure.tooLarge
-            }
+    private struct DecodedNextDocument {
+        let treeIDData: Data
+        let treeID: String
+        let document: NextMessage
+        let tree: NextMessage
+    }
 
-            let data = try Data(contentsOf: file)
-            guard data.count == size else { throw Failure.malformed }
-            return data
+    private static func readNext(from url: URL) throws -> String {
+        try validateNextMetadata(in: url)
+        let contents = try readNextPackageFile("Contents.data", in: url, limit: 12 * 1024 * 1024)
+        var budget = 300_000
+
+        let decoded = try decodeNextDocumentAndTree(from: contents, budget: &budget)
+        let records = decoded.document.allData(2)
+        guard !records.isEmpty, records.count <= 10_000 else {
+            throw Failure.tooLarge
         }
 
-        let metadataData = try readFile("Metadata.json", limit: 64 * 1024)
+        var topics = try parseNextTopics(from: records, treeID: decoded.treeID, budget: &budget)
+        let rawRoots = try linkNextHierarchy(
+            from: decoded.tree,
+            treeIDData: decoded.treeIDData,
+            topics: &topics,
+            budget: &budget
+        )
+        let roots = sortNextHierarchy(roots: rawRoots, topics: &topics)
+
+        var visited = Set<String>()
+        let visibleRoots = try roots.flatMap {
+            try collectVisibleNextTopics($0, depth: 0, topics: topics, visited: &visited)
+        }
+        guard visited.count == topics.count, !visibleRoots.isEmpty else {
+            throw Failure.malformed
+        }
+
+        return formatNextMarkdown(visibleRoots: visibleRoots, url: url)
+    }
+
+    private static func readNextPackageFile(
+        _ name: String,
+        in url: URL,
+        limit: Int
+    ) throws -> Data {
+        let file = url.appendingPathComponent(name)
+        let values = try file.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        )
+        guard values.isRegularFile == true,
+              values.isSymbolicLink != true,
+              let size = values.fileSize,
+              size > 0,
+              size <= limit else {
+            throw Failure.tooLarge
+        }
+
+        let data = try Data(contentsOf: file)
+        guard data.count == size else { throw Failure.malformed }
+        return data
+    }
+
+    private static func validateNextMetadata(in url: URL) throws {
+        let metadataData = try readNextPackageFile("Metadata.json", in: url, limit: 64 * 1024)
         guard let metadata = try JSONSerialization.jsonObject(
             with: metadataData
         ) as? [String: Any],
@@ -384,135 +439,153 @@ public enum LeafspanMindNodeImport {
         metadata["minFileFormatVersionForReading"] as? Int == 1 else {
             throw Failure.unsupported
         }
+    }
 
-        let contents = try readFile("Contents.data", limit: 12 * 1024 * 1024)
-        var budget = 300_000
+    private static func nextIdentifier(_ data: Data?) -> String? {
+        guard let data, data.count == 16 else { return nil }
+        return data.map { String(format: "%02x", $0) }.joined()
+    }
 
-        func message(_ data: Data) throws -> NextMessage {
-            try NextMessage(data, budget: &budget)
-        }
+    private static func parseNextLabel(_ data: Data, budget: inout Int) throws -> String {
+        let text = try NextMessage(data, budget: &budget)
+        var value = ""
 
-        func identifier(_ data: Data?) -> String? {
-            guard let data, data.count == 16 else { return nil }
-            return data.map { String(format: "%02x", $0) }.joined()
-        }
-
-        func label(_ data: Data) throws -> String {
-            let text = try message(data)
-            var value = ""
-
-            for spanData in text.allData(1) {
-                let span = try message(spanData)
-                for runData in span.allData(4) {
-                    let run = try message(runData)
-                    guard let raw = run.data(1),
-                          let part = String(data: raw, encoding: .utf8),
-                          Data(part.utf8) == raw else {
-                        throw Failure.malformed
-                    }
-                    guard part.count <= 10_000 - value.count else {
-                        throw Failure.tooLarge
-                    }
-                    value += part
-                }
-            }
-            return value
-        }
-
-        func note(_ data: Data) throws -> String? {
-            let note = try message(data)
-            guard let bodyData = note.data(1) else {
-                throw Failure.malformed
-            }
-            let body = try message(bodyData)
-
-            var runs: [String] = []
-            var characters = 0
-            for runData in body.allData(4) {
-                let run = try message(runData)
+        for spanData in text.allData(1) {
+            let span = try NextMessage(spanData, budget: &budget)
+            for runData in span.allData(4) {
+                let run = try NextMessage(runData, budget: &budget)
                 guard let raw = run.data(1),
                       let part = String(data: raw, encoding: .utf8),
                       Data(part.utf8) == raw else {
                     throw Failure.malformed
                 }
-                guard part.count <= 10_000 - characters else {
+                guard part.count <= 10_000 - value.count else {
                     throw Failure.tooLarge
                 }
-                characters += part.count
-                runs.append(part)
+                value += part
             }
+        }
+        return value
+    }
 
-            let value = runs.joined()
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            return value.isEmpty ? nil : value
+    private static func parseNextNote(_ data: Data, budget: inout Int) throws -> String? {
+        let note = try NextMessage(data, budget: &budget)
+        guard let bodyData = note.data(1) else {
+            throw Failure.malformed
+        }
+        let body = try NextMessage(bodyData, budget: &budget)
+
+        var runs: [String] = []
+        var characters = 0
+        for runData in body.allData(4) {
+            let run = try NextMessage(runData, budget: &budget)
+            guard let raw = run.data(1),
+                  let part = String(data: raw, encoding: .utf8),
+                  Data(part.utf8) == raw else {
+                throw Failure.malformed
+            }
+            guard part.count <= 10_000 - characters else {
+                throw Failure.tooLarge
+            }
+            characters += part.count
+            runs.append(part)
         }
 
-        let archive = try message(contents)
+        let value = runs.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func decodeNextDocumentAndTree(
+        from contents: Data,
+        budget: inout Int
+    ) throws -> DecodedNextDocument {
+        let archive = try NextMessage(contents, budget: &budget)
         guard let snapshotData = archive.data(1) else {
             throw Failure.malformed
         }
-        let snapshot = try message(snapshotData)
+        let snapshot = try NextMessage(snapshotData, budget: &budget)
         guard let treeIDData = snapshot.data(1),
-              let treeID = identifier(treeIDData),
+              let treeID = nextIdentifier(treeIDData),
               let contentData = snapshot.data(2) else {
             throw Failure.malformed
         }
 
-        let content = try message(contentData)
+        let content = try NextMessage(contentData, budget: &budget)
         guard let documentData = content.data(1) else {
             throw Failure.malformed
         }
-        let document = try message(documentData)
+        let document = try NextMessage(documentData, budget: &budget)
         guard let treeData = document.data(3) else {
             throw Failure.malformed
         }
-        let tree = try message(treeData)
+        let tree = try NextMessage(treeData, budget: &budget)
         guard tree.data(1) == treeIDData else {
             throw Failure.malformed
         }
 
-        let records = document.allData(2)
-        guard !records.isEmpty, records.count <= 10_000 else {
-            throw Failure.tooLarge
-        }
+        return DecodedNextDocument(
+            treeIDData: treeIDData,
+            treeID: treeID,
+            document: document,
+            tree: tree
+        )
+    }
 
+    private static func parseNextTopics(
+        from records: [Data],
+        treeID: String,
+        budget: inout Int
+    ) throws -> [String: NextTopic] {
         var topics: [String: NextTopic] = [:]
         for recordData in records {
-            let record = try message(recordData)
-            guard let nodeID = identifier(record.data(1)),
+            let record = try NextMessage(recordData, budget: &budget)
+            guard let nodeID = nextIdentifier(record.data(1)),
                   nodeID != treeID,
                   let propertiesData = record.data(2),
                   topics[nodeID] == nil else {
                 throw Failure.malformed
             }
 
-            let properties = try message(propertiesData)
-            let title = try properties.data(11).map(label) ?? ""
+            let properties = try NextMessage(propertiesData, budget: &budget)
+            let title = try properties.data(11).map { try parseNextLabel($0, budget: &budget) } ?? ""
             let notes = properties.allData(12).filter { !$0.isEmpty }
             guard notes.count <= 1 else { throw Failure.malformed }
 
+            var resolvedNote: String?
+            if let firstNote = notes.first {
+                resolvedNote = try parseNextNote(firstNote, budget: &budget)
+            }
+
             topics[nodeID] = .init(
                 title: title,
-                note: try notes.first.map(note) ?? nil,
+                note: resolvedNote,
                 order: properties.number(7) ?? 0,
                 children: []
             )
         }
+        return topics
+    }
 
+    private static func linkNextHierarchy(
+        from tree: NextMessage,
+        treeIDData: Data,
+        topics: inout [String: NextTopic],
+        budget: inout Int
+    ) throws -> [String] {
         var roots: [String] = []
         var linked = Set<String>()
 
         for relationData in tree.allData(2) {
-            let relation = try message(relationData)
+            let relation = try NextMessage(relationData, budget: &budget)
             guard let nodeData = relation.data(1),
-                  let nodeID = identifier(nodeData) else {
+                  let nodeID = nextIdentifier(nodeData) else {
                 throw Failure.malformed
             }
 
             if nodeData == treeIDData { continue }
 
             guard let parentData = relation.data(2),
-                  let parentID = identifier(parentData),
+                  let parentID = nextIdentifier(parentData),
                   topics[nodeID] != nil,
                   linked.insert(nodeID).inserted else {
                 throw Failure.malformed
@@ -531,7 +604,13 @@ public enum LeafspanMindNodeImport {
         guard linked.count == topics.count, !roots.isEmpty else {
             throw Failure.malformed
         }
+        return roots
+    }
 
+    private static func sortNextHierarchy(
+        roots: [String],
+        topics: inout [String: NextTopic]
+    ) -> [String] {
         let orders = topics.mapValues(\.order)
         func ordered(_ ids: [String]) -> [String] {
             ids.enumerated()
@@ -545,74 +624,76 @@ public enum LeafspanMindNodeImport {
                 .map(\.element)
         }
 
-        roots = ordered(roots)
+        let sortedRoots = ordered(roots)
         for id in Array(topics.keys) {
             guard var topic = topics[id] else { continue }
             topic.children = ordered(topic.children)
             topics[id] = topic
         }
+        return sortedRoots
+    }
 
-        var visited = Set<String>()
-        func visible(
-            _ id: String,
-            depth: Int
-        ) throws -> [VisibleNextTopic] {
-            guard depth <= 64 else { throw Failure.tooDeep }
-            guard visited.insert(id).inserted,
-                  let topic = topics[id] else {
-                throw Failure.malformed
-            }
-
-            let children = try topic.children.flatMap {
-                try visible($0, depth: depth + 1)
-            }
-            let title = topic.title
-                .components(separatedBy: .newlines)
-                .joined(separator: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            guard !title.isEmpty || topic.note == nil else {
-                throw Failure.malformed
-            }
-            return title.isEmpty
-                ? children
-                : [.init(title: title, note: topic.note, children: children)]
-        }
-
-        let visibleRoots = try roots.flatMap {
-            try visible($0, depth: 0)
-        }
-        guard visited.count == topics.count, !visibleRoots.isEmpty else {
+    private static func collectVisibleNextTopics(
+        _ id: String,
+        depth: Int,
+        topics: [String: NextTopic],
+        visited: inout Set<String>
+    ) throws -> [VisibleNextTopic] {
+        guard depth <= 64 else { throw Failure.tooDeep }
+        guard visited.insert(id).inserted,
+              let topic = topics[id] else {
             throw Failure.malformed
         }
 
-        var lines: [String] = []
-
-        func emit(_ topics: [VisibleNextTopic], depth: Int) {
-            for topic in topics {
-                let indent = String(repeating: "  ", count: depth)
-                lines.append(indent + "- " + escape(topic.title))
-                if let note = topic.note {
-                    lines.append(indent + "  > " + escape(note))
-                }
-                emit(topic.children, depth: depth + 1)
-            }
+        let children = try topic.children.flatMap {
+            try collectVisibleNextTopics($0, depth: depth + 1, topics: topics, visited: &visited)
         }
+        let title = topic.title
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
 
+        guard !title.isEmpty || topic.note == nil else {
+            throw Failure.malformed
+        }
+        return title.isEmpty
+            ? children
+            : [.init(title: title, note: topic.note, children: children)]
+    }
+
+    private static func emitVisibleNextTopics(
+        _ topics: [VisibleNextTopic],
+        depth: Int,
+        into lines: inout [String]
+    ) {
+        for topic in topics {
+            let indent = String(repeating: "  ", count: depth)
+            lines.append(indent + "- " + escape(topic.title))
+            if let note = topic.note {
+                lines.append(indent + "  > " + escape(note))
+            }
+            emitVisibleNextTopics(topic.children, depth: depth + 1, into: &lines)
+        }
+    }
+
+    private static func formatNextMarkdown(
+        visibleRoots: [VisibleNextTopic],
+        url: URL
+    ) -> String {
+        var lines: [String] = []
         if visibleRoots.count == 1 {
             lines.append("# " + escape(visibleRoots[0].title))
             if let note = visibleRoots[0].note {
                 lines.append("> " + escape(note))
             }
-            emit(visibleRoots[0].children, depth: 0)
+            emitVisibleNextTopics(visibleRoots[0].children, depth: 0, into: &lines)
         } else {
             let title = url.deletingPathExtension().lastPathComponent
                 .replacingOccurrences(of: "-", with: " ")
                 .replacingOccurrences(of: "_", with: " ")
             lines.append("# " + escape(title))
-            emit(visibleRoots, depth: 0)
+            emitVisibleNextTopics(visibleRoots, depth: 0, into: &lines)
         }
-
         return lines.joined(separator: "\n") + "\n"
     }
 

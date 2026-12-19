@@ -329,196 +329,229 @@ public enum LeafspanMarkdownHTMLExporter {
         var i = 0
 
         while i < lines.count {
-            let line = lines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty {
                 i += 1
                 continue
             }
 
-            // Fenced code / Mermaid / Math blocks
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let fenceChar = trimmed.hasPrefix("```") ? "```" : "~~~"
-                let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                var codeLines: [String] = []
-                i += 1
-                while i < lines.count {
-                    if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fenceChar) {
-                        i += 1
-                        break
-                    }
-                    codeLines.append(lines[i])
-                    i += 1
-                }
-                let code = codeLines.joined(separator: "\n")
-                if let richKind = LeafspanRichBlockKind.detect(language: lang) {
-                    switch richKind {
-                    case .mermaid:
-                        hasMermaid = true
-                        out.append("<div class=\"leafspan-mermaid\" data-source=\"\(escapeAttribute(code))\">\(escapeHTML(code))</div>")
-                    case .math:
-                        hasMath = true
-                        out.append("<div class=\"leafspan-math-block\" data-math=\"\(escapeAttribute(code))\">\(escapeHTML(code))</div>")
-                    }
-                } else {
-                    let cls = lang.isEmpty ? "" : " class=\"language-\(escapeAttribute(lang))\""
-                    out.append("<pre><code\(cls)>\(escapeHTML(code))</code></pre>")
-                }
-                continue
-            }
-
-            // Display math block: $$ ... $$
-            if trimmed.hasPrefix("$$") {
+                out.append(consumeFencedBlock(lines: lines, index: &i, trimmed: trimmed, hasMath: &hasMath, hasMermaid: &hasMermaid))
+            } else if trimmed.hasPrefix("$$") {
                 hasMath = true
-                if trimmed.count > 4 && trimmed.hasSuffix("$$") {
-                    let expr = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
-                    out.append("<div class=\"leafspan-math-block\" data-math=\"\(escapeAttribute(expr))\">\(escapeHTML(expr))</div>")
-                    i += 1
-                    continue
-                }
-                var mathLines: [String] = []
-                let afterOpen = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                if !afterOpen.isEmpty { mathLines.append(afterOpen) }
-                i += 1
-                while i < lines.count {
-                    let cur = lines[i].trimmingCharacters(in: .whitespaces)
-                    if cur.hasSuffix("$$") {
-                        let beforeClose = String(cur.dropLast(2)).trimmingCharacters(in: .whitespaces)
-                        if !beforeClose.isEmpty { mathLines.append(beforeClose) }
-                        i += 1
-                        break
-                    }
-                    mathLines.append(lines[i])
-                    i += 1
-                }
-                let expr = mathLines.joined(separator: "\n")
-                out.append("<div class=\"leafspan-math-block\" data-math=\"\(escapeAttribute(expr))\">\(escapeHTML(expr))</div>")
-                continue
-            }
-
-            // ATX Headings
-            if let heading = parseHeading(trimmed) {
+                out.append(consumeDisplayMathBlock(lines: lines, index: &i, trimmed: trimmed))
+            } else if let heading = parseHeading(trimmed) {
                 let inline = renderInline(heading.text, references: references, baseURL: baseURL)
                 if inline.hasMath { hasMath = true }
                 out.append("<h\(heading.level)>\(inline.html)</h\(heading.level)>")
                 i += 1
-                continue
-            }
-
-            // Horizontal Rule
-            if trimmed.range(of: #"^(\*{3,}|-{3,}|_{3,})$"#, options: .regularExpression) != nil {
+            } else if trimmed.range(of: #"^(\*{3,}|-{3,}|_{3,})$"#, options: .regularExpression) != nil {
                 out.append("<hr>")
                 i += 1
-                continue
+            } else if trimmed.hasPrefix(">") {
+                out.append(consumeBlockquote(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath, hasMermaid: &hasMermaid))
+            } else if trimmed.contains("|"), i + 1 < lines.count, isTableSeparator(lines[i + 1]) {
+                out.append(consumeGFMTable(lines: lines, index: &i, headerLine: trimmed, references: references, baseURL: baseURL, hasMath: &hasMath))
+            } else if isUnorderedListLine(trimmed) {
+                out.append(consumeUnorderedList(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath))
+            } else if isOrderedListLine(trimmed) {
+                out.append(consumeOrderedList(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath))
+            } else {
+                out.append(consumeParagraph(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath))
             }
-
-            // Blockquote
-            if trimmed.hasPrefix(">") {
-                var quoteLines: [String] = []
-                while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
-                    var content = lines[i].trimmingCharacters(in: .whitespaces)
-                    content = String(content.dropFirst())
-                    if content.hasPrefix(" ") { content = String(content.dropFirst()) }
-                    quoteLines.append(content)
-                    i += 1
-                }
-                let inner = renderBlocks(quoteLines.joined(separator: "\n"), references: references, baseURL: baseURL)
-                if inner.hasMath { hasMath = true }
-                if inner.hasMermaid { hasMermaid = true }
-                out.append("<blockquote>\(inner.html)</blockquote>")
-                continue
-            }
-
-            // GFM Table
-            if trimmed.contains("|"),
-               i + 1 < lines.count,
-               isTableSeparator(lines[i + 1]) {
-                let headerCells = splitTableRow(trimmed)
-                i += 2
-                var bodyRows: [[String]] = []
-                while i < lines.count {
-                    let rowTrim = lines[i].trimmingCharacters(in: .whitespaces)
-                    guard !rowTrim.isEmpty && rowTrim.contains("|") else { break }
-                    bodyRows.append(splitTableRow(rowTrim))
-                    i += 1
-                }
-                var tableHTML = "<table><thead><tr>"
-                for cell in headerCells {
-                    let r = renderInline(cell, references: references, baseURL: baseURL)
-                    if r.hasMath { hasMath = true }
-                    tableHTML += "<th>\(r.html)</th>"
-                }
-                tableHTML += "</tr></thead><tbody>"
-                for row in bodyRows {
-                    tableHTML += "<tr>"
-                    for colIdx in 0..<max(headerCells.count, row.count) {
-                        let cell = colIdx < row.count ? row[colIdx] : ""
-                        let r = renderInline(cell, references: references, baseURL: baseURL)
-                        if r.hasMath { hasMath = true }
-                        tableHTML += "<td>\(r.html)</td>"
-                    }
-                    tableHTML += "</tr>"
-                }
-                tableHTML += "</tbody></table>"
-                out.append(tableHTML)
-                continue
-            }
-
-            // Unordered / Task List
-            if isUnorderedListLine(trimmed) {
-                var itemsHTML: [String] = []
-                while i < lines.count && isUnorderedListLine(lines[i].trimmingCharacters(in: .whitespaces)) {
-                    let itemText = stripUnorderedListPrefix(lines[i].trimmingCharacters(in: .whitespaces))
-                    if itemText.hasPrefix("[ ] ") || itemText.hasPrefix("[x] ") || itemText.hasPrefix("[X] ") {
-                        let checked = itemText.hasPrefix("[x] ") || itemText.hasPrefix("[X] ")
-                        let body = String(itemText.dropFirst(4))
-                        let r = renderInline(body, references: references, baseURL: baseURL)
-                        if r.hasMath { hasMath = true }
-                        itemsHTML.append("<li class=\"task-item\"><input type=\"checkbox\" disabled\(checked ? " checked" : "")>\(r.html)</li>")
-                    } else {
-                        let r = renderInline(itemText, references: references, baseURL: baseURL)
-                        if r.hasMath { hasMath = true }
-                        itemsHTML.append("<li>\(r.html)</li>")
-                    }
-                    i += 1
-                }
-                out.append("<ul>\(itemsHTML.joined())</ul>")
-                continue
-            }
-
-            // Ordered List
-            if isOrderedListLine(trimmed) {
-                var itemsHTML: [String] = []
-                while i < lines.count && isOrderedListLine(lines[i].trimmingCharacters(in: .whitespaces)) {
-                    let itemText = stripOrderedListPrefix(lines[i].trimmingCharacters(in: .whitespaces))
-                    let r = renderInline(itemText, references: references, baseURL: baseURL)
-                    if r.hasMath { hasMath = true }
-                    itemsHTML.append("<li>\(r.html)</li>")
-                    i += 1
-                }
-                out.append("<ol>\(itemsHTML.joined())</ol>")
-                continue
-            }
-
-            // Paragraph
-            var paraLines: [String] = []
-            while i < lines.count {
-                let cur = lines[i].trimmingCharacters(in: .whitespaces)
-                if cur.isEmpty || cur.hasPrefix("```") || cur.hasPrefix("~~~") || cur.hasPrefix("$$")
-                    || cur.hasPrefix(">") || parseHeading(cur) != nil
-                    || isUnorderedListLine(cur) || isOrderedListLine(cur) {
-                    break
-                }
-                paraLines.append(cur)
-                i += 1
-            }
-            let r = renderInline(paraLines.joined(separator: " "), references: references, baseURL: baseURL)
-            if r.hasMath { hasMath = true }
-            out.append("<p>\(r.html)</p>")
         }
 
         return BlockRenderResult(html: out.joined(separator: "\n"), hasMath: hasMath, hasMermaid: hasMermaid)
+    }
+
+    private static func consumeFencedBlock(
+        lines: [String],
+        index i: inout Int,
+        trimmed: String,
+        hasMath: inout Bool,
+        hasMermaid: inout Bool
+    ) -> String {
+        let fenceChar = trimmed.hasPrefix("```") ? "```" : "~~~"
+        let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+        var codeLines: [String] = []
+        i += 1
+        while i < lines.count {
+            if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fenceChar) {
+                i += 1
+                break
+            }
+            codeLines.append(lines[i])
+            i += 1
+        }
+        let code = codeLines.joined(separator: "\n")
+        if let richKind = LeafspanRichBlockKind.detect(language: lang) {
+            switch richKind {
+            case .mermaid:
+                hasMermaid = true
+                return "<div class=\"leafspan-mermaid\" data-source=\"\(escapeAttribute(code))\">\(escapeHTML(code))</div>"
+            case .math:
+                hasMath = true
+                return "<div class=\"leafspan-math-block\" data-math=\"\(escapeAttribute(code))\">\(escapeHTML(code))</div>"
+            }
+        }
+        let cls = lang.isEmpty ? "" : " class=\"language-\(escapeAttribute(lang))\""
+        return "<pre><code\(cls)>\(escapeHTML(code))</code></pre>"
+    }
+
+    private static func consumeDisplayMathBlock(
+        lines: [String],
+        index i: inout Int,
+        trimmed: String
+    ) -> String {
+        if trimmed.count > 4 && trimmed.hasSuffix("$$") {
+            let expr = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
+            i += 1
+            return "<div class=\"leafspan-math-block\" data-math=\"\(escapeAttribute(expr))\">\(escapeHTML(expr))</div>"
+        }
+        var mathLines: [String] = []
+        let afterOpen = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        if !afterOpen.isEmpty { mathLines.append(afterOpen) }
+        i += 1
+        while i < lines.count {
+            let cur = lines[i].trimmingCharacters(in: .whitespaces)
+            if cur.hasSuffix("$$") {
+                let beforeClose = String(cur.dropLast(2)).trimmingCharacters(in: .whitespaces)
+                if !beforeClose.isEmpty { mathLines.append(beforeClose) }
+                i += 1
+                break
+            }
+            mathLines.append(lines[i])
+            i += 1
+        }
+        let expr = mathLines.joined(separator: "\n")
+        return "<div class=\"leafspan-math-block\" data-math=\"\(escapeAttribute(expr))\">\(escapeHTML(expr))</div>"
+    }
+
+    private static func consumeBlockquote(
+        lines: [String],
+        index i: inout Int,
+        references: [String: String],
+        baseURL: URL?,
+        hasMath: inout Bool,
+        hasMermaid: inout Bool
+    ) -> String {
+        var quoteLines: [String] = []
+        while i < lines.count && lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+            var content = lines[i].trimmingCharacters(in: .whitespaces)
+            content = String(content.dropFirst())
+            if content.hasPrefix(" ") { content = String(content.dropFirst()) }
+            quoteLines.append(content)
+            i += 1
+        }
+        let inner = renderBlocks(quoteLines.joined(separator: "\n"), references: references, baseURL: baseURL)
+        if inner.hasMath { hasMath = true }
+        if inner.hasMermaid { hasMermaid = true }
+        return "<blockquote>\(inner.html)</blockquote>"
+    }
+
+    private static func consumeGFMTable(
+        lines: [String],
+        index i: inout Int,
+        headerLine: String,
+        references: [String: String],
+        baseURL: URL?,
+        hasMath: inout Bool
+    ) -> String {
+        let headerCells = splitTableRow(headerLine)
+        i += 2
+        var bodyRows: [[String]] = []
+        while i < lines.count {
+            let rowTrim = lines[i].trimmingCharacters(in: .whitespaces)
+            guard !rowTrim.isEmpty && rowTrim.contains("|") else { break }
+            bodyRows.append(splitTableRow(rowTrim))
+            i += 1
+        }
+        var tableHTML = "<table><thead><tr>"
+        for cell in headerCells {
+            let r = renderInline(cell, references: references, baseURL: baseURL)
+            if r.hasMath { hasMath = true }
+            tableHTML += "<th>\(r.html)</th>"
+        }
+        tableHTML += "</tr></thead><tbody>"
+        for row in bodyRows {
+            tableHTML += "<tr>"
+            for colIdx in 0..<max(headerCells.count, row.count) {
+                let cell = colIdx < row.count ? row[colIdx] : ""
+                let r = renderInline(cell, references: references, baseURL: baseURL)
+                if r.hasMath { hasMath = true }
+                tableHTML += "<td>\(r.html)</td>"
+            }
+            tableHTML += "</tr>"
+        }
+        tableHTML += "</tbody></table>"
+        return tableHTML
+    }
+
+    private static func consumeUnorderedList(
+        lines: [String],
+        index i: inout Int,
+        references: [String: String],
+        baseURL: URL?,
+        hasMath: inout Bool
+    ) -> String {
+        var itemsHTML: [String] = []
+        while i < lines.count && isUnorderedListLine(lines[i].trimmingCharacters(in: .whitespaces)) {
+            let itemText = stripUnorderedListPrefix(lines[i].trimmingCharacters(in: .whitespaces))
+            if itemText.hasPrefix("[ ] ") || itemText.hasPrefix("[x] ") || itemText.hasPrefix("[X] ") {
+                let checked = itemText.hasPrefix("[x] ") || itemText.hasPrefix("[X] ")
+                let body = String(itemText.dropFirst(4))
+                let r = renderInline(body, references: references, baseURL: baseURL)
+                if r.hasMath { hasMath = true }
+                itemsHTML.append("<li class=\"task-item\"><input type=\"checkbox\" disabled\(checked ? " checked" : "")>\(r.html)</li>")
+            } else {
+                let r = renderInline(itemText, references: references, baseURL: baseURL)
+                if r.hasMath { hasMath = true }
+                itemsHTML.append("<li>\(r.html)</li>")
+            }
+            i += 1
+        }
+        return "<ul>\(itemsHTML.joined())</ul>"
+    }
+
+    private static func consumeOrderedList(
+        lines: [String],
+        index i: inout Int,
+        references: [String: String],
+        baseURL: URL?,
+        hasMath: inout Bool
+    ) -> String {
+        var itemsHTML: [String] = []
+        while i < lines.count && isOrderedListLine(lines[i].trimmingCharacters(in: .whitespaces)) {
+            let itemText = stripOrderedListPrefix(lines[i].trimmingCharacters(in: .whitespaces))
+            let r = renderInline(itemText, references: references, baseURL: baseURL)
+            if r.hasMath { hasMath = true }
+            itemsHTML.append("<li>\(r.html)</li>")
+            i += 1
+        }
+        return "<ol>\(itemsHTML.joined())</ol>"
+    }
+
+    private static func consumeParagraph(
+        lines: [String],
+        index i: inout Int,
+        references: [String: String],
+        baseURL: URL?,
+        hasMath: inout Bool
+    ) -> String {
+        var paraLines: [String] = []
+        while i < lines.count {
+            let cur = lines[i].trimmingCharacters(in: .whitespaces)
+            if cur.isEmpty || cur.hasPrefix("```") || cur.hasPrefix("~~~") || cur.hasPrefix("$$")
+                || cur.hasPrefix(">") || parseHeading(cur) != nil
+                || isUnorderedListLine(cur) || isOrderedListLine(cur) {
+                break
+            }
+            paraLines.append(cur)
+            i += 1
+        }
+        let r = renderInline(paraLines.joined(separator: " "), references: references, baseURL: baseURL)
+        if r.hasMath { hasMath = true }
+        return "<p>\(r.html)</p>"
     }
 
     // MARK: - Inline Renderer
