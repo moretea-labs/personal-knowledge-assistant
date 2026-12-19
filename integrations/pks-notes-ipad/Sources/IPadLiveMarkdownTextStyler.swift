@@ -379,13 +379,34 @@ enum IPadLiveMarkdownStyler {
         }
     }
 
+    private static let calloutTipColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.systemGreen
+            : UIColor(red: 0.08, green: 0.48, blue: 0.23, alpha: 1)
+    }
+    private static let calloutImportantColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.systemPurple
+            : UIColor(red: 0.43, green: 0.24, blue: 0.66, alpha: 1)
+    }
+    private static let calloutWarningColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.systemOrange
+            : UIColor(red: 0.70, green: 0.37, blue: 0.00, alpha: 1)
+    }
+    private static let calloutCautionColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.systemRed
+            : UIColor(red: 0.71, green: 0.14, blue: 0.09, alpha: 1)
+    }
+
     private static func calloutTint(for kind: LeafspanCalloutKind, theme: IPadLiveMarkdownTheme) -> UIColor {
         switch kind {
         case .note: return theme.accentColor
-        case .tip: return UIColor.systemGreen
-        case .important: return UIColor.systemPurple
-        case .warning: return UIColor.systemOrange
-        case .caution: return UIColor.systemRed
+        case .tip: return calloutTipColor
+        case .important: return calloutImportantColor
+        case .warning: return calloutWarningColor
+        case .caution: return calloutCautionColor
         }
     }
 

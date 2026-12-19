@@ -273,6 +273,7 @@ private struct LiveMarkdownTagCapsuleBar: View {
                     .background(Capsule().fill(accentColor.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
+                .disabled(onTap == nil)
 
                 ForEach(frontmatter.tags, id: \.self) { tag in
                     Button {
@@ -286,6 +287,7 @@ private struct LiveMarkdownTagCapsuleBar: View {
                             .background(Capsule().fill(surfaceColor))
                     }
                     .buttonStyle(.plain)
+                    .disabled(onTap == nil)
                 }
             }
             .padding(.bottom, 8)

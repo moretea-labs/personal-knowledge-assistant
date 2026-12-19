@@ -377,13 +377,34 @@ enum MacLiveMarkdownStyler {
         }
     }
 
+    private static let calloutTipColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemGreen
+            : NSColor(calibratedRed: 0.08, green: 0.48, blue: 0.23, alpha: 1)
+    }
+    private static let calloutImportantColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemPurple
+            : NSColor(calibratedRed: 0.43, green: 0.24, blue: 0.66, alpha: 1)
+    }
+    private static let calloutWarningColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemOrange
+            : NSColor(calibratedRed: 0.70, green: 0.37, blue: 0.00, alpha: 1)
+    }
+    private static let calloutCautionColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemRed
+            : NSColor(calibratedRed: 0.71, green: 0.14, blue: 0.09, alpha: 1)
+    }
+
     private static func calloutTint(for kind: LeafspanCalloutKind, theme: LeafspanLiveMarkdownTheme) -> NSColor {
         switch kind {
         case .note: return theme.accentColor
-        case .tip: return NSColor.systemGreen
-        case .important: return NSColor.systemPurple
-        case .warning: return NSColor.systemOrange
-        case .caution: return NSColor.systemRed
+        case .tip: return calloutTipColor
+        case .important: return calloutImportantColor
+        case .warning: return calloutWarningColor
+        case .caution: return calloutCautionColor
         }
     }
 
