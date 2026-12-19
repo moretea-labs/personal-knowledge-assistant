@@ -222,6 +222,37 @@ const after = `${"https://example.com"}`; spawnSync("pwd");
             ],
         )
 
+    def test_swift_single_line_raw_string_with_quotes_not_treated_as_multiline(self) -> None:
+        src = '''
+struct DemoView: View {
+    func fallback() -> String {
+        return #""""#
+    }
+    var body: some View {
+        Text("Hi").animation(.default)
+    }
+}
+'''
+        findings = self._scan_text(src)
+        self.assertEqual([(f[0], f[1]) for f in findings], [("UNBOUNDED_ANIMATION_MODIFIER", 7)])
+
+    def test_ts_regex_literal_with_quotes_does_not_swallow_following_code(self) -> None:
+        ts_src = """
+const cleaned = s.replace(/[\\\\/:*?"<>|]/g, "-"); execSync("ls");
+const ratio = total / count; const after = "ok"; spawnSync("pwd");
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "regex.ts"
+            p.write_text(ts_src, encoding="utf-8")
+            findings = scan_ts(p)
+        self.assertEqual(
+            [(f[0], f[1]) for f in findings],
+            [
+                ("SYNC_CHILD_PROCESS_IN_RUNTIME", 2),
+                ("SYNC_CHILD_PROCESS_IN_RUNTIME", 3),
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,6 +92,39 @@ class SpanRecord:
     complexity: int = 1
 
 
+def _is_swift_multiline_opener(text: str, after_triple_quote: int) -> bool:
+    """Swift multiline strings (`\"\"\"` / `#\"\"\"`) must be followed only by whitespace before newline."""
+    n = len(text)
+    j = after_triple_quote
+    while j < n and text[j] in (" ", "\t", "\r"):
+        j += 1
+    return j == n or text[j] == "\n"
+
+
+def _match_rust_char_literal(text: str, i: int) -> int | None:
+    """Return index past closing `'` if `text[i]` starts a Rust char literal, else None."""
+    n = len(text)
+    if i + 2 >= n or text[i] != "'":
+        return None
+    if text[i + 1] == "\\":
+        j = i + 2
+        if j >= n:
+            return None
+        if text[j] == "u" and j + 1 < n and text[j + 1] == "{":
+            close_brace = text.find("}", j + 2)
+            if close_brace != -1 and close_brace + 1 < n and text[close_brace + 1] == "'":
+                return close_brace + 2
+            return None
+        if text[j] == "x" and j + 3 < n and text[j + 3] == "'":
+            return j + 4
+        if j + 1 < n and text[j + 1] == "'":
+            return j + 2
+        return None
+    if text[i + 1] not in ("'", "\n") and text[i + 2] == "'":
+        return i + 3
+    return None
+
+
 def strip_comments_and_strings(text: str, lang: str) -> list[str]:
     """Return per-line sanitized code (strings & comments replaced by spaces), preserving line count."""
     n = len(text)
@@ -99,9 +132,11 @@ def strip_comments_and_strings(text: str, lang: str) -> list[str]:
     out: list[str] = []
     block_depth = 0
     in_line_comment = False
-    in_string = False
-    in_multiline_string = False
-    raw_hashes = 0
+    # Swift stack frames: ["string", is_multiline: bool, hashes: int] | ["interp", paren_depth: int]
+    swift_stack: list[list[Any]] = []
+    rust_in_string = False
+    rust_is_raw = False
+    rust_raw_hashes = 0
 
     while i < n:
         ch = text[i]
@@ -131,41 +166,74 @@ def strip_comments_and_strings(text: str, lang: str) -> list[str]:
             i += 1
             continue
 
-        if in_multiline_string:
-            if text[i : i + 3] == '"""':
-                end_pos = i + 3
-                if raw_hashes > 0 and text[end_pos : end_pos + raw_hashes] == "#" * raw_hashes:
-                    out.append(" " * (3 + raw_hashes))
-                    i = end_pos + raw_hashes
-                    in_multiline_string = False
-                    raw_hashes = 0
+        if lang == "swift" and swift_stack and swift_stack[-1][0] == "string":
+            _, is_multiline, hashes = swift_stack[-1]
+            if ch == "\n":
+                if not is_multiline:
+                    while swift_stack and swift_stack[-1][0] == "string" and not swift_stack[-1][1]:
+                        swift_stack.pop()
+                out.append("\n")
+                i += 1
+                continue
+            if ch == "\\" and (
+                hashes == 0 or text[i + 1 : i + 1 + hashes] == "#" * hashes
+            ):
+                after_esc = i + 1 + hashes
+                if after_esc < n and text[after_esc] == "(":
+                    out.append(" " * (1 + hashes))
+                    out.append("(")
+                    swift_stack.append(["interp", 1])
+                    i = after_esc + 1
                     continue
-                if raw_hashes == 0:
-                    out.append("   ")
-                    i += 3
-                    in_multiline_string = False
+                if after_esc < n and text[after_esc] == "\n":
+                    out.append(" " * (1 + hashes))
+                    out.append("\n")
+                    i = after_esc + 1
                     continue
-            out.append("\n" if ch == "\n" else " ")
+                advance = min(n, after_esc + 1)
+                out.append(" " * (advance - i))
+                i = advance
+                continue
+            if is_multiline:
+                if text[i : i + 3] == '"""' and (
+                    hashes == 0 or text[i + 3 : i + 3 + hashes] == "#" * hashes
+                ):
+                    end_len = 3 + hashes
+                    out.append(" " * end_len)
+                    swift_stack.pop()
+                    i += end_len
+                    continue
+            else:
+                if ch == '"' and (
+                    hashes == 0 or text[i + 1 : i + 1 + hashes] == "#" * hashes
+                ):
+                    end_len = 1 + hashes
+                    out.append(" " * end_len)
+                    swift_stack.pop()
+                    i += end_len
+                    continue
+            out.append(" ")
             i += 1
             continue
 
-        if in_string:
-            if ch == "\\" and i + 1 < n:
-                out.append(" " if text[i + 1] != "\n" else "\n")
+        if lang == "rust" and rust_in_string:
+            if not rust_is_raw and ch == "\\" and i + 1 < n:
                 out.append(" ")
+                out.append("\n" if text[i + 1] == "\n" else " ")
                 i += 2
                 continue
             if ch == '"':
-                if raw_hashes == 0:
-                    in_string = False
+                if not rust_is_raw:
+                    rust_in_string = False
                     out.append(" ")
                     i += 1
                     continue
-                if text[i + 1 : i + 1 + raw_hashes] == "#" * raw_hashes:
-                    in_string = False
-                    out.append(" " * (1 + raw_hashes))
-                    i += 1 + raw_hashes
-                    raw_hashes = 0
+                if rust_raw_hashes == 0 or text[i + 1 : i + 1 + rust_raw_hashes] == "#" * rust_raw_hashes:
+                    rust_in_string = False
+                    rust_is_raw = False
+                    out.append(" " * (1 + rust_raw_hashes))
+                    i += 1 + rust_raw_hashes
+                    rust_raw_hashes = 0
                     continue
             out.append("\n" if ch == "\n" else " ")
             i += 1
@@ -189,43 +257,65 @@ def strip_comments_and_strings(text: str, lang: str) -> list[str]:
             while i + h < n and text[i + h] == "#":
                 h += 1
             if i + h < n and text[i + h] == '"':
-                if text[i + h : i + h + 3] == '"""':
-                    in_multiline_string = True
-                    raw_hashes = h
+                if (
+                    text[i + h : i + h + 3] == '"""'
+                    and _is_swift_multiline_opener(text, i + h + 3)
+                ):
+                    swift_stack.append(["string", True, h])
                     out.append(" " * (h + 3))
                     i += h + 3
                     continue
-                in_string = True
-                raw_hashes = h
+                swift_stack.append(["string", False, h])
                 out.append(" " * (h + 1))
                 i += h + 1
                 continue
 
-        # Rust raw strings r#"..."#
-        if lang == "rust" and ch == "r":
-            j = i + 1
+        # Rust raw strings r#"..."# / br#"..."#
+        if lang == "rust" and (ch == "r" or (ch == "b" and nxt == "r")):
+            r_pos = i + 1 if ch == "b" else i
+            j = r_pos + 1
             while j < n and text[j] == "#":
                 j += 1
             if j < n and text[j] == '"':
-                raw_hashes = j - (i + 1)
-                in_string = True
+                rust_raw_hashes = j - (r_pos + 1)
+                rust_in_string = True
+                rust_is_raw = True
                 out.append(" " * (j - i + 1))
                 i = j + 1
                 continue
 
-        if lang == "swift" and text[i : i + 3] == '"""':
-            in_multiline_string = True
-            raw_hashes = 0
+        # Rust char literals ('x', '\'', '"', '\u{...}')
+        if lang == "rust" and ch == "'":
+            char_end = _match_rust_char_literal(text, i)
+            if char_end is not None:
+                out.append(" " * (char_end - i))
+                i = char_end
+                continue
+
+        if lang == "swift" and text[i : i + 3] == '"""' and _is_swift_multiline_opener(text, i + 3):
+            swift_stack.append(["string", True, 0])
             out.append("   ")
             i += 3
             continue
 
         if ch == '"':
-            in_string = True
-            raw_hashes = 0
+            if lang == "swift":
+                swift_stack.append(["string", False, 0])
+            else:
+                rust_in_string = True
+                rust_is_raw = False
+                rust_raw_hashes = 0
             out.append(" ")
             i += 1
             continue
+
+        if lang == "swift" and swift_stack and swift_stack[-1][0] == "interp":
+            if ch == "(":
+                swift_stack[-1][1] += 1
+            elif ch == ")":
+                swift_stack[-1][1] -= 1
+                if swift_stack[-1][1] == 0:
+                    swift_stack.pop()
 
         out.append(ch)
         i += 1

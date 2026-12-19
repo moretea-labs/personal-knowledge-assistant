@@ -128,7 +128,10 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                 while col + h < n and raw[col + h] == "#":
                     h += 1
                 if col + h < n and raw[col + h] == '"':
-                    if raw[col + h : col + h + 3] == '"""':
+                    if (
+                        raw[col + h : col + h + 3] == '"""'
+                        and raw[col + h + 3 :].strip() == ""
+                    ):
                         stack.append(["string", True, h])
                         for k in range(h + 3):
                             buf[col + k] = raw[col + k]
@@ -139,7 +142,7 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                         buf[col + k] = raw[col + k]
                     col += h + 1
                     continue
-            if nxt3 == '"""':
+            if nxt3 == '"""' and raw[col + 3 :].strip() == "":
                 stack.append(["string", True, 0])
                 buf[col] = '"'
                 buf[col + 1] = '"'
@@ -170,8 +173,52 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
     return out_lines
 
 
+_TS_REGEX_PRECEDING_KEYWORDS = frozenset(
+    {
+        "return",
+        "case",
+        "throw",
+        "in",
+        "of",
+        "typeof",
+        "void",
+        "delete",
+        "yield",
+        "await",
+        "new",
+        "else",
+        "do",
+    }
+)
+
+
+def _find_ts_regex_end(raw: str, start_col: int) -> int | None:
+    """Return index of closing `/` for a single-line JS/TS regex literal starting at `start_col`."""
+    n = len(raw)
+    col = start_col + 1
+    in_char_class = False
+    while col < n:
+        ch = raw[col]
+        if ch == "\\":
+            col += 2
+            continue
+        if in_char_class:
+            if ch == "]":
+                in_char_class = False
+            col += 1
+            continue
+        if ch == "[":
+            in_char_class = True
+            col += 1
+            continue
+        if ch == "/":
+            return col
+        col += 1
+    return None
+
+
 def sanitize_ts_lines(lines: list[str]) -> list[str]:
-    """Blank out TypeScript comments (// and /* ... */) and string/template contents with spaces.
+    """Blank out TypeScript comments (// and /* ... */), regex bodies, and string/template contents.
 
     Preserves live code inside template interpolations (${...}) as well as exact line count and
     1-to-1 column offsets.
@@ -180,6 +227,7 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
     in_block_comment = False
     # Stack frames: ["template"] | ["interp", brace_depth: int]
     stack: list[list] = []
+    can_start_regex = True
 
     for raw in lines:
         n = len(raw)
@@ -212,6 +260,7 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                 if ch == quote:
                     quote = ""
                     buf[col] = ch
+                    can_start_regex = False
                     col += 1
                     continue
                 col += 1
@@ -224,11 +273,13 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                 if ch == "$" and nxt == "{":
                     buf[col + 1] = "{"
                     stack.append(["interp", 1])
+                    can_start_regex = True
                     col += 2
                     continue
                 if ch == "`":
                     stack.pop()
                     buf[col] = "`"
+                    can_start_regex = False
                     col += 1
                     continue
                 col += 1
@@ -240,6 +291,14 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                 in_block_comment = True
                 col += 2
                 continue
+            if ch == "/" and can_start_regex:
+                regex_end = _find_ts_regex_end(raw, col)
+                if regex_end is not None:
+                    buf[col] = "/"
+                    buf[regex_end] = "/"
+                    can_start_regex = False
+                    col = regex_end + 1
+                    continue
             if ch in ('"', "'"):
                 quote = ch
                 buf[col] = ch
@@ -258,6 +317,23 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                     stack[-1][1] -= 1
                     if stack[-1][1] == 0:
                         stack.pop()
+
+            if ch.isalpha() or ch in ("_", "$"):
+                end = col + 1
+                while end < n and (raw[end].isalnum() or raw[end] in ("_", "$")):
+                    end += 1
+                word = raw[col:end]
+                for k in range(col, end):
+                    buf[k] = raw[k]
+                can_start_regex = word in _TS_REGEX_PRECEDING_KEYWORDS
+                col = end
+                continue
+
+            if not ch.isspace():
+                if ch in ")]" or ch.isdigit():
+                    can_start_regex = False
+                elif ch in "([{,;: =?!&|^~+-*%<>":
+                    can_start_regex = True
 
             buf[col] = ch
             col += 1

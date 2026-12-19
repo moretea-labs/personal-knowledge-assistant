@@ -86,6 +86,34 @@ class ArchitectureRatchetTests(unittest.TestCase):
         self.assertFalse(passed2)
         self.assertTrue(any("[FILE REGRESSED]" in e for e in errors2))
 
+    def test_strip_swift_raw_single_line_quotes_and_interpolations(self) -> None:
+        src = (
+            'func fallback() -> String {\n'
+            '    return #""""#\n'
+            '}\n'
+            'func interp(_ flag: Bool) -> String {\n'
+            '    return "val=\\(flag ? "a{" : "b}")"\n'
+            '}\n'
+        )
+        lines = strip_comments_and_strings(src, "swift")
+        joined = "\n".join(lines)
+        self.assertEqual(joined.count("{"), 2)
+        self.assertEqual(joined.count("}"), 2)
+        self.assertIn("func interp", lines[3])
+
+    def test_strip_rust_raw_strings_and_char_literals(self) -> None:
+        src = (
+            'fn parse(c: char) -> bool {\n'
+            '    let s = r#"trailing\\"#;\n'
+            '    c == \'"\' || c == \'{\'\n'
+            '}\n'
+        )
+        lines = strip_comments_and_strings(src, "rust")
+        joined = "\n".join(lines)
+        self.assertEqual(joined.count("{"), 1)
+        self.assertEqual(joined.count("}"), 1)
+        self.assertIn("fn parse", lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()
