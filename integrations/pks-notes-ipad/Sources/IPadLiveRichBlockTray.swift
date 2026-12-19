@@ -298,51 +298,50 @@ private struct IPadLiveInlineTableView: View {
     let theme: IPadActiveTheme
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, header in
-                        Text(Self.displayCellText(header))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(theme.ink)
-                            .frame(minWidth: 100, maxWidth: .infinity, alignment: liveTableAlignment(for: colIdx, in: table))
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(theme.canvas.opacity(0.6))
-
-                Divider()
-
-                ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
-                    HStack(spacing: 12) {
-                        ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
-                            let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
-                            Text(Self.displayCellText(cell))
-                                .font(.system(size: 13))
-                                .foregroundStyle(theme.ink.opacity(0.86))
-                                .frame(minWidth: 100, maxWidth: .infinity, alignment: liveTableAlignment(for: colIdx, in: table))
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(rowIdx % 2 == 1 ? theme.canvas.opacity(0.32) : Color.clear)
-                }
+        if table.headers.count <= 5 {
+            tableContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                tableContent
+                    .frame(minWidth: CGFloat(table.headers.count) * 116, alignment: .leading)
             }
-            .frame(minWidth: 520, maxWidth: .infinity, alignment: .leading)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
         }
     }
 
-    private static let linkDisplayRegex = try? NSRegularExpression(
-        pattern: #"\[([^\]\n]+)\](?:\(([^)\n]+)\)|\[[^\]\n]*\])"#
-    )
+    private var tableContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, header in
+                    Text(LeafspanLiveMarkdownTable.displayCellText(header))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.ink)
+                        .frame(minWidth: 72, maxWidth: .infinity, alignment: liveTableAlignment(for: colIdx, in: table))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(theme.canvas.opacity(0.6))
 
-    private static func displayCellText(_ raw: String) -> String {
-        guard raw.contains("["), let regex = Self.linkDisplayRegex else { return raw }
-        let range = NSRange(location: 0, length: (raw as NSString).length)
-        return regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "$1")
+            Divider()
+
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
+                HStack(spacing: 12) {
+                    ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
+                        let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
+                        Text(LeafspanLiveMarkdownTable.displayCellText(cell))
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.ink.opacity(0.86))
+                            .frame(minWidth: 72, maxWidth: .infinity, alignment: liveTableAlignment(for: colIdx, in: table))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(rowIdx % 2 == 1 ? theme.canvas.opacity(0.32) : Color.clear)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
     }
 }
 

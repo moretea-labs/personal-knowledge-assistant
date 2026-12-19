@@ -370,7 +370,7 @@ private struct LiveTableMiniPreview: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     ForEach(Array(table.headers.prefix(6).enumerated()), id: \.offset) { col, header in
-                        Text(header)
+                        Text(LeafspanLiveMarkdownTable.displayCellText(header))
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
@@ -381,7 +381,7 @@ private struct LiveTableMiniPreview: View {
                 ForEach(Array(table.rows.prefix(5).enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 8) {
                         ForEach(Array(row.prefix(6).enumerated()), id: \.offset) { col, cell in
-                            Text(cell)
+                            Text(LeafspanLiveMarkdownTable.displayCellText(cell))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(theme.ink.opacity(0.84))
                                 .lineLimit(1)

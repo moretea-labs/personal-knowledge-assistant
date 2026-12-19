@@ -555,4 +555,12 @@ struct LiveMarkdownEngineTests {
         }
         #expect(urls == ["https://leafspan.app/guide"])
     }
+
+    @Test("Formats table cell link syntax cleanly for preview display without mutating source")
+    func formatsTableCellDisplayText() {
+        #expect(LeafspanLiveMarkdownTable.displayCellText("[Docs][]") == "Docs")
+        #expect(LeafspanLiveMarkdownTable.displayCellText("[Guide](https://leafspan.app/guide)") == "Guide")
+        #expect(LeafspanLiveMarkdownTable.displayCellText("See [API][api-ref]!") == "See API!")
+        #expect(LeafspanLiveMarkdownTable.displayCellText("$\\alpha + \\beta$") == "$\\alpha + \\beta$")
+    }
 }

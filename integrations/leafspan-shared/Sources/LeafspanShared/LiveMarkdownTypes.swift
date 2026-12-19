@@ -211,6 +211,18 @@ public struct LeafspanLiveMarkdownTable: Equatable, Sendable {
         let safeLen = min(max(0, range.length), ns.length - safeLoc)
         return ns.replacingCharacters(in: NSRange(location: safeLoc, length: safeLen), with: serializedMarkdown())
     }
+
+    private static let linkDisplayRegex = try? NSRegularExpression(
+        pattern: #"\[([^\]\n]+)\](?:\(([^)\n]+)\)|\[[^\]\n]*\])"#
+    )
+
+    /// Formats a Markdown table cell for compact preview display (strips link syntax
+    /// while leaving raw Markdown untouched for lossless visual table editing).
+    public static func displayCellText(_ raw: String) -> String {
+        guard raw.contains("["), let regex = Self.linkDisplayRegex else { return raw }
+        let range = NSRange(location: 0, length: (raw as NSString).length)
+        return regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "$1")
+    }
 }
 
 public enum LeafspanLiveRichBlockKind: Equatable, Sendable {
