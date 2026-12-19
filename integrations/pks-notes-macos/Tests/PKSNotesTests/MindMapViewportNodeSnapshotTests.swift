@@ -87,4 +87,21 @@ final class MindMapViewportNodeSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.size, viewport)
         XCTAssertEqual(snapshot.size.width * snapshot.size.height, 480_000)
     }
+
+    func testOverviewFormattingStripsRawMarkdownLinksCodeAndTaskMarkers() {
+        let linked = MindMapOverviewFormatting.displayTitle(
+            for: "[Batch 6 What's New](https://example.com/batch6)"
+        )
+        XCTAssertEqual(String(linked.characters), "Batch 6 What's New")
+
+        let codeAndBold = MindMapOverviewFormatting.displayTitle(
+            for: "`start(Job)`：**完整启动**"
+        )
+        XCTAssertEqual(String(codeAndBold.characters), "start(Job)：完整启动")
+
+        let task = MindMapOverviewFormatting.displayTitle(
+            for: "[x] Verify `JobOperator` recovery"
+        )
+        XCTAssertEqual(String(task.characters), "Verify JobOperator recovery")
+    }
 }

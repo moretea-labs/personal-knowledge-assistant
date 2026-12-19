@@ -118,4 +118,24 @@ final class WindowCloseGuardTests: XCTestCase {
         coordinator.detach()
         XCTAssertTrue(window.delegate === downstream)
     }
+
+    func testMainWindowReopenPolicyOpensWindowOnlyWhenNoActiveMainWindowExists() {
+        XCTAssertTrue(LeafspanMainWindowReopenPolicy.shouldOpenNewWindow(hasActiveMainWindow: false))
+        XCTAssertFalse(LeafspanMainWindowReopenPolicy.shouldOpenNewWindow(hasActiveMainWindow: true))
+    }
+
+    @MainActor
+    func testAppDelegateReopenInvokesRegisteredMainWindowOpenerWhenNoWindowsExist() {
+        let delegate = PKSNotesAppDelegate()
+        var openedCount = 0
+        delegate.openMainWindowAction = {
+            openedCount += 1
+        }
+        let handledByAppKit = delegate.applicationShouldHandleReopen(
+            NSApplication.shared,
+            hasVisibleWindows: false
+        )
+        XCTAssertFalse(handledByAppKit)
+        XCTAssertEqual(openedCount, 1)
+    }
 }

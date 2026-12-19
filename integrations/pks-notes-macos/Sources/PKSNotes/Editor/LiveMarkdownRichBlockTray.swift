@@ -36,7 +36,7 @@ struct LiveMarkdownRichBlockTray: View {
 
     var body: some View {
         let blocks = unfocusedBlocks
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
         if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -205,10 +205,10 @@ struct LiveMarkdownRichBlockTray: View {
                 LeafspanDiagramSurface(
                     source: source,
                     theme: theme,
-                    isChinese: isChinese
+                    isChinese: isChinese,
+                    maxViewportHeight: expanded ? 320 : 240
                 )
                 .frame(minWidth: expanded ? 420 : 380, maxWidth: expanded ? .infinity : 540)
-                .frame(maxHeight: expanded ? 320 : 240)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             case .table(let table):
                 LiveTableMiniPreview(table: table, theme: theme)

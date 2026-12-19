@@ -1,5 +1,16 @@
 import SwiftUI
 
+enum MindMapOverviewFormatting {
+    static func displayTitle(for rawTitle: String) -> AttributedString {
+        let presentation = MindMapOutline.presentation(for: rawTitle)
+        let task = MindMapTaskNode.parse(presentation.title)
+        let visibleTitle = (task?.title ?? presentation.title)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !visibleTitle.isEmpty else { return AttributedString("") }
+        return MindMapTitleEmphasis.display(visibleTitle)
+    }
+}
+
 struct MindMapViewportNodeSnapshot: View, Equatable {
     let size: CGSize
     let placements: [MindMapPlacement]
@@ -56,52 +67,7 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
                 )
                 guard bounds.intersects(viewportBounds) else { continue }
 
-                let branch = branchByID[placement.id] ?? 0
-                let selected = selectedID == placement.id
-                let radius = min(style.cardRadius * zoom, min(width, height) / 2)
-                let path = RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .path(in: bounds)
-                let markerColor = style.usesBranchColors || placement.node.depth == 0
-                    ? style.branchColor(branch)
-                    : Color.secondary
-                let fill = markerColor.opacity(selected ? 0.82 : 0.20)
-                let outline = markerColor.opacity(selected ? 1 : 0.68)
-                context.fill(path, with: .color(fill))
-                context.stroke(
-                    path,
-                    with: .color(outline),
-                    style: StrokeStyle(
-                        lineWidth: selected
-                            ? max(0.9, style.unselectedOutlineWidth * zoom)
-                            : max(0.6, style.unselectedOutlineWidth * zoom),
-                        lineCap: .round,
-                        lineJoin: .round
-                    )
-                )
-                let title = placement.node.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !title.isEmpty, height >= 11, width >= 24 {
-                    let fontSize = min(max(6.5, height * 0.56), max(7.0, 13.0 * zoom))
-                    let ink: Color = selected
-                        ? .white
-                        : (colorScheme == .dark ? Color.white.opacity(0.92) : Color.primary.opacity(0.86))
-                    let resolved = context.resolve(
-                        Text(title)
-                            .font(.system(size: fontSize, weight: placement.node.depth == 0 ? .semibold : .medium))
-                            .foregroundStyle(ink)
-                    )
-                    let hInset = min(width * 0.16, max(3.0, 7.0 * zoom))
-                    let textRect = bounds.insetBy(dx: hInset, dy: 1.0)
-                    if textRect.width > 4, textRect.height > 4 {
-                        context.drawLayer { layer in
-                            layer.clip(to: Path(textRect))
-                            layer.draw(
-                                resolved,
-                                at: CGPoint(x: textRect.minX, y: textRect.midY),
-                                anchor: .leading
-                            )
-                        }
-                    }
-                }
+                drawOverviewNode(placement, in: bounds, context: &context)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -113,6 +79,61 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default) {
             onActivate()
+        }
+    }
+
+    private func drawOverviewNode(
+        _ placement: MindMapPlacement,
+        in bounds: CGRect,
+        context: inout GraphicsContext
+    ) {
+        let branch = branchByID[placement.id] ?? 0
+        let selected = selectedID == placement.id
+        let radius = min(style.cardRadius * zoom, min(bounds.width, bounds.height) / 2)
+        let path = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: bounds)
+        let accent = style.branchColor(branch)
+        let fill: Color = selected
+            ? accent.opacity(colorScheme == .dark ? 0.32 : 0.22)
+            : style.fill(depth: placement.node.depth, branch: branch, scheme: colorScheme)
+        let outline: Color = selected
+            ? accent.opacity(0.85)
+            : style.outline(depth: placement.node.depth, branch: branch)
+        let lineWidth: CGFloat = selected
+            ? max(1.0, 1.8 * zoom)
+            : max(0.6, style.unselectedOutlineWidth * zoom)
+
+        context.fill(path, with: .color(fill))
+        context.stroke(
+            path,
+            with: .color(outline),
+            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+        )
+
+        let displayTitle = MindMapOverviewFormatting.displayTitle(for: placement.node.title)
+        guard !displayTitle.characters.isEmpty, bounds.height >= 11, bounds.width >= 24 else { return }
+
+        let baseFontSize: CGFloat = placement.node.depth == 0 ? 16 : 14
+        let fontSize = max(6.5, baseFontSize * zoom)
+        let ink: Color = colorScheme == .dark
+            ? Color.white.opacity(0.92)
+            : Color.primary.opacity(0.88)
+        let resolved = context.resolve(
+            Text(displayTitle)
+                .font(.system(
+                    size: fontSize,
+                    weight: placement.node.depth == 0 ? .semibold : .medium,
+                    design: style.fontDesign
+                ))
+                .foregroundStyle(ink)
+        )
+        let hInset = min(bounds.width * 0.14, max(4.0, MindMapNodeCardMetrics.horizontalPadding * zoom))
+        let vInset = min(bounds.height * 0.16, max(2.0, MindMapNodeCardMetrics.verticalPadding * zoom))
+        let textRect = bounds.insetBy(dx: hInset, dy: vInset)
+        guard textRect.width > 4, textRect.height > 4 else { return }
+
+        context.drawLayer { layer in
+            layer.clip(to: Path(textRect))
+            layer.draw(resolved, in: textRect)
         }
     }
 }

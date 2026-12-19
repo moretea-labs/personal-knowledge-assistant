@@ -10,6 +10,42 @@ final class LiveMarkdownNSTextView: NSTextView {
     var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)?
 
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        drawCodeBlockCards(in: rect)
+    }
+
+    private func drawCodeBlockCards(in rect: NSRect) {
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        let origin = textContainerOrigin
+        let padding = textContainer.lineFragmentPadding
+        let cardWidth = max(0, textContainer.containerSize.width - padding * 2)
+        guard cardWidth > 0 else { return }
+
+        textStorage.enumerateAttribute(.leafspanCodeBlockBackground, in: fullRange, options: []) { value, attrRange, _ in
+            guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            guard bounding.height > 0 else { return }
+            let cardRect = NSRect(
+                x: origin.x + padding,
+                y: origin.y + bounding.minY - 4,
+                width: cardWidth,
+                height: bounding.height + 8
+            )
+            guard cardRect.intersects(rect) else { return }
+            let path = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
+            fillColor.setFill()
+            path.fill()
+            let strokeColor = fillColor.blended(withFraction: 0.12, of: .labelColor) ?? fillColor
+            strokeColor.withAlphaComponent(0.22).setStroke()
+            path.lineWidth = 0.5
+            path.stroke()
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         if !hasMarkedText(),
            let layoutManager,

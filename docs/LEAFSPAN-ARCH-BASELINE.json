@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "ce7431f70168b35f04f775c013ec9245402600c4",
+  "git_revision": "d804a685b8058e451e4db5b723b4ccba524e7135",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -52,7 +52,7 @@
     },
     "PKSNotes": {
       "files": 108,
-      "code_lines": 53137
+      "code_lines": 53204
     },
     "LeafspanIPad": {
       "files": 55,
@@ -79,7 +79,7 @@
     "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift": {
       "module": "PKSNotes",
       "kind": "view",
-      "code_lines": 2438,
+      "code_lines": 2434,
       "limit": 800
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/Inspector/InspectorPanelView.swift": {
@@ -241,40 +241,12 @@
     }
   },
   "method_violations": {
-    "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift::LucideIcon.fromSystemName": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift",
-      "method": "LucideIcon.fromSystemName",
-      "code_lines": 58,
-      "complexity": 54
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift::SVGPathParser.append": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift",
-      "method": "SVGPathParser.append",
-      "code_lines": 186,
-      "complexity": 63
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/EmbeddedPKSLibrary.swift::EmbeddedPKSLibraryIndexer.refresh": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/EmbeddedPKSLibrary.swift",
-      "method": "EmbeddedPKSLibraryIndexer.refresh",
-      "code_lines": 165,
-      "complexity": 29
-    },
     "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift::GlobalSearchPalette.resultRow": {
       "module": "PKSNotes",
       "path": "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift",
       "method": "GlobalSearchPalette.resultRow",
       "code_lines": 124,
       "complexity": 11
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift::GlobalSearchResults.scheduleSearch": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift",
-      "method": "GlobalSearchResults.scheduleSearch",
-      "code_lines": 132,
-      "complexity": 29
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/LeafnoteCanvasView.swift::LeafnoteCanvasExporter.exportSurface": {
       "module": "PKSNotes",

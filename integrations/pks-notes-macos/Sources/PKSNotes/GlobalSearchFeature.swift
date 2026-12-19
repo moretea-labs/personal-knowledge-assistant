@@ -755,6 +755,10 @@ final class GlobalSearchResults: ObservableObject {
         if selected?.id != selectedID { prefetchSelectedFile() }
     }
 
+    private func isCurrentSearch(generation: UInt64, text: String) -> Bool {
+        !Task.isCancelled && searchGeneration == generation && query.trimmingCharacters(in: .whitespacesAndNewlines) == text
+    }
+
     private func scheduleSearch() {
         cancelPendingSearch()
         let generation = searchGeneration
@@ -767,138 +771,128 @@ final class GlobalSearchResults: ObservableObject {
         unavailablePaths.removeAll()
         statusMessage = nil
         let shouldSearch = GlobalSearchRanker.shouldStartDocumentSearch(for: text)
-        let indexedFoldersEnabled = shouldSearch && UserDefaults.standard.bool(
-            forKey: GlobalSearchPreferences.indexedFoldersEnabledKey
-        )
+        let indexedFoldersEnabled = shouldSearch && UserDefaults.standard.bool(forKey: GlobalSearchPreferences.indexedFoldersEnabledKey)
         let activeModel = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel
-        let notesModel = Self.shouldSearchActiveWorkspace(
-            shouldStartSearch: shouldSearch,
-            hasActiveWorkspace: activeModel?.root != nil
-        ) ? activeModel : nil
+        let notesModel = Self.shouldSearchActiveWorkspace(shouldStartSearch: shouldSearch, hasActiveWorkspace: activeModel?.root != nil) ? activeModel : nil
         spotlightSearchPending = shouldSearch && !workspaceOnly
         workspaceSearchPending = notesModel != nil
         librarySearchPending = shouldSearch && indexedFoldersEnabled && !workspaceOnly
         updateLoadingState()
-
-        appHits = workspaceOnly
-            ? []
-            : GlobalApplicationCatalog.matches(applications ?? [], query: text)
+        appHits = workspaceOnly ? [] : GlobalApplicationCatalog.matches(applications ?? [], query: text)
         pksHits = []
         workspaceHits = []
         relatedHits = []
         spotlightHits = []
         publish()
         guard shouldSearch else { return }
-
-        // Start local active-workspace search quickly (35ms debounce) so note
-        // titles and bodies appear almost immediately without waiting on Spotlight.
         if let notesModel {
-            self.workspaceSearchTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 35_000_000)
-                guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
-                let result = await notesModel.searchWorkspace(text, within: scopedDirectory) { [weak self] partial in
-                    guard let self, !Task.isCancelled, self.searchGeneration == generation,
-                          self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                    self.workspaceHits = partial.hits
-                    self.workspaceCoverage = partial.coverage
-                    self.publish()
-                }
-                guard !Task.isCancelled, self.searchGeneration == generation,
-                      self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                self.workspaceHits = result.hits
-                self.workspaceCoverage = result.coverage
-                self.updateStatusMessage()
-                self.publish()
-                self.workspaceSearchPending = false
-                self.workspaceSearchTask = nil
-                self.updateLoadingState()
-            }
+            startWorkspaceSearchTask(notesModel: notesModel, text: text, scopedDirectory: scopedDirectory, generation: generation)
         }
+        startExternalSearchTask(text: text, workspaceOnly: workspaceOnly, indexedFoldersEnabled: indexedFoldersEnabled, generation: generation)
+    }
 
+    private func startWorkspaceSearchTask(notesModel: NotesModel, text: String, scopedDirectory: URL?, generation: UInt64) {
+        // Start local active-workspace search quickly (35ms debounce) so note titles and bodies appear quickly.
+        workspaceSearchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 35_000_000)
+            guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
+            let result = await notesModel.searchWorkspace(text, within: scopedDirectory) { [weak self] partial in
+                guard let self, self.isCurrentSearch(generation: generation, text: text) else { return }
+                self.workspaceHits = partial.hits
+                self.workspaceCoverage = partial.coverage
+                self.publish()
+            }
+            guard self.isCurrentSearch(generation: generation, text: text) else { return }
+            self.workspaceHits = result.hits
+            self.workspaceCoverage = result.coverage
+            self.updateStatusMessage()
+            self.publish()
+            self.workspaceSearchPending = false
+            self.workspaceSearchTask = nil
+            self.updateLoadingState()
+        }
+    }
+
+    private func startExternalSearchTask(text: String, workspaceOnly: Bool, indexedFoldersEnabled: Bool, generation: UInt64) {
         searchTask = Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled, self.searchGeneration == generation else { return }
-
-            if !workspaceOnly {
-                // Global discovery remains unchanged outside an explicit workspace or folder scope.
-                self.spotlight.start(text) { [weak self] hits in
-                    guard let self, self.searchGeneration == generation,
-                          self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                    self.spotlightHits = hits
-                    self.spotlightSearchPending = false
-                    self.updateLoadingState()
-                    self.publish()
-                }
-                // A slow or unavailable metadata index must not leave the palette
-                // looking stuck. Late Spotlight results are still accepted.
-                Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 1_200_000_000)
-                    guard let self, self.searchGeneration == generation,
-                          self.spotlightSearchPending else { return }
-                    self.spotlightSearchPending = false
-                    self.updateLoadingState()
-                }
-            }
-
+            if !workspaceOnly { self.startSpotlightSearch(text: text, generation: generation) }
             guard indexedFoldersEnabled, !workspaceOnly else {
                 self.searchTask = nil
                 self.updateLoadingState()
                 return
             }
-
-            do {
-                let hits = try await self.libraryProvider.search(text, mode: "auto", limit: 40)
-                guard !Task.isCancelled, self.searchGeneration == generation,
-                      self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                var seen = Set<String>()
-                self.pksHits = hits.filter { hit in
-                    guard let file = hit.localFileURL else { return false }
-                    return seen.insert(file.standardizedFileURL.path).inserted
-                }
-                self.librarySearchUnavailable = false
-                self.updateStatusMessage()
-                // Primary results are ready; optional related retrieval must not hold the main spinner.
-                self.librarySearchPending = false
-                self.updateLoadingState()
-                self.publish()
-
-                if GlobalSearchRanker.shouldFindRelated(text), self.pksHits.count < 15 {
-                    do {
-                        let relatedResults = try await self.libraryProvider.search(
-                            text,
-                            mode: "related",
-                            limit: 12
-                        )
-                        guard !Task.isCancelled, self.searchGeneration == generation,
-                              self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                        var seen = Set<String>()
-                        self.relatedHits = relatedResults.compactMap { hit in
-                            guard let file = hit.localFileURL,
-                                  seen.insert(file.standardizedFileURL.path).inserted else { return nil }
-                            return GlobalSearchItem.file(hit, url: file, isRelated: true)
-                        }
-                        self.publish()
-                    } catch is CancellationError {
-                        return
-                    } catch {
-                        // Optional related suggestions must not break primary search.
-                    }
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled, self.searchGeneration == generation,
-                      self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-                self.librarySearchUnavailable = true
-                self.updateStatusMessage()
-                self.librarySearchPending = false
-                self.updateLoadingState()
-            }
-            guard self.searchGeneration == generation else { return }
+            guard await self.runLibrarySearch(text: text, generation: generation), self.searchGeneration == generation else { return }
             self.librarySearchPending = false
             self.updateLoadingState()
             self.searchTask = nil
+        }
+    }
+
+    private func startSpotlightSearch(text: String, generation: UInt64) {
+        // Global discovery remains unchanged outside an explicit workspace or folder scope.
+        spotlight.start(text) { [weak self] hits in
+            guard let self, self.searchGeneration == generation, self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+            self.spotlightHits = hits
+            self.spotlightSearchPending = false
+            self.updateLoadingState()
+            self.publish()
+        }
+        // A slow or unavailable metadata index must not leave the palette stuck; late results are still accepted.
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard let self, self.searchGeneration == generation, self.spotlightSearchPending else { return }
+            self.spotlightSearchPending = false
+            self.updateLoadingState()
+        }
+    }
+
+    private func runLibrarySearch(text: String, generation: UInt64) async -> Bool {
+        do {
+            let hits = try await libraryProvider.search(text, mode: "auto", limit: 40)
+            guard isCurrentSearch(generation: generation, text: text) else { return false }
+            pksHits = Self.deduplicatedHits(hits)
+            librarySearchUnavailable = false
+            updateStatusMessage()
+            // Primary results are ready; optional related retrieval must not hold the main spinner.
+            librarySearchPending = false
+            updateLoadingState()
+            publish()
+            if GlobalSearchRanker.shouldFindRelated(text), pksHits.count < 15 {
+                await fetchRelatedLibraryHits(text: text, generation: generation)
+            }
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            guard isCurrentSearch(generation: generation, text: text) else { return false }
+            librarySearchUnavailable = true
+            updateStatusMessage()
+            librarySearchPending = false
+            updateLoadingState()
+            return true
+        }
+    }
+
+    private func fetchRelatedLibraryHits(text: String, generation: UInt64) async {
+        do {
+            let relatedResults = try await libraryProvider.search(text, mode: "related", limit: 12)
+            guard isCurrentSearch(generation: generation, text: text) else { return }
+            relatedHits = Self.deduplicatedHits(relatedResults).compactMap { hit in
+                hit.localFileURL.map { GlobalSearchItem.file(hit, url: $0, isRelated: true) }
+            }
+            publish()
+        } catch {
+            // Optional related suggestions must not break primary search.
+        }
+    }
+
+    private static func deduplicatedHits(_ hits: [SearchHit]) -> [SearchHit] {
+        var seen = Set<String>()
+        return hits.filter { hit in
+            hit.localFileURL.map { seen.insert($0.standardizedFileURL.path).inserted } ?? false
         }
     }
 
@@ -1235,22 +1229,18 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                 return
             }
             if let hit = item.sourceHit,
-               let model = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel {
+               let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
+               let model = delegate.notesModel {
                 dismiss()
                 // Reuse the sole note-navigation authority, including dirty-draft
                 // confirmation and exact Markdown match handling.
-                NSApp.activate(ignoringOtherApps: true)
-                NSApp.windows.first(where: {
-                    $0.isVisible && !($0 is NSPanel)
-                })?.makeKeyAndOrderFront(nil)
+                delegate.showMainWindow()
                 model.openResult(hit)
-            } else if let model = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel,
+            } else if let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
+                      let model = delegate.notesModel,
                       GlobalSearchItem.isLeafspanWorkspaceDocument(item, in: model.root) {
                 dismiss()
-                NSApp.activate(ignoringOtherApps: true)
-                NSApp.windows.first(where: {
-                    $0.isVisible && !($0 is NSPanel)
-                })?.makeKeyAndOrderFront(nil)
+                delegate.showMainWindow()
                 // Spotlight results in the active workspace have no PKS hit,
                 // but still use the same dirty-draft, PDF and Markdown opener.
                 model.openFile(item.url)
@@ -1269,9 +1259,9 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
     }
 
     private func reportOpenFailure() {
-        guard let model = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) })?.makeKeyAndOrderFront(nil)
+        guard let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
+              let model = delegate.notesModel else { return }
+        delegate.showMainWindow()
         model.message = AppLanguage.current.text("Unable to open this item")
     }
 
@@ -1285,7 +1275,8 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
     }
 
     func locateInLeafspan(_ item: GlobalSearchItem) {
-        guard let model = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel,
+        guard let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
+              let model = delegate.notesModel,
               let root = model.root,
               GlobalSearchItem.isLeafspanWorkspaceItem(item, in: root) else { return }
         guard GlobalSearchItem.actionTargetExists(item) else {
@@ -1293,8 +1284,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
             return
         }
         dismiss()
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) })?.makeKeyAndOrderFront(nil)
+        delegate.showMainWindow()
         NotificationCenter.default.post(name: NotesMenuEvent.revealCurrentFile, object: item.url)
     }
 

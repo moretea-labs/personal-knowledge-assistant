@@ -1,6 +1,10 @@
 import AppKit
 import LeafspanShared
 
+extension NSAttributedString.Key {
+    static let leafspanCodeBlockBackground = NSAttributedString.Key("leafspan.liveMarkdown.codeBlockBackground")
+}
+
 struct LeafspanLiveMarkdownTheme {
     let bodyFontSize: CGFloat
     let lineSpacing: CGFloat
@@ -184,23 +188,31 @@ enum MacLiveMarkdownStyler {
         hiddenFont: NSFont
     ) {
         if isActive {
+            let p = NSMutableParagraphStyle()
+            p.firstLineHeadIndent = 12
+            p.headIndent = 12
+            p.tailIndent = -12
             storage.addAttributes([
                 .font: monoFont,
                 .foregroundColor: theme.syntaxRevealColor,
-                .backgroundColor: theme.codeBackgroundColor
+                .paragraphStyle: p
             ], range: line.lineRange)
+            storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
         } else if isOpeningFence,
                   let langRange = fenceLanguageRange(in: nsText.substring(with: line.lineRange), lineLocation: line.lineRange.location) {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = 1
-            p.paragraphSpacing = 2
-            p.paragraphSpacingBefore = 4
+            p.paragraphSpacing = 3
+            p.paragraphSpacingBefore = 8
+            p.firstLineHeadIndent = 12
+            p.headIndent = 12
+            p.tailIndent = -12
             storage.addAttributes([
                 .font: hiddenFont,
                 .foregroundColor: NSColor.clear,
-                .backgroundColor: theme.codeBackgroundColor,
                 .paragraphStyle: p
             ], range: line.lineRange)
+            storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
             storage.addAttributes([
                 .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
                 .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
@@ -230,14 +242,15 @@ enum MacLiveMarkdownStyler {
     ) {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = max(2, theme.lineSpacing * 0.45)
-        p.firstLineHeadIndent = 10
-        p.headIndent = 10
+        p.firstLineHeadIndent = 12
+        p.headIndent = 12
+        p.tailIndent = -12
         storage.addAttributes([
             .font: monoFont,
             .foregroundColor: theme.codeTextColor,
-            .backgroundColor: theme.codeBackgroundColor,
             .paragraphStyle: p
         ], range: line.lineRange)
+        storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
         applyCodeSyntaxHighlighting(
             in: storage,
             nsText: nsText,

@@ -61,63 +61,66 @@ enum LucideIcon: String, CaseIterable, Hashable, Sendable {
     case listOrdered
     case table
 
+    private static let systemNameLookup: [String: LucideIcon] = [
+        "doc.text": .fileText,
+        "doc": .file,
+        "doc.badge.plus": .filePlus,
+        "doc.text.magnifyingglass": .fileSearch,
+        "doc.richtext": .fileType,
+        "folder": .folder,
+        "folder.badge.plus": .folderPlus,
+        "clock": .clock,
+        "star": .star,
+        "magnifyingglass": .search,
+        "questionmark.circle": .circleHelp,
+        "gearshape": .settings,
+        "chevron.left": .chevronLeft,
+        "chevron.right": .chevronRight,
+        "chevron.down": .chevronDown,
+        "square.and.pencil": .squarePen,
+        "rectangle.split.2x1": .columns2,
+        "book": .bookOpen,
+        "point.3.connected.trianglepath.dotted": .network,
+        "sidebar.right": .panelRight,
+        "list.bullet.indent": .listTree,
+        "link": .link2,
+        "ellipsis.circle": .ellipsis,
+        "ellipsis": .ellipsis,
+        "plus": .plus,
+        "pencil.and.scribble": .penTool,
+        "photo": .image,
+        "photo.on.rectangle": .image,
+        "sparkles": .sparkles,
+        "xmark": .x,
+        "trash": .trash2,
+        "pencil": .pencil,
+        "checkmark": .check,
+        "arrow.up.right": .arrowUpRight,
+        "arrow.up.right.square": .externalLink,
+        "arrow.left.arrow.right": .arrowLeftRight,
+        "arrow.clockwise": .rotateCw,
+        "arrow.uturn.backward": .undo2,
+        "arrow.uturn.forward": .redo2,
+        "square.and.arrow.up": .share,
+        "square.and.arrow.down": .download,
+        "minus.magnifyingglass": .zoomOut,
+        "plus.magnifyingglass": .zoomIn,
+        "doc.on.doc": .copy,
+        "paintpalette": .palette,
+        "slider.horizontal.3": .slidersHorizontal,
+        "info.circle": .info,
+        "globe": .globe,
+        "bold": .bold,
+        "italic": .italic,
+        "chevron.left.forwardslash.chevron.right": .code2,
+        "text.quote": .quote,
+        "list.bullet": .list,
+        "list.number": .listOrdered,
+        "tablecells": .table,
+    ]
+
     static func fromSystemName(_ symbol: String) -> LucideIcon? {
-        switch symbol {
-        case "doc.text": return .fileText
-        case "doc": return .file
-        case "doc.badge.plus": return .filePlus
-        case "doc.text.magnifyingglass": return .fileSearch
-        case "doc.richtext": return .fileType
-        case "folder": return .folder
-        case "folder.badge.plus": return .folderPlus
-        case "clock": return .clock
-        case "star": return .star
-        case "magnifyingglass": return .search
-        case "questionmark.circle": return .circleHelp
-        case "gearshape": return .settings
-        case "chevron.left": return .chevronLeft
-        case "chevron.right": return .chevronRight
-        case "chevron.down": return .chevronDown
-        case "square.and.pencil": return .squarePen
-        case "rectangle.split.2x1": return .columns2
-        case "book": return .bookOpen
-        case "point.3.connected.trianglepath.dotted": return .network
-        case "sidebar.right": return .panelRight
-        case "list.bullet.indent": return .listTree
-        case "link": return .link2
-        case "ellipsis.circle", "ellipsis": return .ellipsis
-        case "plus": return .plus
-        case "pencil.and.scribble": return .penTool
-        case "photo", "photo.on.rectangle": return .image
-        case "sparkles": return .sparkles
-        case "xmark": return .x
-        case "trash": return .trash2
-        case "pencil": return .pencil
-        case "checkmark": return .check
-        case "arrow.up.right": return .arrowUpRight
-        case "arrow.up.right.square": return .externalLink
-        case "arrow.left.arrow.right": return .arrowLeftRight
-        case "arrow.clockwise": return .rotateCw
-        case "arrow.uturn.backward": return .undo2
-        case "arrow.uturn.forward": return .redo2
-        case "square.and.arrow.up": return .share
-        case "square.and.arrow.down": return .download
-        case "minus.magnifyingglass": return .zoomOut
-        case "plus.magnifyingglass": return .zoomIn
-        case "doc.on.doc": return .copy
-        case "paintpalette": return .palette
-        case "slider.horizontal.3": return .slidersHorizontal
-        case "info.circle": return .info
-        case "globe": return .globe
-        case "bold": return .bold
-        case "italic": return .italic
-        case "chevron.left.forwardslash.chevron.right": return .code2
-        case "text.quote": return .quote
-        case "list.bullet": return .list
-        case "list.number": return .listOrdered
-        case "tablecells": return .table
-        default: return nil
-        }
+        systemNameLookup[symbol]
     }
 
     enum Element: Sendable {
@@ -473,208 +476,232 @@ final class RadixIconCache: @unchecked Sendable {
 
 /// Lightweight SVG path data parser supporting M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, Z/z
 /// and scientific notation (e.g. 1.51e-07), targeting CGMutablePath directly.
-private enum SVGPathParser {
+private struct SVGPathParser {
+    private let chars: [UInt8]
+    private var index = 0
+    private var current = CGPoint.zero
+    private var subpathStart = CGPoint.zero
+    private var lastControl: CGPoint?
+    private var lastCommand: UInt8 = 0
+
     static func append(d: String, to path: CGMutablePath) {
-        let chars = Array(d.utf8)
-        let count = chars.count
-        var index = 0
+        var parser = SVGPathParser(chars: Array(d.utf8))
+        parser.parse(into: path)
+    }
 
-        var current = CGPoint.zero
-        var subpathStart = CGPoint.zero
-        var lastControl: CGPoint?
-        var lastCommand: UInt8 = 0
-
-        func skipSeparators() {
-            while index < count {
-                let c = chars[index]
-                if c == 32 || c == 9 || c == 10 || c == 13 || c == 44 {
-                    index += 1
-                } else {
-                    break
-                }
-            }
-        }
-
-        func isCommand(_ c: UInt8) -> Bool {
-            (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-        }
-
-        func hasNumber() -> Bool {
+    private mutating func parse(into path: CGMutablePath) {
+        while index < chars.count {
             skipSeparators()
-            guard index < count else { return false }
-            let c = chars[index]
-            return (c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46
-        }
+            guard index < chars.count else { break }
 
-        func readNumber() -> CGFloat {
-            skipSeparators()
-            let start = index
-            if index < count && (chars[index] == 45 || chars[index] == 43) {
-                index += 1
-            }
-            var seenDot = false
-            while index < count {
-                let c = chars[index]
-                if c >= 48 && c <= 57 {
-                    index += 1
-                } else if c == 46 && !seenDot {
-                    seenDot = true
-                    index += 1
-                } else {
-                    break
-                }
-            }
-            if index < count && (chars[index] == 101 || chars[index] == 69) {
-                index += 1
-                if index < count && (chars[index] == 45 || chars[index] == 43) {
-                    index += 1
-                }
-                while index < count && chars[index] >= 48 && chars[index] <= 57 {
-                    index += 1
-                }
-            }
-            guard index > start else { return 0 }
-            let slice = String(decoding: chars[start..<index], as: UTF8.self)
-            return CGFloat(Double(slice) ?? 0)
-        }
-
-        while index < count {
-            skipSeparators()
-            guard index < count else { break }
-
-            var cmd: UInt8
-            if isCommand(chars[index]) {
+            let cmd: UInt8
+            if Self.isCommand(chars[index]) {
                 cmd = chars[index]
                 index += 1
             } else {
                 cmd = lastCommand
             }
+            applyCommand(cmd, to: path)
+        }
+    }
 
-            switch cmd {
-            case 77, 109: // M, m
-                var first = true
-                while hasNumber() {
-                    let x = readNumber()
-                    let y = readNumber()
-                    let pt = (cmd == 109) ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
-                    if first {
-                        path.move(to: pt)
-                        subpathStart = pt
-                        first = false
-                    } else {
-                        path.addLine(to: pt)
-                    }
-                    current = pt
-                    lastControl = nil
-                }
-                lastCommand = (cmd == 109) ? 108 : 76
+    private mutating func applyCommand(_ cmd: UInt8, to path: CGMutablePath) {
+        switch cmd {
+        case 77, 109: // M, m
+            applyMove(relative: cmd == 109, to: path)
+        case 76, 108: // L, l
+            applyLine(cmd: cmd, relative: cmd == 108, to: path)
+        case 72, 104: // H, h
+            applyHorizontalLine(cmd: cmd, relative: cmd == 104, to: path)
+        case 86, 118: // V, v
+            applyVerticalLine(cmd: cmd, relative: cmd == 118, to: path)
+        case 67, 99: // C, c
+            applyCubicCurve(cmd: cmd, relative: cmd == 99, to: path)
+        case 83, 115: // S, s
+            applySmoothCubicCurve(cmd: cmd, relative: cmd == 115, to: path)
+        case 81, 113: // Q, q
+            applyQuadCurve(cmd: cmd, relative: cmd == 113, to: path)
+        case 84, 116: // T, t
+            applySmoothQuadCurve(cmd: cmd, relative: cmd == 116, to: path)
+        case 90, 122: // Z, z
+            path.closeSubpath()
+            current = subpathStart
+            lastControl = nil
+            lastCommand = cmd
+        default:
+            index += 1
+        }
+    }
 
-            case 76, 108: // L, l
-                while hasNumber() {
-                    let x = readNumber()
-                    let y = readNumber()
-                    let pt = (cmd == 108) ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
-                    path.addLine(to: pt)
-                    current = pt
-                    lastControl = nil
-                }
-                lastCommand = cmd
-
-            case 72, 104: // H, h
-                while hasNumber() {
-                    let x = readNumber()
-                    let nx = (cmd == 104) ? current.x + x : x
-                    let pt = CGPoint(x: nx, y: current.y)
-                    path.addLine(to: pt)
-                    current = pt
-                    lastControl = nil
-                }
-                lastCommand = cmd
-
-            case 86, 118: // V, v
-                while hasNumber() {
-                    let y = readNumber()
-                    let ny = (cmd == 118) ? current.y + y : y
-                    let pt = CGPoint(x: current.x, y: ny)
-                    path.addLine(to: pt)
-                    current = pt
-                    lastControl = nil
-                }
-                lastCommand = cmd
-
-            case 67, 99: // C, c
-                while hasNumber() {
-                    let x1 = readNumber(), y1 = readNumber()
-                    let x2 = readNumber(), y2 = readNumber()
-                    let x = readNumber(), y = readNumber()
-                    let rel = (cmd == 99)
-                    let c1 = rel ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
-                    let c2 = rel ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
-                    let pt = rel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
-                    path.addCurve(to: pt, control1: c1, control2: c2)
-                    current = pt
-                    lastControl = c2
-                }
-                lastCommand = cmd
-
-            case 83, 115: // S, s
-                while hasNumber() {
-                    let x2 = readNumber(), y2 = readNumber()
-                    let x = readNumber(), y = readNumber()
-                    let rel = (cmd == 115)
-                    let c1: CGPoint
-                    if let lc = lastControl, (lastCommand == 67 || lastCommand == 99 || lastCommand == 83 || lastCommand == 115) {
-                        c1 = CGPoint(x: 2 * current.x - lc.x, y: 2 * current.y - lc.y)
-                    } else {
-                        c1 = current
-                    }
-                    let c2 = rel ? CGPoint(x: current.x + x2, y: current.y + y2) : CGPoint(x: x2, y: y2)
-                    let pt = rel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
-                    path.addCurve(to: pt, control1: c1, control2: c2)
-                    current = pt
-                    lastControl = c2
-                }
-                lastCommand = cmd
-
-            case 81, 113: // Q, q
-                while hasNumber() {
-                    let x1 = readNumber(), y1 = readNumber()
-                    let x = readNumber(), y = readNumber()
-                    let rel = (cmd == 113)
-                    let c1 = rel ? CGPoint(x: current.x + x1, y: current.y + y1) : CGPoint(x: x1, y: y1)
-                    let pt = rel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
-                    path.addQuadCurve(to: pt, control: c1)
-                    current = pt
-                    lastControl = c1
-                }
-                lastCommand = cmd
-
-            case 84, 116: // T, t
-                while hasNumber() {
-                    let x = readNumber(), y = readNumber()
-                    let rel = (cmd == 116)
-                    let c1: CGPoint
-                    if let lc = lastControl, (lastCommand == 81 || lastCommand == 113 || lastCommand == 84 || lastCommand == 116) {
-                        c1 = CGPoint(x: 2 * current.x - lc.x, y: 2 * current.y - lc.y)
-                    } else {
-                        c1 = current
-                    }
-                    let pt = rel ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
-                    path.addQuadCurve(to: pt, control: c1)
-                    current = pt
-                    lastControl = c1
-                }
-                lastCommand = cmd
-
-            case 90, 122: // Z, z
-                path.closeSubpath()
-                current = subpathStart
-                lastControl = nil
-                lastCommand = cmd
-
-            default:
-                index += 1
+    private mutating func applyMove(relative: Bool, to path: CGMutablePath) {
+        var first = true
+        while hasNumber() {
+            let pt = readPoint(relative: relative)
+            if first {
+                path.move(to: pt)
+                subpathStart = pt
+                first = false
+            } else {
+                path.addLine(to: pt)
             }
+            current = pt
+            lastControl = nil
+        }
+        lastCommand = relative ? 108 : 76
+    }
+
+    private mutating func applyLine(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let pt = readPoint(relative: relative)
+            path.addLine(to: pt)
+            current = pt
+            lastControl = nil
+        }
+        lastCommand = cmd
+    }
+
+    private mutating func applyHorizontalLine(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let x = readNumber()
+            let pt = CGPoint(x: relative ? current.x + x : x, y: current.y)
+            path.addLine(to: pt)
+            current = pt
+            lastControl = nil
+        }
+        lastCommand = cmd
+    }
+
+    private mutating func applyVerticalLine(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let y = readNumber()
+            let pt = CGPoint(x: current.x, y: relative ? current.y + y : y)
+            path.addLine(to: pt)
+            current = pt
+            lastControl = nil
+        }
+        lastCommand = cmd
+    }
+
+    private mutating func applyCubicCurve(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let c1 = readPoint(relative: relative)
+            let c2 = readPoint(relative: relative)
+            let pt = readPoint(relative: relative)
+            path.addCurve(to: pt, control1: c1, control2: c2)
+            current = pt
+            lastControl = c2
+        }
+        lastCommand = cmd
+    }
+
+    private mutating func applySmoothCubicCurve(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let c1 = reflectedControl(isCubic: true)
+            let c2 = readPoint(relative: relative)
+            let pt = readPoint(relative: relative)
+            path.addCurve(to: pt, control1: c1, control2: c2)
+            current = pt
+            lastControl = c2
+        }
+        lastCommand = cmd
+    }
+
+    private mutating func applyQuadCurve(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let c1 = readPoint(relative: relative)
+            let pt = readPoint(relative: relative)
+            path.addQuadCurve(to: pt, control: c1)
+            current = pt
+            lastControl = c1
+        }
+        lastCommand = cmd
+    }
+
+    private mutating func applySmoothQuadCurve(cmd: UInt8, relative: Bool, to path: CGMutablePath) {
+        while hasNumber() {
+            let c1 = reflectedControl(isCubic: false)
+            let pt = readPoint(relative: relative)
+            path.addQuadCurve(to: pt, control: c1)
+            current = pt
+            lastControl = c1
+        }
+        lastCommand = cmd
+    }
+
+    private func reflectedControl(isCubic: Bool) -> CGPoint {
+        let matches = isCubic
+            ? (lastCommand == 67 || lastCommand == 99 || lastCommand == 83 || lastCommand == 115)
+            : (lastCommand == 81 || lastCommand == 113 || lastCommand == 84 || lastCommand == 116)
+        guard let lc = lastControl, matches else { return current }
+        return CGPoint(x: 2 * current.x - lc.x, y: 2 * current.y - lc.y)
+    }
+
+    private mutating func readPoint(relative: Bool) -> CGPoint {
+        let x = readNumber()
+        let y = readNumber()
+        return relative ? CGPoint(x: current.x + x, y: current.y + y) : CGPoint(x: x, y: y)
+    }
+
+    private mutating func skipSeparators() {
+        while index < chars.count {
+            let c = chars[index]
+            if c == 32 || c == 9 || c == 10 || c == 13 || c == 44 {
+                index += 1
+            } else {
+                break
+            }
+        }
+    }
+
+    private static func isCommand(_ c: UInt8) -> Bool {
+        (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    }
+
+    private mutating func hasNumber() -> Bool {
+        skipSeparators()
+        guard index < chars.count else { return false }
+        let c = chars[index]
+        return (c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46
+    }
+
+    private mutating func readNumber() -> CGFloat {
+        skipSeparators()
+        let start = index
+        consumeOptionalSign()
+        consumeMantissa()
+        consumeExponent()
+        guard index > start else { return 0 }
+        let slice = String(decoding: chars[start..<index], as: UTF8.self)
+        return CGFloat(Double(slice) ?? 0)
+    }
+
+    private mutating func consumeOptionalSign() {
+        if index < chars.count && (chars[index] == 45 || chars[index] == 43) {
+            index += 1
+        }
+    }
+
+    private mutating func consumeMantissa() {
+        var seenDot = false
+        while index < chars.count {
+            let c = chars[index]
+            if c >= 48 && c <= 57 {
+                index += 1
+            } else if c == 46 && !seenDot {
+                seenDot = true
+                index += 1
+            } else {
+                break
+            }
+        }
+    }
+
+    private mutating func consumeExponent() {
+        guard index < chars.count && (chars[index] == 101 || chars[index] == 69) else { return }
+        index += 1
+        consumeOptionalSign()
+        while index < chars.count && chars[index] >= 48 && chars[index] <= 57 {
+            index += 1
         }
     }
 }

@@ -527,6 +527,7 @@ struct VoiceQuickCaptureHUDView: View {
 
 
 struct VoiceMenuBarExtraContent: View {
+    @Environment(\.openWindow) private var openWindow
     let language: AppLanguage
 
     var body: some View {
@@ -535,8 +536,14 @@ struct VoiceMenuBarExtraContent: View {
         }
         Divider()
         Button(language.resolved == .simplifiedChinese ? "打开 Leafspan 主窗口" : "Show Leafspan") {
-            NSApp.activate(ignoringOtherApps: true)
-            NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+            if let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate {
+                delegate.showMainWindow {
+                    openWindow(id: LeafspanMainWindowID.main)
+                }
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: LeafspanMainWindowID.main)
+            }
         }
     }
 }

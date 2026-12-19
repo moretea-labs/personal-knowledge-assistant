@@ -381,7 +381,7 @@ struct IPadLiveRichBlockTray: View {
 
     var body: some View {
         let blocks = unfocusedBlocks
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
         if !blocks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Button {

@@ -36,5 +36,17 @@ final class LucideIconTests: XCTestCase {
                 "Expected SF symbol \(sfSymbol) to map to LucideIcon.\(expected.rawValue)"
             )
         }
+        XCTAssertEqual(LucideIcon.fromSystemName("ellipsis"), .ellipsis)
+        XCTAssertEqual(LucideIcon.fromSystemName("photo.on.rectangle"), .image)
+        XCTAssertNil(LucideIcon.fromSystemName("nonexistent.symbol.name"))
+    }
+
+    func testAllLucideIconsRenderTemplateImagesViaSVGPathParser() {
+        for icon in LucideIcon.allCases {
+            let image = RadixIconCache.shared.templateImage(for: icon, pointSize: 15)
+            XCTAssertTrue(image.isTemplate)
+            XCTAssertEqual(image.size.width, 15, accuracy: 0.01)
+            XCTAssertEqual(image.size.height, 15, accuracy: 0.01)
+        }
     }
 }

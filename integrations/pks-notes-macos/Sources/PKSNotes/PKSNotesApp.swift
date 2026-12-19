@@ -61,41 +61,10 @@ private struct LeafspanUndoRedoCommands: Commands {
     }
 }
 
-@MainActor
-final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
-    weak var notesModel: NotesModel?
-    private var markdownKeyMonitor: Any?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        GlobalSearchController.shared.install()
-        VoiceGlobalHotKeyRegistrar.shared.install()
-        markdownKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if MarkdownSlashCommandHandler.handleKeyDown(event, model: self?.notesModel) { return nil }
-            if MarkdownNativeCommand.handleSmartEditingKey(event) { return nil }
-            guard let command = MarkdownShortcut.command(for: event),
-                  MarkdownNativeCommand.perform(command) else { return event }
-            return nil
-        }
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        VoiceGlobalHotKeyRegistrar.shared.uninstall()
-        VoiceQuickCapturePanelPresenter.dismiss()
-        if let markdownKeyMonitor {
-            NSEvent.removeMonitor(markdownKeyMonitor)
-            self.markdownKeyMonitor = nil
-        }
-    }
-
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model = notesModel else { return .terminateNow }
-        return model.confirmClosingNote() ? .terminateNow : .terminateCancel
-    }
-}
-
 @main
 struct PKSNotesApp: App {
     @NSApplicationDelegateAdaptor(PKSNotesAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var model = NotesModel()
     @StateObject private var purchases = ProPurchases()
     @AppStorage(AppAppearance.defaultsKey) private var appearanceID = AppAppearance.system.rawValue
@@ -110,7 +79,7 @@ struct PKSNotesApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: LeafspanMainWindowID.main) {
             NotesWindow()
                 .environmentObject(model)
                 .environmentObject(purchases)
@@ -134,7 +103,12 @@ struct PKSNotesApp: App {
                     }
                 }
                 .task { await purchases.start() }
-                .onAppear { appDelegate.notesModel = model }
+                .onAppear {
+                    appDelegate.notesModel = model
+                    appDelegate.openMainWindowAction = {
+                        openWindow(id: LeafspanMainWindowID.main)
+                    }
+                }
                 .frame(minWidth: 920, minHeight: 620)
         }
         .windowStyle(.titleBar)
@@ -4487,9 +4461,7 @@ struct NotesWindow: View {
                         }
                     }
                 } else if model.searching {
-                    Text(language.text("Searching…"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    EmptyView()
                 } else if model.searchFailed {
                     Text(language.text("Library search unavailable"))
                         .font(.caption)

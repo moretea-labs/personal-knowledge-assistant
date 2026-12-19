@@ -220,9 +220,14 @@ final class WorkspaceSearchCoordinator {
         root: URL?
     ) -> String {
         let language = AppLanguage.current
-        let source = language.text(root == nil
-            ? "Knowledge Library"
-            : providerAvailable == true ? "Directory + Library" : "Directory")
+        let isChinese = language.resolved == .simplifiedChinese
+        let source: String = if root == nil {
+            language.text("Knowledge Library")
+        } else if providerAvailable == true {
+            isChinese ? "目录 + 资料库" : "Directory + Library"
+        } else {
+            isChinese ? "目录" : "Directory"
+        }
         let groupedCount = SearchResultGroup.group(presentation.hits).count
         var status = "\(groupedCount) \(language.text("documents")) · \(source)"
         if providerAvailable == false { status += " · " + language.text("Library search unavailable") }

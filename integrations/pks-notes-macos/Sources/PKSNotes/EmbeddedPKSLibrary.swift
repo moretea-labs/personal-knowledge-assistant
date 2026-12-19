@@ -252,6 +252,29 @@ actor EmbeddedPKSLibraryIndexer {
         }
     }
 
+    private struct RefreshState {
+        var nextStamps: [String: FileStamp] = [:]
+        var seen: [String] = []
+        var scanned = 0
+        var contentIndexed = 0
+        var metadataOnly = 0
+        var deferred = 0
+        var skippedUnchanged = 0
+
+        init(capacity: Int) {
+            nextStamps.reserveCapacity(capacity)
+        }
+    }
+
+    private static let refreshResourceKeys: [URLResourceKey] = [
+        .isRegularFileKey,
+        .isDirectoryKey,
+        .isSymbolicLinkKey,
+        .fileSizeKey,
+        .creationDateKey,
+        .contentModificationDateKey
+    ]
+
     func refresh(
         _ source: EmbeddedPKSLibrarySource,
         shouldContinue: (@Sendable () async -> Bool)? = nil
@@ -263,6 +286,53 @@ actor EmbeddedPKSLibraryIndexer {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
 
+        try validateRootDirectory(root)
+        let fileURLs = try Self.enumeratedFiles(
+            at: root,
+            keys: Self.refreshResourceKeys,
+            fileManager: fileManager,
+            isDataless: isDataless
+        )
+
+        // Constrain all indexed files to the granted root, including symlink targets.
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        await reconcileIndexVersionStamps(forSourceID: source.id)
+
+        let previousStamps = lastKnownStampsBySource[source.id] ?? [:]
+        var state = RefreshState(capacity: fileURLs.count)
+        let resourceKeySet = Set(Self.refreshResourceKeys)
+        let formatter = ISO8601DateFormatter()
+
+        for fileURL in fileURLs {
+            try await checkShouldContinue(shouldContinue)
+            try await processEnumeratedFile(
+                fileURL,
+                source: source,
+                root: root,
+                rootPrefix: rootPrefix,
+                resourceKeySet: resourceKeySet,
+                previousStamps: previousStamps,
+                formatter: formatter,
+                state: &state
+            )
+        }
+
+        try await checkShouldContinue(shouldContinue)
+        let report = try await core.finalizeWithReport(sourceId: source.id, seenURIs: state.seen)
+        lastKnownStampsBySource[source.id] = state.nextStamps
+        return EmbeddedPKSLibraryIndexSummary(
+            scannedFiles: state.scanned,
+            indexedContentFiles: state.contentIndexed,
+            metadataOnlyFiles: state.metadataOnly,
+            deferredFiles: state.deferred,
+            deletedDocuments: report.deleted,
+            skippedUnchangedFiles: state.skippedUnchanged,
+            maintenance: report.maintenance
+        )
+    }
+
+    private func validateRootDirectory(_ root: URL) throws {
         // A dataless directory can be enumerated only after File Provider downloads it.
         // Keep the existing index intact and ask the user to materialize it explicitly.
         guard !isDataless(root) else {
@@ -273,165 +343,156 @@ actor EmbeddedPKSLibraryIndexer {
               isDirectory.boolValue else {
             throw EmbeddedPKSLibraryError.folderUnavailable
         }
+    }
 
-        let keys: [URLResourceKey] = [
-            .isRegularFileKey,
-            .isDirectoryKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey,
-            .creationDateKey,
-            .contentModificationDateKey
-        ]
-        let fileURLs = try Self.enumeratedFiles(
-            at: root,
-            keys: keys,
-            fileManager: fileManager,
-            isDataless: isDataless
-        )
-
-        // Constrain all indexed files to the granted root, including symlink targets.
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        if let versionStatus = try? await core.indexVersionStatus() {
-            if let previousFingerprint = lastKnownConfigFingerprint,
-               previousFingerprint != versionStatus.configFingerprint {
-                lastKnownStampsBySource.removeAll()
-            } else if versionStatus.pendingReindexCount > 0 {
-                lastKnownStampsBySource.removeValue(forKey: source.id)
-            }
-            lastKnownConfigFingerprint = versionStatus.configFingerprint
+    private func reconcileIndexVersionStamps(forSourceID sourceID: String) async {
+        guard let versionStatus = try? await core.indexVersionStatus() else { return }
+        if let previousFingerprint = lastKnownConfigFingerprint,
+           previousFingerprint != versionStatus.configFingerprint {
+            lastKnownStampsBySource.removeAll()
+        } else if versionStatus.pendingReindexCount > 0 {
+            lastKnownStampsBySource.removeValue(forKey: sourceID)
         }
-        let previousStamps = lastKnownStampsBySource[source.id] ?? [:]
-        var nextStamps: [String: FileStamp] = [:]
-        nextStamps.reserveCapacity(fileURLs.count)
-        var seen: [String] = []
-        var scanned = 0
-        var contentIndexed = 0
-        var metadataOnly = 0
-        var deferred = 0
-        var skippedUnchanged = 0
-        let formatter = ISO8601DateFormatter()
+        lastKnownConfigFingerprint = versionStatus.configFingerprint
+    }
 
-        for fileURL in fileURLs {
-            try Task.checkCancellation()
-            if let shouldContinue, !(await shouldContinue()) {
-                throw CancellationError()
-            }
-            let ext = fileURL.pathExtension.lowercased()
-            guard Self.contentExtensions.contains(ext) || Self.metadataOnlyExtensions.contains(ext)
-            else { continue }
-
-            let values = try fileURL.resourceValues(forKeys: Set(keys))
-            guard values.isRegularFile == true,
-                  values.isSymbolicLink != true else { continue }
-
-            let canonical = fileURL.standardizedFileURL.resolvingSymlinksInPath()
-            guard canonical.path.hasPrefix(rootPrefix) else { continue }
-            if isDataless(canonical) {
-                // Do not read a File Provider placeholder. Keep its path in the seen set
-                // so existing indexed content survives until the file is materialized.
-                seen.append(canonical.path)
-                scanned += 1
-                deferred += 1
-                continue
-            }
-            let byteCount = values.fileSize ?? 0
-            let modInterval = values.contentModificationDate?.timeIntervalSince1970
-            let identity = Self.fileIdentity(atPath: canonical.path)
-            if let prev = previousStamps[canonical.path],
-               prev.fileSize == byteCount,
-               prev.modifiedTimeInterval == modInterval,
-               prev.deviceID == identity?.deviceID,
-               prev.inode == identity?.inode,
-               prev.pdfContentEnabled == pdfContentScope.enabled {
-                nextStamps[canonical.path] = prev
-                seen.append(canonical.path)
-                scanned += 1
-                skippedUnchanged += 1
-                if prev.contentAvailable { contentIndexed += 1 } else { metadataOnly += 1 }
-                continue
-            }
-            var text: String?
-            var pdfIndexStatus: String?
-            if Self.contentExtensions.contains(ext),
-               byteCount <= Self.maximumTextBytes {
-                do {
-                    text = try String(contentsOf: canonical, encoding: .utf8)
-                } catch {
-                    // Transient file errors must not replace indexed chunks
-                    // with metadata-only and silently lose searchable content.
-                    throw EmbeddedPKSLibraryError.enumerationFailed
-                }
-            } else if ext == "pdf", pdfContentScope.enabled {
-                let extraction = LeafspanPDFContentExtractor.extract(
-                    from: canonical,
-                    workspaceRoot: root,
-                    policy: pdfContentScope,
-                    fileSizeBytes: byteCount,
-                    isDataless: false
-                )
-                text = extraction.text
-                switch extraction.indexStatus {
-                case .indexedNative, .indexedOCR:
-                    pdfIndexStatus = "indexed"
-                case .skippedDataless:
-                    pdfIndexStatus = "deferred"
-                case .disabledMetadataOnly, .noExtractableTextMetadataOnly, .skippedOversize, .skippedUnsafePath:
-                    pdfIndexStatus = "metadata_only"
-                }
-            }
-
-            let contentAvailable = text != nil
-            let documentType: String
-            if ext == "pdf" {
-                documentType = "pdf"
-            } else if ext == "txt" {
-                documentType = "text"
-            } else {
-                documentType = "note"
-            }
-            let resolvedStatus = pdfIndexStatus ?? (contentAvailable ? "indexed" : "metadata_only")
-
-            _ = try await core.index(EmbeddedPKSDocument(
-                sourceId: source.id,
-                sourceName: source.name,
-                rootURI: root.path,
-                uri: canonical.path,
-                title: canonical.lastPathComponent,
-                text: text,
-                createdAt: values.creationDate.map { formatter.string(from: $0) },
-                modifiedAt: values.contentModificationDate.map { formatter.string(from: $0) },
-                documentType: documentType,
-                indexStatus: resolvedStatus
-            ))
-            nextStamps[canonical.path] = FileStamp(
-                modifiedTimeInterval: modInterval,
-                fileSize: byteCount,
-                deviceID: identity?.deviceID,
-                inode: identity?.inode,
-                contentAvailable: contentAvailable,
-                pdfContentEnabled: pdfContentScope.enabled
-            )
-            seen.append(canonical.path)
-            scanned += 1
-            if contentAvailable { contentIndexed += 1 } else { metadataOnly += 1 }
-        }
-
+    private func checkShouldContinue(_ shouldContinue: (@Sendable () async -> Bool)?) async throws {
         try Task.checkCancellation()
         if let shouldContinue, !(await shouldContinue()) {
             throw CancellationError()
         }
-        let report = try await core.finalizeWithReport(sourceId: source.id, seenURIs: seen)
-        lastKnownStampsBySource[source.id] = nextStamps
-        return EmbeddedPKSLibraryIndexSummary(
-            scannedFiles: scanned,
-            indexedContentFiles: contentIndexed,
-            metadataOnlyFiles: metadataOnly,
-            deferredFiles: deferred,
-            deletedDocuments: report.deleted,
-            skippedUnchangedFiles: skippedUnchanged,
-            maintenance: report.maintenance
+    }
+
+    private func processEnumeratedFile(
+        _ fileURL: URL,
+        source: EmbeddedPKSLibrarySource,
+        root: URL,
+        rootPrefix: String,
+        resourceKeySet: Set<URLResourceKey>,
+        previousStamps: [String: FileStamp],
+        formatter: ISO8601DateFormatter,
+        state: inout RefreshState
+    ) async throws {
+        let ext = fileURL.pathExtension.lowercased()
+        guard Self.contentExtensions.contains(ext) || Self.metadataOnlyExtensions.contains(ext)
+        else { return }
+
+        let values = try fileURL.resourceValues(forKeys: resourceKeySet)
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { return }
+
+        let canonical = fileURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard canonical.path.hasPrefix(rootPrefix) else { return }
+
+        if isDataless(canonical) {
+            // Do not read a File Provider placeholder. Keep its path in the seen set
+            // so existing indexed content survives until the file is materialized.
+            state.seen.append(canonical.path)
+            state.scanned += 1
+            state.deferred += 1
+            return
+        }
+
+        let byteCount = values.fileSize ?? 0
+        let modInterval = values.contentModificationDate?.timeIntervalSince1970
+        let identity = Self.fileIdentity(atPath: canonical.path)
+        if let prev = previousStamps[canonical.path],
+           matchesFileStamp(prev, byteCount: byteCount, modInterval: modInterval, identity: identity) {
+            state.nextStamps[canonical.path] = prev
+            state.seen.append(canonical.path)
+            state.scanned += 1
+            state.skippedUnchanged += 1
+            if prev.contentAvailable { state.contentIndexed += 1 } else { state.metadataOnly += 1 }
+            return
+        }
+
+        let (text, pdfIndexStatus) = try extractIndexableContent(
+            from: canonical,
+            ext: ext,
+            byteCount: byteCount,
+            root: root
         )
+        let contentAvailable = text != nil
+        let resolvedStatus = pdfIndexStatus ?? (contentAvailable ? "indexed" : "metadata_only")
+
+        _ = try await core.index(EmbeddedPKSDocument(
+            sourceId: source.id,
+            sourceName: source.name,
+            rootURI: root.path,
+            uri: canonical.path,
+            title: canonical.lastPathComponent,
+            text: text,
+            createdAt: values.creationDate.map { formatter.string(from: $0) },
+            modifiedAt: values.contentModificationDate.map { formatter.string(from: $0) },
+            documentType: Self.documentType(forExtension: ext),
+            indexStatus: resolvedStatus
+        ))
+        state.nextStamps[canonical.path] = FileStamp(
+            modifiedTimeInterval: modInterval,
+            fileSize: byteCount,
+            deviceID: identity?.deviceID,
+            inode: identity?.inode,
+            contentAvailable: contentAvailable,
+            pdfContentEnabled: pdfContentScope.enabled
+        )
+        state.seen.append(canonical.path)
+        state.scanned += 1
+        if contentAvailable { state.contentIndexed += 1 } else { state.metadataOnly += 1 }
+    }
+
+    private func matchesFileStamp(
+        _ stamp: FileStamp,
+        byteCount: Int,
+        modInterval: TimeInterval?,
+        identity: (deviceID: UInt64, inode: UInt64)?
+    ) -> Bool {
+        stamp.fileSize == byteCount
+            && stamp.modifiedTimeInterval == modInterval
+            && stamp.deviceID == identity?.deviceID
+            && stamp.inode == identity?.inode
+            && stamp.pdfContentEnabled == pdfContentScope.enabled
+    }
+
+    private func extractIndexableContent(
+        from canonical: URL,
+        ext: String,
+        byteCount: Int,
+        root: URL
+    ) throws -> (text: String?, pdfIndexStatus: String?) {
+        if Self.contentExtensions.contains(ext), byteCount <= Self.maximumTextBytes {
+            do {
+                return (try String(contentsOf: canonical, encoding: .utf8), nil)
+            } catch {
+                // Transient file errors must not replace indexed chunks
+                // with metadata-only and silently lose searchable content.
+                throw EmbeddedPKSLibraryError.enumerationFailed
+            }
+        }
+        guard ext == "pdf", pdfContentScope.enabled else { return (nil, nil) }
+        let extraction = LeafspanPDFContentExtractor.extract(
+            from: canonical,
+            workspaceRoot: root,
+            policy: pdfContentScope,
+            fileSizeBytes: byteCount,
+            isDataless: false
+        )
+        let pdfStatus: String
+        switch extraction.indexStatus {
+        case .indexedNative, .indexedOCR:
+            pdfStatus = "indexed"
+        case .skippedDataless:
+            pdfStatus = "deferred"
+        case .disabledMetadataOnly, .noExtractableTextMetadataOnly, .skippedOversize, .skippedUnsafePath:
+            pdfStatus = "metadata_only"
+        }
+        return (extraction.text, pdfStatus)
+    }
+
+    private static func documentType(forExtension ext: String) -> String {
+        switch ext {
+        case "pdf": return "pdf"
+        case "txt": return "text"
+        default: return "note"
+        }
     }
 
     func purgeExpiredIndexData(retentionDays: UInt32 = 30) async -> EmbeddedPKSExpiredIndexPurgeResult? {

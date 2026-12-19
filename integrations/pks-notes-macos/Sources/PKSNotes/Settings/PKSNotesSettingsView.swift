@@ -53,6 +53,7 @@ struct PKSNotesSettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 600, height: 700)
+        .navigationTitle(language.resolved == .simplifiedChinese ? "Leafspan 设置" : "Leafspan Settings")
     }
 
     private func settingsPaneButton(

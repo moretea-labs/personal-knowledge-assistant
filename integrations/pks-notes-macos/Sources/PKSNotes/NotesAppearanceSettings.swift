@@ -53,7 +53,7 @@ struct NotesAppearanceSettings: View {
                     switch option {
                     case .system: "globe"
                     case .simplifiedChinese: "character.book.closed"
-                    case .english: "textformat"
+                    case .english: "a.circle"
                     }
                 }
             }

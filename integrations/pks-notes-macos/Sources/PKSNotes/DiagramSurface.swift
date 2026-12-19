@@ -13,6 +13,7 @@ struct LeafspanDiagramSurface: View {
     let source: String
     let theme: NotesTheme
     let isChinese: Bool
+    var maxViewportHeight: CGFloat? = nil
 
     @StateObject private var rendererController = LeafspanRichWebBlockController()
     @Environment(\.leafspanDiagramExpand) private var expandDiagram
@@ -26,6 +27,19 @@ struct LeafspanDiagramSurface: View {
                 if showingSource {
                     LeafspanDiagramSourceView(source: source, theme: theme)
                         .transition(.opacity)
+                } else if let maxViewportHeight {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        LeafspanRichWebBlockView(
+                            kind: .mermaid,
+                            source: source,
+                            theme: theme,
+                            interactionMode: .embedded,
+                            controller: rendererController
+                        )
+                        .padding(.top, 18)
+                    }
+                    .frame(maxHeight: maxViewportHeight)
+                    .transition(.opacity)
                 } else {
                     LeafspanRichWebBlockView(
                         kind: .mermaid,

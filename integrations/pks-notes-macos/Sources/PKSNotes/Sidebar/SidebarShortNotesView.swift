@@ -24,11 +24,24 @@ struct SidebarShortNotesView: View {
     @State private var reloadNonce = 0
     @State private var showsLegacyMigrationBanner = false
 
-    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+    private static let relativeDateFormatterChinese: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .abbreviated
+        f.locale = Locale(identifier: "zh_Hans")
         return f
     }()
+
+    private static let relativeDateFormatterEnglish: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        f.locale = Locale(identifier: "en_US")
+        return f
+    }()
+
+    private func formattedRelativeDate(_ date: Date) -> String {
+        let formatter = isChinese ? Self.relativeDateFormatterChinese : Self.relativeDateFormatterEnglish
+        return formatter.localizedString(for: date, relativeTo: Date())
+    }
 
     private var isChinese: Bool {
         language.resolved == .simplifiedChinese
@@ -277,7 +290,7 @@ struct SidebarShortNotesView: View {
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.secondary)
                         }
-                        Text(Self.relativeDateFormatter.localizedString(for: entry.note.createdAt, relativeTo: Date()))
+                        Text(formattedRelativeDate(entry.note.createdAt))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.tertiary)
                         Spacer(minLength: 4)
