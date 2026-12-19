@@ -531,4 +531,28 @@ struct LiveMarkdownEngineTests {
         #expect(css.contains("#root text.nodeLabel"))
         #expect(css.contains("fill: #E6E8EC !important;"))
     }
+
+    @Test("Resolves document-wide reference definitions when parsing an isolated segment slice")
+    func parsesSegmentWithExternalReferenceDefinitions() {
+        let fullDoc = """
+        See [Guide][guide-url] above the rich block.
+
+        ```mermaid
+        graph TD
+          A --> B
+        ```
+
+        [guide-url]: https://leafspan.app/guide
+        """
+        let slice = "See [Guide][guide-url] above the rich block.\n\n"
+        let externalRefs = LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: fullDoc)
+        #expect(externalRefs["guide-url"] == "https://leafspan.app/guide")
+
+        let doc = LeafspanLiveMarkdownEngine.parse(slice, externalReferenceDefinitions: externalRefs)
+        let urls = (doc.lines.first?.inlineSpans ?? []).compactMap { span -> String? in
+            if case .link(_, let url, _, _) = span { return url }
+            return nil
+        }
+        #expect(urls == ["https://leafspan.app/guide"])
+    }
 }

@@ -250,6 +250,7 @@ struct IPadLiveInlineRichBlockCard: View {
             .frame(maxWidth: .infinity)
         case .table(let table):
             IPadLiveInlineTableView(table: table, theme: theme)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { onEditTable(table) }
         }
@@ -301,13 +302,13 @@ private struct IPadLiveInlineTableView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, header in
-                        Text(header)
+                        Text(Self.displayCellText(header))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(theme.ink)
-                            .frame(minWidth: 88, alignment: liveTableAlignment(for: colIdx, in: table))
+                            .frame(minWidth: 100, maxWidth: .infinity, alignment: liveTableAlignment(for: colIdx, in: table))
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(theme.canvas.opacity(0.6))
 
@@ -317,20 +318,31 @@ private struct IPadLiveInlineTableView: View {
                     HStack(spacing: 12) {
                         ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
                             let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
-                            Text(cell)
+                            Text(Self.displayCellText(cell))
                                 .font(.system(size: 13))
                                 .foregroundStyle(theme.ink.opacity(0.86))
-                                .frame(minWidth: 88, alignment: liveTableAlignment(for: colIdx, in: table))
+                                .frame(minWidth: 100, maxWidth: .infinity, alignment: liveTableAlignment(for: colIdx, in: table))
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(rowIdx % 2 == 1 ? theme.canvas.opacity(0.32) : Color.clear)
                 }
             }
+            .frame(minWidth: 520, maxWidth: .infinity, alignment: .leading)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
         }
+    }
+
+    private static let linkDisplayRegex = try? NSRegularExpression(
+        pattern: #"\[([^\]\n]+)\](?:\(([^)\n]+)\)|\[[^\]\n]*\])"#
+    )
+
+    private static func displayCellText(_ raw: String) -> String {
+        guard raw.contains("["), let regex = Self.linkDisplayRegex else { return raw }
+        let range = NSRange(location: 0, length: (raw as NSString).length)
+        return regex.stringByReplacingMatches(in: raw, range: range, withTemplate: "$1")
     }
 }
 

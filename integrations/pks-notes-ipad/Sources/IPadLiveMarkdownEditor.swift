@@ -677,11 +677,18 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
             lastThemeSignature = themeSignature()
 
+            let externalRefs: [String: String]
+            if let full = parent.fullDocumentText, full != currentText {
+                externalRefs = LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: full)
+            } else {
+                externalRefs = [:]
+            }
             let liveTheme = makeLiveTheme()
             IPadLiveMarkdownStyler.applyLiveStyling(
                 to: textView.textStorage,
                 selection: savedSelection,
-                theme: liveTheme
+                theme: liveTheme,
+                externalReferenceDefinitions: externalRefs
             )
             let fallbackFont: UIFont
             if parent.useSerifFont,

@@ -38,14 +38,21 @@ public enum LeafspanLiveMarkdownEngine {
         return nil
     }
 
-    public static func parse(_ source: String) -> LeafspanLiveMarkdownDocument {
+    public static func parse(
+        _ source: String,
+        externalReferenceDefinitions: [String: String] = [:]
+    ) -> LeafspanLiveMarkdownDocument {
         let ns = source as NSString
         let totalLength = ns.length
         let frontmatter = extractFrontmatter(in: source)
         let frontmatterEnd = frontmatter.map { NSMaxRange($0.range) } ?? 0
 
         var state = ParseState()
-        state.referenceDefinitions = extractReferenceLinkDefinitions(in: source, frontmatterEnd: frontmatterEnd)
+        var mergedRefs = externalReferenceDefinitions
+        for (key, value) in extractReferenceLinkDefinitions(in: source, frontmatterEnd: frontmatterEnd) {
+            mergedRefs[key] = value
+        }
+        state.referenceDefinitions = mergedRefs
         var cursor = 0
 
         while cursor < totalLength {
@@ -659,6 +666,13 @@ public enum LeafspanLiveMarkdownEngine {
         guard noSpaces.count >= 3, let first = noSpaces.first else { return false }
         guard first == "-" || first == "*" || first == "_" else { return false }
         return noSpaces.allSatisfy { $0 == first }
+    }
+
+    /// Extracts document-wide Markdown reference link definitions (`[id]: url`)
+    /// so segmented editors can resolve links defined in other segments.
+    public static func extractReferenceDefinitions(in source: String) -> [String: String] {
+        let frontmatterEnd = extractFrontmatter(in: source).map { NSMaxRange($0.range) } ?? 0
+        return extractReferenceLinkDefinitions(in: source, frontmatterEnd: frontmatterEnd)
     }
 
     private static func extractReferenceLinkDefinitions(in source: String, frontmatterEnd: Int) -> [String: String] {

@@ -109,25 +109,30 @@ struct IPadLibraryCategoryRail: View {
             .padding(.top, 10)
             .accessibilityIdentifier("leafspan.library.proButton")
 
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 Button { platform.requestQuickOpen() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
-                        Text(String(localized: "Quick Open")).font(.caption.weight(.medium))
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 12.5, weight: .medium))
+                        Text(String(localized: "Quick Open"))
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .foregroundStyle(appearance.theme.secondaryInk)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 7)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.canvas.opacity(0.8)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("leafspan.library.quickOpen")
 
+                Spacer(minLength: 0)
+
                 Button { workspace.refresh() } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 28, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -137,7 +142,7 @@ struct IPadLibraryCategoryRail: View {
                     Image(systemName: "textformat.size")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 28, height: 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

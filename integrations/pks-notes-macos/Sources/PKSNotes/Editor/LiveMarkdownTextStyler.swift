@@ -397,7 +397,7 @@ enum MacLiveMarkdownStyler {
     ) {
         let tint = calloutTint(for: kind, theme: theme)
         let p = NSMutableParagraphStyle()
-        p.lineSpacing = theme.lineSpacing
+        p.lineSpacing = 0
         p.paragraphSpacingBefore = 6
         p.paragraphSpacing = 4
         p.firstLineHeadIndent = 14
@@ -469,8 +469,17 @@ enum MacLiveMarkdownStyler {
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
         storage.addAttributes([.font: monoFont, .foregroundColor: checked ? theme.accentColor : theme.mutedInkColor], range: checkboxRange)
         if checked {
-            let bodyStart = NSMaxRange(checkboxRange)
-            let bodyLen = NSMaxRange(line.lineRange) - bodyStart
+            var bodyStart = NSMaxRange(checkboxRange)
+            let lineEnd = NSMaxRange(line.lineRange)
+            while bodyStart < lineEnd {
+                let ch = nsText.character(at: bodyStart)
+                if ch == 32 || ch == 9 { // space or tab
+                    bodyStart += 1
+                } else {
+                    break
+                }
+            }
+            let bodyLen = lineEnd - bodyStart
             if bodyLen > 0 {
                 storage.addAttributes([
                     .foregroundColor: theme.mutedInkColor,
@@ -571,7 +580,6 @@ enum MacLiveMarkdownStyler {
             storage.addAttributes([
                 .font: fnFont,
                 .foregroundColor: theme.accentColor,
-                .backgroundColor: theme.accentColor.withAlphaComponent(0.12),
                 .baselineOffset: 4
             ], range: label)
             styleMarker(lead); styleMarker(trail)

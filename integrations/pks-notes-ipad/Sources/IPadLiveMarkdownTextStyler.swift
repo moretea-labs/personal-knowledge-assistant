@@ -19,12 +19,16 @@ enum IPadLiveMarkdownStyler {
     static func applyLiveStyling(
         to textStorage: NSTextStorage,
         selection: NSRange,
-        theme: IPadLiveMarkdownTheme
+        theme: IPadLiveMarkdownTheme,
+        externalReferenceDefinitions: [String: String] = [:]
     ) {
         let totalRange = NSRange(location: 0, length: textStorage.length)
         guard totalRange.length > 0 else { return }
 
-        let doc = LeafspanLiveMarkdownEngine.parse(textStorage.string)
+        let doc = LeafspanLiveMarkdownEngine.parse(
+            textStorage.string,
+            externalReferenceDefinitions: externalReferenceDefinitions
+        )
         let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
         let monoFont = UIFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = UIFont.systemFont(ofSize: 0.01)
@@ -395,7 +399,7 @@ enum IPadLiveMarkdownStyler {
     ) {
         let tint = calloutTint(for: kind, theme: theme)
         let p = NSMutableParagraphStyle()
-        p.lineSpacing = theme.lineSpacing
+        p.lineSpacing = 0
         p.paragraphSpacingBefore = 6
         p.paragraphSpacing = 4
         p.firstLineHeadIndent = 14
@@ -467,8 +471,17 @@ enum IPadLiveMarkdownStyler {
         hideOrRevealPrefix(line.syntaxPrefixRange, in: storage, isActive: isActive, revealColor: theme.syntaxRevealColor, hiddenFont: hiddenFont)
         storage.addAttributes([.font: monoFont, .foregroundColor: checked ? theme.accentColor : theme.mutedInkColor], range: checkboxRange)
         if checked {
-            let bodyStart = NSMaxRange(checkboxRange)
-            let bodyLen = NSMaxRange(line.lineRange) - bodyStart
+            var bodyStart = NSMaxRange(checkboxRange)
+            let lineEnd = NSMaxRange(line.lineRange)
+            while bodyStart < lineEnd {
+                let ch = nsText.character(at: bodyStart)
+                if ch == 32 || ch == 9 { // space or tab
+                    bodyStart += 1
+                } else {
+                    break
+                }
+            }
+            let bodyLen = lineEnd - bodyStart
             if bodyLen > 0 {
                 storage.addAttributes([
                     .foregroundColor: theme.mutedInkColor,
@@ -569,7 +582,6 @@ enum IPadLiveMarkdownStyler {
             storage.addAttributes([
                 .font: fnFont,
                 .foregroundColor: theme.accentColor,
-                .backgroundColor: theme.accentColor.withAlphaComponent(0.12),
                 .baselineOffset: 4
             ], range: label)
             styleMarker(lead); styleMarker(trail)

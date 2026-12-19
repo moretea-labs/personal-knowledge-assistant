@@ -569,6 +569,10 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }
     }
 
+    private nonisolated static let underscoreBoldExcerptRegex = try? NSRegularExpression(
+        pattern: #"(?<![_\p{L}\p{N}])__(?=\S)(.+?)(?<=\S)__(?![_\p{L}\p{N}])"#
+    )
+
     private nonisolated static func readMarkdownExcerpt(url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             return nil
@@ -600,8 +604,11 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             }
             cleaned = cleaned
                 .replacingOccurrences(of: "**", with: "")
-                .replacingOccurrences(of: "__", with: "")
                 .replacingOccurrences(of: "`", with: "")
+            if cleaned.contains("__"), let regex = underscoreBoldExcerptRegex {
+                let nsRange = NSRange(location: 0, length: (cleaned as NSString).length)
+                cleaned = regex.stringByReplacingMatches(in: cleaned, range: nsRange, withTemplate: "$1")
+            }
             if !cleaned.isEmpty {
                 lines.append(cleaned)
                 if lines.count >= 5 { break }
