@@ -56,17 +56,20 @@ def strip_comment(line: str) -> str:
 def sanitize_swift_lines(lines: list[str]) -> list[str]:
     """Blank out Swift comments (// and nested /* ... */) and string contents with spaces.
 
-    Preserves exact line count and 1-to-1 column offsets so regex match indices align with raw lines.
+    Supports standard ("..."), multiline (\"\"\"...\"\"\"), and extended raw (#"..."#, #\"\"\"...\"\"\"#)
+    string literals while preserving exact line count and 1-to-1 column offsets.
     """
     out_lines: list[str] = []
     block_comment_depth = 0
     in_multiline_string = False
+    multiline_hashes = 0
 
     for raw in lines:
         n = len(raw)
         buf = [" "] * n
         col = 0
         in_string = False
+        string_hashes = 0
         escape = False
 
         while col < n:
@@ -91,16 +94,23 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                     escape = False
                     col += 1
                     continue
-                if ch == "\\":
+                if ch == "\\" and (
+                    multiline_hashes == 0
+                    or raw[col + 1 : col + 1 + multiline_hashes] == "#" * multiline_hashes
+                ):
                     escape = True
-                    col += 1
+                    col += 1 + multiline_hashes
                     continue
-                if nxt3 == '"""':
+                if nxt3 == '"""' and (
+                    multiline_hashes == 0
+                    or raw[col + 3 : col + 3 + multiline_hashes] == "#" * multiline_hashes
+                ):
+                    end_len = 3 + multiline_hashes
+                    for k in range(end_len):
+                        buf[col + k] = raw[col + k]
                     in_multiline_string = False
-                    buf[col] = '"'
-                    buf[col + 1] = '"'
-                    buf[col + 2] = '"'
-                    col += 3
+                    multiline_hashes = 0
+                    col += end_len
                     continue
                 col += 1
                 continue
@@ -110,14 +120,23 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                     escape = False
                     col += 1
                     continue
-                if ch == "\\":
+                if ch == "\\" and (
+                    string_hashes == 0
+                    or raw[col + 1 : col + 1 + string_hashes] == "#" * string_hashes
+                ):
                     escape = True
-                    col += 1
+                    col += 1 + string_hashes
                     continue
-                if ch == '"':
+                if ch == '"' and (
+                    string_hashes == 0
+                    or raw[col + 1 : col + 1 + string_hashes] == "#" * string_hashes
+                ):
+                    end_len = 1 + string_hashes
+                    for k in range(end_len):
+                        buf[col + k] = raw[col + k]
                     in_string = False
-                    buf[col] = '"'
-                    col += 1
+                    string_hashes = 0
+                    col += end_len
                     continue
                 col += 1
                 continue
@@ -128,8 +147,27 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                 block_comment_depth += 1
                 col += 2
                 continue
+            if ch == "#":
+                h = 0
+                while col + h < n and raw[col + h] == "#":
+                    h += 1
+                if col + h < n and raw[col + h] == '"':
+                    if raw[col + h : col + h + 3] == '"""':
+                        in_multiline_string = True
+                        multiline_hashes = h
+                        for k in range(h + 3):
+                            buf[col + k] = raw[col + k]
+                        col += h + 3
+                        continue
+                    in_string = True
+                    string_hashes = h
+                    for k in range(h + 1):
+                        buf[col + k] = raw[col + k]
+                    col += h + 1
+                    continue
             if nxt3 == '"""':
                 in_multiline_string = True
+                multiline_hashes = 0
                 buf[col] = '"'
                 buf[col + 1] = '"'
                 buf[col + 2] = '"'
@@ -137,6 +175,7 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                 continue
             if ch == '"':
                 in_string = True
+                string_hashes = 0
                 buf[col] = '"'
                 col += 1
                 continue
@@ -148,123 +187,131 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
     return out_lines
 
 
+def sanitize_ts_lines(lines: list[str]) -> list[str]:
+    """Blank out TypeScript comments (// and /* ... */) and string/template contents with spaces.
+
+    Preserves exact line count and 1-to-1 column offsets.
+    """
+    out_lines: list[str] = []
+    in_block_comment = False
+    in_template = False
+
+    for raw in lines:
+        n = len(raw)
+        buf = [" "] * n
+        col = 0
+        quote = ""
+        escape = False
+
+        while col < n:
+            ch = raw[col]
+            nxt = raw[col + 1] if col + 1 < n else ""
+
+            if in_block_comment:
+                if ch == "*" and nxt == "/":
+                    in_block_comment = False
+                    col += 2
+                    continue
+                col += 1
+                continue
+
+            if in_template:
+                if escape:
+                    escape = False
+                    col += 1
+                    continue
+                if ch == "\\":
+                    escape = True
+                    col += 1
+                    continue
+                if ch == "`":
+                    in_template = False
+                    buf[col] = "`"
+                    col += 1
+                    continue
+                col += 1
+                continue
+
+            if quote:
+                if escape:
+                    escape = False
+                    col += 1
+                    continue
+                if ch == "\\":
+                    escape = True
+                    col += 1
+                    continue
+                if ch == quote:
+                    quote = ""
+                    buf[col] = ch
+                    col += 1
+                    continue
+                col += 1
+                continue
+
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                in_block_comment = True
+                col += 2
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+                buf[col] = ch
+                col += 1
+                continue
+            if ch == "`":
+                in_template = True
+                buf[col] = ch
+                col += 1
+                continue
+
+            buf[col] = ch
+            col += 1
+
+        out_lines.append("".join(buf))
+    return out_lines
+
+
 def _has_trailing_closure_after(
-    lines: list[str], line_idx: int, after_col: int, end_idx: int
+    sanitized_lines: list[str], line_idx: int, after_col: int, end_idx: int
 ) -> bool:
-    """Check whether the next non-whitespace, non-comment token after `after_col` is `{`."""
-    block_comment_depth = 0
+    """Check whether the next non-whitespace token in sanitized lines after `after_col` is `{`."""
     for idx in range(line_idx, end_idx):
-        raw = lines[idx]
+        raw = sanitized_lines[idx]
         col = after_col if idx == line_idx else 0
         n = len(raw)
         while col < n:
             ch = raw[col]
-            nxt = raw[col + 1] if col + 1 < n else ""
-            if block_comment_depth > 0:
-                if ch == "/" and nxt == "*":
-                    block_comment_depth += 1
-                    col += 2
-                    continue
-                if ch == "*" and nxt == "/":
-                    block_comment_depth -= 1
-                    col += 2
-                    continue
-                col += 1
-                continue
-            if ch.isspace():
-                col += 1
-                continue
-            if ch == "/" and nxt == "/":
-                break
-            if ch == "/" and nxt == "*":
-                block_comment_depth += 1
-                col += 2
-                continue
-            return ch == "{"
+            if not ch.isspace():
+                return ch == "{"
+            col += 1
     return False
 
 
 def extract_balanced_animation_call(
-    lines: list[str], start_idx: int, open_paren_col: int, max_lines: int = 20
+    lines: list[str],
+    start_idx: int,
+    open_paren_col: int,
+    max_lines: int = 20,
+    *,
+    pre_sanitized: bool = False,
 ) -> tuple[str, str, bool] | None:
     """Extract balanced-paren arguments for `.animation(...)` starting at `open_paren_col`.
 
     Returns `(top_level_args, full_inner_args, has_trailing_closure)` or `None` if unbalanced.
     """
+    end_idx = min(len(lines), start_idx + max_lines)
+    window = lines[start_idx:end_idx] if pre_sanitized else sanitize_swift_lines(lines[start_idx:end_idx])
     depth = 0
-    in_string = False
-    in_multiline_string = False
-    escape = False
-    block_comment_depth = 0
     top_level: list[str] = []
     full_inner: list[str] = []
-    end_idx = min(len(lines), start_idx + max_lines)
 
-    for line_idx in range(start_idx, end_idx):
-        raw = lines[line_idx]
-        col = open_paren_col if line_idx == start_idx else 0
-        n = len(raw)
-        in_string = False
-        escape = False
+    for rel_idx, line in enumerate(window):
+        col = open_paren_col if rel_idx == 0 else 0
+        n = len(line)
         while col < n:
-            ch = raw[col]
-            nxt = raw[col + 1] if col + 1 < n else ""
-            nxt3 = raw[col : col + 3]
-            if block_comment_depth > 0:
-                if ch == "/" and nxt == "*":
-                    block_comment_depth += 1
-                    col += 2
-                    continue
-                if ch == "*" and nxt == "/":
-                    block_comment_depth -= 1
-                    col += 2
-                    continue
-                col += 1
-                continue
-            if in_multiline_string:
-                if escape:
-                    escape = False
-                elif ch == "\\":
-                    escape = True
-                elif nxt3 == '"""':
-                    in_multiline_string = False
-                    if depth >= 1:
-                        full_inner.append('"""')
-                    col += 3
-                    continue
-                if depth >= 1:
-                    full_inner.append(ch)
-                col += 1
-                continue
-            if in_string:
-                if escape:
-                    escape = False
-                elif ch == "\\":
-                    escape = True
-                elif ch == '"':
-                    in_string = False
-                if depth >= 1:
-                    full_inner.append(ch)
-                col += 1
-                continue
-            if ch == "/" and nxt == "/":
-                break
-            if ch == "/" and nxt == "*":
-                block_comment_depth += 1
-                col += 2
-                continue
-            if nxt3 == '"""':
-                in_multiline_string = True
-                if depth >= 1:
-                    full_inner.append('"""')
-                col += 3
-                continue
-            if ch == '"':
-                in_string = True
-                if depth >= 1:
-                    full_inner.append(ch)
-                col += 1
-                continue
+            ch = line[col]
             if ch == "(":
                 if depth >= 1:
                     full_inner.append(ch)
@@ -275,7 +322,7 @@ def extract_balanced_animation_call(
                 depth -= 1
                 if depth == 0:
                     has_trailing_closure = _has_trailing_closure_after(
-                        lines, line_idx, col + 1, end_idx
+                        window, rel_idx, col + 1, len(window)
                     )
                     return "".join(top_level), "".join(full_inner), has_trailing_closure
                 full_inner.append(ch)
@@ -315,7 +362,9 @@ def scan_swift(path: Path) -> list[tuple[str, int, str]]:
                 in_body = False
                 in_body_depth = 0
         for m in RE_ANIMATION_START.finditer(line):
-            extracted = extract_balanced_animation_call(lines, idx, m.end() - 1)
+            extracted = extract_balanced_animation_call(
+                sanitized, idx, m.end() - 1, pre_sanitized=True
+            )
             if extracted is None:
                 continue
             top_level, full_inner, has_trailing_closure = extracted
@@ -340,13 +389,14 @@ def scan_swift(path: Path) -> list[tuple[str, int, str]]:
 
 def scan_ts(path: Path) -> list[tuple[str, int, str]]:
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    sanitized = sanitize_ts_lines(lines)
     findings: list[tuple[str, int, str]] = []
     for idx, raw in enumerate(lines):
         if "perf-hygiene:ignore" in raw:
             continue
-        line = strip_comment(raw)
+        line = sanitized[idx]
         if RE_TS_SYNC_SPAWN.search(line):
-            findings.append(("SYNC_CHILD_PROCESS_IN_RUNTIME", idx + 1, line.strip()[:100]))
+            findings.append(("SYNC_CHILD_PROCESS_IN_RUNTIME", idx + 1, raw.strip()[:100]))
     return findings
 
 

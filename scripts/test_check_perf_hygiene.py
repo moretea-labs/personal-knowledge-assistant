@@ -8,7 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_perf_hygiene import (
     extract_balanced_animation_call,
     sanitize_swift_lines,
+    sanitize_ts_lines,
     scan_swift,
+    scan_ts,
     should_scan_swift_rel,
 )
 
@@ -146,6 +148,43 @@ struct DemoView: View {
         self.assertFalse(should_scan_swift_rel("integrations/leafspan-shared/Tests/FooTests.swift"))
         self.assertFalse(should_scan_swift_rel("integrations/pks-notes-macos/.build/checkouts/Foo.swift"))
         self.assertTrue(should_scan_swift_rel("integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift"))
+
+    def test_swift_extended_raw_strings_handled_without_false_positives_or_misses(self) -> None:
+        src = '''
+struct DemoView: View {
+    var body: some View {
+        let decoy1 = #"fake \\" .animation(.default) // still string"#
+        let decoy2 = #"""
+            .animation(.default)
+            Task { work() }
+        """#
+        Text(#"https://example.com \\"quoted\\""#).animation(.default)
+    }
+}
+'''
+        findings = self._scan_text(src)
+        self.assertEqual([(f[0], f[1]) for f in findings], [("UNBOUNDED_ANIMATION_MODIFIER", 9)])
+
+    def test_scan_ts_sanitizes_comments_strings_and_templates(self) -> None:
+        ts_src = """
+/* execSync("commented-out")
+   spawnSync("also-commented")
+*/
+const decoy1 = "execSync('in-double-quotes')";
+const decoy2 = 'execFileSync("in-single-quotes")';
+const decoy3 = `multiline
+execSync("in-template")
+`;
+const url = "https://example.com"; execSync("ls");
+const ignored = spawnSync("ls"); // perf-hygiene:ignore
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "sample.ts"
+            p.write_text(ts_src, encoding="utf-8")
+            findings = scan_ts(p)
+        self.assertEqual([(f[0], f[1]) for f in findings], [("SYNC_CHILD_PROCESS_IN_RUNTIME", 10)])
+        sanitized = sanitize_ts_lines(['const u = "https://a.b"; execSync("ls")'])
+        self.assertEqual(sanitized[0].index("execSync("), 'const u = "https://a.b"; execSync("ls")'.index("execSync("))
 
 
 if __name__ == "__main__":
