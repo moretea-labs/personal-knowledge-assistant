@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "d804a685b8058e451e4db5b723b4ccba524e7135",
+  "git_revision": "93635e0d122c51cb548fa9846c572cf6825edc06",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -51,16 +51,16 @@
       "code_lines": 26093
     },
     "PKSNotes": {
-      "files": 108,
-      "code_lines": 53204
+      "files": 110,
+      "code_lines": 54370
     },
     "LeafspanIPad": {
       "files": 55,
       "code_lines": 26782
     },
     "pks-core": {
-      "files": 4,
-      "code_lines": 3285
+      "files": 6,
+      "code_lines": 3431
     }
   },
   "file_violations": {
@@ -79,7 +79,7 @@
     "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchFeature.swift": {
       "module": "PKSNotes",
       "kind": "view",
-      "code_lines": 2434,
+      "code_lines": 2430,
       "limit": 800
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/Inspector/InspectorPanelView.swift": {
@@ -127,13 +127,13 @@
     "native/pks-core/src/embedded.rs": {
       "module": "pks-core",
       "kind": "source",
-      "code_lines": 1375,
+      "code_lines": 1232,
       "limit": 1000
     },
     "native/pks-core/src/lib.rs": {
       "module": "pks-core",
       "kind": "source",
-      "code_lines": 1828,
+      "code_lines": 1549,
       "limit": 1000
     }
   },
@@ -231,7 +231,7 @@
     "pks-core::PksHandle": {
       "module": "pks-core",
       "type": "PksHandle",
-      "code_lines": 1680,
+      "code_lines": 1255,
       "files": [
         "native/pks-core/src/embedded.rs",
         "native/pks-core/src/lib.rs"
@@ -324,41 +324,6 @@
       "method": "NotesWindow.studyNotePane",
       "code_lines": 166,
       "complexity": 13
-    },
-    "native/pks-core/src/embedded.rs::PksHandle.index_embedded_document": {
-      "module": "pks-core",
-      "path": "native/pks-core/src/embedded.rs",
-      "method": "PksHandle.index_embedded_document",
-      "code_lines": 135,
-      "complexity": 12
-    },
-    "native/pks-core/src/embedded.rs::PksHandle.open_shadow_embedded": {
-      "module": "pks-core",
-      "path": "native/pks-core/src/embedded.rs",
-      "method": "PksHandle.open_shadow_embedded",
-      "code_lines": 102,
-      "complexity": 12
-    },
-    "native/pks-core/src/lib.rs::PksHandle.fts": {
-      "module": "pks-core",
-      "path": "native/pks-core/src/lib.rs",
-      "method": "PksHandle.fts",
-      "code_lines": 139,
-      "complexity": 16
-    },
-    "native/pks-core/src/lib.rs::PksHandle.metadata": {
-      "module": "pks-core",
-      "path": "native/pks-core/src/lib.rs",
-      "method": "PksHandle.metadata",
-      "code_lines": 194,
-      "complexity": 29
-    },
-    "native/pks-core/src/lib.rs::PksHandle.semantic": {
-      "module": "pks-core",
-      "path": "native/pks-core/src/lib.rs",
-      "method": "PksHandle.semantic",
-      "code_lines": 163,
-      "complexity": 17
     }
   },
   "import_violations": [
