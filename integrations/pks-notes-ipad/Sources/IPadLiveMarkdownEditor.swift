@@ -154,7 +154,9 @@ struct IPadLiveMarkdownEditor: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            ForEach(segments) { segment in
+                            let indexedSegments = Array(segments.enumerated())
+                            ForEach(indexedSegments, id: \.offset) { offset, segment in
+                                let segStableID = LeafspanLiveDocumentSegment.stableID(for: segment, ordinal: offset)
                                 Group {
                                     switch segment {
                             case .text(_, let range, let slice):
@@ -217,7 +219,7 @@ struct IPadLiveMarkdownEditor: View {
                                 )
                                     }
                                 }
-                                .id(segment.id)
+                                .id(segStableID)
                             }
                         if case .rich = segments.last {
                             Button {
@@ -239,7 +241,7 @@ struct IPadLiveMarkdownEditor: View {
                     .onChange(of: requestedFocusRange) { _, targetRange in
                         guard let targetRange else { return }
                         let targetLoc = targetRange.location
-                        if let targetSeg = segments.first(where: { seg in
+                        if let targetEntry = segments.enumerated().first(where: { _, seg in
                             switch seg {
                             case .text(_, let range, _):
                                 return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
@@ -247,8 +249,9 @@ struct IPadLiveMarkdownEditor: View {
                                 return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
                             }
                         }) {
+                            let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
                             withAnimation(.easeInOut(duration: 0.2)) {
-                                scrollProxy.scrollTo(targetSeg.id, anchor: .center)
+                                scrollProxy.scrollTo(targetID, anchor: .center)
                             }
                         }
                     }
@@ -423,16 +426,29 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.tintColor = UIColor(theme.accent)
 
         if textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text {
-            let targetRange = IPadMarkdownSnippetHelper.nsRange(in: text, selectionBox: selectionBox)
-            let fallbackLoc = min(textView.selectedRange.location, (text as NSString).length)
-            let chosen = selectionBox != nil ? targetRange : NSRange(location: fallbackLoc, length: 0)
+            let maxLen = (text as NSString).length
+            let chosen: NSRange
+            if selectionBox != nil {
+                let globalDoc = fullDocumentText ?? text
+                let globalRange = IPadMarkdownSnippetHelper.nsRange(in: globalDoc, selectionBox: selectionBox)
+                let localLoc = globalRange.location - segmentOffset
+                if localLoc >= 0 && localLoc <= maxLen {
+                    let safeLen = min(max(0, globalRange.length), maxLen - localLoc)
+                    chosen = NSRange(location: localLoc, length: safeLen)
+                } else {
+                    chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
+                }
+            } else {
+                chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
+            }
             context.coordinator.isProgrammaticUpdate = true
             let finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
-            if selectionRange != finalRange {
+            let globalFinal = NSRange(location: finalRange.location + segmentOffset, length: finalRange.length)
+            if selectionRange != globalFinal {
                 DispatchQueue.main.async {
-                    selectionRange = finalRange
+                    selectionRange = globalFinal
                 }
             }
         } else if textView.markedTextRange == nil && !textView.isScribbleWriting {
@@ -566,9 +582,26 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 let nextRange = NSRange(location: safeLoc, length: 0)
                 tv.selectedRange = nextRange
                 parent.text = continued.text
+                let globalNext = NSRange(location: nextRange.location + parent.segmentOffset, length: nextRange.length)
+                let globalDoc: String
+                if let full = parent.fullDocumentText {
+                    let fullNS = full as NSString
+                    let oldSliceLen = (current as NSString).length
+                    if parent.segmentOffset >= 0, parent.segmentOffset + oldSliceLen <= fullNS.length {
+                        globalDoc = fullNS.replacingCharacters(
+                            in: NSRange(location: parent.segmentOffset, length: oldSliceLen),
+                            with: continued.text
+                        )
+                    } else {
+                        globalDoc = full
+                    }
+                } else {
+                    globalDoc = continued.text
+                }
+                parent.selectionRange = globalNext
                 parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
-                    for: nextRange,
-                    in: continued.text,
+                    for: globalNext,
+                    in: globalDoc,
                     fallback: parent.selectionBox
                 )
                 isProgrammaticUpdate = false

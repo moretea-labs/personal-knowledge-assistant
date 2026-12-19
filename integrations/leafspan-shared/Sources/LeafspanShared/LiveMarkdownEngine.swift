@@ -74,7 +74,8 @@ public enum LeafspanLiveMarkdownEngine {
                 firstLine: content,
                 firstLineRange: lineRange,
                 firstFullLineRange: fullLineRange,
-                totalLength: totalLength
+                totalLength: totalLength,
+                referenceDefinitions: state.referenceDefinitions
             ) {
                 state.lines.append(contentsOf: tableMatch.lines)
                 state.richBlocks.append(
@@ -445,7 +446,14 @@ public enum LeafspanLiveMarkdownEngine {
     }
 
     private static func parseCodeFence(_ line: String) -> CodeFenceInfo? {
-        let trimmed = line.drop(while: { $0 == " " })
+        var leadingSpaces = 0
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx] == " " {
+            leadingSpaces += 1
+            idx = line.index(after: idx)
+        }
+        guard leadingSpaces <= 3 else { return nil }
+        let trimmed = line[idx...]
         guard let first = trimmed.first, first == "`" || first == "~" else { return nil }
         let fence = trimmed.prefix { $0 == first }
         guard fence.count >= 3 else { return nil }
@@ -478,7 +486,8 @@ public enum LeafspanLiveMarkdownEngine {
         firstLine: String,
         firstLineRange: NSRange,
         firstFullLineRange: NSRange,
-        totalLength: Int
+        totalLength: Int,
+        referenceDefinitions: [String: String]
     ) -> PipeTableMatch? {
         guard firstLine.contains("|"),
               let headers = splitPipeCells(firstLine),
@@ -497,7 +506,12 @@ public enum LeafspanLiveMarkdownEngine {
             return nil
         }
 
-        let headerSpans = parseInlineSpans(in: firstLine, lineOrigin: firstLineRange.location, prefixLength: 0)
+        let headerSpans = parseInlineSpans(
+            in: firstLine,
+            lineOrigin: firstLineRange.location,
+            prefixLength: 0,
+            referenceDefinitions: referenceDefinitions
+        )
         var tableLines: [LeafspanLiveMarkdownLine] = [
             LeafspanLiveMarkdownLine(
                 lineRange: firstLineRange,
@@ -541,7 +555,12 @@ public enum LeafspanLiveMarkdownEngine {
             }
             rows.append(padded)
 
-            let rowSpans = parseInlineSpans(in: rowContent, lineOrigin: rowLineRange.location, prefixLength: 0)
+            let rowSpans = parseInlineSpans(
+                in: rowContent,
+                lineOrigin: rowLineRange.location,
+                prefixLength: 0,
+                referenceDefinitions: referenceDefinitions
+            )
             tableLines.append(
                 LeafspanLiveMarkdownLine(
                     lineRange: rowLineRange,
@@ -569,14 +588,35 @@ public enum LeafspanLiveMarkdownEngine {
         var trimmed = line.trimmingCharacters(in: .whitespaces)
         guard trimmed.contains("|") else { return nil }
         if trimmed.hasPrefix("|") { trimmed.removeFirst() }
-        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+        if trimmed.hasSuffix("|") {
+            // Only treat the trailing pipe as escaped when preceded by an odd number of backslashes.
+            var backslashes = 0
+            var idx = trimmed.index(before: trimmed.endIndex)
+            while idx > trimmed.startIndex {
+                let prev = trimmed.index(before: idx)
+                if trimmed[prev] == "\\" {
+                    backslashes += 1
+                    idx = prev
+                } else {
+                    break
+                }
+            }
+            if backslashes % 2 == 0 {
+                trimmed.removeLast()
+            }
+        }
 
         var cells: [String] = []
         var current = ""
         var escaping = false
         for ch in trimmed {
             if escaping {
-                current.append(ch)
+                if ch == "|" {
+                    current.append("|")
+                } else {
+                    current.append("\\")
+                    current.append(ch)
+                }
                 escaping = false
             } else if ch == "\\" {
                 escaping = true
@@ -586,6 +626,9 @@ public enum LeafspanLiveMarkdownEngine {
             } else {
                 current.append(ch)
             }
+        }
+        if escaping {
+            current.append("\\")
         }
         cells.append(current.trimmingCharacters(in: .whitespaces))
         return cells

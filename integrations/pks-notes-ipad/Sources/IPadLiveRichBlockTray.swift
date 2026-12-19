@@ -13,12 +13,30 @@ enum LeafspanLiveDocumentSegment: Identifiable, Equatable {
         }
     }
 
+    /// Stable identity for SwiftUI `ForEach` / `ScrollViewReader` so ordinary typing
+    /// does not change segment IDs and tear down live `UITextView` / `WKWebView` instances.
+    static func stableID(for segment: LeafspanLiveDocumentSegment, ordinal: Int) -> String {
+        switch segment {
+        case .text:
+            return "text-seg-\(ordinal)"
+        case .rich(let block):
+            let kindTag: String = switch block.kind {
+            case .image: "image"
+            case .leafnoteEmbed: "leafnote"
+            case .math: "math"
+            case .mermaid: "mermaid"
+            case .table: "table"
+            }
+            return "rich-\(kindTag)-\(ordinal)"
+        }
+    }
+
     static func split(text: String, richBlocks: [LeafspanLiveRichBlock]) -> [LeafspanLiveDocumentSegment] {
         let ns = text as NSString
         let totalLength = ns.length
         guard !richBlocks.isEmpty else {
             return totalLength > 0
-                ? [.text(id: "text-0-\(totalLength)", range: NSRange(location: 0, length: totalLength), content: text)]
+                ? [.text(id: "text-seg-0", range: NSRange(location: 0, length: totalLength), content: text)]
                 : []
         }
 
@@ -28,13 +46,15 @@ enum LeafspanLiveDocumentSegment: Identifiable, Equatable {
 
         var segments: [LeafspanLiveDocumentSegment] = []
         var cursor = 0
+        var textOrdinal = 0
 
         for block in sorted {
             guard block.range.location >= cursor else { continue }
             if block.range.location > cursor {
                 let textRange = NSRange(location: cursor, length: block.range.location - cursor)
                 let slice = ns.substring(with: textRange)
-                segments.append(.text(id: "text-\(cursor)-\(block.range.location)", range: textRange, content: slice))
+                segments.append(.text(id: "text-seg-\(textOrdinal)", range: textRange, content: slice))
+                textOrdinal += 1
             }
             segments.append(.rich(block))
             cursor = NSMaxRange(block.range)
@@ -43,7 +63,7 @@ enum LeafspanLiveDocumentSegment: Identifiable, Equatable {
         if cursor < totalLength {
             let tailRange = NSRange(location: cursor, length: totalLength - cursor)
             let slice = ns.substring(with: tailRange)
-            segments.append(.text(id: "text-\(cursor)-\(totalLength)", range: tailRange, content: slice))
+            segments.append(.text(id: "text-seg-\(textOrdinal)", range: tailRange, content: slice))
         }
 
         return segments

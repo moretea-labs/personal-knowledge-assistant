@@ -14,7 +14,8 @@ enum LiveMarkdownInlineParser {
     private static let wikiLinkRegex = try? NSRegularExpression(pattern: #"\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]"#)
     private static let footnoteRefRegex = try? NSRegularExpression(pattern: #"(?<!!)\[\^([^\]\s]+)\](?!:)"#)
     private static let boldItalicRegex = try? NSRegularExpression(pattern: #"(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let boldRegex = try? NSRegularExpression(pattern: #"(\*\*|__)(?=\S)(.+?)(?<=\S)\1(?!\*)"#)
+    private static let boldRegex = try? NSRegularExpression(pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\*)"#)
+    private static let underscoreBoldRegex = try? NSRegularExpression(pattern: #"(?<![_\p{L}\p{N}])__(?=\S)(.+?)(?<=\S)__(?![_\p{L}\p{N}])"#)
     private static let strikeRegex = try? NSRegularExpression(pattern: #"~~(?=\S)(.+?)(?<=\S)~~"#)
     private static let highlightRegex = try? NSRegularExpression(pattern: #"==(?=\S)(.+?)(?<=\S)=="#)
     private static let italicRegex = try? NSRegularExpression(pattern: #"(?<!\*)\*(?!\*)(?=\S)([^*\n]+?)(?<=\S)\*"#)
@@ -319,7 +320,8 @@ enum LiveMarkdownInlineParser {
     ) {
         let rules: [(NSRegularExpression?, Int, (NSRange, NSRange, NSRange) -> LeafspanLiveMarkdownInlineSpan)] = [
             (Self.boldItalicRegex, 2, { .boldItalic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.boldRegex, 2, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (Self.boldRegex, 1, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (Self.underscoreBoldRegex, 1, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
             (Self.strikeRegex, 1, { .strikethrough(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
             (Self.highlightRegex, 1, { .highlight(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
             (Self.italicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),

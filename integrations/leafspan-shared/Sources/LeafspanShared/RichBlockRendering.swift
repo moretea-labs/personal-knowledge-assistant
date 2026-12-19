@@ -95,6 +95,9 @@ public enum LeafspanDiagramStyle {
           letter-spacing: -0.01em;
           color: \(inkColor) !important;
         }
+        \(selector("text.nodeLabel")) {
+          fill: \(inkColor) !important;
+        }
         \(selector("svg")) {
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
         }

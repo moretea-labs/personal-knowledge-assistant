@@ -456,4 +456,79 @@ struct LiveMarkdownEngineTests {
             return false
         }))
     }
+
+    @Test("Preserves backslashes and trailing escaped backslashes during table parsing and round-trip editing")
+    func tableRoundTripPreservesBackslashes() {
+        let md = """
+        | Formula | Path |
+        | --- | --- |
+        | $\\alpha + \\beta$ | C:\\Users\\ |
+        | a \\| b | end\\\\|
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        guard case .table(let table) = doc.richBlocks.first?.kind else {
+            Issue.record("Expected table rich block")
+            return
+        }
+        #expect(table.headers == ["Formula", "Path"])
+        #expect(table.rows.count == 2)
+        #expect(table.rows[0] == ["$\\alpha + \\beta$", "C:\\Users\\"])
+        #expect(table.rows[1] == ["a | b", "end\\\\"])
+
+        let serialized = table.updatingCell(row: 0, column: 0, to: "$\\gamma$").serializedMarkdown()
+        #expect(serialized.contains("$\\gamma$"))
+        #expect(serialized.contains("C:\\Users\\"))
+        #expect(serialized.contains("a \\| b"))
+        #expect(serialized.contains("end\\\\"))
+    }
+
+    @Test("Resolves reference links inside Markdown table headers and cells")
+    func resolvesReferenceLinksInsideTables() {
+        let md = """
+        | Doc | Ref |
+        | --- | --- |
+        | [Guide][guide-url] | [Docs][] |
+
+        [guide-url]: https://leafspan.app/guide
+        [docs]: https://leafspan.app/docs
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let bodyLine = doc.lines.first { (md as NSString).substring(with: $0.lineRange).contains("[Guide][guide-url]") }
+        let urls = bodyLine?.inlineSpans.compactMap { span -> String? in
+            if case .link(_, let url, _, _) = span { return url }
+            return nil
+        } ?? []
+        #expect(urls == ["https://leafspan.app/guide", "https://leafspan.app/docs"])
+    }
+
+    @Test("Requires 0-3 leading spaces for fenced code blocks per CommonMark")
+    func indentedCodeFenceWithFourSpacesIsIgnored() {
+        let md = "    ```mermaid\n    graph TD\n    A --> B\n    ```"
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        #expect(doc.richBlocks.isEmpty)
+        #expect(doc.lines.allSatisfy {
+            if case .codeFence = $0.kind { return false }
+            return true
+        })
+    }
+
+    @Test("Does not parse double underscores inside identifiers as bold")
+    func underscoreBoldSkipsIdentifiers() {
+        let md = "Keep foo__init__bar and a__b__c literal while rendering __real bold__."
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let bolds = (doc.lines.first?.inlineSpans ?? []).compactMap { span -> String? in
+            if case .bold(let range, _, _) = span {
+                return (md as NSString).substring(with: range)
+            }
+            return nil
+        }
+        #expect(bolds == ["real bold"])
+    }
+
+    @Test("Mermaid diagram style sets SVG text.nodeLabel fill for dark-mode contrast")
+    func mermaidStyleSetsTextNodeLabelFill() {
+        let css = LeafspanDiagramStyle.css(scope: "#root", inkColor: "#E6E8EC")
+        #expect(css.contains("#root text.nodeLabel"))
+        #expect(css.contains("fill: #E6E8EC !important;"))
+    }
 }

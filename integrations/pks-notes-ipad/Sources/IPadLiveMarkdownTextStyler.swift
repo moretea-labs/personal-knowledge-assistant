@@ -519,7 +519,9 @@ enum IPadLiveMarkdownStyler {
             storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: false), range: content)
             styleMarker(lead); styleMarker(trail)
         case .italic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: preserveBold, italic: true), range: content)
+            let existingFont = (content.location < storage.length) ? (storage.attribute(.font, at: content.location, effectiveRange: nil) as? UIFont) : nil
+            let isAlreadyBold = existingFont?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: preserveBold || isAlreadyBold, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
             storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
@@ -670,8 +672,10 @@ enum IPadLiveMarkdownStyler {
                 )
             }
         }
+        var stringRanges: [NSRange] = []
         if let stringRegex {
             for match in stringRegex.matches(in: lineString, range: localFull) {
+                stringRanges.append(match.range)
                 storage.addAttribute(
                     .foregroundColor,
                     value: liveCodeStringColor,
@@ -689,6 +693,10 @@ enum IPadLiveMarkdownStyler {
         }
         if let commentRegex {
             for match in commentRegex.matches(in: lineString, range: localFull) {
+                let startsInsideString = stringRanges.contains {
+                    match.range.location >= $0.location && match.range.location < NSMaxRange($0)
+                }
+                guard !startsInsideString else { continue }
                 storage.addAttribute(
                     .foregroundColor,
                     value: theme.mutedInkColor,

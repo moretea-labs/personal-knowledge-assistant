@@ -143,4 +143,23 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         }.joined()
         XCTAssertEqual(rebuilt, markdown)
     }
+
+    func testSegmentedDocumentIDsRemainStableAcrossTypingEdits() {
+        let initial = "Intro\n\n$$\nE = mc^2\n$$\n\nOutro"
+        let edited = "Intro line edited!\n\n$$\nE = mc^2\n$$\n\nOutro tail added!"
+
+        let initialSegments = LeafspanLiveDocumentSegment.split(
+            text: initial,
+            richBlocks: LeafspanLiveMarkdownEngine.parse(initial).richBlocks
+        )
+        let editedSegments = LeafspanLiveDocumentSegment.split(
+            text: edited,
+            richBlocks: LeafspanLiveMarkdownEngine.parse(edited).richBlocks
+        )
+
+        XCTAssertEqual(initialSegments.count, editedSegments.count)
+        let initialStableIDs = initialSegments.enumerated().map { LeafspanLiveDocumentSegment.stableID(for: $1, ordinal: $0) }
+        let editedStableIDs = editedSegments.enumerated().map { LeafspanLiveDocumentSegment.stableID(for: $1, ordinal: $0) }
+        XCTAssertEqual(initialStableIDs, editedStableIDs)
+    }
 }
