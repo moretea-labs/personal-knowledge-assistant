@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "49b1984f6e0a302e2e948b81760fe1a721e790bd",
+  "git_revision": "5518a75a477f365f7ce7713a3bf029b7b850c966",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -48,7 +48,7 @@
   "module_summary": {
     "LeafspanShared": {
       "files": 75,
-      "code_lines": 25512
+      "code_lines": 25763
     },
     "PKSNotes": {
       "files": 106,
@@ -283,27 +283,6 @@
     }
   },
   "method_violations": {
-    "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift::LeafspanAttachmentAuditor.audit": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift",
-      "method": "LeafspanAttachmentAuditor.audit",
-      "code_lines": 157,
-      "complexity": 31
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift::LeafspanAttachmentAuditor.recordReference": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/AttachmentLifecycle.swift",
-      "method": "LeafspanAttachmentAuditor.recordReference",
-      "code_lines": 137,
-      "complexity": 27
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/BoundedZipArchive.swift::LeafspanBoundedZipArchive.readEntry": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/BoundedZipArchive.swift",
-      "method": "LeafspanBoundedZipArchive.readEntry",
-      "code_lines": 149,
-      "complexity": 39
-    },
     "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownHTMLExporter.swift::LeafspanMarkdownHTMLExporter.renderBlocks": {
       "module": "LeafspanShared",
       "path": "integrations/leafspan-shared/Sources/LeafspanShared/MarkdownHTMLExporter.swift",
@@ -338,13 +317,6 @@
       "method": "LeafspanMindNodeImport.readNext",
       "code_lines": 226,
       "complexity": 45
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/SearchQualityAndScale.swift::LeafspanPDFContentExtractor.extract": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/SearchQualityAndScale.swift",
-      "method": "LeafspanPDFContentExtractor.extract",
-      "code_lines": 133,
-      "complexity": 21
     },
     "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift::LeafspanWorkspaceSearch.search": {
       "module": "LeafspanShared",

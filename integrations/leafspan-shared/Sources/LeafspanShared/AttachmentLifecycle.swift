@@ -124,6 +124,26 @@ public enum LeafspanAttachmentAuditor: Sendable {
 
     private static let trashFolderComponents = [".leafspan", "attachment-trash"]
 
+    private struct WorkspaceScanResult {
+        let noteURLs: [URL]
+        let sidecarURLs: [URL]
+        let attachmentURLs: [(url: URL, rel: String, size: UInt64)]
+    }
+
+    private struct ReferenceScanContext {
+        let workspaceRoot: URL
+        let rootPrefix: String
+        let attachmentByPath: [String: String]
+        let attachmentPathsByLowerName: [String: [String]]
+        let fileManager: FileManager
+    }
+
+    private struct SourceLocation {
+        let sourceRel: String
+        let sourceFolder: String
+        let sourceDir: URL
+    }
+
     public static func audit(
         workspaceRoot: URL,
         fileManager: FileManager = .default
@@ -132,17 +152,64 @@ public enum LeafspanAttachmentAuditor: Sendable {
         let rootPath = root.path
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
 
-        guard let enumerator = fileManager.enumerator(
-            at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
-            options: []
-        ) else {
+        guard let scan = scanWorkspace(root: root, rootPrefix: rootPrefix, fileManager: fileManager) else {
             return LeafspanAttachmentAuditReport(
                 scannedNotes: 0,
                 scannedSidecars: 0,
                 scannedAttachments: 0,
                 orphanedAttachments: []
             )
+        }
+
+        let context = makeReferenceScanContext(
+            workspaceRoot: root,
+            rootPrefix: rootPrefix,
+            attachmentURLs: scan.attachmentURLs,
+            fileManager: fileManager
+        )
+
+        var edges: [LeafspanAttachmentReferenceEdge] = []
+        var referencedByAttachmentPath: [String: Set<String>] = [:]
+
+        collectNoteReferences(
+            noteURLs: scan.noteURLs,
+            context: context,
+            edges: &edges,
+            referencedByAttachmentPath: &referencedByAttachmentPath
+        )
+        collectSidecarReferences(
+            sidecarURLs: scan.sidecarURLs,
+            context: context,
+            edges: &edges,
+            referencedByAttachmentPath: &referencedByAttachmentPath
+        )
+
+        let (nodes, orphaned) = buildNodesAndOrphans(
+            attachmentURLs: scan.attachmentURLs,
+            referencedByAttachmentPath: referencedByAttachmentPath
+        )
+
+        let graph = LeafspanAttachmentReferenceGraph(edges: edges, attachmentNodes: nodes)
+        return LeafspanAttachmentAuditReport(
+            scannedNotes: scan.noteURLs.count,
+            scannedSidecars: scan.sidecarURLs.count,
+            scannedAttachments: scan.attachmentURLs.count,
+            orphanedAttachments: orphaned,
+            referenceGraph: graph
+        )
+    }
+
+    private static func scanWorkspace(
+        root: URL,
+        rootPrefix: String,
+        fileManager: FileManager
+    ) -> WorkspaceScanResult? {
+        guard let enumerator = fileManager.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        ) else {
+            return nil
         }
 
         var noteURLs: [URL] = []
@@ -164,28 +231,19 @@ public enum LeafspanAttachmentAuditor: Sendable {
             let ext = next.pathExtension.lowercased()
 
             if values.isDirectory == true {
-                if name == ".git" || name == ".Trash" || rel == ".leafspan/attachment-trash" {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                if ext == "leafnote" || ext == "mindmap" || ext == "xmind" {
-                    // Collect package sidecar JSON inside document bundles, then skip internal bundle assets.
-                    let candidates = [
-                        std.appendingPathComponent("document.json"),
-                        std.appendingPathComponent("content.json"),
-                        std.appendingPathComponent("metadata.json")
-                    ]
-                    for candidate in candidates where fileManager.fileExists(atPath: candidate.path) {
-                        sidecarURLs.append(candidate.standardizedFileURL)
-                    }
-                    enumerator.skipDescendants()
-                    continue
-                }
+                handleScannedDirectory(
+                    std: std,
+                    name: name,
+                    rel: rel,
+                    ext: ext,
+                    enumerator: enumerator,
+                    fileManager: fileManager,
+                    sidecarURLs: &sidecarURLs
+                )
                 continue
             }
 
-            guard values.isRegularFile == true else { continue }
-            if name == ".DS_Store" { continue }
+            guard values.isRegularFile == true, name != ".DS_Store" else { continue }
 
             // Sidecar JSON files inside `.leafspan/` (excluding attachment-trash).
             if rel.hasPrefix(".leafspan/") && !rel.hasPrefix(".leafspan/attachment-trash/") {
@@ -203,6 +261,42 @@ public enum LeafspanAttachmentAuditor: Sendable {
             }
         }
 
+        return WorkspaceScanResult(noteURLs: noteURLs, sidecarURLs: sidecarURLs, attachmentURLs: attachmentURLs)
+    }
+
+    private static func handleScannedDirectory(
+        std: URL,
+        name: String,
+        rel: String,
+        ext: String,
+        enumerator: FileManager.DirectoryEnumerator,
+        fileManager: FileManager,
+        sidecarURLs: inout [URL]
+    ) {
+        if name == ".git" || name == ".Trash" || rel == ".leafspan/attachment-trash" {
+            enumerator.skipDescendants()
+            return
+        }
+        if ext == "leafnote" || ext == "mindmap" || ext == "xmind" {
+            // Collect package sidecar JSON inside document bundles, then skip internal bundle assets.
+            let candidates = [
+                std.appendingPathComponent("document.json"),
+                std.appendingPathComponent("content.json"),
+                std.appendingPathComponent("metadata.json")
+            ]
+            for candidate in candidates where fileManager.fileExists(atPath: candidate.path) {
+                sidecarURLs.append(candidate.standardizedFileURL)
+            }
+            enumerator.skipDescendants()
+        }
+    }
+
+    private static func makeReferenceScanContext(
+        workspaceRoot: URL,
+        rootPrefix: String,
+        attachmentURLs: [(url: URL, rel: String, size: UInt64)],
+        fileManager: FileManager
+    ) -> ReferenceScanContext {
         let attachmentByPath: [String: String] = Dictionary(
             uniqueKeysWithValues: attachmentURLs.map { ($0.url.path, $0.rel) }
         )
@@ -210,15 +304,29 @@ public enum LeafspanAttachmentAuditor: Sendable {
         for item in attachmentURLs {
             attachmentPathsByLowerName[item.url.lastPathComponent.lowercased(), default: []].append(item.url.path)
         }
+        return ReferenceScanContext(
+            workspaceRoot: workspaceRoot,
+            rootPrefix: rootPrefix,
+            attachmentByPath: attachmentByPath,
+            attachmentPathsByLowerName: attachmentPathsByLowerName,
+            fileManager: fileManager
+        )
+    }
 
-        var edges: [LeafspanAttachmentReferenceEdge] = []
-        var referencedByAttachmentPath: [String: Set<String>] = [:]
-
+    private static func collectNoteReferences(
+        noteURLs: [URL],
+        context: ReferenceScanContext,
+        edges: inout [LeafspanAttachmentReferenceEdge],
+        referencedByAttachmentPath: inout [String: Set<String>]
+    ) {
         for noteURL in noteURLs {
             guard let content = try? String(contentsOf: noteURL, encoding: .utf8) else { continue }
-            let noteDir = noteURL.deletingLastPathComponent()
-            let sourceRel = relativePath(of: noteURL, rootPrefix: rootPrefix)
-            let sourceFolder = (sourceRel as NSString).deletingLastPathComponent
+            let sourceRel = relativePath(of: noteURL, rootPrefix: context.rootPrefix)
+            let source = SourceLocation(
+                sourceRel: sourceRel,
+                sourceFolder: (sourceRel as NSString).deletingLastPathComponent,
+                sourceDir: noteURL.deletingLastPathComponent()
+            )
 
             var extracted: [(raw: String, kind: LeafspanAttachmentReferenceKind)] = []
             extracted.append(contentsOf: extractMarkdownTargets(from: content))
@@ -230,45 +338,47 @@ public enum LeafspanAttachmentAuditor: Sendable {
                 recordReference(
                     rawTarget: item.raw,
                     kind: item.kind,
-                    sourceRel: sourceRel,
-                    sourceFolder: sourceFolder,
-                    sourceDir: noteDir,
-                    workspaceRoot: root,
-                    rootPrefix: rootPrefix,
-                    attachmentByPath: attachmentByPath,
-                    attachmentPathsByLowerName: attachmentPathsByLowerName,
-                    fileManager: fileManager,
+                    source: source,
+                    context: context,
                     edges: &edges,
                     referencedByAttachmentPath: &referencedByAttachmentPath
                 )
             }
         }
+    }
 
+    private static func collectSidecarReferences(
+        sidecarURLs: [URL],
+        context: ReferenceScanContext,
+        edges: inout [LeafspanAttachmentReferenceEdge],
+        referencedByAttachmentPath: inout [String: Set<String>]
+    ) {
         for sidecarURL in sidecarURLs {
             guard let data = try? Data(contentsOf: sidecarURL),
                   let jsonObject = try? JSONSerialization.jsonObject(with: data) else { continue }
-            let sourceRel = relativePath(of: sidecarURL, rootPrefix: rootPrefix)
-            let sourceDir = sidecarURL.deletingLastPathComponent()
-            let sourceFolder = (sourceRel as NSString).deletingLastPathComponent
-            let targets = extractSidecarTargets(from: jsonObject)
-            for raw in targets {
+            let sourceRel = relativePath(of: sidecarURL, rootPrefix: context.rootPrefix)
+            let source = SourceLocation(
+                sourceRel: sourceRel,
+                sourceFolder: (sourceRel as NSString).deletingLastPathComponent,
+                sourceDir: sidecarURL.deletingLastPathComponent()
+            )
+            for raw in extractSidecarTargets(from: jsonObject) {
                 recordReference(
                     rawTarget: raw,
                     kind: .sidecarReference,
-                    sourceRel: sourceRel,
-                    sourceFolder: sourceFolder,
-                    sourceDir: sourceDir,
-                    workspaceRoot: root,
-                    rootPrefix: rootPrefix,
-                    attachmentByPath: attachmentByPath,
-                    attachmentPathsByLowerName: attachmentPathsByLowerName,
-                    fileManager: fileManager,
+                    source: source,
+                    context: context,
                     edges: &edges,
                     referencedByAttachmentPath: &referencedByAttachmentPath
                 )
             }
         }
+    }
 
+    private static func buildNodesAndOrphans(
+        attachmentURLs: [(url: URL, rel: String, size: UInt64)],
+        referencedByAttachmentPath: [String: Set<String>]
+    ) -> (nodes: [LeafspanAttachmentNodeSummary], orphaned: [LeafspanOrphanedAttachment]) {
         var nodes: [LeafspanAttachmentNodeSummary] = []
         var orphaned: [LeafspanOrphanedAttachment] = []
 
@@ -291,15 +401,7 @@ public enum LeafspanAttachmentAuditor: Sendable {
 
         nodes.sort { $0.relativePath < $1.relativePath }
         orphaned.sort { $0.relativePath < $1.relativePath }
-
-        let graph = LeafspanAttachmentReferenceGraph(edges: edges, attachmentNodes: nodes)
-        return LeafspanAttachmentAuditReport(
-            scannedNotes: noteURLs.count,
-            scannedSidecars: sidecarURLs.count,
-            scannedAttachments: attachmentURLs.count,
-            orphanedAttachments: orphaned,
-            referenceGraph: graph
-        )
+        return (nodes, orphaned)
     }
 
     private static func isTrackableAttachment(url: URL, relativePath: String, ext: String) -> Bool {
@@ -323,147 +425,214 @@ public enum LeafspanAttachmentAuditor: Sendable {
         return url.lastPathComponent
     }
 
+    private static func makeEdge(
+        source: SourceLocation,
+        targetRel: String?,
+        rawTarget: String,
+        kind: LeafspanAttachmentReferenceKind,
+        isResolved: Bool
+    ) -> LeafspanAttachmentReferenceEdge {
+        let isCrossFolder: Bool
+        if let targetRel {
+            isCrossFolder = (targetRel as NSString).deletingLastPathComponent != source.sourceFolder
+        } else {
+            isCrossFolder = false
+        }
+        return LeafspanAttachmentReferenceEdge(
+            sourceRelativePath: source.sourceRel,
+            targetRelativePath: targetRel,
+            rawTarget: rawTarget,
+            kind: kind,
+            isCrossFolder: isCrossFolder,
+            isResolved: isResolved
+        )
+    }
+
     private static func recordReference(
         rawTarget: String,
         kind: LeafspanAttachmentReferenceKind,
-        sourceRel: String,
-        sourceFolder: String,
-        sourceDir: URL,
-        workspaceRoot: URL,
-        rootPrefix: String,
-        attachmentByPath: [String: String],
-        attachmentPathsByLowerName: [String: [String]],
-        fileManager: FileManager,
+        source: SourceLocation,
+        context: ReferenceScanContext,
         edges: inout [LeafspanAttachmentReferenceEdge],
         referencedByAttachmentPath: inout [String: Set<String>]
     ) {
-        var cleaned = cleanTarget(rawTarget, isWiki: kind == .wikiLink || kind == .wikiEmbed)
+        let cleaned = cleanTarget(rawTarget, isWiki: kind == .wikiLink || kind == .wikiEmbed)
         guard !cleaned.isEmpty, !cleaned.contains("://"), !cleaned.hasPrefix("mailto:"), !cleaned.hasPrefix("data:") else {
             return
         }
 
         if kind == .wikiLink || kind == .wikiEmbed {
-            if let aliasIdx = cleaned.firstIndex(of: "|") {
-                cleaned = String(cleaned[..<aliasIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if let hashIdx = cleaned.firstIndex(of: "#") {
-                cleaned = String(cleaned[..<hashIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            guard !cleaned.isEmpty else { return }
-
-            if cleaned.contains("/") {
-                let relCandidate = resolveRelativeTarget(cleaned, from: sourceDir, workspaceRoot: workspaceRoot)
-                let rootCandidate = resolveFromWorkspaceRoot(cleaned, workspaceRoot: workspaceRoot)
-                let resolved: URL?
-                if let relCandidate, attachmentByPath[relCandidate.path] != nil || fileManager.fileExists(atPath: relCandidate.path) {
-                    resolved = relCandidate
-                } else if let rootCandidate, attachmentByPath[rootCandidate.path] != nil || fileManager.fileExists(atPath: rootCandidate.path) {
-                    resolved = rootCandidate
-                } else {
-                    resolved = rootCandidate ?? relCandidate
-                }
-                if let resolved {
-                    let targetRel = relativePath(of: resolved, rootPrefix: rootPrefix)
-                    let resolvedExists = attachmentByPath[resolved.path] != nil || fileManager.fileExists(atPath: resolved.path)
-                    if attachmentByPath[resolved.path] != nil {
-                        referencedByAttachmentPath[resolved.path, default: []].insert(sourceRel)
-                    }
-                    let targetFolder = (targetRel as NSString).deletingLastPathComponent
-                    edges.append(
-                        LeafspanAttachmentReferenceEdge(
-                            sourceRelativePath: sourceRel,
-                            targetRelativePath: targetRel,
-                            rawTarget: rawTarget,
-                            kind: kind,
-                            isCrossFolder: targetFolder != sourceFolder,
-                            isResolved: resolvedExists
-                        )
-                    )
-                }
-                return
-            }
-
-            let lowerName = URL(fileURLWithPath: cleaned).lastPathComponent.lowercased()
-            if let matchedPaths = attachmentPathsByLowerName[lowerName], !matchedPaths.isEmpty {
-                for path in matchedPaths {
-                    referencedByAttachmentPath[path, default: []].insert(sourceRel)
-                    if let targetRel = attachmentByPath[path] {
-                        let targetFolder = (targetRel as NSString).deletingLastPathComponent
-                        edges.append(
-                            LeafspanAttachmentReferenceEdge(
-                                sourceRelativePath: sourceRel,
-                                targetRelativePath: targetRel,
-                                rawTarget: rawTarget,
-                                kind: kind,
-                                isCrossFolder: targetFolder != sourceFolder,
-                                isResolved: true
-                            )
-                        )
-                    }
-                }
-            } else if isAttachmentLikePath(cleaned) {
-                edges.append(
-                    LeafspanAttachmentReferenceEdge(
-                        sourceRelativePath: sourceRel,
-                        targetRelativePath: nil,
-                        rawTarget: rawTarget,
-                        kind: kind,
-                        isCrossFolder: false,
-                        isResolved: false
-                    )
-                )
-            }
+            recordWikiReference(
+                cleaned: cleaned,
+                rawTarget: rawTarget,
+                kind: kind,
+                source: source,
+                context: context,
+                edges: &edges,
+                referencedByAttachmentPath: &referencedByAttachmentPath
+            )
             return
         }
 
+        recordStandardReference(
+            cleaned: cleaned,
+            rawTarget: rawTarget,
+            kind: kind,
+            source: source,
+            context: context,
+            edges: &edges,
+            referencedByAttachmentPath: &referencedByAttachmentPath
+        )
+    }
+
+    private static func recordWikiReference(
+        cleaned initialCleaned: String,
+        rawTarget: String,
+        kind: LeafspanAttachmentReferenceKind,
+        source: SourceLocation,
+        context: ReferenceScanContext,
+        edges: inout [LeafspanAttachmentReferenceEdge],
+        referencedByAttachmentPath: inout [String: Set<String>]
+    ) {
+        var cleaned = initialCleaned
+        if let aliasIdx = cleaned.firstIndex(of: "|") {
+            cleaned = String(cleaned[..<aliasIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let hashIdx = cleaned.firstIndex(of: "#") {
+            cleaned = String(cleaned[..<hashIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !cleaned.isEmpty else { return }
+
+        if cleaned.contains("/") {
+            recordPathWikiReference(
+                cleaned: cleaned,
+                rawTarget: rawTarget,
+                kind: kind,
+                source: source,
+                context: context,
+                edges: &edges,
+                referencedByAttachmentPath: &referencedByAttachmentPath
+            )
+            return
+        }
+
+        recordBasenameWikiReference(
+            cleaned: cleaned,
+            rawTarget: rawTarget,
+            kind: kind,
+            source: source,
+            context: context,
+            edges: &edges,
+            referencedByAttachmentPath: &referencedByAttachmentPath
+        )
+    }
+
+    private static func recordPathWikiReference(
+        cleaned: String,
+        rawTarget: String,
+        kind: LeafspanAttachmentReferenceKind,
+        source: SourceLocation,
+        context: ReferenceScanContext,
+        edges: inout [LeafspanAttachmentReferenceEdge],
+        referencedByAttachmentPath: inout [String: Set<String>]
+    ) {
+        let relCandidate = resolveRelativeTarget(cleaned, from: source.sourceDir, workspaceRoot: context.workspaceRoot)
+        let rootCandidate = resolveFromWorkspaceRoot(cleaned, workspaceRoot: context.workspaceRoot)
+        let resolved: URL?
+        if let relCandidate,
+           context.attachmentByPath[relCandidate.path] != nil || context.fileManager.fileExists(atPath: relCandidate.path) {
+            resolved = relCandidate
+        } else if let rootCandidate,
+                  context.attachmentByPath[rootCandidate.path] != nil || context.fileManager.fileExists(atPath: rootCandidate.path) {
+            resolved = rootCandidate
+        } else {
+            resolved = rootCandidate ?? relCandidate
+        }
+        guard let resolved else { return }
+
+        let targetRel = relativePath(of: resolved, rootPrefix: context.rootPrefix)
+        let resolvedExists = context.attachmentByPath[resolved.path] != nil
+            || context.fileManager.fileExists(atPath: resolved.path)
+        if context.attachmentByPath[resolved.path] != nil {
+            referencedByAttachmentPath[resolved.path, default: []].insert(source.sourceRel)
+        }
+        edges.append(
+            makeEdge(
+                source: source,
+                targetRel: targetRel,
+                rawTarget: rawTarget,
+                kind: kind,
+                isResolved: resolvedExists
+            )
+        )
+    }
+
+    private static func recordBasenameWikiReference(
+        cleaned: String,
+        rawTarget: String,
+        kind: LeafspanAttachmentReferenceKind,
+        source: SourceLocation,
+        context: ReferenceScanContext,
+        edges: inout [LeafspanAttachmentReferenceEdge],
+        referencedByAttachmentPath: inout [String: Set<String>]
+    ) {
+        let lowerName = URL(fileURLWithPath: cleaned).lastPathComponent.lowercased()
+        if let matchedPaths = context.attachmentPathsByLowerName[lowerName], !matchedPaths.isEmpty {
+            for path in matchedPaths {
+                referencedByAttachmentPath[path, default: []].insert(source.sourceRel)
+                if let targetRel = context.attachmentByPath[path] {
+                    edges.append(
+                        makeEdge(
+                            source: source,
+                            targetRel: targetRel,
+                            rawTarget: rawTarget,
+                            kind: kind,
+                            isResolved: true
+                        )
+                    )
+                }
+            }
+        } else if isAttachmentLikePath(cleaned) {
+            edges.append(
+                makeEdge(
+                    source: source,
+                    targetRel: nil,
+                    rawTarget: rawTarget,
+                    kind: kind,
+                    isResolved: false
+                )
+            )
+        }
+    }
+
+    private static func recordStandardReference(
+        cleaned: String,
+        rawTarget: String,
+        kind: LeafspanAttachmentReferenceKind,
+        source: SourceLocation,
+        context: ReferenceScanContext,
+        edges: inout [LeafspanAttachmentReferenceEdge],
+        referencedByAttachmentPath: inout [String: Set<String>]
+    ) {
         let resolved: URL?
         if kind == .sidecarReference {
-            resolved = resolveFromWorkspaceRoot(cleaned, workspaceRoot: workspaceRoot)
-                ?? resolveRelativeTarget(cleaned, from: sourceDir, workspaceRoot: workspaceRoot)
+            resolved = resolveFromWorkspaceRoot(cleaned, workspaceRoot: context.workspaceRoot)
+                ?? resolveRelativeTarget(cleaned, from: source.sourceDir, workspaceRoot: context.workspaceRoot)
         } else {
-            resolved = resolveRelativeTarget(cleaned, from: sourceDir, workspaceRoot: workspaceRoot)
+            resolved = resolveRelativeTarget(cleaned, from: source.sourceDir, workspaceRoot: context.workspaceRoot)
         }
 
         guard let resolved else { return }
         let resolvedPath = resolved.path
-        let targetRel = relativePath(of: resolved, rootPrefix: rootPrefix)
-        let targetFolder = (targetRel as NSString).deletingLastPathComponent
-        let isAttachment = attachmentByPath[resolvedPath] != nil
+        let targetRel = relativePath(of: resolved, rootPrefix: context.rootPrefix)
 
-        if isAttachment {
-            referencedByAttachmentPath[resolvedPath, default: []].insert(sourceRel)
-            edges.append(
-                LeafspanAttachmentReferenceEdge(
-                    sourceRelativePath: sourceRel,
-                    targetRelativePath: targetRel,
-                    rawTarget: rawTarget,
-                    kind: kind,
-                    isCrossFolder: targetFolder != sourceFolder,
-                    isResolved: true
-                )
-            )
-        } else if fileManager.fileExists(atPath: resolvedPath) {
-            edges.append(
-                LeafspanAttachmentReferenceEdge(
-                    sourceRelativePath: sourceRel,
-                    targetRelativePath: targetRel,
-                    rawTarget: rawTarget,
-                    kind: kind,
-                    isCrossFolder: targetFolder != sourceFolder,
-                    isResolved: true
-                )
-            )
+        if context.attachmentByPath[resolvedPath] != nil {
+            referencedByAttachmentPath[resolvedPath, default: []].insert(source.sourceRel)
+            edges.append(makeEdge(source: source, targetRel: targetRel, rawTarget: rawTarget, kind: kind, isResolved: true))
+        } else if context.fileManager.fileExists(atPath: resolvedPath) {
+            edges.append(makeEdge(source: source, targetRel: targetRel, rawTarget: rawTarget, kind: kind, isResolved: true))
         } else if isAttachmentLikePath(cleaned) {
-            edges.append(
-                LeafspanAttachmentReferenceEdge(
-                    sourceRelativePath: sourceRel,
-                    targetRelativePath: targetRel,
-                    rawTarget: rawTarget,
-                    kind: kind,
-                    isCrossFolder: targetFolder != sourceFolder,
-                    isResolved: false
-                )
-            )
+            edges.append(makeEdge(source: source, targetRel: targetRel, rawTarget: rawTarget, kind: kind, isResolved: false))
         }
     }
 

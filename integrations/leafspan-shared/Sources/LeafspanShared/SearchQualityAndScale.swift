@@ -98,67 +98,20 @@ public enum LeafspanPDFContentExtractor {
         nativePageProvider: NativePageProvider? = nil,
         ocrPageHandler: OCRPageHandler? = nil
     ) -> LeafspanPDFContentExtractionResult {
-        guard policy.enabled else {
-            return LeafspanPDFContentExtractionResult(
-                text: nil,
-                pageCount: 0,
-                nativePagesExtracted: 0,
-                ocrPagesProcessed: 0,
-                truncated: false,
-                indexStatus: .disabledMetadataOnly
-            )
-        }
-        if isDataless {
-            return LeafspanPDFContentExtractionResult(
-                text: nil,
-                pageCount: 0,
-                nativePagesExtracted: 0,
-                ocrPagesProcessed: 0,
-                truncated: false,
-                indexStatus: .skippedDataless
-            )
-        }
-        if let workspaceRoot,
-           case .failure = LeafspanPathSecurity.validateContainedURL(url, in: workspaceRoot, allowSymlinks: false) {
-            return LeafspanPDFContentExtractionResult(
-                text: nil,
-                pageCount: 0,
-                nativePagesExtracted: 0,
-                ocrPagesProcessed: 0,
-                truncated: false,
-                indexStatus: .skippedUnsafePath
-            )
-        }
-        let resolvedSize: Int
-        if let fileSizeBytes {
-            resolvedSize = fileSizeBytes
-        } else if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let size = attrs[.size] as? Int {
-            resolvedSize = size
-        } else {
-            resolvedSize = 0
-        }
-        if resolvedSize > policy.maxFileSizeBytes {
-            return LeafspanPDFContentExtractionResult(
-                text: nil,
-                pageCount: 0,
-                nativePagesExtracted: 0,
-                ocrPagesProcessed: 0,
-                truncated: false,
-                indexStatus: .skippedOversize
-            )
+        if let failure = preflightFailure(
+            url: url,
+            workspaceRoot: workspaceRoot,
+            policy: policy,
+            fileSizeBytes: fileSizeBytes,
+            isDataless: isDataless
+        ) {
+            return failure
         }
 
-        let nativeData = nativePageProvider?(url, policy.maxPagesPerDocument) ?? defaultNativePages(url: url, maxPages: policy.maxPagesPerDocument)
+        let nativeData = nativePageProvider?(url, policy.maxPagesPerDocument)
+            ?? defaultNativePages(url: url, maxPages: policy.maxPagesPerDocument)
         guard let nativeData else {
-            return LeafspanPDFContentExtractionResult(
-                text: nil,
-                pageCount: 0,
-                nativePagesExtracted: 0,
-                ocrPagesProcessed: 0,
-                truncated: false,
-                indexStatus: .noExtractableTextMetadataOnly
-            )
+            return emptyResult(status: .noExtractableTextMetadataOnly)
         }
 
         let pageLimit = min(nativeData.pageCount, policy.maxPagesPerDocument)
@@ -170,54 +123,38 @@ public enum LeafspanPDFContentExtractor {
 
         for pageIndex in 0..<pageLimit {
             let rawNative = pageIndex < nativeData.pageTexts.count ? nativeData.pageTexts[pageIndex] : ""
-            let cleanedNative = rawNative.trimmingCharacters(in: .whitespacesAndNewlines)
-            var pageText = policy.indexNativeText ? cleanedNative : ""
-            var usedOCR = false
-
-            if policy.ocrEnabled,
-               ocrPagesProcessed < policy.ocrMaxPagesPerDocument,
-               cleanedNative.count < policy.ocrMinimumNativeCharsPerPage {
-                let ocrText = (ocrPageHandler?(url, pageIndex, policy.ocrRecognitionLanguages)
-                    ?? defaultOCRPage(url: url, pageIndex: pageIndex, languages: policy.ocrRecognitionLanguages))?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !ocrText.isEmpty {
-                    pageText = pageText.isEmpty ? ocrText : "\(pageText)\n\(ocrText)"
-                    ocrPagesProcessed += 1
-                    usedOCR = true
-                }
-            }
-
+            let (pageText, usedOCR) = extractPageText(
+                url: url,
+                pageIndex: pageIndex,
+                rawNative: rawNative,
+                policy: policy,
+                ocrPagesProcessed: &ocrPagesProcessed,
+                ocrPageHandler: ocrPageHandler
+            )
             guard !pageText.isEmpty else { continue }
             if !usedOCR {
                 nativePagesExtracted += 1
             }
 
-            let entry = "[Page \(pageIndex + 1)]\n\(pageText)"
-            let entryBytes = entry.lengthOfBytes(using: .utf8) + 2
-            if totalUTF8Bytes + entryBytes > policy.maxExtractedTextBytes {
-                let remaining = max(0, policy.maxExtractedTextBytes - totalUTF8Bytes)
-                if remaining > 32 {
-                    let clipped = clipUTF8(entry, maxBytes: remaining)
-                    if !clipped.isEmpty {
-                        sections.append(clipped)
-                    }
-                }
+            if appendSection(
+                pageIndex: pageIndex,
+                pageText: pageText,
+                maxBytes: policy.maxExtractedTextBytes,
+                sections: &sections,
+                totalUTF8Bytes: &totalUTF8Bytes
+            ) {
                 truncated = true
                 break
             }
-            sections.append(entry)
-            totalUTF8Bytes += entryBytes
         }
 
         let combined = sections.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !combined.isEmpty else {
-            return LeafspanPDFContentExtractionResult(
-                text: nil,
+            return emptyResult(
                 pageCount: nativeData.pageCount,
-                nativePagesExtracted: 0,
                 ocrPagesProcessed: ocrPagesProcessed,
                 truncated: truncated,
-                indexStatus: .noExtractableTextMetadataOnly
+                status: .noExtractableTextMetadataOnly
             )
         }
         return LeafspanPDFContentExtractionResult(
@@ -228,6 +165,105 @@ public enum LeafspanPDFContentExtractor {
             truncated: truncated,
             indexStatus: ocrPagesProcessed > 0 ? .indexedOCR : .indexedNative
         )
+    }
+
+    private static func emptyResult(
+        pageCount: Int = 0,
+        ocrPagesProcessed: Int = 0,
+        truncated: Bool = false,
+        status: LeafspanPDFIndexStatus
+    ) -> LeafspanPDFContentExtractionResult {
+        LeafspanPDFContentExtractionResult(
+            text: nil,
+            pageCount: pageCount,
+            nativePagesExtracted: 0,
+            ocrPagesProcessed: ocrPagesProcessed,
+            truncated: truncated,
+            indexStatus: status
+        )
+    }
+
+    private static func preflightFailure(
+        url: URL,
+        workspaceRoot: URL?,
+        policy: LeafspanPDFContentScopePolicy,
+        fileSizeBytes: Int?,
+        isDataless: Bool
+    ) -> LeafspanPDFContentExtractionResult? {
+        guard policy.enabled else {
+            return emptyResult(status: .disabledMetadataOnly)
+        }
+        if isDataless {
+            return emptyResult(status: .skippedDataless)
+        }
+        if let workspaceRoot,
+           case .failure = LeafspanPathSecurity.validateContainedURL(url, in: workspaceRoot, allowSymlinks: false) {
+            return emptyResult(status: .skippedUnsafePath)
+        }
+        let resolvedSize: Int
+        if let fileSizeBytes {
+            resolvedSize = fileSizeBytes
+        } else if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = attrs[.size] as? Int {
+            resolvedSize = size
+        } else {
+            resolvedSize = 0
+        }
+        if resolvedSize > policy.maxFileSizeBytes {
+            return emptyResult(status: .skippedOversize)
+        }
+        return nil
+    }
+
+    private static func extractPageText(
+        url: URL,
+        pageIndex: Int,
+        rawNative: String,
+        policy: LeafspanPDFContentScopePolicy,
+        ocrPagesProcessed: inout Int,
+        ocrPageHandler: OCRPageHandler?
+    ) -> (text: String, usedOCR: Bool) {
+        let cleanedNative = rawNative.trimmingCharacters(in: .whitespacesAndNewlines)
+        var pageText = policy.indexNativeText ? cleanedNative : ""
+        var usedOCR = false
+
+        if policy.ocrEnabled,
+           ocrPagesProcessed < policy.ocrMaxPagesPerDocument,
+           cleanedNative.count < policy.ocrMinimumNativeCharsPerPage {
+            let ocrText = (ocrPageHandler?(url, pageIndex, policy.ocrRecognitionLanguages)
+                ?? defaultOCRPage(url: url, pageIndex: pageIndex, languages: policy.ocrRecognitionLanguages))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !ocrText.isEmpty {
+                pageText = pageText.isEmpty ? ocrText : "\(pageText)\n\(ocrText)"
+                ocrPagesProcessed += 1
+                usedOCR = true
+            }
+        }
+        return (pageText, usedOCR)
+    }
+
+    private static func appendSection(
+        pageIndex: Int,
+        pageText: String,
+        maxBytes: Int,
+        sections: inout [String],
+        totalUTF8Bytes: inout Int
+    ) -> Bool {
+        let entry = "[Page \(pageIndex + 1)]\n\(pageText)"
+        let entryBytes = entry.lengthOfBytes(using: .utf8) + 2
+        if totalUTF8Bytes + entryBytes > maxBytes {
+            let remaining = max(0, maxBytes - totalUTF8Bytes)
+            if remaining > 32 {
+                let clipped = clipUTF8(entry, maxBytes: remaining)
+                if !clipped.isEmpty {
+                    sections.append(clipped)
+                }
+            }
+            return true
+        }
+        sections.append(entry)
+        totalUTF8Bytes += entryBytes
+        return false
     }
 
     private static func defaultNativePages(url: URL, maxPages: Int) -> (pageCount: Int, pageTexts: [String])? {
