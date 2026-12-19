@@ -14,6 +14,7 @@ private final class CodeBlockCopyButton: NSButton {
 final class LiveMarkdownNSTextView: NSTextView {
     var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)?
+    var onFocusChanged: ((Bool) -> Void)?
     var isChineseLocale: Bool = false
 
     private var codeCopyButtons: [CodeBlockCopyButton] = []
@@ -23,9 +24,25 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var lastCodeBlocksTextHash: Int = 0
     private var lastCodeBlocksLength: Int = -1
 
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChanged?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChanged?(false) }
+        return ok
+    }
+
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         drawCodeBlockCards(in: rect)
+        drawBlockquoteBars(in: rect)
+        drawHorizontalRules(in: rect)
+        drawBulletMarkers(in: rect)
+        drawTaskCheckboxes(in: rect)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -193,6 +210,133 @@ final class LiveMarkdownNSTextView: NSTextView {
             strokeColor.withAlphaComponent(0.22).setStroke()
             path.lineWidth = 0.5
             path.stroke()
+        }
+    }
+
+    private func drawBulletMarkers(in rect: NSRect) {
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        let origin = textContainerOrigin
+
+        textStorage.enumerateAttribute(.leafspanBulletMarker, in: fullRange, options: []) { value, attrRange, _ in
+            guard let marker = value as? LiveMarkdownBulletMarker, attrRange.length > 0 else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            guard bounding.height > 0 else { return }
+            let hitRect = NSRect(
+                x: origin.x + bounding.minX - 4,
+                y: origin.y + bounding.minY - 2,
+                width: max(16, bounding.width + 8),
+                height: bounding.height + 4
+            )
+            guard hitRect.intersects(rect) else { return }
+
+            let cx = origin.x + bounding.minX + 5.0
+            let cy = origin.y + bounding.minY + bounding.height * 0.52
+            let size: CGFloat = marker.level >= 2 ? 4.8 : 5.4
+            let dotRect = NSRect(x: cx - size / 2, y: cy - size / 2, width: size, height: size)
+            if marker.level == 0 {
+                marker.color.withAlphaComponent(0.88).setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+            } else if marker.level == 1 {
+                let path = NSBezierPath(ovalIn: dotRect)
+                path.lineWidth = 1.2
+                marker.color.withAlphaComponent(0.82).setStroke()
+                path.stroke()
+            } else {
+                marker.color.withAlphaComponent(0.78).setFill()
+                NSBezierPath(roundedRect: dotRect, xRadius: 1.0, yRadius: 1.0).fill()
+            }
+        }
+    }
+
+    private func drawTaskCheckboxes(in rect: NSRect) {
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        let origin = textContainerOrigin
+
+        textStorage.enumerateAttribute(.leafspanTaskCheckbox, in: fullRange, options: []) { value, attrRange, _ in
+            guard let box = value as? LiveMarkdownTaskCheckbox, attrRange.length > 0 else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            guard bounding.height > 0 else { return }
+            let side: CGFloat = 14
+            let boxRect = NSRect(
+                x: origin.x + bounding.minX + max(0, (bounding.width - side) * 0.35),
+                y: origin.y + bounding.minY + (bounding.height - side) * 0.52,
+                width: side,
+                height: side
+            )
+            guard boxRect.insetBy(dx: -2, dy: -2).intersects(rect) else { return }
+            let rounded = NSBezierPath(roundedRect: boxRect, xRadius: 3.5, yRadius: 3.5)
+            if box.checked {
+                box.accentColor.setFill()
+                rounded.fill()
+                let check = NSBezierPath()
+                check.move(to: NSPoint(x: boxRect.minX + 3.4, y: boxRect.minY + 7.2))
+                check.line(to: NSPoint(x: boxRect.minX + 6.0, y: boxRect.minY + 9.9))
+                check.line(to: NSPoint(x: boxRect.minX + 10.7, y: boxRect.minY + 4.3))
+                check.lineWidth = 1.65
+                check.lineCapStyle = .round
+                check.lineJoinStyle = .round
+                NSColor.white.setStroke()
+                check.stroke()
+            } else {
+                rounded.lineWidth = 1.35
+                box.mutedColor.withAlphaComponent(0.75).setStroke()
+                rounded.stroke()
+            }
+        }
+    }
+
+    private func drawBlockquoteBars(in rect: NSRect) {
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        let origin = textContainerOrigin
+        let padding = textContainer.lineFragmentPadding
+
+        textStorage.enumerateAttribute(.leafspanBlockquoteBar, in: fullRange, options: []) { value, attrRange, _ in
+            guard let bar = value as? LiveMarkdownBlockquoteBar, attrRange.length > 0 else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            guard bounding.height > 0 else { return }
+            let yMin = origin.y + bounding.minY + 1
+            let height = max(10, bounding.height - 2)
+            bar.color.setFill()
+            for level in 0..<max(1, bar.depth) {
+                let barRect = NSRect(
+                    x: origin.x + padding + 3 + CGFloat(level) * 12,
+                    y: yMin,
+                    width: 3,
+                    height: height
+                )
+                guard barRect.intersects(rect) else { continue }
+                NSBezierPath(roundedRect: barRect, xRadius: 1.5, yRadius: 1.5).fill()
+            }
+        }
+    }
+
+    private func drawHorizontalRules(in rect: NSRect) {
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        let origin = textContainerOrigin
+        let padding = textContainer.lineFragmentPadding
+        let width = max(0, textContainer.containerSize.width - padding * 2)
+        guard width > 0 else { return }
+
+        textStorage.enumerateAttribute(.leafspanHorizontalRule, in: fullRange, options: []) { value, attrRange, _ in
+            guard let color = value as? NSColor, attrRange.length > 0 else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+            let y = floor(origin.y + bounding.midY) + 0.5
+            let ruleRect = NSRect(x: origin.x + padding, y: y, width: width, height: 1)
+            guard ruleRect.insetBy(dx: 0, dy: -2).intersects(rect) else { return }
+            color.setFill()
+            NSBezierPath(rect: ruleRect).fill()
         }
     }
 

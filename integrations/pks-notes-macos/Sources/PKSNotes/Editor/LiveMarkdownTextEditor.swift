@@ -257,6 +257,9 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             coordinator?.parent.text = result.text
             coordinator?.restyle(textView)
         }
+        textView.onFocusChanged = { [weak coordinator = context.coordinator] _ in
+            coordinator?.restyle(textView)
+        }
 
         textView.string = text
         context.coordinator.textView = textView
@@ -305,6 +308,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         private var lastStyledTextHash: Int = 0
         private var lastStyledLength: Int = -1
         private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
+        private var lastStyledIsFocused: Bool = false
 
         init(parent: LiveMarkdownInlineNSTextViewRepresentable) {
             self.parent = parent
@@ -368,10 +372,12 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             let currentText = textView.string
             let textHash = currentText.hashValue
             let textLen = (currentText as NSString).length
+            let isFocused = (textView.window?.firstResponder === textView)
             let activeBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: textView.selectedRange())
             let sig = themeSignature()
             if textHash == lastStyledTextHash,
                textLen == lastStyledLength,
+               isFocused == lastStyledIsFocused,
                activeBounds == lastStyledActiveBounds,
                sig == lastThemeSignature {
                 return
@@ -383,8 +389,10 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             guard let storage = textView.textStorage else { return }
             let savedSelection = textView.selectedRange()
             let currentText = textView.string
+            let isFocused = (textView.window?.firstResponder === textView)
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
+            lastStyledIsFocused = isFocused
             lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
             lastThemeSignature = themeSignature()
             let liveTheme = makeLiveTheme()
@@ -392,10 +400,12 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                 to: storage,
                 selection: savedSelection,
                 theme: liveTheme,
-                externalReferenceDefinitions: parent.externalReferenceDefinitions
+                externalReferenceDefinitions: parent.externalReferenceDefinitions,
+                isFocused: isFocused
             )
             applyTypingAttributes(to: textView, storage: storage, savedSelection: savedSelection)
             textView.refreshCodeBlockCopyButtons()
+            textView.needsDisplay = true
         }
 
         private func applyTypingAttributes(to textView: LiveMarkdownNSTextView, storage: NSTextStorage, savedSelection: NSRange) {
@@ -504,6 +514,9 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             coordinator?.parent.text = result.text
             coordinator?.restyle(textView)
         }
+        textView.onFocusChanged = { [weak coordinator = context.coordinator] _ in
+            coordinator?.restyle(textView)
+        }
 
         textView.string = text
         scrollView.documentView = textView
@@ -555,6 +568,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         private var lastStyledTextHash: Int = 0
         private var lastStyledLength: Int = -1
         private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
+        private var lastStyledIsFocused: Bool = false
 
         init(parent: LiveMarkdownNSTextViewRepresentable) {
             self.parent = parent
@@ -623,10 +637,12 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             let currentText = textView.string
             let textHash = currentText.hashValue
             let textLen = (currentText as NSString).length
+            let isFocused = (textView.window?.firstResponder === textView)
             let activeBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: textView.selectedRange())
             let sig = themeSignature()
             if textHash == lastStyledTextHash,
                textLen == lastStyledLength,
+               isFocused == lastStyledIsFocused,
                activeBounds == lastStyledActiveBounds,
                sig == lastThemeSignature {
                 return
@@ -638,15 +654,18 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             guard let storage = textView.textStorage else { return }
             let savedSelection = textView.selectedRange()
             let currentText = textView.string
+            let isFocused = (textView.window?.firstResponder === textView)
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
+            lastStyledIsFocused = isFocused
             lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
             lastThemeSignature = themeSignature()
             let liveTheme = makeLiveTheme()
             MacLiveMarkdownStyler.applyLiveStyling(
                 to: storage,
                 selection: savedSelection,
-                theme: liveTheme
+                theme: liveTheme,
+                isFocused: isFocused
             )
             let fallbackFont: NSFont
             if parent.theme.typography.design == .serif,
