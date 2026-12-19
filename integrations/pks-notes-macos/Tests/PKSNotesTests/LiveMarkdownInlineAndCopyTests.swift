@@ -242,4 +242,26 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertGreaterThan(darkInk.redComponent, 0.85)
         XCTAssertLessThan(lightInk.redComponent, 0.30)
     }
+
+    func testFullDocumentFindMatcherFindsMatchesAcrossMermaidSegmentsCaseInsensitively() {
+        let doc = """
+        # StepScope Intro
+
+        ```mermaid
+        flowchart TD
+          A[Step] --> B[Scope]
+        ```
+
+        ## stepscope Details
+
+        Using `@StepScope` keeps beans scoped per step.
+        """
+        let matches = LiveMarkdownFindMatcher.matchRanges(for: "StepScope", in: doc)
+        XCTAssertEqual(matches.count, 3)
+        let ns = doc as NSString
+        XCTAssertEqual(ns.substring(with: matches[0]), "StepScope")
+        XCTAssertEqual(ns.substring(with: matches[1]), "stepscope")
+        XCTAssertEqual(ns.substring(with: matches[2]), "StepScope")
+        XCTAssertTrue(LiveMarkdownFindMatcher.matchRanges(for: "", in: doc).isEmpty)
+    }
 }

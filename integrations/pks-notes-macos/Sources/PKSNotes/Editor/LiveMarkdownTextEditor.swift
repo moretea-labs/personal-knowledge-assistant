@@ -4,12 +4,16 @@ import SwiftUI
 
 struct LiveMarkdownJumpRequest: Equatable {
     let utf16Offset: Int
+    var length: Int = 0
+    var claimFocus: Bool = true
     let sequence: UInt64
 }
 
 private struct LiveMarkdownSegmentFocus: Equatable {
     let stableID: String
     let localOffset: Int
+    var length: Int = 0
+    var claimFocus: Bool = true
     let sequence: UInt64
 }
 
@@ -25,14 +29,22 @@ struct LiveMarkdownTextEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var jumpRequest: LiveMarkdownJumpRequest? = nil
+    var findRequestSequence: UInt64 = 0
 
     @AppStorage(AppLanguage.defaultsKey) private var languageRaw = AppLanguage.system.rawValue
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var requestedFocusClaimsFirstResponder = true
     @State private var pendingSegmentFocus: LiveMarkdownSegmentFocus?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
     @State private var editingBlockIDs: Set<String> = []
     @State private var editingTable: LeafspanLiveMarkdownTable?
+    @State private var showingFindBar = false
+    @State private var findQuery = ""
+    @State private var findMatches: [NSRange] = []
+    @State private var findMatchIndex = 0
+    @State private var findJumpRequest: LiveMarkdownJumpRequest?
+    @State private var findJumpSequence: UInt64 = 0
 
     private var isChinese: Bool {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
@@ -63,40 +75,64 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
+    private func updateFindMatches(jumpToFirst: Bool) {
+        findMatches = LiveMarkdownFindMatcher.matchRanges(for: findQuery, in: text)
+        if findMatches.isEmpty { findMatchIndex = 0; return }
+        if jumpToFirst || !findMatches.indices.contains(findMatchIndex) { findMatchIndex = 0 }
+        if jumpToFirst { navigateToCurrentFindMatch() }
+    }
+
+    private func stepFindMatch(delta: Int) {
+        guard !findMatches.isEmpty else { return }
+        findMatchIndex = (findMatchIndex + delta + findMatches.count) % findMatches.count
+        navigateToCurrentFindMatch()
+    }
+
+    private func navigateToCurrentFindMatch() {
+        guard findMatches.indices.contains(findMatchIndex) else { return }
+        let match = findMatches[findMatchIndex]
+        if cachedRichBlocks.isEmpty {
+            requestedFocusClaimsFirstResponder = false
+            requestedFocusRange = match
+        } else {
+            findJumpSequence &+= 1
+            findJumpRequest = LiveMarkdownJumpRequest(utf16Offset: match.location, length: match.length, claimFocus: false, sequence: findJumpSequence)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let frontmatter {
-                LiveMarkdownTagCapsuleBar(
-                    frontmatter: frontmatter,
-                    accentColor: theme.linkColor,
-                    inkColor: theme.ink,
-                    surfaceColor: theme.codeBackground,
-                    onTap: onOpenTags
+            if showingFindBar {
+                LiveMarkdownFindBar(
+                    query: $findQuery, matchCount: findMatches.count, currentIndex: findMatchIndex,
+                    theme: theme, isChinese: isChinese, focusTrigger: findRequestSequence,
+                    onPrevious: { stepFindMatch(delta: -1) }, onNext: { stepFindMatch(delta: 1) },
+                    onDismiss: { showingFindBar = false }
                 )
             }
-
+            if let frontmatter {
+                LiveMarkdownTagCapsuleBar(frontmatter: frontmatter, accentColor: theme.linkColor, inkColor: theme.ink, surfaceColor: theme.codeBackground, onTap: onOpenTags)
+            }
             if cachedRichBlocks.isEmpty {
                 LiveMarkdownNSTextViewRepresentable(
-                    text: $text,
-                    selectionRange: $selectionRange,
-                    requestedFocusRange: $requestedFocusRange,
-                    theme: theme,
-                    fontSize: fontSize,
-                    lineSpacing: lineSpacing,
-                    isChinese: isChinese,
-                    onOpenLink: onOpenLink,
-                    onConfigureTextView: onConfigureTextView,
-                    onResolveDroppedFileURLs: onResolveDroppedFileURLs
+                    text: $text, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
+                    requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
+                    theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
+                    onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView, onResolveDroppedFileURLs: onResolveDroppedFileURLs
                 )
             } else {
                 segmentedLiveEditor
             }
         }
         .onAppear { refreshRichBlocks() }
-        .onChange(of: text) { _, _ in refreshRichBlocks() }
+        .onChange(of: text) { _, _ in refreshRichBlocks(); if showingFindBar { updateFindMatches(jumpToFirst: false) } }
+        .onChange(of: currentNoteURL) { _, _ in if showingFindBar { updateFindMatches(jumpToFirst: false) } }
+        .onChange(of: findRequestSequence) { _, seq in guard seq > 0 else { return }; showingFindBar = true; updateFindMatches(jumpToFirst: !findQuery.isEmpty) }
+        .onChange(of: findQuery) { _, _ in updateFindMatches(jumpToFirst: true) }
         .onChange(of: jumpRequest) { _, req in
             guard let req, cachedRichBlocks.isEmpty else { return }
-            requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: 0)
+            requestedFocusClaimsFirstResponder = req.claimFocus
+            requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
         }
         .sheet(
             isPresented: Binding(
@@ -121,17 +157,17 @@ struct LiveMarkdownTextEditor: View {
 
     private var segmentedLiveEditor: some View {
         let segments = MacLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
+        let indexedSegments = segments.enumerated().map { (ordinal: $0.offset, segment: $0.element, stableID: MacLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset)) }
         let referenceDefinitions = LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: text)
         let ns = text as NSString
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(segments.enumerated()), id: \.offset) { ordinal, segment in
-                        let stableID = MacLiveDocumentSegment.stableID(for: segment, ordinal: ordinal)
-                        Group {
-                            switch segment {
+                    ForEach(indexedSegments, id: \.stableID) { item in
+                        VStack(alignment: .leading, spacing: 0) {
+                            switch item.segment {
                             case .text(_, let range, let slice):
-                                let segmentFocus = (pendingSegmentFocus?.stableID == stableID) ? pendingSegmentFocus : nil
+                                let segmentFocus = (pendingSegmentFocus?.stableID == item.stableID) ? pendingSegmentFocus : nil
                                 LiveMarkdownInlineNSTextViewRepresentable(
                                     text: Binding(
                                         get: { slice },
@@ -183,79 +219,27 @@ struct LiveMarkdownTextEditor: View {
                                 )
                             }
                         }
-                        .id(stableID)
+                        .id(item.stableID)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 32)
             }
-            .onChange(of: jumpRequest) { _, req in
-                guard let req,
-                      let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else {
-                    return
-                }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    proxy.scrollTo(target.stableID, anchor: .top)
-                }
-                if let localOffset = target.localOffset {
-                    pendingSegmentFocus = LiveMarkdownSegmentFocus(
-                        stableID: target.stableID,
-                        localOffset: localOffset,
-                        sequence: req.sequence
-                    )
-                } else {
-                    pendingSegmentFocus = nil
-                }
-            }
+            .onChange(of: jumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
+            .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
         }
     }
-}
 
-private struct LiveMarkdownTagCapsuleBar: View {
-    let frontmatter: LeafspanLiveFrontmatterSummary
-    let accentColor: Color
-    let inkColor: Color
-    let surfaceColor: Color
-    let onTap: (() -> Void)?
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Button {
-                    onTap?()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "tag")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        if frontmatter.tags.isEmpty {
-                            Text("\(AppLanguage.current.text("Properties")) (\(frontmatter.propertyCount))")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(accentColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(accentColor.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-                .disabled(onTap == nil)
-
-                ForEach(frontmatter.tags, id: \.self) { tag in
-                    Button {
-                        onTap?()
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(inkColor.opacity(0.82))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(surfaceColor))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(onTap == nil)
-                }
-            }
-            .padding(.bottom, 8)
+    private func applySegmentedJump(_ req: LiveMarkdownJumpRequest?, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
+        guard let req, let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else { return }
+        proxy.scrollTo(target.stableID, anchor: .top)
+        if let localOffset = target.localOffset {
+            pendingSegmentFocus = LiveMarkdownSegmentFocus(
+                stableID: target.stableID, localOffset: localOffset, length: req.length,
+                claimFocus: req.claimFocus, sequence: req.sequence
+            )
+        } else {
+            pendingSegmentFocus = nil
         }
     }
 }
@@ -365,26 +349,36 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         func applyPendingFocusIfNeeded(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {
             guard focus.sequence != lastAppliedJumpSequence else { return }
             lastAppliedJumpSequence = focus.sequence
-            DispatchQueue.main.async { [weak self, weak textView] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak textView] in
                 guard let self, let textView else { return }
                 let maxLen = (textView.string as NSString).length
                 let safeLoc = min(max(0, focus.localOffset), maxLen)
-                let targetRange = NSRange(location: safeLoc, length: 0)
-                textView.window?.makeFirstResponder(textView)
+                let safeLen = min(max(0, focus.length), maxLen - safeLoc)
+                let targetRange = NSRange(location: safeLoc, length: safeLen)
+                if focus.claimFocus { textView.window?.makeFirstResponder(textView) }
                 textView.setSelectedRange(targetRange)
-                if let layoutManager = textView.layoutManager,
-                   let textContainer = textView.textContainer {
-                    layoutManager.ensureLayout(for: textContainer)
-                    let glyphRange = layoutManager.glyphRange(forCharacterRange: targetRange, actualCharacterRange: nil)
-                    var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-                    rect.origin.x += textView.textContainerOrigin.x
-                    rect.origin.y += textView.textContainerOrigin.y
-                    rect.size.height = max(rect.size.height, 40)
-                    textView.scrollToVisible(rect.insetBy(dx: 0, dy: -28))
-                } else {
-                    textView.scrollRangeToVisible(targetRange)
-                }
                 self.restyle(textView)
+                if safeLen > 0 { textView.showFindIndicator(for: targetRange) }
+                guard let lm = textView.layoutManager, let tc = textView.textContainer else {
+                    textView.scrollRangeToVisible(targetRange); return
+                }
+                lm.ensureLayout(for: tc)
+                let totalGlyphs = lm.numberOfGlyphs
+                var rect = (totalGlyphs > 0 && maxLen > 0)
+                    ? lm.lineFragmentUsedRect(forGlyphAt: min(lm.glyphIndexForCharacter(at: min(safeLoc, maxLen - 1)), totalGlyphs - 1), effectiveRange: nil)
+                    : NSRect(x: 0, y: 0, width: max(textView.bounds.width, 120), height: 28)
+                rect.origin = NSPoint(x: rect.origin.x + textView.textContainerOrigin.x, y: rect.origin.y + textView.textContainerOrigin.y)
+                rect.size.height = max(rect.size.height, 36)
+                if let sv = textView.enclosingScrollView, let docView = sv.documentView {
+                    let rectInDoc = textView.convert(rect, to: docView)
+                    let clipBounds = sv.contentView.bounds
+                    let maxY = max(0, docView.bounds.height - clipBounds.height)
+                    let rawY = docView.isFlipped ? (rectInDoc.minY - 28) : (rectInDoc.maxY - clipBounds.height + 28)
+                    sv.contentView.scroll(to: NSPoint(x: clipBounds.origin.x, y: min(max(0, rawY), maxY)))
+                    sv.reflectScrolledClipView(sv.contentView)
+                } else {
+                    textView.scrollToVisible(rect.insetBy(dx: 0, dy: -28))
+                }
             }
         }
 
@@ -547,6 +541,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectionRange: NSRange
     @Binding var requestedFocusRange: NSRange?
+    var requestedFocusClaimsFirstResponder: Bool = true
     let theme: NotesTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -623,9 +618,10 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             let safeLoc = min(max(0, focusRange.location), maxLen)
             let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
             let clamped = NSRange(location: safeLoc, length: safeLen)
-            textView.window?.makeFirstResponder(textView)
+            if requestedFocusClaimsFirstResponder { textView.window?.makeFirstResponder(textView) }
             textView.setSelectedRange(clamped)
             textView.scrollRangeToVisible(clamped)
+            if safeLen > 0 { textView.showFindIndicator(for: clamped) }
             context.coordinator.restyle(textView)
             DispatchQueue.main.async {
                 selectionRange = clamped
@@ -817,6 +813,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var jumpRequest: LiveMarkdownJumpRequest? = nil
+    var findRequestSequence: UInt64 = 0
 
     private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
     private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
@@ -834,7 +831,8 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
                 workspaceRoot: workspaceRoot,
                 currentNoteURL: currentNoteURL,
-                jumpRequest: jumpRequest
+                jumpRequest: jumpRequest,
+                findRequestSequence: findRequestSequence
             )
         } else {
             TextEditor(text: $text)

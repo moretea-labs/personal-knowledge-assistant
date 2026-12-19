@@ -629,8 +629,8 @@ struct MindMapCanvas: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
-            Divider()
+            toolbar.background(Color(nsColor: .windowBackgroundColor)).contentShape(Rectangle()).zIndex(2)
+            Divider().zIndex(2)
             GeometryReader { viewport in
                 ZStack {
                     Color.primary.opacity(mapStyle.canvasBackgroundOpacity)
@@ -727,7 +727,7 @@ struct MindMapCanvas: View {
                     }
                 }
                 .frame(width: viewport.size.width, height: viewport.size.height)
-                .clipped()
+                .clipped().contentShape(Rectangle())
                 .background {
                     MindMapWheelCapture { delta in
                         handleWheelPan(delta)
