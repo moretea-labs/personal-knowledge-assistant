@@ -24,8 +24,8 @@ public enum LeafspanFeatureGuideCatalog {
             icon: "sparkles.rectangle.stack",
             titleEN: "Live Preview & Dual-Mode Switch",
             titleZH: "所见即所得与经典源码切换",
-            summaryEN: "Write in clean live-rendered Markdown by default—inactive lines hide syntax, the active cursor line reveals markers, checkboxes toggle in place, and YAML folds into a tag bar. Switch to Classic Source & Split in one click.",
-            summaryZH: "默认即时所见即所得渲染：非光标行隐藏语法、光标行轻量显现、原地勾选复选框并折叠 YAML 标签栏；保留「经典源码与分栏」一键无损切换。",
+            summaryEN: "Write in clean live-rendered Markdown by default—inactive lines hide syntax, active lines reveal markers, GFM callouts ([!TIP]/[!WARNING]), footnotes ([^1]), and aligned tables render inline, and Mermaid/LaTeX blocks support fullscreen zoom & export. Switch to Classic Source & Split in one click.",
+            summaryZH: "默认即时所见即所得渲染：非光标行隐藏语法、光标行轻量显现；原生支持 GFM 提示框（[!TIP]/[!WARNING]）、脚注（[^1]）、对齐表格预览，以及 Mermaid/公式全屏缩放与导出；保留「经典源码与分栏」一键无损切换。",
             badgeEN: "v1.5 New",
             badgeZH: "v1.5 新增",
             isPro: false

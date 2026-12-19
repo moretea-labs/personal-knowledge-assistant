@@ -32,6 +32,8 @@ final class StarterGuideKitTests: XCTestCase {
         XCTAssertTrue(welcomeText.contains("$$"))
         XCTAssertTrue(welcomeText.contains("[p.1][pdf-1]"))
         XCTAssertTrue(welcomeText.contains("[[03-PDF阅读学习笔记]]"))
+        XCTAssertTrue(welcomeText.contains("> [!TIP]"))
+        XCTAssertTrue(welcomeText.contains("[^1]:"))
 
         // Verify Study note links to both Page 1 and Page 2 of the sample PDF
         let studyText = try String(contentsOf: result.studyNoteURL, encoding: .utf8)
@@ -70,6 +72,8 @@ final class StarterGuideKitTests: XCTestCase {
         XCTAssertTrue(welcomeText.contains("PDF Reading, Annotations & Evidence Citations"))
         XCTAssertTrue(welcomeText.contains("[p.1][pdf-1]"))
         XCTAssertTrue(welcomeText.contains("```mermaid"))
+        XCTAssertTrue(welcomeText.contains("> [!TIP]"))
+        XCTAssertTrue(welcomeText.contains("[^1]:"))
 
         let studyText = try String(contentsOf: result.studyNoteURL, encoding: .utf8)
         XCTAssertTrue(studyText.contains("02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=1"))
@@ -86,6 +90,8 @@ final class StarterGuideKitTests: XCTestCase {
             XCTAssertFalse(card.summary(chinese: false).isEmpty)
         }
         XCTAssertTrue(cards.contains { $0.badge(chinese: true) == "v1.4 新增" })
+        XCTAssertTrue(cards.contains { $0.badge(chinese: true) == "v1.5 新增" })
+        XCTAssertTrue(cards.contains { $0.id == "livePreview" && $0.summary(chinese: true).contains("GFM") })
         XCTAssertTrue(cards.contains { $0.isPro })
         XCTAssertTrue(cards.contains { !$0.isPro })
     }

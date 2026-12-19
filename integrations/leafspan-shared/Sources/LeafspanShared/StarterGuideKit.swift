@@ -183,9 +183,13 @@ public enum LeafspanStarterGuideKit {
                 B <--> D[无限画布白板]
             ```
 
-            - 在编辑器输入 `/flow`、`/seq`、`/arch`、`/canvas` 或 `/link` 可快速插入流程图模板、交互画布与跨文档双链；在 Mermaid 卡片点击 **转为交互式流程图画布（Pro）** 可一键生成可拖拽 `.leafnote` 白板。
+            - 在编辑器输入 `/flow`、`/seq`、`/arch`、`/canvas` 或 `/link` 可快速插入流程图模板、交互画布与跨文档双链；在 Mermaid 或公式卡片点击展开即可全屏缩放查看与导出，点击 **转为交互式流程图画布（Pro）** 可一键生成可拖拽 `.leafnote` 白板。
+            - 原生支持 **GFM 提示框**、**脚注**[^1] 与 **对齐表格预览**，三端所见即所得一致渲染。
             - 使用 `[[笔记名]]` 建立双向链接，三端均支持图形化管理 YAML 标签，并在检查器查看**反向链接**与**局部知识图谱**。
             - 文件重命名或移动目录时，Leafspan 会自动维护工作区内的双链引用。
+
+            > [!TIP]
+            > 在任意块级提示中使用 `[!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]` 或 `[!CAUTION]`，光标移开后会自动呈现彩色语义卡片。
 
             ## 4. 统一分栏与无限画布白板
             - **统一分栏**：Mac 按 `⌘\\` 一键切换分栏（编辑+预览、导图+源码或 PDF 对照学习），侧栏按住 **`⌥ + 点击`** [[\(shortcutsStem)]] 可直接并排打开；iPad 端可在文档顶栏开启伴读分屏。
@@ -207,6 +211,7 @@ public enum LeafspanStarterGuideKit {
             > 提示：本指南存放在独立子文件夹中，熟悉后可随时删除，不会影响你的任何原有文件。
 
             [pdf-1]: \(encodedPDFName)#page=1
+            [^1]: 脚注定义与引用在 macOS、iPadOS 与 iPhone 的所见即所得编辑器中均支持即时解析与轻量样式高亮。
             """
         }
 
@@ -249,9 +254,13 @@ public enum LeafspanStarterGuideKit {
             B <--> D[Whiteboard Canvas]
         ```
 
-        - Type `/flow`, `/seq`, `/arch`, `/canvas`, or `/link` in Markdown for instant templates and cross-document links, or convert any Mermaid diagram into a draggable `.leafnote` canvas (Pro).
+        - Type `/flow`, `/seq`, `/arch`, `/canvas`, or `/link` in Markdown for instant templates and cross-document links. Expand any Mermaid or math block for fullscreen zoom and export, or convert any Mermaid diagram into a draggable `.leafnote` canvas (Pro).
+        - Native **GFM callouts**, **footnotes**[^1], and **aligned table previews** render consistently in Live Preview across Mac, iPad & iPhone.
         - Link notes with `[[Note Name]]`, manage YAML tags visually across Mac, iPad & iPhone, and inspect **Backlinks** and the **Local Graph**.
         - Renaming or moving files automatically keeps workspace links intact.
+
+        > [!TIP]
+        > Use `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, or `[!CAUTION]` inside any blockquote—Leafspan renders it as a clean semantic callout card as soon as your cursor moves away.
 
         ## 4. Unified Split View & Infinite Whiteboard
         - **Unified Split View**: On Mac, press `⌘\\` for Edit+Preview, Mind Map+Source, or PDF Study, or hold **`⌥ + Click`** on [[\(shortcutsStem)]] in the sidebar to open beside. On iPad, use the companion split button in the document bar.
@@ -271,6 +280,7 @@ public enum LeafspanStarterGuideKit {
         > Tip: This starter folder is completely self-contained. Delete it anytime when you are done exploring.
 
         [pdf-1]: \(encodedPDFName)#page=1
+        [^1]: Footnote references and definitions render with subtle inline styling in Live Preview across macOS, iPadOS, and iPhone.
         """
     }
 

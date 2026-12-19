@@ -190,8 +190,8 @@ public enum LeafspanProAccess {
     public static let tierComparisonRows: [LeafspanProComparisonRow] = [
         LeafspanProComparisonRow(
             id: "markdownWriting",
-            capabilityEN: "Live WYSIWYG Markdown, Voice Quick Capture, /slash commands & YAML tags",
-            capabilityZH: "所见即所得编辑、离线语音闪记、/斜杠命令与 YAML 标签管理",
+            capabilityEN: "Live WYSIWYG Markdown (callouts, footnotes, diagram zoom), Voice Quick Capture, /slash & YAML tags",
+            capabilityZH: "所见即所得（提示框/脚注/图表缩放）、离线语音闪记、/斜杠命令与 YAML 标签",
             freeTierEN: "Free Forever",
             freeTierZH: "永久免费",
             proTierEN: "Included",
