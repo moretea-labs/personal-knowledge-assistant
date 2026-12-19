@@ -2,230 +2,248 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
-/// Renders unfocused rich blocks (inline images, LaTeX math, Mermaid diagrams, and GFM tables)
-/// below the live TextKit editor so `NSTextStorage.string` stays 100% lossless while
-/// providing Typora-style blur-to-render previews and visual table editing.
-struct LiveMarkdownRichBlockTray: View {
-    @Binding var text: String
-    let selection: NSRange
+enum MacLiveDocumentSegment: Identifiable, Equatable {
+    case text(id: String, range: NSRange, content: String)
+    case rich(LeafspanLiveRichBlock)
+
+    var id: String {
+        switch self {
+        case .text(let id, _, _): return id
+        case .rich(let block): return block.id
+        }
+    }
+
+    /// Stable identity for SwiftUI `ForEach` so ordinary typing does not tear down
+    /// mounted `NSTextView` or `WKWebView` instances.
+    static func stableID(for segment: MacLiveDocumentSegment, ordinal: Int) -> String {
+        switch segment {
+        case .text:
+            return "mac-text-seg-\(ordinal)"
+        case .rich(let block):
+            let kindTag: String = switch block.kind {
+            case .image: "image"
+            case .leafnoteEmbed: "leafnote"
+            case .math: "math"
+            case .mermaid: "mermaid"
+            case .table: "table"
+            }
+            return "mac-rich-\(kindTag)-\(ordinal)"
+        }
+    }
+
+    static func split(text: String, richBlocks: [LeafspanLiveRichBlock]) -> [MacLiveDocumentSegment] {
+        let ns = text as NSString
+        let totalLength = ns.length
+        guard !richBlocks.isEmpty else {
+            return totalLength > 0
+                ? [.text(id: "mac-text-seg-0", range: NSRange(location: 0, length: totalLength), content: text)]
+                : []
+        }
+
+        let sorted = richBlocks
+            .filter { $0.range.location >= 0 && NSMaxRange($0.range) <= totalLength && $0.range.length > 0 }
+            .sorted { $0.range.location < $1.range.location }
+
+        var segments: [MacLiveDocumentSegment] = []
+        var cursor = 0
+        var textOrdinal = 0
+
+        for block in sorted {
+            guard block.range.location >= cursor else { continue }
+            if block.range.location > cursor {
+                let textRange = NSRange(location: cursor, length: block.range.location - cursor)
+                let slice = ns.substring(with: textRange)
+                segments.append(.text(id: "mac-text-seg-\(textOrdinal)", range: textRange, content: slice))
+                textOrdinal += 1
+            }
+            segments.append(.rich(block))
+            cursor = NSMaxRange(block.range)
+        }
+
+        if cursor < totalLength {
+            let tailRange = NSRange(location: cursor, length: totalLength - cursor)
+            let slice = ns.substring(with: tailRange)
+            segments.append(.text(id: "mac-text-seg-\(textOrdinal)", range: tailRange, content: slice))
+        }
+
+        return segments
+    }
+}
+
+/// Renders a rich Markdown block (Mermaid diagram, GFM table, LaTeX math, inline image,
+/// or embedded `.leafnote` whiteboard) inline at its exact document position, with
+/// one-click toggling back to raw Markdown source editing.
+struct MacLiveInlineRichBlockCard: View {
+    let block: LeafspanLiveRichBlock
+    let rawSource: String
+    let isEditingSource: Bool
     let theme: NotesTheme
+    let isChinese: Bool
     let workspaceRoot: URL?
     let currentNoteURL: URL?
-    let onFocusRange: (NSRange) -> Void
-    @AppStorage(AppLanguage.defaultsKey) private var languageRaw = AppLanguage.system.rawValue
+    let onToggleEditSource: () -> Void
+    let onUpdateSource: (String) -> Void
+    let onEditTable: (LeafspanLiveMarkdownTable) -> Void
 
-    @State private var isCollapsed = false
-    @State private var isExpandedStack = false
-    @State private var editingTable: LeafspanLiveMarkdownTable?
-    @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
-
-    private var language: AppLanguage { AppLanguage(rawValue: languageRaw) ?? .system }
-    private var isChinese: Bool { language.resolved == .simplifiedChinese }
-
-    private var unfocusedBlocks: [LeafspanLiveRichBlock] {
-        cachedRichBlocks.filter { !$0.isActive(selection: selection) }
-    }
-
-    private func refreshRichBlocks() {
-        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("~~~") || text.contains("|") else {
-            if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
-            return
-        }
-        cachedRichBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
-    }
+    @State private var draftSource: String = ""
+    @State private var isHovering = false
 
     var body: some View {
-        let blocks = unfocusedBlocks
-        VStack(alignment: .leading, spacing: 0) {
-        if !blocks.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            isCollapsed.toggle()
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(isChinese ? "实时块预览" : "Live Blocks")
-                                .font(.system(size: 11.5, weight: .semibold))
-                        }
-                        .foregroundStyle(theme.ink.opacity(0.75))
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
-                    if !isCollapsed {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                isExpandedStack.toggle()
-                            }
-                        } label: {
-                            Image(systemName: isExpandedStack ? "rectangle.split.3x1" : "rectangle.stack")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(theme.ink.opacity(0.65))
-                        }
-                        .buttonStyle(.plain)
-                        .help(isExpandedStack
-                              ? (isChinese ? "切换为横向紧凑条" : "Switch to compact strip")
-                              : (isChinese ? "切换为纵向大图预览" : "Switch to expanded stack"))
-                        .accessibilityIdentifier("leafspan.richBlockTray.toggleLayout")
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-
-                if !isCollapsed {
-                    if isExpandedStack {
-                        ScrollView(.vertical, showsIndicators: true) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(blocks) { block in
-                                    blockCard(block, expanded: true)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 10)
-                        }
-                        .frame(maxHeight: 360)
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 10) {
-                                ForEach(blocks) { block in
-                                    blockCard(block, expanded: false)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 10)
-                        }
-                    }
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(theme.codeBackground.opacity(0.65))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(theme.ink.opacity(0.08), lineWidth: 1)
-            )
-            .padding(.top, 8)
-            .sheet(
-                isPresented: Binding(
-                    get: { editingTable != nil },
-                    set: { if !$0 { editingTable = nil } }
-                )
-            ) {
-                if let table = editingTable {
-                    LiveMarkdownTableEditorSheet(
-                        initialTable: table,
-                        theme: theme,
-                        isChinese: isChinese,
-                        onSave: { updated in
-                            text = updated.replacing(in: text)
-                            editingTable = nil
-                        },
-                        onCancel: { editingTable = nil }
-                    )
-                }
-            }
-        }
-        }
-        .onAppear { refreshRichBlocks() }
-        .onChange(of: text) { _, _ in refreshRichBlocks() }
-    }
-
-    @ViewBuilder
-    private func blockCard(_ block: LeafspanLiveRichBlock, expanded: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
                 Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(theme.ink.opacity(0.7))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.ink.opacity(0.65))
                     .lineLimit(1)
+
                 Spacer(minLength: 8)
-                if case .table(let table) = block.kind {
+
+                if !isEditingSource, case .table(let table) = block.kind {
                     Button {
-                        editingTable = table
+                        onEditTable(table)
                     } label: {
-                        Text(isChinese ? "编辑表格" : "Edit Table")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(theme.linkColor)
+                        HStack(spacing: 4) {
+                            Image(systemName: "tablecells.badge.ellipsis")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(isChinese ? "编辑表格" : "Edit Table")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(theme.linkColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule(style: .continuous).fill(theme.linkColor.opacity(0.10)))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityIdentifier("leafspan.richBlockTray.table.edit")
+                    .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
                 }
+
                 Button {
-                    onFocusRange(block.range)
+                    if isEditingSource {
+                        if draftSource != rawSource {
+                            onUpdateSource(draftSource)
+                        }
+                    } else {
+                        draftSource = rawSource
+                    }
+                    onToggleEditSource()
                 } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.ink.opacity(0.6))
+                    HStack(spacing: 4) {
+                        Image(systemName: isEditingSource ? "checkmark.circle.fill" : "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(isEditingSource
+                             ? (isChinese ? "完成" : "Done")
+                             : (isChinese ? "源码" : "Source"))
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(isEditingSource ? theme.linkColor : theme.ink.opacity(0.65))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule(style: .continuous).fill(theme.codeBackground.opacity(0.9)))
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "定位到源码" : "Edit Source")
-                .accessibilityLabel(isChinese ? "定位到源码" : "Edit Source")
-                .accessibilityIdentifier("leafspan.richBlockTray.focusSource")
+                .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
+            .opacity(isEditingSource || isHovering || isAlwaysVisibleHeader ? 1 : 0.72)
+            .animation(.easeOut(duration: 0.14), value: isHovering)
 
-            switch block.kind {
-            case .image(let alt, let path):
-                LiveImageThumbnailView(
-                    alt: alt,
-                    path: path,
-                    workspaceRoot: workspaceRoot,
-                    currentNoteURL: currentNoteURL,
-                    theme: theme
+            if isEditingSource {
+                TextEditor(text: Binding(
+                    get: { draftSource },
+                    set: { newValue in
+                        draftSource = newValue
+                        onUpdateSource(newValue)
+                    }
+                ))
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(theme.ink)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 96, maxHeight: 260)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.codeBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(theme.linkColor.opacity(0.38), lineWidth: 1)
                 )
-                .frame(width: 220, height: 120)
-            case .leafnoteEmbed(let path, let pageIndex, _):
-                if let currentNoteURL, let workspaceRoot,
-                   let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-                   let url = URL(string: encoded),
-                   let localURL = LocalMarkdownImageProvider.resolveLocalAttachment(url, from: currentNoteURL, in: workspaceRoot) {
-                    LocalLeafnoteEmbedPreview(file: localURL, pageIndex: pageIndex)
-                        .frame(width: 300, height: 160)
-                        .clipped()
-                } else {
-                    Label(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, systemImage: "pencil.and.scribble")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 220, height: 80)
-                }
-            case .math(let source):
-                LeafspanRichWebBlockView(
-                    kind: .math,
-                    source: source,
-                    theme: theme
-                )
-                .frame(minWidth: expanded ? 360 : 300, maxWidth: expanded ? .infinity : 440)
-                .frame(maxHeight: expanded ? 220 : 140)
-            case .mermaid(let source):
-                LeafspanDiagramSurface(
-                    source: source,
-                    theme: theme,
-                    isChinese: isChinese,
-                    maxViewportHeight: expanded ? 320 : 240
-                )
-                .frame(minWidth: expanded ? 420 : 380, maxWidth: expanded ? .infinity : 540)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            case .table(let table):
-                LiveTableMiniPreview(table: table, theme: theme)
-                    .frame(minWidth: 240, maxWidth: expanded ? .infinity : 420)
-                    .contentShape(Rectangle())
-                    .onTapGesture { editingTable = table }
+            } else {
+                renderedContent
             }
         }
-        .padding(10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(theme.canvas)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(theme.ink.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isEditingSource ? theme.linkColor.opacity(0.45) : theme.ink.opacity(0.09),
+                    lineWidth: isEditingSource ? 1 : 0.75
+                )
         )
+        .onHover { isHovering = $0 }
+        .onAppear {
+            draftSource = rawSource
+        }
+        .onChange(of: isEditingSource) { _, editing in
+            if editing {
+                draftSource = rawSource
+            }
+        }
+    }
+
+    private var isAlwaysVisibleHeader: Bool {
+        if case .table = block.kind { return true }
+        return false
+    }
+
+    @ViewBuilder
+    private var renderedContent: some View {
+        switch block.kind {
+        case .image(let alt, let path):
+            LiveImageThumbnailView(
+                alt: alt,
+                path: path,
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL,
+                theme: theme
+            )
+            .frame(maxWidth: .infinity, maxHeight: 380)
+        case .leafnoteEmbed(let path, let pageIndex, _):
+            if let currentNoteURL, let workspaceRoot,
+               let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+               let url = URL(string: encoded),
+               let localURL = LocalMarkdownImageProvider.resolveLocalAttachment(url, from: currentNoteURL, in: workspaceRoot) {
+                LocalLeafnoteEmbedPreview(file: localURL, pageIndex: pageIndex)
+                    .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 320)
+                    .clipped()
+            } else {
+                Label(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent, systemImage: "pencil.and.scribble")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 72)
+            }
+        case .math(let source):
+            LeafspanRichWebBlockView(
+                kind: .math,
+                source: source,
+                theme: theme
+            )
+            .frame(maxWidth: .infinity)
+        case .mermaid(let source):
+            LeafspanDiagramSurface(
+                source: source,
+                theme: theme,
+                isChinese: isChinese
+            )
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        case .table(let table):
+            MacLiveInlineTableView(table: table, theme: theme)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { onEditTable(table) }
+        }
     }
 
     private func titleForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
@@ -253,6 +271,83 @@ struct LiveMarkdownRichBlockTray: View {
         case .mermaid: "point.3.connected.trianglepath.dotted"
         case .table: "tablecells"
         }
+    }
+}
+
+private struct MacLiveInlineTableView: View {
+    let table: LeafspanLiveMarkdownTable
+    let theme: NotesTheme
+
+    private func alignment(for column: Int) -> Alignment {
+        guard table.alignments.indices.contains(column) else { return .leading }
+        switch table.alignments[column] {
+        case .center: return .center
+        case .right: return .trailing
+        case .left, .none: return .leading
+        }
+    }
+
+    private func textAlignment(for column: Int) -> TextAlignment {
+        guard table.alignments.indices.contains(column) else { return .leading }
+        switch table.alignments[column] {
+        case .center: return .center
+        case .right: return .trailing
+        case .left, .none: return .leading
+        }
+    }
+
+    var body: some View {
+        if table.headers.count <= 6 {
+            tableContent
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            ScrollView(.horizontal, showsIndicators: true) {
+                tableContent
+                    .frame(minWidth: CGFloat(table.headers.count) * 128, alignment: .leading)
+            }
+        }
+    }
+
+    private var tableContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 14) {
+                ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, header in
+                    Text(LeafspanLiveMarkdownTable.displayCellText(header))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(textAlignment(for: colIdx))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minWidth: 80, maxWidth: .infinity, alignment: alignment(for: colIdx))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(theme.codeBackground.opacity(0.75))
+
+            Divider()
+
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
+                        let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
+                        Text(LeafspanLiveMarkdownTable.displayCellText(cell))
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.ink.opacity(0.88))
+                            .multilineTextAlignment(textAlignment(for: colIdx))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: 80, maxWidth: .infinity, alignment: alignment(for: colIdx))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(rowIdx % 2 == 1 ? theme.codeBackground.opacity(0.32) : Color.clear)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(theme.ink.opacity(0.10), lineWidth: 0.75)
+        )
     }
 }
 
@@ -330,7 +425,7 @@ private struct LiveImageThumbnailView: View {
                    vals.ubiquitousItemDownloadingStatus == .notDownloaded {
                     return nil
                 }
-                return NSImage(contentsOf: fileURL)
+                return NSImage(contentsOfFile: fileURL.path)
             }.value
             guard !Task.isCancelled else { return }
             localImage = decodedImage
@@ -348,53 +443,6 @@ private struct LiveImageThumbnailView: View {
                 .foregroundStyle(theme.ink.opacity(0.55))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-        }
-    }
-}
-
-private struct LiveTableMiniPreview: View {
-    let table: LeafspanLiveMarkdownTable
-    let theme: NotesTheme
-
-    private func alignment(for column: Int) -> Alignment {
-        guard table.alignments.indices.contains(column) else { return .leading }
-        switch table.alignments[column] {
-        case .center: return .center
-        case .right: return .trailing
-        case .left, .none: return .leading
-        }
-    }
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    ForEach(Array(table.headers.prefix(6).enumerated()), id: \.offset) { col, header in
-                        Text(LeafspanLiveMarkdownTable.displayCellText(header))
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(1)
-                            .frame(minWidth: 68, maxWidth: .infinity, alignment: alignment(for: col))
-                    }
-                }
-                Divider()
-                ForEach(Array(table.rows.prefix(5).enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 8) {
-                        ForEach(Array(row.prefix(6).enumerated()), id: \.offset) { col, cell in
-                            Text(LeafspanLiveMarkdownTable.displayCellText(cell))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(theme.ink.opacity(0.84))
-                                .lineLimit(1)
-                                .frame(minWidth: 68, maxWidth: .infinity, alignment: alignment(for: col))
-                        }
-                    }
-                }
-                if table.rows.count > 5 {
-                    Text("+\(table.rows.count - 5)")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(theme.ink.opacity(0.45))
-                }
-            }
         }
     }
 }
@@ -442,7 +490,6 @@ struct LiveMarkdownTableEditorSheet: View {
 
             ScrollView([.horizontal, .vertical]) {
                 VStack(alignment: .leading, spacing: 6) {
-                    // Header row
                     HStack(spacing: 6) {
                         ForEach(Array(table.headers.enumerated()), id: \.offset) { col, header in
                             HStack(spacing: 4) {
@@ -487,7 +534,6 @@ struct LiveMarkdownTableEditorSheet: View {
 
                     Divider()
 
-                    // Body rows
                     ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
                         HStack(spacing: 6) {
                             ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in

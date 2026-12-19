@@ -19,17 +19,75 @@ struct LeafspanLiveMarkdownTheme {
     let highlightBackgroundColor: NSColor
 }
 
+struct LiveMarkdownFencedCodeBlock: Equatable {
+    let fullRange: NSRange
+    let codeBody: String
+    let language: String
+}
+
+enum LiveMarkdownCodeBlockExtractor {
+    /// Extracts fenced code blocks from live Markdown source along with their clean
+    /// code body (excluding opening and closing fence lines) for one-click copying.
+    static func extract(from source: String) -> [LiveMarkdownFencedCodeBlock] {
+        let ns = source as NSString
+        guard ns.length > 0, (source.contains("```") || source.contains("~~~")) else { return [] }
+        let doc = LeafspanLiveMarkdownEngine.parse(source)
+        var results: [LiveMarkdownFencedCodeBlock] = []
+        var openStart: Int?
+        var openLanguage = ""
+        var bodyLines: [String] = []
+
+        for line in doc.lines {
+            switch line.kind {
+            case .codeFence(let isOpening):
+                if isOpening {
+                    openStart = line.fullLineRange.location
+                    let raw = ns.substring(with: line.lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let stripped = raw.drop(while: { $0 == "`" || $0 == "~" })
+                    openLanguage = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .split(whereSeparator: { $0.isWhitespace })
+                        .first
+                        .map { String($0).lowercased() } ?? ""
+                    bodyLines.removeAll(keepingCapacity: true)
+                } else if let start = openStart {
+                    let end = NSMaxRange(line.fullLineRange)
+                    let fullRange = NSRange(location: start, length: max(0, end - start))
+                    results.append(LiveMarkdownFencedCodeBlock(
+                        fullRange: fullRange,
+                        codeBody: bodyLines.joined(separator: "\n"),
+                        language: openLanguage
+                    ))
+                    openStart = nil
+                    openLanguage = ""
+                    bodyLines.removeAll(keepingCapacity: true)
+                }
+            case .codeBlockBody:
+                if openStart != nil {
+                    bodyLines.append(ns.substring(with: line.lineRange))
+                }
+            default:
+                break
+            }
+        }
+        return results
+    }
+}
+
 enum MacLiveMarkdownStyler {
     static func applyLiveStyling(
         to textStorage: NSTextStorage,
         selection: NSRange,
-        theme: LeafspanLiveMarkdownTheme
+        theme: LeafspanLiveMarkdownTheme,
+        externalReferenceDefinitions: [String: String] = [:]
     ) {
         let totalRange = NSRange(location: 0, length: textStorage.length)
         guard totalRange.length > 0 else { return }
 
         let nsText = textStorage.string as NSString
-        let doc = LeafspanLiveMarkdownEngine.parse(textStorage.string)
+        let doc = LeafspanLiveMarkdownEngine.parse(
+            textStorage.string,
+            externalReferenceDefinitions: externalReferenceDefinitions
+        )
         let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
         let monoFont = NSFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = NSFont.systemFont(ofSize: 0.01)

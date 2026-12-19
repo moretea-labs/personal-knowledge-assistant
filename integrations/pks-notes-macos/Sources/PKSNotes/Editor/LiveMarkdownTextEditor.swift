@@ -2,231 +2,6 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
-/// Subclassed NSTextView for Typora-style live Markdown editing:
-/// - In-place checkbox click toggling (`- [ ]` <-> `- [x]`)
-/// - Smart Return/Tab list continuation via `MarkdownSmartEditing`
-/// - Preserves native UndoManager & IME (`hasMarkedText()`)
-final class LiveMarkdownNSTextView: NSTextView {
-    var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
-    var onResolveDroppedFileURLs: (([URL]) -> String?)?
-
-    override func drawBackground(in rect: NSRect) {
-        super.drawBackground(in: rect)
-        drawCodeBlockCards(in: rect)
-    }
-
-    private func drawCodeBlockCards(in rect: NSRect) {
-        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
-        let origin = textContainerOrigin
-        let padding = textContainer.lineFragmentPadding
-        let cardWidth = max(0, textContainer.containerSize.width - padding * 2)
-        guard cardWidth > 0 else { return }
-
-        textStorage.enumerateAttribute(.leafspanCodeBlockBackground, in: fullRange, options: []) { value, attrRange, _ in
-            guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
-            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
-            let cardRect = NSRect(
-                x: origin.x + padding,
-                y: origin.y + bounding.minY - 4,
-                width: cardWidth,
-                height: bounding.height + 8
-            )
-            guard cardRect.intersects(rect) else { return }
-            let path = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
-            fillColor.setFill()
-            path.fill()
-            let strokeColor = fillColor.blended(withFraction: 0.12, of: .labelColor) ?? fillColor
-            strokeColor.withAlphaComponent(0.22).setStroke()
-            path.lineWidth = 0.5
-            path.stroke()
-        }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if !hasMarkedText(),
-           let layoutManager,
-           let textContainer {
-            let viewPoint = convert(event.locationInWindow, from: nil)
-            let containerPoint = NSPoint(
-                x: viewPoint.x - textContainerOrigin.x,
-                y: viewPoint.y - textContainerOrigin.y
-            )
-            var fraction: CGFloat = 0
-            let charIndex = layoutManager.characterIndex(
-                for: containerPoint,
-                in: textContainer,
-                fractionOfDistanceBetweenInsertionPoints: &fraction
-            )
-            if charIndex < (string as NSString).length,
-               let toggled = LeafspanLiveMarkdownEngine.togglingCheckbox(in: string, atUTF16Index: charIndex) {
-                applyProgrammaticEdit(toggled)
-                onCheckboxToggled?(toggled)
-                return
-            }
-        }
-        super.mouseDown(with: event)
-    }
-
-    override func doCommand(by selector: Selector) {
-        if !hasMarkedText() {
-            if selector == #selector(insertNewline(_:)),
-               let result = MarkdownSmartEditing.continueLineOnReturn(in: string, selection: selectedRange()) {
-                applyProgrammaticEdit(result)
-                return
-            }
-            if selector == #selector(insertTab(_:)),
-               let result = MarkdownSmartEditing.indentListLines(in: string, selection: selectedRange(), outdent: false) {
-                applyProgrammaticEdit(result)
-                return
-            }
-            if selector == #selector(insertBacktab(_:)),
-               let result = MarkdownSmartEditing.indentListLines(in: string, selection: selectedRange(), outdent: true) {
-                applyProgrammaticEdit(result)
-                return
-            }
-        }
-        super.doCommand(by: selector)
-    }
-
-    override func paste(_ sender: Any?) {
-        if !hasMarkedText(),
-           case .plainText(let pasted) = MarkdownPasteboardHelper.classify(.general),
-           !pasted.isEmpty {
-            let result = MarkdownSmartEditing.smartPaste(pasted, into: string, selection: selectedRange())
-            applyProgrammaticEdit(result)
-            return
-        }
-        super.paste(sender)
-    }
-
-    override func pasteAsPlainText(_ sender: Any?) {
-        if !hasMarkedText(),
-           let pasted = NSPasteboard.general.string(forType: .string),
-           !pasted.isEmpty {
-            let current = string as NSString
-            let sel = selectedRange()
-            let safeRange = NSRange(
-                location: min(sel.location, current.length),
-                length: min(sel.length, max(0, current.length - min(sel.location, current.length)))
-            )
-            if shouldChangeText(in: safeRange, replacementString: pasted) {
-                textStorage?.replaceCharacters(in: safeRange, with: pasted)
-                didChangeText()
-                let nextLoc = min(safeRange.location + (pasted as NSString).length, (string as NSString).length)
-                setSelectedRange(NSRange(location: nextLoc, length: 0))
-                return
-            }
-        }
-        super.pasteAsPlainText(sender)
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if resolvedDroppedMarkdown(from: sender) != nil {
-            return .copy
-        }
-        return super.draggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if resolvedDroppedMarkdown(from: sender) != nil {
-            return .copy
-        }
-        return super.draggingUpdated(sender)
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let markdown = resolvedDroppedMarkdown(from: sender) {
-            let viewPoint = convert(sender.draggingLocation, from: nil)
-            let dropIndex = characterIndexForInsertion(at: viewPoint)
-            let safeLoc = min(max(0, dropIndex), (string as NSString).length)
-            let range = NSRange(location: safeLoc, length: 0)
-            if shouldChangeText(in: range, replacementString: markdown) {
-                textStorage?.replaceCharacters(in: range, with: markdown)
-                didChangeText()
-                setSelectedRange(NSRange(location: safeLoc + (markdown as NSString).length, length: 0))
-                return true
-            }
-        }
-        return super.performDragOperation(sender)
-    }
-
-    private func resolvedDroppedMarkdown(from sender: NSDraggingInfo) -> String? {
-        guard let resolver = onResolveDroppedFileURLs,
-              let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-              !urls.isEmpty else {
-            return nil
-        }
-        return resolver(urls)
-    }
-
-    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) {
-        let oldNS = string as NSString
-        let newNS = newText as NSString
-        let oldLen = oldNS.length
-        let newLen = newNS.length
-        if oldLen == 0 {
-            string = newText
-            let safeLoc = min(max(0, selection.location), newLen)
-            let safeLen = min(max(0, selection.length), newLen - safeLoc)
-            setSelectedRange(NSRange(location: safeLoc, length: safeLen))
-            return
-        }
-        var prefix = 0
-        let minLen = min(oldLen, newLen)
-        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < (minLen - prefix) &&
-            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-            suffix += 1
-        }
-        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-        if shouldChangeText(in: replaceRange, replacementString: replacement) {
-            textStorage?.replaceCharacters(in: replaceRange, with: replacement)
-            didChangeText()
-            let updatedLen = (string as NSString).length
-            let safeLoc = min(max(0, selection.location), updatedLen)
-            let safeLen = min(max(0, selection.length), updatedLen - safeLoc)
-            setSelectedRange(NSRange(location: safeLoc, length: safeLen))
-        }
-    }
-
-    private func applyProgrammaticEdit(_ result: MarkdownEditResult) {
-        let oldNS = string as NSString
-        let newNS = result.text as NSString
-        let oldLen = oldNS.length
-        let newLen = newNS.length
-
-        var prefix = 0
-        let minLen = min(oldLen, newLen)
-        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < (minLen - prefix) &&
-            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-            suffix += 1
-        }
-
-        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-        if shouldChangeText(in: replaceRange, replacementString: replacement) {
-            textStorage?.replaceCharacters(in: replaceRange, with: replacement)
-            didChangeText()
-            let updatedLen = (string as NSString).length
-            let safeLoc = min(max(0, result.selection.location), updatedLen)
-            let safeLen = min(max(0, result.selection.length), updatedLen - safeLoc)
-            setSelectedRange(NSRange(location: safeLoc, length: safeLen))
-        }
-    }
-}
-
 struct LiveMarkdownTextEditor: View {
     @Binding var text: String
     let theme: NotesTheme
@@ -239,11 +14,40 @@ struct LiveMarkdownTextEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
 
+    @AppStorage(AppLanguage.defaultsKey) private var languageRaw = AppLanguage.system.rawValue
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
+    @State private var editingBlockIDs: Set<String> = []
+    @State private var editingTable: LeafspanLiveMarkdownTable?
+
+    private var isChinese: Bool {
+        (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
+    }
 
     private var frontmatter: LeafspanLiveFrontmatterSummary? {
         LeafspanLiveMarkdownEngine.extractFrontmatter(in: text)
+    }
+
+    private func refreshRichBlocks() {
+        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("~~~") || text.contains("|") else {
+            if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
+            return
+        }
+        let parsed = LeafspanLiveMarkdownEngine.parse(text).richBlocks
+        if parsed != cachedRichBlocks {
+            cachedRichBlocks = parsed
+        }
+    }
+
+    private func spliceSegment(_ range: NSRange, with replacement: String) {
+        let ns = text as NSString
+        let safeLoc = min(max(0, range.location), ns.length)
+        let safeLen = min(max(0, range.length), ns.length - safeLoc)
+        let updated = ns.replacingCharacters(in: NSRange(location: safeLoc, length: safeLen), with: replacement)
+        if updated != text {
+            text = updated
+        }
     }
 
     var body: some View {
@@ -257,27 +61,113 @@ struct LiveMarkdownTextEditor: View {
                     onTap: onOpenTags
                 )
             }
-            LiveMarkdownNSTextViewRepresentable(
-                text: $text,
-                selectionRange: $selectionRange,
-                requestedFocusRange: $requestedFocusRange,
-                theme: theme,
-                fontSize: fontSize,
-                lineSpacing: lineSpacing,
-                onOpenLink: onOpenLink,
-                onConfigureTextView: onConfigureTextView,
-                onResolveDroppedFileURLs: onResolveDroppedFileURLs
+
+            if cachedRichBlocks.isEmpty {
+                LiveMarkdownNSTextViewRepresentable(
+                    text: $text,
+                    selectionRange: $selectionRange,
+                    requestedFocusRange: $requestedFocusRange,
+                    theme: theme,
+                    fontSize: fontSize,
+                    lineSpacing: lineSpacing,
+                    isChinese: isChinese,
+                    onOpenLink: onOpenLink,
+                    onConfigureTextView: onConfigureTextView,
+                    onResolveDroppedFileURLs: onResolveDroppedFileURLs
+                )
+            } else {
+                segmentedLiveEditor
+            }
+        }
+        .onAppear { refreshRichBlocks() }
+        .onChange(of: text) { _, _ in refreshRichBlocks() }
+        .sheet(
+            isPresented: Binding(
+                get: { editingTable != nil },
+                set: { if !$0 { editingTable = nil } }
             )
-            LiveMarkdownRichBlockTray(
-                text: $text,
-                selection: selectionRange,
-                theme: theme,
-                workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL,
-                onFocusRange: { range in
-                    requestedFocusRange = NSRange(location: range.location, length: 0)
+        ) {
+            if let table = editingTable {
+                LiveMarkdownTableEditorSheet(
+                    initialTable: table,
+                    theme: theme,
+                    isChinese: isChinese,
+                    onSave: { updated in
+                        text = updated.replacing(in: text)
+                        editingTable = nil
+                    },
+                    onCancel: { editingTable = nil }
+                )
+            }
+        }
+    }
+
+    private var segmentedLiveEditor: some View {
+        let segments = MacLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
+        let referenceDefinitions = LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: text)
+        let ns = text as NSString
+        return ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(segments.enumerated()), id: \.offset) { ordinal, segment in
+                    let stableID = MacLiveDocumentSegment.stableID(for: segment, ordinal: ordinal)
+                    Group {
+                        switch segment {
+                        case .text(_, let range, let slice):
+                            LiveMarkdownInlineNSTextViewRepresentable(
+                                text: Binding(
+                                    get: { slice },
+                                    set: { newSlice in
+                                        spliceSegment(range, with: newSlice)
+                                    }
+                                ),
+                                theme: theme,
+                                fontSize: fontSize,
+                                lineSpacing: lineSpacing,
+                                isChinese: isChinese,
+                                externalReferenceDefinitions: referenceDefinitions,
+                                onOpenLink: onOpenLink,
+                                onResolveDroppedFileURLs: onResolveDroppedFileURLs
+                            )
+                        case .rich(let block):
+                            let safeLoc = min(max(0, block.range.location), ns.length)
+                            let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
+                            let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
+                            MacLiveInlineRichBlockCard(
+                                block: block,
+                                rawSource: rawSlice,
+                                isEditingSource: editingBlockIDs.contains(block.id),
+                                theme: theme,
+                                isChinese: isChinese,
+                                workspaceRoot: workspaceRoot,
+                                currentNoteURL: currentNoteURL,
+                                onToggleEditSource: {
+                                    if editingBlockIDs.contains(block.id) {
+                                        editingBlockIDs.remove(block.id)
+                                    } else {
+                                        editingBlockIDs.insert(block.id)
+                                    }
+                                },
+                                onUpdateSource: { updatedBlockSource in
+                                    spliceSegment(block.range, with: updatedBlockSource)
+                                    let updatedBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
+                                    cachedRichBlocks = updatedBlocks
+                                    editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+                                        editingBlockIDs,
+                                        editedBlock: block,
+                                        updatedBlocks: updatedBlocks
+                                    )
+                                },
+                                onEditTable: { table in
+                                    editingTable = table
+                                }
+                            )
+                        }
+                    }
+                    .id(stableID)
                 }
-            )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 32)
         }
     }
 }
@@ -331,6 +221,244 @@ private struct LiveMarkdownTagCapsuleBar: View {
     }
 }
 
+private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
+    @Binding var text: String
+    let theme: NotesTheme
+    let fontSize: CGFloat
+    let lineSpacing: CGFloat
+    let isChinese: Bool
+    let externalReferenceDefinitions: [String: String]
+    let onOpenLink: ((URL) -> Bool)?
+    var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> LiveMarkdownNSTextView {
+        let textView = LiveMarkdownNSTextView()
+        textView.delegate = context.coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = true
+        textView.importsGraphics = false
+        textView.drawsBackground = false
+        textView.allowsUndo = true
+        textView.isVerticallyResizable = false
+        textView.isHorizontallyResizable = false
+        textView.textContainerInset = NSSize(width: 0, height: 2)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude)
+        textView.insertionPointColor = NSColor(theme.linkColor)
+        textView.isChineseLocale = isChinese
+        textView.registerForDraggedTypes([.fileURL, .string])
+        textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
+        textView.onCheckboxToggled = { [weak coordinator = context.coordinator] result in
+            coordinator?.parent.text = result.text
+            coordinator?.restyle(textView)
+        }
+
+        textView.string = text
+        context.coordinator.textView = textView
+        context.coordinator.applyInitialStyling(textView)
+        return textView
+    }
+
+    func updateNSView(_ textView: LiveMarkdownNSTextView, context: Context) {
+        context.coordinator.parent = self
+        textView.insertionPointColor = NSColor(theme.linkColor)
+        textView.isChineseLocale = isChinese
+        textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
+
+        if !textView.hasMarkedText() && textView.string != text {
+            let savedSelection = textView.selectedRange()
+            context.coordinator.isProgrammaticUpdate = true
+            textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
+            context.coordinator.isProgrammaticUpdate = false
+            context.coordinator.restyle(textView)
+            textView.invalidateIntrinsicContentSize()
+        } else if !textView.hasMarkedText() {
+            context.coordinator.restyleIfThemeChanged(textView)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LiveMarkdownNSTextView, context: Context) -> CGSize? {
+        let targetWidth = max(200, proposal.width ?? max(nsView.bounds.width, 640))
+        guard let textContainer = nsView.textContainer,
+              let layoutManager = nsView.layoutManager else {
+            return CGSize(width: targetWidth, height: 28)
+        }
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        let height = max(24, ceil(used.height + nsView.textContainerInset.height * 2 + 6))
+        return CGSize(width: targetWidth, height: height)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: LiveMarkdownInlineNSTextViewRepresentable
+        weak var textView: LiveMarkdownNSTextView?
+        var isProgrammaticUpdate = false
+        private var lastThemeSignature: String = ""
+        private var lastStyledTextHash: Int = 0
+        private var lastStyledLength: Int = -1
+        private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
+
+        init(parent: LiveMarkdownInlineNSTextViewRepresentable) {
+            self.parent = parent
+        }
+
+        func applyInitialStyling(_ textView: LiveMarkdownNSTextView) {
+            restyle(textView)
+            lastThemeSignature = themeSignature()
+        }
+
+        func restyleIfThemeChanged(_ textView: LiveMarkdownNSTextView) {
+            let sig = themeSignature()
+            if sig != lastThemeSignature {
+                lastThemeSignature = sig
+                restyle(textView)
+            }
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isProgrammaticUpdate,
+                  let tv = notification.object as? LiveMarkdownNSTextView else { return }
+            guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else {
+                return
+            }
+            let updated = tv.string
+            if parent.text != updated {
+                parent.text = updated
+            }
+            restyle(tv)
+            tv.invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isProgrammaticUpdate,
+                  let tv = notification.object as? LiveMarkdownNSTextView else { return }
+            guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else {
+                return
+            }
+            restyleIfNeeded(tv)
+            SlashCommandPopoverController.shared.revalidateCaret(in: tv)
+            WikiLinkPopoverController.shared.revalidateCaret(in: tv)
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            SlashCommandPopoverController.shared.dismiss()
+            WikiLinkPopoverController.shared.dismiss()
+        }
+
+        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+            if let url = link as? URL, let handler = parent.onOpenLink {
+                if url.scheme == LeafspanWikiLinkCodec.scheme,
+                   let relativeURL = LeafspanWikiLinkCodec.relativeURL(fromWikiLink: url) {
+                    return handler(relativeURL)
+                }
+                return handler(url)
+            }
+            return false
+        }
+
+        func restyleIfNeeded(_ textView: LiveMarkdownNSTextView) {
+            let currentText = textView.string
+            let textHash = currentText.hashValue
+            let textLen = (currentText as NSString).length
+            let activeBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: textView.selectedRange())
+            let sig = themeSignature()
+            if textHash == lastStyledTextHash,
+               textLen == lastStyledLength,
+               activeBounds == lastStyledActiveBounds,
+               sig == lastThemeSignature {
+                return
+            }
+            restyle(textView)
+        }
+
+        func restyle(_ textView: LiveMarkdownNSTextView) {
+            guard let storage = textView.textStorage else { return }
+            let savedSelection = textView.selectedRange()
+            let currentText = textView.string
+            lastStyledTextHash = currentText.hashValue
+            lastStyledLength = (currentText as NSString).length
+            lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
+            lastThemeSignature = themeSignature()
+            let liveTheme = makeLiveTheme()
+            MacLiveMarkdownStyler.applyLiveStyling(
+                to: storage,
+                selection: savedSelection,
+                theme: liveTheme,
+                externalReferenceDefinitions: parent.externalReferenceDefinitions
+            )
+            applyTypingAttributes(to: textView, storage: storage, savedSelection: savedSelection)
+            textView.refreshCodeBlockCopyButtons()
+        }
+
+        private func applyTypingAttributes(to textView: LiveMarkdownNSTextView, storage: NSTextStorage, savedSelection: NSRange) {
+            let fallbackFont: NSFont
+            if parent.theme.typography.design == .serif,
+               let descriptor = NSFont.systemFont(ofSize: parent.fontSize).fontDescriptor.withDesign(.serif),
+               let serifFont = NSFont(descriptor: descriptor, size: parent.fontSize) {
+                fallbackFont = serifFont
+            } else {
+                fallbackFont = NSFont.systemFont(ofSize: parent.fontSize)
+            }
+            let baseParagraph = NSMutableParagraphStyle()
+            baseParagraph.lineSpacing = parent.lineSpacing
+            baseParagraph.paragraphSpacing = max(4, parent.lineSpacing * 0.65)
+            var resolvedTyping: [NSAttributedString.Key: Any] = [
+                .font: fallbackFont,
+                .foregroundColor: NSColor(parent.theme.ink),
+                .paragraphStyle: baseParagraph
+            ]
+            if storage.length > 0 {
+                let sampleIndex = savedSelection.location > 0
+                    ? min(savedSelection.location - 1, storage.length - 1)
+                    : 0
+                let attrs = storage.attributes(at: sampleIndex, effectiveRange: nil)
+                if let sampledFont = attrs[.font] as? NSFont, sampledFont.pointSize >= 1.0 {
+                    resolvedTyping[.font] = sampledFont
+                }
+                if let sampledColor = attrs[.foregroundColor] as? NSColor, sampledColor != .clear {
+                    resolvedTyping[.foregroundColor] = sampledColor
+                }
+                if let sampledParagraph = attrs[.paragraphStyle] as? NSParagraphStyle,
+                   sampledParagraph.maximumLineHeight == 0 || sampledParagraph.maximumLineHeight >= 1.0 {
+                    resolvedTyping[.paragraphStyle] = sampledParagraph
+                }
+            }
+            textView.typingAttributes = resolvedTyping
+        }
+
+        private func themeSignature() -> String {
+            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.isChinese)"
+        }
+
+        private func makeLiveTheme() -> LeafspanLiveMarkdownTheme {
+            let ink = NSColor(parent.theme.ink)
+            let link = NSColor(parent.theme.linkColor)
+            let codeBg = NSColor(parent.theme.codeBackground)
+            return LeafspanLiveMarkdownTheme(
+                bodyFontSize: parent.fontSize,
+                lineSpacing: parent.lineSpacing,
+                useSerifFont: parent.theme.typography.design == .serif,
+                inkColor: ink,
+                mutedInkColor: ink.withAlphaComponent(0.58),
+                syntaxRevealColor: ink.withAlphaComponent(0.38),
+                accentColor: link,
+                linkColor: link,
+                codeBackgroundColor: codeBg,
+                codeTextColor: ink,
+                highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)
+            )
+        }
+    }
+}
+
 private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectionRange: NSRange
@@ -338,6 +466,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     let theme: NotesTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
+    let isChinese: Bool
     let onOpenLink: ((URL) -> Bool)?
     let onConfigureTextView: ((NSTextView, NSScrollView) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
@@ -367,6 +496,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.insertionPointColor = NSColor(theme.linkColor)
+        textView.isChineseLocale = isChinese
 
         textView.registerForDraggedTypes([.fileURL, .string])
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
@@ -388,6 +518,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? LiveMarkdownNSTextView else { return }
         textView.insertionPointColor = NSColor(theme.linkColor)
+        textView.isChineseLocale = isChinese
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
 
         if !textView.hasMarkedText() && textView.string != text {
@@ -488,7 +619,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             return false
         }
 
-        func restyleIfNeeded(_ textView: NSTextView) {
+        func restyleIfNeeded(_ textView: LiveMarkdownNSTextView) {
             let currentText = textView.string
             let textHash = currentText.hashValue
             let textLen = (currentText as NSString).length
@@ -503,7 +634,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             restyle(textView)
         }
 
-        func restyle(_ textView: NSTextView) {
+        func restyle(_ textView: LiveMarkdownNSTextView) {
             guard let storage = textView.textStorage else { return }
             let savedSelection = textView.selectedRange()
             let currentText = textView.string
@@ -550,10 +681,11 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 }
             }
             textView.typingAttributes = resolvedTyping
+            textView.refreshCodeBlockCopyButtons()
         }
 
         private func themeSignature() -> String {
-            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)"
+            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.isChinese)"
         }
 
         private func makeLiveTheme() -> LeafspanLiveMarkdownTheme {
@@ -576,7 +708,6 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
     }
 }
-
 
 struct LeafspanAdaptiveMarkdownEditor: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
