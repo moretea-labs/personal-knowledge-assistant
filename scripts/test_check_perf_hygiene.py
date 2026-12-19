@@ -187,5 +187,41 @@ const ignored = spawnSync("ls"); // perf-hygiene:ignore
         self.assertEqual(sanitized[0].index("execSync("), 'const u = "https://a.b"; execSync("ls")'.index("execSync("))
 
 
+    def test_swift_string_interpolation_with_nested_strings_and_urls(self) -> None:
+        src = '''
+struct DemoView: View {
+    var body: some View {
+        let decoy = "prefix \\(label(".animation(.default)")) suffix"
+        let rawDecoy = #"raw \\(label(".animation(.default)")) \\#(label("https://a.b"))"#
+        Text("\\(url("https://example.com"))").animation(.default)
+        Text(#"\\#(url("https://example.com"))"#).animation(.default)
+    }
+}
+'''
+        findings = self._scan_text(src)
+        self.assertEqual(
+            [(f[0], f[1]) for f in findings],
+            [("UNBOUNDED_ANIMATION_MODIFIER", 6), ("UNBOUNDED_ANIMATION_MODIFIER", 7)],
+        )
+
+    def test_ts_template_interpolation_detects_live_sync_calls_and_ignores_nested_decoys(self) -> None:
+        ts_src = """
+const safe = `decoy ${"execSync('in-str')"} and ${`nested execSync('in-tpl')`} and ${"}"}`;
+const live = `output: ${execSync("ls")}`;
+const after = `${"https://example.com"}`; spawnSync("pwd");
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "interp.ts"
+            p.write_text(ts_src, encoding="utf-8")
+            findings = scan_ts(p)
+        self.assertEqual(
+            [(f[0], f[1]) for f in findings],
+            [
+                ("SYNC_CHILD_PROCESS_IN_RUNTIME", 3),
+                ("SYNC_CHILD_PROCESS_IN_RUNTIME", 4),
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

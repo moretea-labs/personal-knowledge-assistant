@@ -48,11 +48,6 @@ RE_VIEW_BODY = re.compile(r"\bvar\s+body\s*:\s*some\s+View\b")
 RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
 
 
-def strip_comment(line: str) -> str:
-    idx = line.find("//")
-    return line[:idx] if idx >= 0 else line
-
-
 def sanitize_swift_lines(lines: list[str]) -> list[str]:
     """Blank out Swift comments (// and nested /* ... */) and string contents with spaces.
 
@@ -61,16 +56,13 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
     """
     out_lines: list[str] = []
     block_comment_depth = 0
-    in_multiline_string = False
-    multiline_hashes = 0
+    # Stack frames: ["string", multiline: bool, hashes: int] | ["interp", paren_depth: int]
+    stack: list[list] = []
 
     for raw in lines:
         n = len(raw)
         buf = [" "] * n
         col = 0
-        in_string = False
-        string_hashes = 0
-        escape = False
 
         while col < n:
             ch = raw[col]
@@ -89,55 +81,39 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                 col += 1
                 continue
 
-            if in_multiline_string:
-                if escape:
-                    escape = False
-                    col += 1
-                    continue
+            if stack and stack[-1][0] == "string":
+                _, is_multiline, hashes = stack[-1]
                 if ch == "\\" and (
-                    multiline_hashes == 0
-                    or raw[col + 1 : col + 1 + multiline_hashes] == "#" * multiline_hashes
+                    hashes == 0 or raw[col + 1 : col + 1 + hashes] == "#" * hashes
                 ):
-                    escape = True
-                    col += 1 + multiline_hashes
+                    after_esc = col + 1 + hashes
+                    if after_esc < n and raw[after_esc] == "(":
+                        buf[after_esc] = "("
+                        stack.append(["interp", 1])
+                        col = after_esc + 1
+                        continue
+                    col = min(n, after_esc + 1)
                     continue
-                if nxt3 == '"""' and (
-                    multiline_hashes == 0
-                    or raw[col + 3 : col + 3 + multiline_hashes] == "#" * multiline_hashes
-                ):
-                    end_len = 3 + multiline_hashes
-                    for k in range(end_len):
-                        buf[col + k] = raw[col + k]
-                    in_multiline_string = False
-                    multiline_hashes = 0
-                    col += end_len
-                    continue
-                col += 1
-                continue
-
-            if in_string:
-                if escape:
-                    escape = False
-                    col += 1
-                    continue
-                if ch == "\\" and (
-                    string_hashes == 0
-                    or raw[col + 1 : col + 1 + string_hashes] == "#" * string_hashes
-                ):
-                    escape = True
-                    col += 1 + string_hashes
-                    continue
-                if ch == '"' and (
-                    string_hashes == 0
-                    or raw[col + 1 : col + 1 + string_hashes] == "#" * string_hashes
-                ):
-                    end_len = 1 + string_hashes
-                    for k in range(end_len):
-                        buf[col + k] = raw[col + k]
-                    in_string = False
-                    string_hashes = 0
-                    col += end_len
-                    continue
+                if is_multiline:
+                    if nxt3 == '"""' and (
+                        hashes == 0 or raw[col + 3 : col + 3 + hashes] == "#" * hashes
+                    ):
+                        end_len = 3 + hashes
+                        for k in range(end_len):
+                            buf[col + k] = raw[col + k]
+                        stack.pop()
+                        col += end_len
+                        continue
+                else:
+                    if ch == '"' and (
+                        hashes == 0 or raw[col + 1 : col + 1 + hashes] == "#" * hashes
+                    ):
+                        end_len = 1 + hashes
+                        for k in range(end_len):
+                            buf[col + k] = raw[col + k]
+                        stack.pop()
+                        col += end_len
+                        continue
                 col += 1
                 continue
 
@@ -153,35 +129,42 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
                     h += 1
                 if col + h < n and raw[col + h] == '"':
                     if raw[col + h : col + h + 3] == '"""':
-                        in_multiline_string = True
-                        multiline_hashes = h
+                        stack.append(["string", True, h])
                         for k in range(h + 3):
                             buf[col + k] = raw[col + k]
                         col += h + 3
                         continue
-                    in_string = True
-                    string_hashes = h
+                    stack.append(["string", False, h])
                     for k in range(h + 1):
                         buf[col + k] = raw[col + k]
                     col += h + 1
                     continue
             if nxt3 == '"""':
-                in_multiline_string = True
-                multiline_hashes = 0
+                stack.append(["string", True, 0])
                 buf[col] = '"'
                 buf[col + 1] = '"'
                 buf[col + 2] = '"'
                 col += 3
                 continue
             if ch == '"':
-                in_string = True
-                string_hashes = 0
+                stack.append(["string", False, 0])
                 buf[col] = '"'
                 col += 1
                 continue
 
+            if stack and stack[-1][0] == "interp":
+                if ch == "(":
+                    stack[-1][1] += 1
+                elif ch == ")":
+                    stack[-1][1] -= 1
+                    if stack[-1][1] == 0:
+                        stack.pop()
+
             buf[col] = ch
             col += 1
+
+        while stack and stack[-1][0] == "string" and not stack[-1][1]:
+            stack.pop()
 
         out_lines.append("".join(buf))
     return out_lines
@@ -190,11 +173,13 @@ def sanitize_swift_lines(lines: list[str]) -> list[str]:
 def sanitize_ts_lines(lines: list[str]) -> list[str]:
     """Blank out TypeScript comments (// and /* ... */) and string/template contents with spaces.
 
-    Preserves exact line count and 1-to-1 column offsets.
+    Preserves live code inside template interpolations (${...}) as well as exact line count and
+    1-to-1 column offsets.
     """
     out_lines: list[str] = []
     in_block_comment = False
-    in_template = False
+    # Stack frames: ["template"] | ["interp", brace_depth: int]
+    stack: list[list] = []
 
     for raw in lines:
         n = len(raw)
@@ -211,23 +196,6 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                 if ch == "*" and nxt == "/":
                     in_block_comment = False
                     col += 2
-                    continue
-                col += 1
-                continue
-
-            if in_template:
-                if escape:
-                    escape = False
-                    col += 1
-                    continue
-                if ch == "\\":
-                    escape = True
-                    col += 1
-                    continue
-                if ch == "`":
-                    in_template = False
-                    buf[col] = "`"
-                    col += 1
                     continue
                 col += 1
                 continue
@@ -249,6 +217,23 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                 col += 1
                 continue
 
+            if stack and stack[-1][0] == "template":
+                if ch == "\\":
+                    col = min(n, col + 2)
+                    continue
+                if ch == "$" and nxt == "{":
+                    buf[col + 1] = "{"
+                    stack.append(["interp", 1])
+                    col += 2
+                    continue
+                if ch == "`":
+                    stack.pop()
+                    buf[col] = "`"
+                    col += 1
+                    continue
+                col += 1
+                continue
+
             if ch == "/" and nxt == "/":
                 break
             if ch == "/" and nxt == "*":
@@ -261,10 +246,18 @@ def sanitize_ts_lines(lines: list[str]) -> list[str]:
                 col += 1
                 continue
             if ch == "`":
-                in_template = True
+                stack.append(["template"])
                 buf[col] = ch
                 col += 1
                 continue
+
+            if stack and stack[-1][0] == "interp":
+                if ch == "{":
+                    stack[-1][1] += 1
+                elif ch == "}":
+                    stack[-1][1] -= 1
+                    if stack[-1][1] == 0:
+                        stack.pop()
 
             buf[col] = ch
             col += 1
