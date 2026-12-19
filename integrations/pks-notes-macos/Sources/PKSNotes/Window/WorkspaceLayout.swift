@@ -77,43 +77,120 @@ enum WorkspaceSurface: Equatable {
         mindMapAllowed: Bool,
         mode: ReadingMode
     ) -> WorkspaceSurface {
-        if loadingNote && selected == nil && !isAnonymousDraft
-            && previewPDF == nil && previewImage == nil && previewLeafnote == nil && externalBody == nil {
+        let isEmptyCanvas = hasNoActiveDocument(
+            selected: selected,
+            isAnonymousDraft: isAnonymousDraft,
+            previewPDF: previewPDF,
+            previewImage: previewImage,
+            previewLeafnote: previewLeafnote,
+            externalBody: externalBody
+        )
+        if loadingNote && isEmptyCanvas {
             return .loading
         }
-        if selected == nil && !isAnonymousDraft
-            && previewPDF == nil && previewImage == nil && previewLeafnote == nil && externalBody == nil
-            && transientExternalURL == nil {
+        if isEmptyCanvas && transientExternalURL == nil {
             return .welcome
         }
         if let transient = transientExternalURL {
-            if WorkspaceFiles.isSupportedImage(transient) {
-                return .transientImage(transient)
-            }
-            if transient.pathExtension.lowercased() == "pdf" {
-                return .transientPDF(transient)
-            }
-            return .transientMarkdown
+            return resolveTransientExternal(transient)
         }
         let resolvedSecondaryURL = secondaryPaneURL ?? secondaryNoteURL
-        let hasExplicitSecondaryPane = secondaryPaneActive || secondaryPaneURL != nil
-
-        if hasExplicitSecondaryPane {
-            let isPlainPrimaryMarkdown = previewLeafnote == nil
-                && previewImage == nil
-                && previewPDF == nil
-                && !(showingMindMap && mindMapAllowed)
-                && externalBody == nil
-            if isPlainPrimaryMarkdown,
-               let primary = selected,
-               let secondary = resolvedSecondaryURL,
-               ["md", "markdown", "txt"].contains(secondary.pathExtension.lowercased()),
-               primary.standardizedFileURL != secondary.standardizedFileURL {
-                return .dualMarkdown(primary: primary, secondary: secondary)
-            }
-            return .dualPane(secondaryURL: resolvedSecondaryURL)
+        if secondaryPaneActive || secondaryPaneURL != nil {
+            return resolveExplicitSecondaryPane(
+                selected: selected,
+                resolvedSecondaryURL: resolvedSecondaryURL,
+                previewLeafnote: previewLeafnote,
+                previewImage: previewImage,
+                previewPDF: previewPDF,
+                showingMindMap: showingMindMap,
+                mindMapAllowed: mindMapAllowed,
+                externalBody: externalBody
+            )
         }
+        if let previewSurface = resolvePrimaryPreview(
+            selected: selected,
+            previewLeafnote: previewLeafnote,
+            previewImage: previewImage,
+            previewPDF: previewPDF,
+            showingMindMap: showingMindMap,
+            mindMapAllowed: mindMapAllowed,
+            externalBody: externalBody
+        ) {
+            return previewSurface
+        }
+        if showingMindMap && mindMapAllowed && hasActiveMarkdownDocument && externalBody == nil {
+            return .mindMap(showSource: showingMindMapSourcePane)
+        }
+        if externalBody != nil {
+            return .externalPreview
+        }
+        if let primary = selected, let secondary = secondaryNoteURL,
+           primary.standardizedFileURL != secondary.standardizedFileURL {
+            return .dualMarkdown(primary: primary, secondary: secondary)
+        }
+        return .markdown(mode)
+    }
 
+    private static func hasNoActiveDocument(
+        selected: URL?,
+        isAnonymousDraft: Bool,
+        previewPDF: URL?,
+        previewImage: URL?,
+        previewLeafnote: URL?,
+        externalBody: String?
+    ) -> Bool {
+        selected == nil
+            && !isAnonymousDraft
+            && previewPDF == nil
+            && previewImage == nil
+            && previewLeafnote == nil
+            && externalBody == nil
+    }
+
+    private static func resolveTransientExternal(_ url: URL) -> WorkspaceSurface {
+        if WorkspaceFiles.isSupportedImage(url) {
+            return .transientImage(url)
+        }
+        if url.pathExtension.lowercased() == "pdf" {
+            return .transientPDF(url)
+        }
+        return .transientMarkdown
+    }
+
+    private static func resolveExplicitSecondaryPane(
+        selected: URL?,
+        resolvedSecondaryURL: URL?,
+        previewLeafnote: URL?,
+        previewImage: URL?,
+        previewPDF: URL?,
+        showingMindMap: Bool,
+        mindMapAllowed: Bool,
+        externalBody: String?
+    ) -> WorkspaceSurface {
+        let isPlainPrimaryMarkdown = previewLeafnote == nil
+            && previewImage == nil
+            && previewPDF == nil
+            && !(showingMindMap && mindMapAllowed)
+            && externalBody == nil
+        if isPlainPrimaryMarkdown,
+           let primary = selected,
+           let secondary = resolvedSecondaryURL,
+           ["md", "markdown", "txt"].contains(secondary.pathExtension.lowercased()),
+           primary.standardizedFileURL != secondary.standardizedFileURL {
+            return .dualMarkdown(primary: primary, secondary: secondary)
+        }
+        return .dualPane(secondaryURL: resolvedSecondaryURL)
+    }
+
+    private static func resolvePrimaryPreview(
+        selected: URL?,
+        previewLeafnote: URL?,
+        previewImage: URL?,
+        previewPDF: URL?,
+        showingMindMap: Bool,
+        mindMapAllowed: Bool,
+        externalBody: String?
+    ) -> WorkspaceSurface? {
         if let leafnote = previewLeafnote {
             return .leafnote(leafnote)
         }
@@ -130,16 +207,6 @@ enum WorkspaceSurface: Equatable {
             }
             return .pdfOnly(pdf)
         }
-        if showingMindMap && mindMapAllowed && hasActiveMarkdownDocument && externalBody == nil {
-            return .mindMap(showSource: showingMindMapSourcePane)
-        }
-        if externalBody != nil {
-            return .externalPreview
-        }
-        if let primary = selected, let secondary = secondaryNoteURL,
-           primary.standardizedFileURL != secondary.standardizedFileURL {
-            return .dualMarkdown(primary: primary, secondary: secondary)
-        }
-        return .markdown(mode)
+        return nil
     }
 }

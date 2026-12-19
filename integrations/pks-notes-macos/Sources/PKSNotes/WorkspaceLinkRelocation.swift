@@ -110,6 +110,14 @@ enum WorkspaceLinkRelocation {
         )
     }
 
+    private enum RelatedSourceReadResult {
+        case loaded(content: String, stamp: WorkspaceFileStamp)
+        case skippedCloud
+        case skippedUnavailable
+    }
+
+    private static let maxRelocationFileBytes = 4_000_000
+
     static func prepareRelatedSources(
         from movingSource: URL,
         to movingDestination: URL,
@@ -122,19 +130,6 @@ enum WorkspaceLinkRelocation {
         let movingDestination = movingDestination.standardizedFileURL
         let root = root.standardizedFileURL
         return try await Task.detached(priority: .userInitiated) {
-            func isInsideMove(_ url: URL) -> Bool {
-                let path = url.standardizedFileURL.path
-                return path == movingSource.path || path.hasPrefix(movingSource.path + "/")
-            }
-
-            func relocated(_ url: URL) -> URL {
-                let url = url.standardizedFileURL
-                guard isInsideMove(url) else { return url }
-                if url == movingSource { return movingDestination }
-                let suffix = String(url.path.dropFirst(movingSource.path.count + 1))
-                return movingDestination.appendingPathComponent(suffix).standardizedFileURL
-            }
-
             var edits: [RelatedEdit] = []
             var skippedCloud = 0
             var skippedUnavailable = 0
@@ -143,112 +138,44 @@ enum WorkspaceLinkRelocation {
             for rawSource in markdownFiles {
                 try Task.checkCancellation()
                 let source = rawSource.standardizedFileURL
-
                 // The directly moved Markdown file has its own hydration-aware
                 // preparation above. Avoid a second writer for the same source.
                 if !movingIsDirectory && source == movingSource { continue }
 
-                let sourceMoves = isInsideMove(source)
+                let sourceMoves = isInsideSubtree(source, root: movingSource)
                 let original: String
                 let stamp: WorkspaceFileStamp
-                if movingIsDirectory && sourceMoves {
-                    if let currentStamp = WorkspaceFiles.fileStamp(source),
-                       currentStamp.size > 4_000_000 {
-                        throw CocoaError(.fileReadUnknown)
-                    }
-                    let snapshot = try await WorkspaceFiles.readUTF8ForOpening(source)
-                    guard snapshot.stamp.size <= 4_000_000 else {
-                        throw CocoaError(.fileReadUnknown)
-                    }
-                    original = snapshot.content
-                    stamp = snapshot.stamp
-                } else {
-                    if WorkspaceFiles.isDataless(source) {
-                        skippedCloud += 1
-                        continue
-                    }
-                    guard let currentStamp = WorkspaceFiles.fileStamp(source),
-                          currentStamp.size <= 4_000_000,
-                          let contents = try? String(contentsOf: source, encoding: .utf8),
-                          WorkspaceFiles.fileStamp(source) == currentStamp else {
-                        skippedUnavailable += 1
-                        continue
-                    }
-                    original = contents
-                    stamp = currentStamp
-                }
-                guard stamp.size <= 4_000_000 else {
+                switch try await readRelatedSource(source, mustHydrate: movingIsDirectory && sourceMoves) {
+                case .skippedCloud:
+                    skippedCloud += 1
+                    continue
+                case .skippedUnavailable:
                     skippedUnavailable += 1
                     continue
+                case .loaded(let content, let loadedStamp):
+                    original = content
+                    stamp = loadedStamp
                 }
 
-                var updated = original
-                let rawTargets = Set(MindMapOutline.linkOccurrences(in: original, includeImages: true).map(\.link.target))
-                for raw in rawTargets.sorted() {
-                    let pathPart = String(raw.split(
-                        separator: "#",
-                        maxSplits: 1,
-                        omittingEmptySubsequences: false
-                    ).first ?? "")
-                    let decodedPath = pathPart.removingPercentEncoding ?? pathPart
-                    guard !decodedPath.isEmpty,
-                          URL(string: decodedPath)?.scheme == nil else { continue }
-                    guard let linked = WorkspaceFiles.resolveLinkedTarget(
-                        raw,
-                        from: source,
-                        in: root,
-                        candidates: markdownFiles,
-                        candidateBasenames: candidateBasenames
-                    ) else {
-                        // A basename-only link can refer to more than one note.
-                        // Never guess which target the user intended; report it
-                        // when one candidate is part of the path being changed.
-                        if !decodedPath.contains("/") {
-                            let basename = URL(fileURLWithPath: decodedPath)
-                                .deletingPathExtension().lastPathComponent
-                            let matches = candidateBasenames[basename] ?? []
-                            if matches.count > 1 && matches.contains(where: isInsideMove) {
-                                skippedAmbiguousLinks += 1
-                            }
-                        }
-                        continue
-                    }
+                let rewritten = rewriteRelatedLinks(
+                    in: original,
+                    source: source,
+                    sourceMoves: sourceMoves,
+                    movingSource: movingSource,
+                    movingDestination: movingDestination,
+                    movingIsDirectory: movingIsDirectory,
+                    root: root,
+                    markdownFiles: markdownFiles,
+                    candidateBasenames: candidateBasenames
+                )
+                skippedAmbiguousLinks += rewritten.skippedAmbiguousLinks
 
-                    let targetMoves = isInsideMove(linked)
-                    guard sourceMoves || targetMoves else { continue }
-
-                    // Relative links entirely inside a moved folder preserve the
-                    // same relationship. Root-relative links do not, because the
-                    // folder's workspace path changes.
-                    let rootRelative = decodedPath.hasPrefix("/")
-                    let needsRewrite: Bool
-                    if movingIsDirectory && sourceMoves && targetMoves {
-                        needsRewrite = rootRelative
-                    } else if sourceMoves && !targetMoves {
-                        needsRewrite = !rootRelative
-                    } else {
-                        needsRewrite = true
-                    }
-                    guard needsRewrite,
-                          let canonical = WorkspaceFiles.canonicalLinkTarget(for: relocated(linked), in: root)
-                    else { continue }
-
-                    let fragment = raw.firstIndex(of: "#").map { String(raw[$0...]) } ?? ""
-                    guard let changed = MindMapOutline.retargetLinks(
-                        in: updated,
-                        from: raw,
-                        to: canonical + fragment,
-                        includeImages: true
-                    ) else { continue }
-                    updated = changed
-                }
-
-                if updated != original {
+                if rewritten.updated != original {
                     edits.append(.init(
                         source: source,
-                        destination: relocated(source),
+                        destination: rebaseURL(source, from: movingSource, to: movingDestination),
                         original: original,
-                        updated: updated,
+                        updated: rewritten.updated,
                         sourceStamp: stamp
                     ))
                 }
@@ -292,98 +219,27 @@ enum WorkspaceLinkRelocation {
         let copyingDestination = copyingDestination.standardizedFileURL
         let root = root.standardizedFileURL
         return try await Task.detached(priority: .userInitiated) {
-            func isInsideCopy(_ url: URL) -> Bool {
-                let path = url.standardizedFileURL.path
-                return path == copyingSource.path || path.hasPrefix(copyingSource.path + "/")
-            }
-
-            func copied(_ url: URL) -> URL {
-                let url = url.standardizedFileURL
-                guard isInsideCopy(url) else { return url }
-                if url == copyingSource { return copyingDestination }
-                let suffix = String(url.path.dropFirst(copyingSource.path.count + 1))
-                return copyingDestination.appendingPathComponent(suffix).standardizedFileURL
-            }
-
             var edits: [RelatedEdit] = []
-            let skippedCloud = 0
-            let skippedUnavailable = 0
-            let skippedAmbiguousLinks = 0
 
             for rawSource in markdownFiles {
                 try Task.checkCancellation()
                 let source = rawSource.standardizedFileURL
-                guard isInsideCopy(source) else { continue }
+                guard isInsideSubtree(source, root: copyingSource) else { continue }
 
-                if let currentStamp = WorkspaceFiles.fileStamp(source),
-                   currentStamp.size > 4_000_000 {
-                    throw CocoaError(.fileReadUnknown)
-                }
-                let snapshot = try await WorkspaceFiles.readUTF8ForOpening(source)
-                guard snapshot.stamp.size <= 4_000_000 else {
-                    throw CocoaError(.fileReadUnknown)
-                }
-                let original = snapshot.content
-                let stamp = snapshot.stamp
-                var updated = original
-                let rawTargets = Set(MindMapOutline.linkOccurrences(
+                let (original, stamp) = try await readHydratedSource(source)
+                let updated = rewriteCopiedLinks(
                     in: original,
-                    includeImages: true
-                ).map(\.link.target))
-                for raw in rawTargets.sorted() {
-                    let pathPart = String(raw.split(
-                        separator: "#",
-                        maxSplits: 1,
-                        omittingEmptySubsequences: false
-                    ).first ?? "")
-                    let decodedPath = pathPart.removingPercentEncoding ?? pathPart
-                    guard !decodedPath.isEmpty,
-                          URL(string: decodedPath)?.scheme == nil,
-                          let linked = WorkspaceFiles.resolveLinkedTarget(
-                            raw,
-                            from: source,
-                            in: root,
-                            candidates: markdownFiles,
-                            candidateBasenames: candidateBasenames
-                          ) else { continue }
-
-                    let targetInsideCopy = isInsideCopy(linked)
-                    let rootRelative = decodedPath.hasPrefix("/")
-                    let needsRewrite: Bool
-                    let rewrittenTarget: URL
-                    if targetInsideCopy {
-                        // Relative links preserve the copied folder topology.
-                        // Root-relative links would otherwise keep pointing to
-                        // the original subtree, so redirect those to the copy.
-                        needsRewrite = rootRelative
-                        rewrittenTarget = copied(linked)
-                    } else {
-                        // Root-relative links to external targets already remain
-                        // valid. Relative links need rebasing because the copied
-                        // source now lives under a different parent.
-                        needsRewrite = !rootRelative
-                        rewrittenTarget = linked
-                    }
-                    guard needsRewrite,
-                          let canonical = WorkspaceFiles.canonicalLinkTarget(
-                            for: rewrittenTarget,
-                            in: root
-                          ) else { continue }
-
-                    let fragment = raw.firstIndex(of: "#").map { String(raw[$0...]) } ?? ""
-                    guard let changed = MindMapOutline.retargetLinks(
-                        in: updated,
-                        from: raw,
-                        to: canonical + fragment,
-                        includeImages: true
-                    ) else { continue }
-                    updated = changed
-                }
-
+                    source: source,
+                    copyingSource: copyingSource,
+                    copyingDestination: copyingDestination,
+                    root: root,
+                    markdownFiles: markdownFiles,
+                    candidateBasenames: candidateBasenames
+                )
                 if updated != original {
                     edits.append(.init(
                         source: source,
-                        destination: copied(source),
+                        destination: rebaseURL(source, from: copyingSource, to: copyingDestination),
                         original: original,
                         updated: updated,
                         sourceStamp: stamp
@@ -393,11 +249,198 @@ enum WorkspaceLinkRelocation {
 
             return RelatedPlan(
                 edits: edits,
-                skippedCloudFiles: skippedCloud,
-                skippedUnavailableFiles: skippedUnavailable,
-                skippedAmbiguousLinks: skippedAmbiguousLinks
+                skippedCloudFiles: 0,
+                skippedUnavailableFiles: 0,
+                skippedAmbiguousLinks: 0
             )
         }.value
+    }
+
+    private static func isInsideSubtree(_ url: URL, root subtreeRoot: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return path == subtreeRoot.path || path.hasPrefix(subtreeRoot.path + "/")
+    }
+
+    private static func rebaseURL(_ url: URL, from sourceRoot: URL, to destinationRoot: URL) -> URL {
+        let standardized = url.standardizedFileURL
+        guard isInsideSubtree(standardized, root: sourceRoot) else { return standardized }
+        if standardized == sourceRoot { return destinationRoot }
+        let suffix = String(standardized.path.dropFirst(sourceRoot.path.count + 1))
+        return destinationRoot.appendingPathComponent(suffix).standardizedFileURL
+    }
+
+    private static func readHydratedSource(
+        _ source: URL
+    ) async throws -> (content: String, stamp: WorkspaceFileStamp) {
+        if let currentStamp = WorkspaceFiles.fileStamp(source),
+           currentStamp.size > maxRelocationFileBytes {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let snapshot = try await WorkspaceFiles.readUTF8ForOpening(source)
+        guard snapshot.stamp.size <= maxRelocationFileBytes else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return (snapshot.content, snapshot.stamp)
+    }
+
+    private static func readRelatedSource(
+        _ source: URL,
+        mustHydrate: Bool
+    ) async throws -> RelatedSourceReadResult {
+        if mustHydrate {
+            let (content, stamp) = try await readHydratedSource(source)
+            return .loaded(content: content, stamp: stamp)
+        }
+        if WorkspaceFiles.isDataless(source) {
+            return .skippedCloud
+        }
+        guard let currentStamp = WorkspaceFiles.fileStamp(source),
+              currentStamp.size <= maxRelocationFileBytes,
+              let contents = try? String(contentsOf: source, encoding: .utf8),
+              WorkspaceFiles.fileStamp(source) == currentStamp else {
+            return .skippedUnavailable
+        }
+        return .loaded(content: contents, stamp: currentStamp)
+    }
+
+    private static func decodedLinkPath(from raw: String) -> String {
+        let pathPart = String(raw.split(
+            separator: "#",
+            maxSplits: 1,
+            omittingEmptySubsequences: false
+        ).first ?? "")
+        return pathPart.removingPercentEncoding ?? pathPart
+    }
+
+    private static func isAmbiguousMovingBasename(
+        _ decodedPath: String,
+        candidateBasenames: [String: [URL]],
+        movingSource: URL
+    ) -> Bool {
+        guard !decodedPath.contains("/") else { return false }
+        let basename = URL(fileURLWithPath: decodedPath)
+            .deletingPathExtension().lastPathComponent
+        let matches = candidateBasenames[basename] ?? []
+        return matches.count > 1 && matches.contains { isInsideSubtree($0, root: movingSource) }
+    }
+
+    private static func retargetLink(
+        _ raw: String,
+        in text: String,
+        to destination: URL,
+        root: URL
+    ) -> String? {
+        guard let canonical = WorkspaceFiles.canonicalLinkTarget(for: destination, in: root) else {
+            return nil
+        }
+        let fragment = raw.firstIndex(of: "#").map { String(raw[$0...]) } ?? ""
+        return MindMapOutline.retargetLinks(
+            in: text,
+            from: raw,
+            to: canonical + fragment,
+            includeImages: true
+        )
+    }
+
+    private static func rewriteRelatedLinks(
+        in original: String,
+        source: URL,
+        sourceMoves: Bool,
+        movingSource: URL,
+        movingDestination: URL,
+        movingIsDirectory: Bool,
+        root: URL,
+        markdownFiles: [URL],
+        candidateBasenames: [String: [URL]]
+    ) -> (updated: String, skippedAmbiguousLinks: Int) {
+        var updated = original
+        var skippedAmbiguousLinks = 0
+        let rawTargets = Set(MindMapOutline.linkOccurrences(in: original, includeImages: true).map(\.link.target))
+        for raw in rawTargets.sorted() {
+            let decodedPath = decodedLinkPath(from: raw)
+            guard !decodedPath.isEmpty, URL(string: decodedPath)?.scheme == nil else { continue }
+            guard let linked = WorkspaceFiles.resolveLinkedTarget(
+                raw,
+                from: source,
+                in: root,
+                candidates: markdownFiles,
+                candidateBasenames: candidateBasenames
+            ) else {
+                // A basename-only link can refer to more than one note.
+                // Never guess which target the user intended; report it
+                // when one candidate is part of the path being changed.
+                if isAmbiguousMovingBasename(
+                    decodedPath,
+                    candidateBasenames: candidateBasenames,
+                    movingSource: movingSource
+                ) {
+                    skippedAmbiguousLinks += 1
+                }
+                continue
+            }
+
+            let targetMoves = isInsideSubtree(linked, root: movingSource)
+            guard sourceMoves || targetMoves else { continue }
+
+            // Relative links entirely inside a moved folder preserve the
+            // same relationship. Root-relative links do not, because the
+            // folder's workspace path changes.
+            let rootRelative = decodedPath.hasPrefix("/")
+            let needsRewrite: Bool
+            if movingIsDirectory && sourceMoves && targetMoves {
+                needsRewrite = rootRelative
+            } else if sourceMoves && !targetMoves {
+                needsRewrite = !rootRelative
+            } else {
+                needsRewrite = true
+            }
+            guard needsRewrite,
+                  let changed = retargetLink(
+                      raw,
+                      in: updated,
+                      to: rebaseURL(linked, from: movingSource, to: movingDestination),
+                      root: root
+                  ) else { continue }
+            updated = changed
+        }
+        return (updated, skippedAmbiguousLinks)
+    }
+
+    private static func rewriteCopiedLinks(
+        in original: String,
+        source: URL,
+        copyingSource: URL,
+        copyingDestination: URL,
+        root: URL,
+        markdownFiles: [URL],
+        candidateBasenames: [String: [URL]]
+    ) -> String {
+        var updated = original
+        let rawTargets = Set(MindMapOutline.linkOccurrences(in: original, includeImages: true).map(\.link.target))
+        for raw in rawTargets.sorted() {
+            let decodedPath = decodedLinkPath(from: raw)
+            guard !decodedPath.isEmpty,
+                  URL(string: decodedPath)?.scheme == nil,
+                  let linked = WorkspaceFiles.resolveLinkedTarget(
+                      raw,
+                      from: source,
+                      in: root,
+                      candidates: markdownFiles,
+                      candidateBasenames: candidateBasenames
+                  ) else { continue }
+
+            let targetInsideCopy = isInsideSubtree(linked, root: copyingSource)
+            let rootRelative = decodedPath.hasPrefix("/")
+            let needsRewrite = targetInsideCopy ? rootRelative : !rootRelative
+            let rewrittenTarget = targetInsideCopy
+                ? rebaseURL(linked, from: copyingSource, to: copyingDestination)
+                : linked
+            guard needsRewrite,
+                  let changed = retargetLink(raw, in: updated, to: rewrittenTarget, root: root)
+            else { continue }
+            updated = changed
+        }
+        return updated
     }
 
     static func relatedSourcesAreCurrent(_ plan: RelatedPlan) -> Bool {

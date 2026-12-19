@@ -126,6 +126,11 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
     private let placementIndicesByCell: [MindMapSpatialCell: [Int]]
     private let unindexedPlacementIndices: [Int]
 
+    private struct SpatialGridIndex {
+        let byCell: [MindMapSpatialCell: [Int]]
+        let unindexed: [Int]
+    }
+
     init(
         placements: [MindMapPlacement],
         size: CGSize,
@@ -141,46 +146,44 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
         parentIDs = Set(placements.compactMap(\.parentID))
         let branches = MindMapVisualStyle.branchIndices(placements.map(\.node))
         branchByID = branches
-        // A dense fan-out drawn as one curve per child accumulates into an
-        // opaque vertical smear. Bundle only genuinely crowded sibling groups:
-        // one short outgoing segment, one shared vertical spine, and distinct
-        // horizontal spurs. Other branches retain their original curves.
+
+        let resolvedConnectors = Self.buildConnectors(
+            placements: placements,
+            byID: byID,
+            branches: branches,
+            style: style
+        )
+        connectors = resolvedConnectors
+
+        let connectorGrid = Self.indexConnectors(resolvedConnectors)
+        connectorIndicesByCell = connectorGrid.byCell
+        unindexedConnectorIndices = connectorGrid.unindexed
+
+        let placementGrid = Self.indexPlacements(placements)
+        placementIndicesByCell = placementGrid.byCell
+        unindexedPlacementIndices = placementGrid.unindexed
+    }
+
+    /// Bundle genuinely crowded sibling groups into one short outgoing segment,
+    /// one shared vertical spine, and distinct horizontal spurs so dense fan-outs
+    /// do not smear into an opaque wall; other branches keep their original curves.
+    private static func buildConnectors(
+        placements: [MindMapPlacement],
+        byID: [Int: MindMapPlacement],
+        branches: [Int: Int],
+        style: MindMapVisualStyle
+    ) -> [MindMapConnector] {
         var childrenByParent: [Int: [MindMapPlacement]] = [:]
         for child in placements {
             guard let parentID = child.parentID, byID[parentID] != nil else { continue }
             childrenByParent[parentID, default: []].append(child)
         }
-        var bundledSpines: [Int: CGFloat] = [:]
-        var resolvedConnectors: [MindMapConnector] = []
-        // Emit shared trunks in Markdown placement order, not Dictionary order.
-        // Stable connector identity lets the equatable Canvas reuse unchanged
-        // geometry across layout refreshes and prevents unpredictable paint order.
-        for parent in placements {
-            let parentID = parent.id
-            guard let children = childrenByParent[parentID], children.count >= 12 else { continue }
-            // Colorful root branches have distinct colors, so never merge
-            // their connections under an arbitrarily colored common trunk.
-            if style.usesBranchColors && parent.parentID == nil { continue }
-            let parentRight = parent.center.x + parent.size.width / 2
-            guard let firstChildLeft = children.map({
-                $0.center.x - $0.size.width / 2
-            }).min(), firstChildLeft - parentRight >= 24 else { continue }
-            let spineX = (parentRight + firstChildLeft) / 2
-            let top = min(parent.center.y, children.map(\.center.y).min() ?? parent.center.y)
-            let bottom = max(parent.center.y, children.map(\.center.y).max() ?? parent.center.y)
-            let branch = branches[parent.id] ?? branches[children[0].id] ?? 0
-            bundledSpines[parentID] = spineX
-            resolvedConnectors.append(MindMapConnector(
-                straightFrom: CGPoint(x: parentRight, y: parent.center.y),
-                to: CGPoint(x: spineX, y: parent.center.y),
-                style: style, branch: branch
-            ))
-            resolvedConnectors.append(MindMapConnector(
-                straightFrom: CGPoint(x: spineX, y: top),
-                to: CGPoint(x: spineX, y: bottom),
-                style: style, branch: branch
-            ))
-        }
+        var (bundledSpines, resolvedConnectors) = buildBundledSpines(
+            placements: placements,
+            childrenByParent: childrenByParent,
+            branches: branches,
+            style: style
+        )
         for child in placements {
             guard let parentID = child.parentID, let parent = byID[parentID] else { continue }
             let branch = branches[child.id] ?? 0
@@ -196,53 +199,98 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
                 ))
             }
         }
-        connectors = resolvedConnectors
+        return resolvedConnectors
+    }
 
+    /// Emit shared trunks in Markdown placement order, not Dictionary order, so
+    /// stable connector identity lets the equatable Canvas reuse unchanged geometry.
+    private static func buildBundledSpines(
+        placements: [MindMapPlacement],
+        childrenByParent: [Int: [MindMapPlacement]],
+        branches: [Int: Int],
+        style: MindMapVisualStyle
+    ) -> (spines: [Int: CGFloat], connectors: [MindMapConnector]) {
+        var bundledSpines: [Int: CGFloat] = [:]
+        var trunks: [MindMapConnector] = []
+        for parent in placements {
+            let parentID = parent.id
+            guard let children = childrenByParent[parentID], children.count >= 12 else { continue }
+            // Colorful root branches have distinct colors, so never merge
+            // their connections under an arbitrarily colored common trunk.
+            if style.usesBranchColors && parent.parentID == nil { continue }
+            let parentRight = parent.center.x + parent.size.width / 2
+            guard let firstChildLeft = children.map({
+                $0.center.x - $0.size.width / 2
+            }).min(), firstChildLeft - parentRight >= 24 else { continue }
+            let spineX = (parentRight + firstChildLeft) / 2
+            let top = min(parent.center.y, children.map(\.center.y).min() ?? parent.center.y)
+            let bottom = max(parent.center.y, children.map(\.center.y).max() ?? parent.center.y)
+            let branch = branches[parent.id] ?? branches[children[0].id] ?? 0
+            bundledSpines[parentID] = spineX
+            trunks.append(MindMapConnector(
+                straightFrom: CGPoint(x: parentRight, y: parent.center.y),
+                to: CGPoint(x: spineX, y: parent.center.y),
+                style: style, branch: branch
+            ))
+            trunks.append(MindMapConnector(
+                straightFrom: CGPoint(x: spineX, y: top),
+                to: CGPoint(x: spineX, y: bottom),
+                style: style, branch: branch
+            ))
+        }
+        return (bundledSpines, trunks)
+    }
+
+    private static func spatialCellRange(
+        for bounds: CGRect
+    ) -> (minColumn: Int, maxColumn: Int, minRow: Int, maxRow: Int)? {
+        guard bounds.minX.isFinite, bounds.maxX.isFinite,
+              bounds.minY.isFinite, bounds.maxY.isFinite,
+              let minColumn = Self.cellCoordinate(bounds.minX, size: Self.spatialCellSize.width),
+              let maxColumn = Self.cellCoordinate(bounds.maxX, size: Self.spatialCellSize.width),
+              let minRow = Self.cellCoordinate(bounds.minY, size: Self.spatialCellSize.height),
+              let maxRow = Self.cellCoordinate(bounds.maxY, size: Self.spatialCellSize.height) else {
+            return nil
+        }
+        let columnCount = Double(maxColumn) - Double(minColumn) + 1
+        let rowCount = Double(maxRow) - Double(minRow) + 1
+        // A long edge must not expand into millions of dictionary entries.
+        // Keep it in the existing linear fail-open candidate set instead.
+        guard columnCount * rowCount <= Double(Self.maxIndexedCellsPerItem) else {
+            return nil
+        }
+        return (minColumn, maxColumn, minRow, maxRow)
+    }
+
+    private static func indexConnectors(_ connectors: [MindMapConnector]) -> SpatialGridIndex {
         var cellIndex: [MindMapSpatialCell: [Int]] = [:]
         var unindexedIndices: [Int] = []
-        for (index, connector) in resolvedConnectors.enumerated() {
-            let bounds = connector.bounds
+        for (index, connector) in connectors.enumerated() {
             let points = [connector.start, connector.end, connector.control1, connector.control2]
             guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }),
-                  bounds.minX.isFinite, bounds.maxX.isFinite,
-                  bounds.minY.isFinite, bounds.maxY.isFinite else {
+                  let range = spatialCellRange(for: connector.bounds) else {
                 unindexedIndices.append(index)
                 continue
             }
-            guard let minColumn = Self.cellCoordinate(bounds.minX, size: Self.spatialCellSize.width),
-                  let maxColumn = Self.cellCoordinate(bounds.maxX, size: Self.spatialCellSize.width),
-                  let minRow = Self.cellCoordinate(bounds.minY, size: Self.spatialCellSize.height),
-                  let maxRow = Self.cellCoordinate(bounds.maxY, size: Self.spatialCellSize.height) else {
-                unindexedIndices.append(index)
-                continue
-            }
-            let columnCount = Double(maxColumn) - Double(minColumn) + 1
-            let rowCount = Double(maxRow) - Double(minRow) + 1
-            guard columnCount * rowCount <= Double(Self.maxIndexedCellsPerItem) else {
-                // A long edge must not expand into millions of dictionary entries.
-                // Keep it in the existing linear fail-open candidate set instead.
-                unindexedIndices.append(index)
-                continue
-            }
-            for row in minRow...maxRow {
-                for column in minColumn...maxColumn {
+            for row in range.minRow...range.maxRow {
+                for column in range.minColumn...range.maxColumn {
                     cellIndex[.init(column: column, row: row), default: []].append(index)
                 }
             }
         }
-        connectorIndicesByCell = cellIndex
-        unindexedConnectorIndices = unindexedIndices
+        return SpatialGridIndex(byCell: cellIndex, unindexed: unindexedIndices)
+    }
 
-        // Node-card culling runs on every pan/zoom frame. Index each bounded
-        // card once with the same grid used by connectors so the viewport only
-        // examines nearby nodes instead of scanning the complete outline.
-        var placementCellIndex: [MindMapSpatialCell: [Int]] = [:]
-        var unindexedPlacements: [Int] = []
+    /// Index each bounded card once with the same grid used by connectors so the
+    /// viewport only examines nearby nodes instead of scanning the complete outline.
+    private static func indexPlacements(_ placements: [MindMapPlacement]) -> SpatialGridIndex {
+        var cellIndex: [MindMapSpatialCell: [Int]] = [:]
+        var unindexedIndices: [Int] = []
         for (index, placement) in placements.enumerated() {
             guard placement.center.x.isFinite, placement.center.y.isFinite,
                   placement.size.width.isFinite, placement.size.height.isFinite,
                   placement.size.width > 0, placement.size.height > 0 else {
-                unindexedPlacements.append(index)
+                unindexedIndices.append(index)
                 continue
             }
             let bounds = CGRect(
@@ -251,29 +299,17 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
                 width: placement.size.width,
                 height: placement.size.height
             )
-            guard bounds.minX.isFinite, bounds.maxX.isFinite,
-                  bounds.minY.isFinite, bounds.maxY.isFinite,
-                  let minColumn = Self.cellCoordinate(bounds.minX, size: Self.spatialCellSize.width),
-                  let maxColumn = Self.cellCoordinate(bounds.maxX, size: Self.spatialCellSize.width),
-                  let minRow = Self.cellCoordinate(bounds.minY, size: Self.spatialCellSize.height),
-                  let maxRow = Self.cellCoordinate(bounds.maxY, size: Self.spatialCellSize.height) else {
-                unindexedPlacements.append(index)
+            guard let range = spatialCellRange(for: bounds) else {
+                unindexedIndices.append(index)
                 continue
             }
-            let columnCount = Double(maxColumn) - Double(minColumn) + 1
-            let rowCount = Double(maxRow) - Double(minRow) + 1
-            guard columnCount * rowCount <= Double(Self.maxIndexedCellsPerItem) else {
-                unindexedPlacements.append(index)
-                continue
-            }
-            for row in minRow...maxRow {
-                for column in minColumn...maxColumn {
-                    placementCellIndex[.init(column: column, row: row), default: []].append(index)
+            for row in range.minRow...range.maxRow {
+                for column in range.minColumn...range.maxColumn {
+                    cellIndex[.init(column: column, row: row), default: []].append(index)
                 }
             }
         }
-        placementIndicesByCell = placementCellIndex
-        unindexedPlacementIndices = unindexedPlacements
+        return SpatialGridIndex(byCell: cellIndex, unindexed: unindexedIndices)
     }
 
     /// Resolve the viewport's small visible set without filtering the full

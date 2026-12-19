@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "9e6d90f451a5dcb14e21050c4840e38c7e8801e2",
+  "git_revision": "110bbab19ad47e1c058234d62e712842a6308b23",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -52,7 +52,7 @@
     },
     "PKSNotes": {
       "files": 108,
-      "code_lines": 52952
+      "code_lines": 53182
     },
     "LeafspanIPad": {
       "files": 55,
@@ -311,26 +311,12 @@
       "code_lines": 156,
       "complexity": 4
     },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownSyntaxHighlighter.swift::LeafspanCodeSyntaxHighlighter.highlightAttributed": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownSyntaxHighlighter.swift",
-      "method": "LeafspanCodeSyntaxHighlighter.highlightAttributed",
-      "code_lines": 97,
-      "complexity": 33
-    },
     "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift::MindMapCanvas.nodeCard": {
       "module": "PKSNotes",
       "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift",
       "method": "MindMapCanvas.nodeCard",
       "code_lines": 437,
       "complexity": 45
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapSpatialLayout.swift::MindMapLayoutSnapshot.init": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/MindMapSpatialLayout.swift",
-      "method": "MindMapLayoutSnapshot.init",
-      "code_lines": 133,
-      "complexity": 29
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.appendPDFReference": {
       "module": "PKSNotes",
@@ -367,13 +353,6 @@
       "code_lines": 166,
       "complexity": 48
     },
-    "integrations/pks-notes-macos/Sources/PKSNotes/PDFAnnotationStore.swift::PDFCitationReferenceComposer.compactPDFLinksForPreview": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/PDFAnnotationStore.swift",
-      "method": "PDFCitationReferenceComposer.compactPDFLinksForPreview",
-      "code_lines": 87,
-      "complexity": 36
-    },
     "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift::NativePDFPreview.pdfSelectionFloatingBar": {
       "module": "PKSNotes",
       "path": "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift",
@@ -408,34 +387,6 @@
       "method": "NotesWindow.studyNotePane",
       "code_lines": 166,
       "complexity": 13
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/Window/WorkspaceLayout.swift::WorkspaceSurface.resolve": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/Window/WorkspaceLayout.swift",
-      "method": "WorkspaceSurface.resolve",
-      "code_lines": 81,
-      "complexity": 38
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/Workspace/WorkspaceBacklinks.swift::WorkspaceBacklinks.scan": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/Workspace/WorkspaceBacklinks.swift",
-      "method": "WorkspaceBacklinks.scan",
-      "code_lines": 103,
-      "complexity": 17
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift::WorkspaceLinkRelocation.prepareCopiedSources": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift",
-      "method": "WorkspaceLinkRelocation.prepareCopiedSources",
-      "code_lines": 104,
-      "complexity": 18
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift::WorkspaceLinkRelocation.prepareRelatedSources": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/WorkspaceLinkRelocation.swift",
-      "method": "WorkspaceLinkRelocation.prepareRelatedSources",
-      "code_lines": 133,
-      "complexity": 35
     },
     "native/pks-core/src/embedded.rs::PksHandle.index_embedded_document": {
       "module": "pks-core",

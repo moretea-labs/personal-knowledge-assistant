@@ -57,113 +57,144 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
         return Text(attributed)
     }
 
-    static func highlightAttributed(
-        _ code: String,
-        language: String,
-        palette: SyntaxColorPalette
-    ) -> AttributedString {
-        var result = AttributedString(code)
-        result.foregroundColor = palette.plain
-        guard !code.isEmpty else { return result }
+    private struct TokenSpan {
+        let range: NSRange
+        let color: Color
+        let italic: Bool
+    }
 
-        let ns = code as NSString
-        let totalLen = ns.length
-        let useHashComment = hashCommentLanguages.contains(language)
-        let useDashComment = dashCommentLanguages.contains(language)
-        let isJSON = (language == "json" || language == "jsonc")
-
-        // Collect non-overlapping token spans (UTF-16 ranges -> AttributedString ranges)
-        struct TokenSpan {
-            let range: NSRange
-            let color: Color
-            let italic: Bool
-        }
-
+    private struct TokenSpanCollector {
+        let totalLength: Int
         var spans: [TokenSpan] = []
         var occupied = IndexSet()
 
-        func claim(_ range: NSRange, color: Color, italic: Bool = false) {
-            guard range.location >= 0, range.length > 0, range.location + range.length <= totalLen else { return }
+        mutating func claim(_ range: NSRange, color: Color, italic: Bool = false) {
+            guard range.location >= 0, range.length > 0, range.location + range.length <= totalLength else {
+                return
+            }
             let idxRange = range.location..<(range.location + range.length)
             guard !occupied.intersects(integersIn: idxRange) else { return }
             occupied.insert(integersIn: idxRange)
             spans.append(TokenSpan(range: range, color: color, italic: italic))
         }
 
+        mutating func claimMatches(
+            pattern: String,
+            in code: String,
+            color: Color,
+            italic: Bool = false
+        ) {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+            for match in regex.matches(in: code, range: NSRange(location: 0, length: totalLength)) {
+                claim(match.range, color: color, italic: italic)
+            }
+        }
+    }
+
+    static func highlightAttributed(
+        _ code: String,
+        language: String,
+        palette: SyntaxColorPalette
+    ) -> AttributedString {
+        guard !code.isEmpty else {
+            var empty = AttributedString(code)
+            empty.foregroundColor = palette.plain
+            return empty
+        }
+
+        let ns = code as NSString
+        var collector = TokenSpanCollector(totalLength: ns.length)
+
         // 1. Block comments /* ... */
-        if let regex = try? NSRegularExpression(pattern: #"/\*[\s\S]*?\*/"#) {
-            for m in regex.matches(in: code, range: NSRange(location: 0, length: totalLen)) {
-                claim(m.range, color: palette.comment, italic: true)
-            }
-        }
-
+        collector.claimMatches(pattern: #"/\*[\s\S]*?\*/"#, in: code, color: palette.comment, italic: true)
         // 2. Strings ("...", '...', `...`)
-        if let regex = try? NSRegularExpression(pattern: #"(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"#) {
-            for m in regex.matches(in: code, range: NSRange(location: 0, length: totalLen)) {
-                if isJSON {
-                    // Distinguish JSON object keys ("key":) from string values
-                    let afterLoc = m.range.location + m.range.length
-                    var cursor = afterLoc
-                    while cursor < totalLen {
-                        let ch = ns.character(at: cursor)
-                        if ch == 32 || ch == 9 { cursor += 1; continue }
-                        break
-                    }
-                    if cursor < totalLen && ns.character(at: cursor) == 58 { // ':'
-                        claim(m.range, color: palette.type)
-                        continue
-                    }
-                }
-                claim(m.range, color: palette.string)
-            }
-        }
-
+        claimStrings(in: code, ns: ns, isJSON: language == "json" || language == "jsonc", palette: palette, collector: &collector)
         // 3. Single-line comments (//, #, --)
-        var lineCommentPatterns: [String] = [#"//[^\n]*"#]
-        if useHashComment { lineCommentPatterns.append(#"#[^\n]*"#) }
-        if useDashComment { lineCommentPatterns.append(#"--[^\n]*"#) }
-        for pat in lineCommentPatterns {
-            if let regex = try? NSRegularExpression(pattern: pat) {
-                for m in regex.matches(in: code, range: NSRange(location: 0, length: totalLen)) {
-                    claim(m.range, color: palette.comment, italic: true)
-                }
-            }
-        }
-
+        claimLineComments(in: code, language: language, palette: palette, collector: &collector)
         // 4. Attributes / Decorators (@MainActor, @State, @Override)
-        if let regex = try? NSRegularExpression(pattern: #"@[A-Za-z_][A-Za-z0-9_]*"#) {
-            for m in regex.matches(in: code, range: NSRange(location: 0, length: totalLen)) {
-                claim(m.range, color: palette.keyword)
-            }
-        }
-
+        collector.claimMatches(pattern: #"@[A-Za-z_][A-Za-z0-9_]*"#, in: code, color: palette.keyword)
         // 5. Numbers (hex, float, int)
-        if let regex = try? NSRegularExpression(pattern: #"\b(?:0x[0-9A-Fa-f_]+|\d[\d_]*(?:\.[\d_]+)?)\b"#) {
-            for m in regex.matches(in: code, range: NSRange(location: 0, length: totalLen)) {
-                claim(m.range, color: palette.number)
-            }
-        }
-
+        collector.claimMatches(pattern: #"\b(?:0x[0-9A-Fa-f_]+|\d[\d_]*(?:\.[\d_]+)?)\b"#, in: code, color: palette.number)
         // 6. Identifiers -> keywords, function calls, UpperCamelCase types
-        if let regex = try? NSRegularExpression(pattern: #"\b[A-Za-z_][A-Za-z0-9_]*\b"#) {
-            for m in regex.matches(in: code, range: NSRange(location: 0, length: totalLen)) {
-                let idxRange = m.range.location..<(m.range.location + m.range.length)
-                if occupied.intersects(integersIn: idxRange) { continue }
-                let word = ns.substring(with: m.range)
-                if universalKeywords.contains(word) {
-                    claim(m.range, color: palette.keyword)
-                } else {
-                    let afterLoc = m.range.location + m.range.length
-                    if afterLoc < totalLen && ns.character(at: afterLoc) == 40 { // '('
-                        claim(m.range, color: palette.function)
-                    } else if let first = word.first, first.isUppercase, word.count > 1,
-                              word.contains(where: { $0.isLowercase }) {
-                        claim(m.range, color: palette.type)
-                    }
-                }
+        claimIdentifiers(in: code, ns: ns, palette: palette, collector: &collector)
+
+        return applySpans(collector.spans, to: code, plainColor: palette.plain)
+    }
+
+    private static func claimStrings(
+        in code: String,
+        ns: NSString,
+        isJSON: Bool,
+        palette: SyntaxColorPalette,
+        collector: inout TokenSpanCollector
+    ) {
+        let pattern = #"(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        for match in regex.matches(in: code, range: NSRange(location: 0, length: collector.totalLength)) {
+            if isJSON && isJSONKey(after: match.range, in: ns, totalLength: collector.totalLength) {
+                collector.claim(match.range, color: palette.type)
+                continue
+            }
+            collector.claim(match.range, color: palette.string)
+        }
+    }
+
+    private static func isJSONKey(after range: NSRange, in ns: NSString, totalLength: Int) -> Bool {
+        var cursor = range.location + range.length
+        while cursor < totalLength {
+            let ch = ns.character(at: cursor)
+            if ch == 32 || ch == 9 { cursor += 1; continue }
+            break
+        }
+        return cursor < totalLength && ns.character(at: cursor) == 58 // ':'
+    }
+
+    private static func claimLineComments(
+        in code: String,
+        language: String,
+        palette: SyntaxColorPalette,
+        collector: inout TokenSpanCollector
+    ) {
+        var patterns = [#"//[^\n]*"#]
+        if hashCommentLanguages.contains(language) { patterns.append(#"#[^\n]*"#) }
+        if dashCommentLanguages.contains(language) { patterns.append(#"--[^\n]*"#) }
+        for pattern in patterns {
+            collector.claimMatches(pattern: pattern, in: code, color: palette.comment, italic: true)
+        }
+    }
+
+    private static func claimIdentifiers(
+        in code: String,
+        ns: NSString,
+        palette: SyntaxColorPalette,
+        collector: inout TokenSpanCollector
+    ) {
+        guard let regex = try? NSRegularExpression(pattern: #"\b[A-Za-z_][A-Za-z0-9_]*\b"#) else { return }
+        for match in regex.matches(in: code, range: NSRange(location: 0, length: collector.totalLength)) {
+            let idxRange = match.range.location..<(match.range.location + match.range.length)
+            if collector.occupied.intersects(integersIn: idxRange) { continue }
+            let word = ns.substring(with: match.range)
+            if universalKeywords.contains(word) {
+                collector.claim(match.range, color: palette.keyword)
+                continue
+            }
+            let afterLoc = match.range.location + match.range.length
+            if afterLoc < collector.totalLength && ns.character(at: afterLoc) == 40 { // '('
+                collector.claim(match.range, color: palette.function)
+            } else if let first = word.first, first.isUppercase, word.count > 1,
+                      word.contains(where: { $0.isLowercase }) {
+                collector.claim(match.range, color: palette.type)
             }
         }
+    }
 
+    private static func applySpans(
+        _ spans: [TokenSpan],
+        to code: String,
+        plainColor: Color
+    ) -> AttributedString {
+        var result = AttributedString(code)
+        result.foregroundColor = plainColor
         for span in spans {
             guard let swiftRange = Range(span.range, in: code),
                   let attrLower = AttributedString.Index(swiftRange.lowerBound, within: result),
@@ -171,7 +202,6 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
             else { continue }
             result[attrLower..<attrUpper].foregroundColor = span.color
         }
-
         return result
     }
 }

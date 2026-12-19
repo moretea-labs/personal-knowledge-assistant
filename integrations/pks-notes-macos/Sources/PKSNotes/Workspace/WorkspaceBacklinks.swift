@@ -354,6 +354,12 @@ enum WorkspaceBacklinks {
         )
     }
 
+    private enum SourceLinkLoadResult {
+        case loaded(stamp: WorkspaceFileStamp, occurrences: [MarkdownLinkOccurrence])
+        case skippedDataless
+        case skippedUnavailable
+    }
+
     static func scan(
         target: URL,
         root: URL,
@@ -374,81 +380,31 @@ enum WorkspaceBacklinks {
 
         let fileIndex = suppliedFileIndex
             ?? WorkspaceFileIndexSnapshot(root: root, markdownFiles: markdownFiles(files))
-        let candidates: [URL]
-        if let incrementalIndex {
-            let stampedFiles: [(url: URL, stamp: LeafspanFileStamp)] = fileIndex.markdownFiles.compactMap { url in
-                guard !WorkspaceFiles.isDataless(url),
-                      let stamp = WorkspaceFiles.fileStamp(url) else { return nil }
-                let modifiedTimeInterval = TimeInterval(stamp.modificationSeconds)
-                    + (TimeInterval(stamp.modificationNanoseconds) / 1_000_000_000.0)
-                return (url, LeafspanFileStamp(
-                    modifiedTimeInterval: modifiedTimeInterval,
-                    fileSize: stamp.size,
-                    deviceID: stamp.device,
-                    inode: stamp.inode
-                ))
-            }
-            _ = incrementalIndex.reconcile(files: stampedFiles)
-            let allowed = incrementalIndex.candidateSources(forTarget: target)
-            candidates = fileIndex.markdownFiles.filter { allowed.contains($0.standardizedFileURL.path) }
-        } else {
-            candidates = fileIndex.markdownFiles
-        }
+        let candidates = resolveCandidateSources(
+            for: target,
+            fileIndex: fileIndex,
+            incrementalIndex: incrementalIndex
+        )
         var result: [NoteBacklink] = []
         var skippedDatalessFiles = 0
         var skippedUnavailableFiles = 0
 
         for source in candidates where source != target {
-            if WorkspaceFiles.isDataless(source) {
+            switch loadLinkOccurrences(from: source, parseCache: parseCache) {
+            case .skippedDataless:
                 skippedDatalessFiles += 1
-                continue
-            }
-            let sourceStamp: WorkspaceFileStamp
-            let occurrences: [MarkdownLinkOccurrence]
-            if let parseCache {
-                guard let cached = parseCache.lookup(source) else {
-                    skippedUnavailableFiles += 1
-                    continue
-                }
-                sourceStamp = cached.stamp
-                occurrences = cached.occurrences
-            } else {
-                guard let stamp = WorkspaceFiles.fileStamp(source),
-                      let content = try? String(contentsOf: source, encoding: .utf8)
-                else {
-                    skippedUnavailableFiles += 1
-                    continue
-                }
-                let parsed = MindMapOutline.linkOccurrences(in: content, includeContext: true)
-                guard WorkspaceFiles.fileStamp(source) == stamp else {
-                    skippedUnavailableFiles += 1
-                    continue
-                }
-                sourceStamp = stamp
-                occurrences = parsed
-            }
-
-            var lineCounts: [Int: Int] = [:]
-            var lineContexts: [Int: String] = [:]
-            for occurrence in occurrences where fileIndex.matches(
-                occurrence.link.target,
-                from: source,
-                target: target
-            ) {
-                lineCounts[occurrence.lineIndex, default: 0] += 1
-                if lineContexts[occurrence.lineIndex] == nil {
-                    lineContexts[occurrence.lineIndex] = occurrence.context
-                }
-            }
-            guard !lineCounts.isEmpty else { continue }
-            let locations = lineCounts.keys.sorted().map {
-                NoteBacklinkLocation(
-                    lineIndex: $0,
-                    count: lineCounts[$0] ?? 0,
-                    context: lineContexts[$0] ?? ""
+            case .skippedUnavailable:
+                skippedUnavailableFiles += 1
+            case .loaded(let sourceStamp, let occurrences):
+                let locations = backlinkLocations(
+                    in: occurrences,
+                    source: source,
+                    target: target,
+                    fileIndex: fileIndex
                 )
+                guard !locations.isEmpty else { continue }
+                result.append(.init(source: source, sourceStamp: sourceStamp, locations: locations))
             }
-            result.append(.init(source: source, sourceStamp: sourceStamp, locations: locations))
         }
 
         let backlinks = result.sorted {
@@ -460,6 +416,82 @@ enum WorkspaceBacklinks {
             skippedDatalessFiles: skippedDatalessFiles,
             skippedUnavailableFiles: skippedUnavailableFiles
         )
+    }
+
+    private static func resolveCandidateSources(
+        for target: URL,
+        fileIndex: WorkspaceFileIndexSnapshot,
+        incrementalIndex: LeafspanIncrementalBacklinkIndex?
+    ) -> [URL] {
+        guard let incrementalIndex else {
+            return fileIndex.markdownFiles
+        }
+        let stampedFiles: [(url: URL, stamp: LeafspanFileStamp)] = fileIndex.markdownFiles.compactMap { url in
+            guard !WorkspaceFiles.isDataless(url),
+                  let stamp = WorkspaceFiles.fileStamp(url) else { return nil }
+            let modifiedTimeInterval = TimeInterval(stamp.modificationSeconds)
+                + (TimeInterval(stamp.modificationNanoseconds) / 1_000_000_000.0)
+            return (url, LeafspanFileStamp(
+                modifiedTimeInterval: modifiedTimeInterval,
+                fileSize: stamp.size,
+                deviceID: stamp.device,
+                inode: stamp.inode
+            ))
+        }
+        _ = incrementalIndex.reconcile(files: stampedFiles)
+        let allowed = incrementalIndex.candidateSources(forTarget: target)
+        return fileIndex.markdownFiles.filter { allowed.contains($0.standardizedFileURL.path) }
+    }
+
+    private static func loadLinkOccurrences(
+        from source: URL,
+        parseCache: WorkspaceBacklinkParseCache?
+    ) -> SourceLinkLoadResult {
+        if WorkspaceFiles.isDataless(source) {
+            return .skippedDataless
+        }
+        if let parseCache {
+            guard let cached = parseCache.lookup(source) else {
+                return .skippedUnavailable
+            }
+            return .loaded(stamp: cached.stamp, occurrences: cached.occurrences)
+        }
+        guard let stamp = WorkspaceFiles.fileStamp(source),
+              let content = try? String(contentsOf: source, encoding: .utf8) else {
+            return .skippedUnavailable
+        }
+        let parsed = MindMapOutline.linkOccurrences(in: content, includeContext: true)
+        guard WorkspaceFiles.fileStamp(source) == stamp else {
+            return .skippedUnavailable
+        }
+        return .loaded(stamp: stamp, occurrences: parsed)
+    }
+
+    private static func backlinkLocations(
+        in occurrences: [MarkdownLinkOccurrence],
+        source: URL,
+        target: URL,
+        fileIndex: WorkspaceFileIndexSnapshot
+    ) -> [NoteBacklinkLocation] {
+        var lineCounts: [Int: Int] = [:]
+        var lineContexts: [Int: String] = [:]
+        for occurrence in occurrences where fileIndex.matches(
+            occurrence.link.target,
+            from: source,
+            target: target
+        ) {
+            lineCounts[occurrence.lineIndex, default: 0] += 1
+            if lineContexts[occurrence.lineIndex] == nil {
+                lineContexts[occurrence.lineIndex] = occurrence.context
+            }
+        }
+        return lineCounts.keys.sorted().map {
+            NoteBacklinkLocation(
+                lineIndex: $0,
+                count: lineCounts[$0] ?? 0,
+                context: lineContexts[$0] ?? ""
+            )
+        }
     }
 
     static func find(target: URL, root: URL, files: [NoteItem]) -> [NoteBacklink] {

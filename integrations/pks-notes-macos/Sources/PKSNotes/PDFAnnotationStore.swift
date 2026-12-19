@@ -534,55 +534,71 @@ enum PDFCitationReferenceComposer {
     }
 
     static func compactPDFLinksForPreview(in markdown: String) -> String {
-        var output = markdown
         let defs = referenceDefinitions(in: markdown)
+        let compactedInline = compactInlinePDFLinks(in: markdown)
+        let compactedRefs = compactReferencePDFLinks(in: compactedInline, definitions: defs)
+        return foldDetachedCitationBadges(in: compactedRefs)
+    }
 
-        // 1. Compact verbose inline PDF links: [Something.pdf · p. 12](/...pdf#page=12...)
+    private static func compactInlinePDFLinks(in markdown: String) -> String {
         let inlinePattern = #"\[[^\]\n]*?\.pdf(?:\s*·\s*|\s+)p\.\s*(\d+)\]\(([^)\n]+\.pdf#[^)\n]+)\)"#
-        if let regex = try? NSRegularExpression(pattern: inlinePattern, options: [.caseInsensitive]) {
-            let ns = output as NSString
-            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
-            for match in matches.reversed() where match.numberOfRanges > 2 {
-                let page = ns.substring(with: match.range(at: 1))
-                let dest = ns.substring(with: match.range(at: 2))
-                let label: String
-                if let source = shortPDFSourceName(from: dest) {
-                    label = "[↗ \(source) · p.\(page)](\(dest))"
-                } else {
-                    label = "[↗ p.\(page)](\(dest))"
-                }
-                if let swiftRange = Range(match.range, in: output) {
-                    output.replaceSubrange(swiftRange, with: label)
-                }
+        guard let regex = try? NSRegularExpression(pattern: inlinePattern, options: [.caseInsensitive]) else {
+            return markdown
+        }
+        var output = markdown
+        let ns = output as NSString
+        let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
+        for match in matches.reversed() where match.numberOfRanges > 2 {
+            let page = ns.substring(with: match.range(at: 1))
+            let dest = ns.substring(with: match.range(at: 2))
+            let label: String
+            if let source = shortPDFSourceName(from: dest) {
+                label = "[↗ \(source) · p.\(page)](\(dest))"
+            } else {
+                label = "[↗ p.\(page)](\(dest))"
+            }
+            if let swiftRange = Range(match.range, in: output) {
+                output.replaceSubrange(swiftRange, with: label)
             }
         }
-        // 2. Compact reference-style PDF tags: [p.12][pdf-1] -> [↗ Source · p.12][pdf-1]
-        let refPattern = #"\[p\.(\d+)\]\[(pdf-\d+)\]"#
-        if let regex = try? NSRegularExpression(pattern: refPattern, options: [.caseInsensitive]) {
-            let ns = output as NSString
-            let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
-            for match in matches.reversed() where match.numberOfRanges > 2 {
-                let page = ns.substring(with: match.range(at: 1))
-                let refID = ns.substring(with: match.range(at: 2))
-                let label: String
-                if let dest = defs[refID.lowercased()], let source = shortPDFSourceName(from: dest) {
-                    label = "[↗ \(source) · p.\(page)][\(refID)]"
-                } else {
-                    label = "[↗ p.\(page)][\(refID)]"
-                }
-                if let swiftRange = Range(match.range, in: output) {
-                    output.replaceSubrange(swiftRange, with: label)
-                }
-            }
-        }
+        return output
+    }
 
-        // 3. Fold detached standalone `[↗ ...p.N](...)` or `[↗ ...p.N][pdf-i]` lines that sit
-        //    directly above a blockquote (`> ...`) or immediately above a single note line
-        //    so the citation badge sits inline at the end of its paragraph instead of floating.
+    private static func compactReferencePDFLinks(
+        in markdown: String,
+        definitions: [String: String]
+    ) -> String {
+        let refPattern = #"\[p\.(\d+)\]\[(pdf-\d+)\]"#
+        guard let regex = try? NSRegularExpression(pattern: refPattern, options: [.caseInsensitive]) else {
+            return markdown
+        }
+        var output = markdown
+        let ns = output as NSString
+        let matches = regex.matches(in: output, range: NSRange(location: 0, length: ns.length))
+        for match in matches.reversed() where match.numberOfRanges > 2 {
+            let page = ns.substring(with: match.range(at: 1))
+            let refID = ns.substring(with: match.range(at: 2))
+            let label: String
+            if let dest = definitions[refID.lowercased()], let source = shortPDFSourceName(from: dest) {
+                label = "[↗ \(source) · p.\(page)][\(refID)]"
+            } else {
+                label = "[↗ p.\(page)][\(refID)]"
+            }
+            if let swiftRange = Range(match.range, in: output) {
+                output.replaceSubrange(swiftRange, with: label)
+            }
+        }
+        return output
+    }
+
+    /// Fold detached standalone `[↗ ...p.N](...)` or `[↗ ...p.N][pdf-i]` lines that sit
+    /// directly above a blockquote (`> ...`) or immediately above a single note line
+    /// so the citation badge sits inline at the end of its paragraph instead of floating.
+    private static func foldDetachedCitationBadges(in markdown: String) -> String {
         let standaloneBadgeRegex = try? NSRegularExpression(
             pattern: #"^\s*(\[↗ [^\]\n]*p\.\d+\](?:\([^)\n]+\)|\[[^\]\n]+\]))\s*$"#
         )
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var merged: [String] = []
         var i = 0
         while i < lines.count {
@@ -590,45 +606,52 @@ enum PDFCitationReferenceComposer {
             let nsLine = line as NSString
             if let regex = standaloneBadgeRegex,
                let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)),
-               match.numberOfRanges > 1 {
-                let badge = nsLine.substring(with: match.range(at: 1))
-                // Look ahead past at most one blank line for a blockquote
-                var nextIdx = i + 1
-                var skippedBlank = false
-                if nextIdx < lines.count && lines[nextIdx].trimmingCharacters(in: .whitespaces).isEmpty {
-                    nextIdx += 1
-                    skippedBlank = true
-                }
-                if nextIdx < lines.count && lines[nextIdx].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
-                    // Collect full contiguous blockquote
-                    var quoteEnd = nextIdx
-                    while quoteEnd + 1 < lines.count && lines[quoteEnd + 1].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
-                        quoteEnd += 1
-                    }
-                    for q in nextIdx..<quoteEnd {
-                        merged.append(lines[q])
-                    }
-                    merged.append("\(lines[quoteEnd])  \(badge)")
-                    i = quoteEnd + 1
-                    continue
-                }
-                // Otherwise, if immediately followed (no blank line) by a plain commentary line, attach inline
-                if !skippedBlank, i + 1 < lines.count {
-                    let nextTrimmed = lines[i + 1].trimmingCharacters(in: .whitespaces)
-                    if !nextTrimmed.isEmpty
-                        && !nextTrimmed.hasPrefix("#")
-                        && !nextTrimmed.hasPrefix("```")
-                        && !nextTrimmed.hasPrefix("[") {
-                        merged.append("\(lines[i + 1])  \(badge)")
-                        i += 2
-                        continue
-                    }
-                }
+               match.numberOfRanges > 1,
+               let folded = foldDetachedBadge(
+                   nsLine.substring(with: match.range(at: 1)),
+                   from: i,
+                   in: lines
+               ) {
+                merged.append(contentsOf: folded.lines)
+                i = folded.nextIndex
+                continue
             }
             merged.append(line)
             i += 1
         }
         return merged.joined(separator: "\n")
+    }
+
+    private static func foldDetachedBadge(
+        _ badge: String,
+        from index: Int,
+        in lines: [String]
+    ) -> (lines: [String], nextIndex: Int)? {
+        var nextIdx = index + 1
+        var skippedBlank = false
+        if nextIdx < lines.count && lines[nextIdx].trimmingCharacters(in: .whitespaces).isEmpty {
+            nextIdx += 1
+            skippedBlank = true
+        }
+        if nextIdx < lines.count && lines[nextIdx].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+            var quoteEnd = nextIdx
+            while quoteEnd + 1 < lines.count
+                    && lines[quoteEnd + 1].trimmingCharacters(in: .whitespaces).hasPrefix(">") {
+                quoteEnd += 1
+            }
+            var foldedLines = Array(lines[nextIdx..<quoteEnd])
+            foldedLines.append("\(lines[quoteEnd])  \(badge)")
+            return (foldedLines, quoteEnd + 1)
+        }
+        guard !skippedBlank, index + 1 < lines.count else { return nil }
+        let nextTrimmed = lines[index + 1].trimmingCharacters(in: .whitespaces)
+        guard !nextTrimmed.isEmpty,
+              !nextTrimmed.hasPrefix("#"),
+              !nextTrimmed.hasPrefix("```"),
+              !nextTrimmed.hasPrefix("[") else {
+            return nil
+        }
+        return (["\(lines[index + 1])  \(badge)"], index + 2)
     }
 
     /// Parse all `[ref]: /path.pdf#...` reference definitions in a Markdown string.
