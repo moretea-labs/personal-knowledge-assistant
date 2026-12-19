@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "110bbab19ad47e1c058234d62e712842a6308b23",
+  "git_revision": "ce7431f70168b35f04f775c013ec9245402600c4",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -52,7 +52,7 @@
     },
     "PKSNotes": {
       "files": 108,
-      "code_lines": 53182
+      "code_lines": 53137
     },
     "LeafspanIPad": {
       "files": 55,
@@ -109,7 +109,7 @@
     "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift": {
       "module": "PKSNotes",
       "kind": "source",
-      "code_lines": 3746,
+      "code_lines": 3701,
       "limit": 1000
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift": {
@@ -211,7 +211,7 @@
     "PKSNotes::NotesModel": {
       "module": "PKSNotes",
       "type": "NotesModel",
-      "code_lines": 3738,
+      "code_lines": 3693,
       "files": [
         "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift"
       ],
@@ -317,41 +317,6 @@
       "method": "MindMapCanvas.nodeCard",
       "code_lines": 437,
       "complexity": 45
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.appendPDFReference": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
-      "method": "NotesModel.appendPDFReference",
-      "code_lines": 115,
-      "complexity": 22
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.copyItem": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
-      "method": "NotesModel.copyItem",
-      "code_lines": 144,
-      "complexity": 41
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.moveItem": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
-      "method": "NotesModel.moveItem",
-      "code_lines": 163,
-      "complexity": 48
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.openFile": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
-      "method": "NotesModel.openFile",
-      "code_lines": 196,
-      "complexity": 53
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift::NotesModel.renameItem": {
-      "module": "PKSNotes",
-      "path": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
-      "method": "NotesModel.renameItem",
-      "code_lines": 166,
-      "complexity": 48
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift::NativePDFPreview.pdfSelectionFloatingBar": {
       "module": "PKSNotes",

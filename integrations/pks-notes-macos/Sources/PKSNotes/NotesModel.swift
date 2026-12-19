@@ -2247,190 +2247,115 @@ final class NotesModel: ObservableObject {
             clearTransientExternalPresentation()
         }
 
-        if ["md", "markdown"].contains(url.pathExtension.lowercased()) {
+        let ext = url.pathExtension.lowercased()
+        if ["md", "markdown"].contains(ext) {
             // openFile already proved workspace containment and regular-file type.
             // Do not repeat the full symlink/lstat chain on the main actor.
-            openValidatedNote(url, navigationDecision: navigationDecision, preservePDFPreview: false,
-                              historyIndex: historyIndex)
-        } else if url.pathExtension.lowercased() == "pdf" {
-            // The actual reader becomes the sole waiter. Cancelling this task does not
-            // cancel a File Provider download already requested during hover warmup.
-            cancelFilePrefetch()
-            if previewPDF == url {
-                if let pdfAnchor {
-                    if previewPDFAnchor != pdfAnchor {
-                        previewPDFAnchor = pdfAnchor
-                    }
-                    if previewPDFPage != pdfAnchor.page {
-                        previewPDFPage = pdfAnchor.page
-                    }
-                } else if let pdfPage {
-                    if previewPDFAnchor != nil {
-                        previewPDFAnchor = nil
-                    }
-                    if previewPDFPage != pdfPage {
-                        previewPDFPage = pdfPage
-                    }
-                }
-                if pdfAnchor != nil || pdfPage != nil {
-                    previewPDFNavigationSequence &+= 1
-                }
-                recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
-                return
-            }
-            let preservesActiveNote = navigationDecision == nil && selected != nil && externalBody == nil
-            if !preservesActiveNote {
-                guard confirmLeavingNote(decision: navigationDecision) else { return }
-            }
-            cancelNoteLoad()
-            previewTask?.cancel()
-            if !preservesActiveNote {
-                if selected != nil {
-                    selected = nil
-                }
-                if !baseline.isEmpty {
-                    baseline = ""
-                }
-                // Avoid re-running draft didSet/autosave scheduling for the
-                // already-empty editor while opening a PDF from an idle workspace.
-                if !draft.isEmpty {
-                    draft = ""
-                }
-            }
-            let requestedPDFPage = pdfAnchor?.page ?? pdfPage
-            if previewPDFAnchor != pdfAnchor {
-                previewPDFAnchor = pdfAnchor
-            }
-            if previewPDFPage != requestedPDFPage {
-                previewPDFPage = requestedPDFPage
-            }
-            if pdfAnchor != nil || pdfPage != nil {
-                previewPDFNavigationSequence &+= 1
-            }
-            if externalTitle != nil {
-                externalTitle = nil
-            }
-            if externalBody != nil {
-                externalBody = nil
-            }
-            if previewSource != nil {
-                previewSource = nil
-            }
-            if activeMatch != nil {
-                activeMatch = nil
-            }
-            if !backlinks.isEmpty {
-                backlinks = []
-            }
-            relationshipCoordinator.cancelTasks()
-            if loadingBacklinks {
-                loadingBacklinks = false
-            }
-            if !relatedHits.isEmpty {
-                relatedHits = []
-            }
-            if loadingRelated {
-                loadingRelated = false
-            }
-            if relatedError != nil {
-                relatedError = nil
-            }
-            if message != nil {
-                message = nil
-            }
-            // Publish the new PDF identity last so the first SwiftUI render sees
-            // the final page/anchor and already-cleared neighboring UI state.
-            if previewImage != nil {
-                previewImage = nil
-            }
-            if previewLeafnote != nil {
-                previewLeafnote = nil
-            }
-            previewPDF = url
-            recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
-        } else if url.pathExtension.lowercased() == "leafnote" {
-            cancelFilePrefetch()
-            let requestedPage = leafnotePage.map { max(1, $0) }
-            if previewLeafnote == url {
-                if let requestedPage {
-                    previewLeafnotePage = requestedPage
-                    previewLeafnoteNavigationSequence &+= 1
-                }
-                recordNavigation(url, page: previewLeafnotePage, historyIndex: historyIndex)
-                return
-            }
-            guard confirmLeavingNote(decision: navigationDecision) else { return }
-
-            cancelNoteLoad()
-            previewTask?.cancel()
-            relationshipCoordinator.cancelTasks()
-            selected = nil
-            previewPDF = nil
-            previewPDFPage = nil
-            previewPDFAnchor = nil
-            previewImage = nil
-            previewLeafnote = nil
-            previewLeafnotePage = nil
-            baseline = ""
-            if !draft.isEmpty { draft = "" }
-            savedFileStamp = nil
-            externalTitle = nil
-            externalBody = nil
-            previewSource = nil
-            activeMatch = nil
-            backlinks = []
-            backlinkSkippedCloudFiles = 0
-            loadingBacklinks = false
-            relatedHits = []
-            loadingRelated = false
-            relatedError = nil
-            message = nil
-
-            previewLeafnote = url
-            previewLeafnotePage = requestedPage
-            if requestedPage != nil {
-                previewLeafnoteNavigationSequence &+= 1
-            }
-            recordNavigation(url, page: requestedPage, historyIndex: historyIndex)
+            openValidatedNote(url, navigationDecision: navigationDecision, preservePDFPreview: false, historyIndex: historyIndex)
+        } else if ext == "pdf" {
+            openPDFFile(url, navigationDecision: navigationDecision, pdfPage: pdfPage, pdfAnchor: pdfAnchor, historyIndex: historyIndex)
+        } else if ext == "leafnote" {
+            openLeafnoteFile(url, navigationDecision: navigationDecision, leafnotePage: leafnotePage, historyIndex: historyIndex)
         } else if WorkspaceFiles.isSupportedImage(url) {
-            cancelFilePrefetch()
-            if previewImage == url {
-                recordNavigation(url, historyIndex: historyIndex)
-                return
-            }
-            guard confirmLeavingNote(decision: navigationDecision) else { return }
-
-            cancelNoteLoad()
-            previewTask?.cancel()
-            relationshipCoordinator.cancelTasks()
-            selected = nil
-            previewPDF = nil
-            previewPDFPage = nil
-            previewPDFAnchor = nil
-            previewImage = nil
-            previewLeafnote = nil
-            baseline = ""
-            if !draft.isEmpty { draft = "" }
-            savedFileStamp = nil
-            externalTitle = nil
-            externalBody = nil
-            previewSource = nil
-            activeMatch = nil
-            backlinks = []
-            backlinkSkippedCloudFiles = 0
-            loadingBacklinks = false
-            relatedHits = []
-            loadingRelated = false
-            relatedError = nil
-            message = nil
-
-            // Publish the image identity after every competing document surface is clear.
-            previewImage = url
-            recordNavigation(url, historyIndex: historyIndex)
+            openImageFile(url, navigationDecision: navigationDecision, historyIndex: historyIndex)
         } else {
             // Do not replace the current note when handing a file to another app.
             openInDefaultApp(url)
         }
+    }
+
+    private func openPDFFile(_ url: URL, navigationDecision: UnsavedNoteDecision?, pdfPage: Int?, pdfAnchor: PDFSourceAnchor?, historyIndex: Int?) {
+        // The actual reader becomes the sole waiter. Cancelling this task does not
+        // cancel a File Provider download already requested during hover warmup.
+        cancelFilePrefetch()
+        if previewPDF == url {
+            applyPDFNavigationTarget(page: pdfPage, anchor: pdfAnchor, resetWhenUnspecified: false)
+            recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
+            return
+        }
+        let preservesActiveNote = navigationDecision == nil && selected != nil && externalBody == nil
+        if !preservesActiveNote { guard confirmLeavingNote(decision: navigationDecision) else { return } }
+        cancelNoteLoad()
+        previewTask?.cancel()
+        if !preservesActiveNote {
+            if selected != nil { selected = nil }
+            if !baseline.isEmpty { baseline = "" }
+            // Avoid re-running draft didSet/autosave scheduling for the
+            // already-empty editor while opening a PDF from an idle workspace.
+            if !draft.isEmpty { draft = "" }
+        }
+        applyPDFNavigationTarget(page: pdfPage, anchor: pdfAnchor, resetWhenUnspecified: true)
+        clearPDFNeighboringPreviewState()
+        // Publish the new PDF identity last so the first SwiftUI render sees
+        // the final page/anchor and already-cleared neighboring UI state.
+        previewPDF = url
+        recordNavigation(url, page: previewPDFPage, anchor: previewPDFAnchor, historyIndex: historyIndex)
+    }
+
+    private func applyPDFNavigationTarget(page pdfPage: Int?, anchor pdfAnchor: PDFSourceAnchor?, resetWhenUnspecified: Bool) {
+        if let pdfAnchor {
+            if previewPDFAnchor != pdfAnchor { previewPDFAnchor = pdfAnchor }
+            if previewPDFPage != pdfAnchor.page { previewPDFPage = pdfAnchor.page }
+        } else if let pdfPage {
+            if previewPDFAnchor != nil { previewPDFAnchor = nil }
+            if previewPDFPage != pdfPage { previewPDFPage = pdfPage }
+        } else if resetWhenUnspecified {
+            if previewPDFAnchor != nil { previewPDFAnchor = nil }
+            if previewPDFPage != nil { previewPDFPage = nil }
+        }
+        if pdfAnchor != nil || pdfPage != nil { previewPDFNavigationSequence &+= 1 }
+    }
+
+    private func clearPDFNeighboringPreviewState() {
+        if externalTitle != nil { externalTitle = nil }
+        if externalBody != nil { externalBody = nil }
+        if previewSource != nil { previewSource = nil }
+        if activeMatch != nil { activeMatch = nil }
+        if !backlinks.isEmpty { backlinks = [] }
+        relationshipCoordinator.cancelTasks()
+        if loadingBacklinks { loadingBacklinks = false }
+        if !relatedHits.isEmpty { relatedHits = [] }
+        if loadingRelated { loadingRelated = false }
+        if relatedError != nil { relatedError = nil }
+        if message != nil { message = nil }
+        if previewImage != nil { previewImage = nil }
+        if previewLeafnote != nil { previewLeafnote = nil }
+    }
+
+    private func resetDocumentPreviewState() {
+        cancelNoteLoad(); previewTask?.cancel(); relationshipCoordinator.cancelTasks()
+        selected = nil; previewPDF = nil; previewPDFPage = nil; previewPDFAnchor = nil
+        previewImage = nil; previewLeafnote = nil; previewLeafnotePage = nil
+        baseline = ""; if !draft.isEmpty { draft = "" }; savedFileStamp = nil
+        externalTitle = nil; externalBody = nil; previewSource = nil; activeMatch = nil
+        backlinks = []; backlinkSkippedCloudFiles = 0; loadingBacklinks = false
+        relatedHits = []; loadingRelated = false; relatedError = nil; message = nil
+    }
+
+    private func openLeafnoteFile(_ url: URL, navigationDecision: UnsavedNoteDecision?, leafnotePage: Int?, historyIndex: Int?) {
+        cancelFilePrefetch()
+        let requestedPage = leafnotePage.map { max(1, $0) }
+        if previewLeafnote == url {
+            if let requestedPage { previewLeafnotePage = requestedPage; previewLeafnoteNavigationSequence &+= 1 }
+            recordNavigation(url, page: previewLeafnotePage, historyIndex: historyIndex)
+            return
+        }
+        guard confirmLeavingNote(decision: navigationDecision) else { return }
+        resetDocumentPreviewState()
+        previewLeafnote = url
+        previewLeafnotePage = requestedPage
+        if requestedPage != nil { previewLeafnoteNavigationSequence &+= 1 }
+        recordNavigation(url, page: requestedPage, historyIndex: historyIndex)
+    }
+
+    private func openImageFile(_ url: URL, navigationDecision: UnsavedNoteDecision?, historyIndex: Int?) {
+        cancelFilePrefetch()
+        if previewImage == url { recordNavigation(url, historyIndex: historyIndex); return }
+        guard confirmLeavingNote(decision: navigationDecision) else { return }
+        resetDocumentPreviewState()
+        // Publish the image identity after every competing document surface is clear.
+        previewImage = url
+        recordNavigation(url, historyIndex: historyIndex)
     }
 
     func openNote(_ url: URL, navigationDecision: UnsavedNoteDecision? = nil,
@@ -2857,28 +2782,7 @@ final class NotesModel: ObservableObject {
         }
 
         if selected?.standardizedFileURL == note.standardizedFileURL {
-            guard !loadingNote, requestedNote == nil else {
-                message = AppLanguage.current.text("Opening note…")
-                return false
-            }
-
-            if let mindMapNodeID {
-                guard let updated = MindMapOutline.appendBlockToNodeBody(
-                    snippet, in: draft, nodeID: mindMapNodeID
-                ) else {
-                    message = AppLanguage.current.text("Link target not available in this directory.")
-                    return false
-                }
-                draft = updated
-            } else {
-                draft += "\n\n\(snippet)\n"
-            }
-            save()
-            guard !isDirty else { return false }
-            // Content changed, but the filesystem tree did not. Avoid a full recursive
-            // workspace rescan on the study-capture hot path.
-            message = "\(AppLanguage.current.text("Added PDF page to note")): \(note.deletingPathExtension().lastPathComponent)"
-            return true
+            return appendPDFReferenceToActiveNote(snippet, note: note, mindMapNodeID: mindMapNodeID)
         }
 
         // A structural node only belongs to the active Markdown editor.
@@ -2887,7 +2791,43 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Link target not available in this directory.")
             return false
         }
+        return await appendPDFReferenceToBackgroundNote(snippet, note: note, root: root)
+    }
 
+    private func appendPDFReferenceToActiveNote(
+        _ snippet: String,
+        note: URL,
+        mindMapNodeID: Int?
+    ) -> Bool {
+        guard !loadingNote, requestedNote == nil else {
+            message = AppLanguage.current.text("Opening note…")
+            return false
+        }
+
+        if let mindMapNodeID {
+            guard let updated = MindMapOutline.appendBlockToNodeBody(
+                snippet, in: draft, nodeID: mindMapNodeID
+            ) else {
+                message = AppLanguage.current.text("Link target not available in this directory.")
+                return false
+            }
+            draft = updated
+        } else {
+            draft += "\n\n\(snippet)\n"
+        }
+        save()
+        guard !isDirty else { return false }
+        // Content changed, but the filesystem tree did not. Avoid a full recursive
+        // workspace rescan on the study-capture hot path.
+        message = "\(AppLanguage.current.text("Added PDF page to note")): \(note.deletingPathExtension().lastPathComponent)"
+        return true
+    }
+
+    private func appendPDFReferenceToBackgroundNote(
+        _ snippet: String,
+        note: URL,
+        root: URL
+    ) async -> Bool {
         do {
             // A note selected from the library may still be a dataless File Provider
             // placeholder. Hydrate it through the same bounded path used by note opening
@@ -2920,9 +2860,7 @@ final class NotesModel: ObservableObject {
             return false
         }
 
-        let descriptor = note.path.withCString {
-            Darwin.open($0, O_RDWR | O_APPEND)
-        }
+        let descriptor = note.path.withCString { Darwin.open($0, O_RDWR | O_APPEND) }
         guard descriptor >= 0 else {
             message = AppLanguage.current.text("Could not add PDF page to note.")
             return false
@@ -2930,21 +2868,7 @@ final class NotesModel: ObservableObject {
 
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            // Inspect a bounded prefix of the same file descriptor before the
-            // additive write; a CRLF note must not gain bare LF on PDF capture.
-            var prefix = [UInt8](repeating: 0, count: 8_192)
-            let count = prefix.withUnsafeMutableBytes {
-                Darwin.pread(descriptor, $0.baseAddress, $0.count, 0)
-            }
-            guard count >= 0 else { throw CocoaError(.fileReadUnknown) }
-            let lineEnding: String
-            if let index = prefix[..<count].firstIndex(where: { $0 == 10 || $0 == 13 }) {
-                lineEnding = prefix[index] == 13
-                    ? (index + 1 < count && prefix[index + 1] == 10 ? "\r\n" : "\r")
-                    : "\n"
-            } else {
-                lineEnding = "\n"
-            }
+            let lineEnding = try Self.detectLineEnding(fileDescriptor: descriptor)
             let adaptedSnippet = snippet.replacingOccurrences(of: "\n", with: lineEnding)
             try handle.write(contentsOf: Data("\(lineEnding)\(lineEnding)\(adaptedSnippet)\(lineEnding)".utf8))
             try handle.close()
@@ -2956,6 +2880,23 @@ final class NotesModel: ObservableObject {
             message = "\(AppLanguage.current.text("Could not add PDF page to note.")) \(error.localizedDescription)"
             return false
         }
+    }
+
+    private static func detectLineEnding(fileDescriptor descriptor: Int32) throws -> String {
+        // Inspect a bounded prefix of the same file descriptor before the
+        // additive write; a CRLF note must not gain bare LF on PDF capture.
+        var prefix = [UInt8](repeating: 0, count: 8_192)
+        let count = prefix.withUnsafeMutableBytes {
+            Darwin.pread(descriptor, $0.baseAddress, $0.count, 0)
+        }
+        guard count >= 0 else { throw CocoaError(.fileReadUnknown) }
+        guard let index = prefix[..<count].firstIndex(where: { $0 == 10 || $0 == 13 }) else {
+            return "\n"
+        }
+        if prefix[index] == 13 {
+            return index + 1 < count && prefix[index + 1] == 10 ? "\r\n" : "\r"
+        }
+        return "\n"
     }
 
     @discardableResult
@@ -3589,6 +3530,22 @@ final class NotesModel: ObservableObject {
         }
     }
 
+    private struct RelocationSurfaceSnapshot {
+        let selected, pdf, image, leafnote, requested: URL?
+        let draftRevision: UInt64
+        let affected: Bool
+    }
+
+    private struct PreparedRelocationLinks {
+        let own: WorkspaceLinkRelocation.Prepared?
+        let related: WorkspaceLinkRelocation.RelatedPlan
+    }
+
+    private struct ValidatedCopyRequest {
+        let target, folder, destination, root: URL
+        let targetIsDirectory: Bool
+    }
+
     /// Rename in-place without changing the original file type or moving it
     /// outside the selected workspace. For folders, rebase an open descendant.
     @discardableResult
@@ -3621,174 +3578,25 @@ final class NotesModel: ObservableObject {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             message = AppLanguage.current.text("A file or folder with this name already exists."); return nil
         }
-        let oldSelected = selected
-        let oldPDF = previewPDF
-        let oldImage = previewImage
-        let oldLeafnote = previewLeafnote
-        let oldRequested = requestedNote
-        let oldDraftRevision = draftRevision
-        let affected = isInside(oldSelected, item: target)
-            || isInside(oldPDF, item: target)
-            || isInside(oldImage, item: target)
-            || isInside(oldLeafnote, item: target)
-            || isInside(oldRequested, item: target)
-        if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
-        if !affected && isDirty {
-            guard await saveAsync(), !isDirty else { return nil }
-        }
-        guard fileOperationInProgress == nil else {
-            message = AppLanguage.current.text("Another file operation is still in progress.")
-            return nil
-        }
-        fileOperationInProgress = target
-        defer {
-            if fileOperationInProgress?.standardizedFileURL == target {
-                fileOperationInProgress = nil
-            }
-        }
-        invalidateGlobalFileIndex()
-        guard await ensureGlobalFileIndex(), self.root == root else {
-            message = AppLanguage.current.text("The file changed while preparing the path change. Try again.")
-            return nil
-        }
-        guard let fileIndex = globalFileIndexSnapshot else {
-            message = AppLanguage.current.text("The file index is not ready. Try again.")
-            return nil
-        }
-        let ownLinkRepair: WorkspaceLinkRelocation.Prepared?
-        do {
-            ownLinkRepair = isFolder ? nil
-                : try await WorkspaceLinkRelocation.prepare(
-                    from: target,
-                    to: destination,
-                    root: root,
-                    fileIndex: fileIndex
-                )
-        } catch {
-            message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
-            return nil
-        }
-        let relatedLinkRepair: WorkspaceLinkRelocation.RelatedPlan
-        do {
-            relatedLinkRepair = try await WorkspaceLinkRelocation.prepareRelatedSources(
-                from: target,
-                to: destination,
-                movingIsDirectory: isFolder,
-                root: root,
-                fileIndex: fileIndex
-            )
-        } catch {
-            message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
-            return nil
-        }
-        let selectedRelatedEdit = oldSelected.flatMap { selected in
-            relatedLinkRepair.edits.first {
-                $0.source.standardizedFileURL == selected.standardizedFileURL
-            }
-        }
-        guard selected == oldSelected, previewPDF == oldPDF, previewImage == oldImage,
-              previewLeafnote == oldLeafnote,
-              requestedNote == oldRequested,
-              (!affected || draftRevision == oldDraftRevision),
-              (selectedRelatedEdit == nil || (!isDirty && draftRevision == oldDraftRevision)),
-              ownLinkRepair.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
-              WorkspaceLinkRelocation.relatedSourcesAreCurrent(relatedLinkRepair) else {
-            message = selectedRelatedEdit != nil && isDirty
-                ? AppLanguage.current.text("Save or resolve the current note before changing this path because one of its links must be updated.")
-                : AppLanguage.current.text("The file changed while preparing the path change. Try again.")
-            return nil
-        }
-
-        func rebased(_ url: URL?) -> URL? {
-            guard let url, isInside(url, item: target) else { return nil }
-            let lhs = url.standardizedFileURL.path
-            let rhs = target.standardizedFileURL.path
-            if lhs == rhs { return destination }
-            return destination.appendingPathComponent(String(lhs.dropFirst(rhs.count + 1)))
-        }
-
-        do {
-            try FileManager.default.moveItem(at: target, to: destination)
-            let repaired = ownLinkRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
-            let relatedRepaired = WorkspaceLinkRelocation.apply(relatedLinkRepair)
-            if relatedRepaired, !affected, let edit = selectedRelatedEdit,
-               selected?.standardizedFileURL == edit.source.standardizedFileURL,
-               draft == edit.original, baseline == edit.original {
-                persistenceCoordinator.cancelAutoSave()
-                baseline = edit.updated
-                draft = edit.updated
-                persistenceCoordinator.cancelAutoSave()
-                if autoSavePending { autoSavePending = false }
-                savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
-            }
-            if let newSelected = rebased(oldSelected) ?? rebased(oldRequested) {
-                loadNote(newSelected)
-            } else if let newPDF = rebased(oldPDF) {
-                previewPDF = newPDF
-            } else if let newImage = rebased(oldImage) {
-                previewImage = newImage
-            } else if let newLeafnote = rebased(oldLeafnote) {
-                previewLeafnote = newLeafnote
-            }
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
-            let indexPatched = applyPathMutation(
-                .init(oldURL: target, newURL: destination)
-            )
-            if isFolder {
-                // Rebuild the lazy tree conservatively, but preserve the complete
-                // flat-file snapshot when the exact path rebase already updated it.
-                refresh(preserveGlobalFileIndex: indexPatched)
-            } else {
-                scheduleFilesystemMutationRefresh(
-                    parentFolders: [target.deletingLastPathComponent()],
-                    globalIndexHandled: indexPatched
-                )
-            }
-            let skippedLinkSources = relatedLinkRepair.skippedCloudFiles
-                + relatedLinkRepair.skippedUnavailableFiles
-            if repaired == false || !relatedRepaired || relatedLinkRepair.skippedAmbiguousLinks > 0 {
-                message = AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
-            } else if skippedLinkSources > 0 {
-                message = "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (\(skippedLinkSources))"
-            } else if ownLinkRepair != nil || !relatedLinkRepair.edits.isEmpty {
-                message = AppLanguage.current.text("Path changed and related links were updated.")
-            } else {
-                message = nil
-            }
-            return destination
-        } catch {
-            message = "\(AppLanguage.current.text("Could not rename file")): \(error.localizedDescription)"
-            return nil
-        }
+        return await relocateItem(
+            from: target,
+            to: destination,
+            isDirectory: isFolder,
+            root: root,
+            parentFolders: [target.deletingLastPathComponent()],
+            failureKey: "Could not rename file",
+            navigationDecision: navigationDecision
+        )
     }
 
     @discardableResult
     func copyItem(_ item: URL, to directory: URL) async -> URL? {
-        let target = item.standardizedFileURL
-        let folder = directory.standardizedFileURL
-        guard canManage(target), let root,
-              (folder == root.standardizedFileURL || WorkspaceFiles.contains(folder, in: root)) else {
-            message = AppLanguage.current.text("Choose a destination inside the notes folder."); return nil
-        }
-        var info = Darwin.stat()
-        guard folder.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
-            message = AppLanguage.current.text("Choose an existing destination folder."); return nil
-        }
-        var targetInfo = Darwin.stat()
-        guard target.path.withCString({ Darwin.lstat($0, &targetInfo) }) == 0 else {
-            message = AppLanguage.current.text("The original item is no longer available."); return nil
-        }
-        let targetIsDirectory = (targetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
-        if targetIsDirectory && (folder == target || folder.path.hasPrefix(target.path + "/")) {
-            message = AppLanguage.current.text("A folder cannot be copied inside itself."); return nil
-        }
-
-        let destination = folder.appendingPathComponent(target.lastPathComponent).standardizedFileURL
-        guard destination != target, !FileManager.default.fileExists(atPath: destination.path) else {
-            message = AppLanguage.current.text("The destination already contains an item with this name."); return nil
-        }
+        guard let request = validateCopyRequest(item: item, to: directory) else { return nil }
+        let target = request.target
+        let folder = request.folder
+        let destination = request.destination
+        let targetIsDirectory = request.targetIsDirectory
+        let root = request.root
 
         let selectedInsideCopy = isInside(selected, item: target)
         if selectedInsideCopy && isDirty {
@@ -3806,80 +3614,24 @@ final class NotesModel: ObservableObject {
         }
 
         if !targetIsDirectory {
-            guard !Task.isCancelled else { return nil }
-            do {
-                // A single iCloud file may be a dataless placeholder. Materialize
-                // the selected source before FileManager copies its contents.
-                try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(target)
-                try Task.checkCancellation()
-            } catch is CancellationError {
-                return nil
-            } catch {
-                let failure = AppLanguage.current.text("Could not copy item")
-                message = "\(failure): \(error.localizedDescription)"
-                return nil
-            }
-
-            guard self.root?.standardizedFileURL == root.standardizedFileURL,
-                  WorkspaceFiles.contains(target, in: root) else {
-                message = AppLanguage.current.text("The original item is no longer available.")
-                return nil
-            }
-            var hydratedTargetInfo = Darwin.stat()
-            guard target.path.withCString({ Darwin.lstat($0, &hydratedTargetInfo) }) == 0,
-                  (hydratedTargetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
-                message = AppLanguage.current.text("The original item is no longer available.")
-                return nil
-            }
+            guard await hydrateCopySourceIfNeeded(target, root: root) else { return nil }
         }
 
         let selectedBeforeCopy = selected
         let draftRevisionBeforeCopy = draftRevision
         let isMarkdown = ["md", "markdown"].contains(target.pathExtension.lowercased())
-        var directRepair: WorkspaceLinkRelocation.Prepared?
-        var folderRepair: WorkspaceLinkRelocation.RelatedPlan?
-
-        if targetIsDirectory || isMarkdown {
-            invalidateGlobalFileIndex()
-            guard await ensureGlobalFileIndex(), self.root == root else {
-                message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
-                return nil
-            }
-            guard let fileIndex = globalFileIndexSnapshot else {
-                message = AppLanguage.current.text("The file index is not ready. Try again.")
-                return nil
-            }
-            if targetIsDirectory {
-                do {
-                    folderRepair = try await WorkspaceLinkRelocation.prepareCopiedSources(
-                        from: target,
-                        to: destination,
-                        root: root,
-                        fileIndex: fileIndex
-                    )
-                } catch {
-                    message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
-                    return nil
-                }
-            } else {
-                do {
-                    directRepair = try await WorkspaceLinkRelocation.prepare(
-                        from: target,
-                        to: destination,
-                        root: root,
-                        fileIndex: fileIndex
-                    )
-                } catch {
-                    message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
-                    return nil
-                }
-            }
-        }
+        guard let repair = await prepareCopyLinkRepair(
+            from: target,
+            to: destination,
+            isDirectory: targetIsDirectory,
+            isMarkdown: isMarkdown,
+            root: root
+        ) else { return nil }
 
         guard selected == selectedBeforeCopy,
               (!selectedInsideCopy || draftRevision == draftRevisionBeforeCopy),
-              directRepair.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
-              folderRepair.map(WorkspaceLinkRelocation.relatedSourcesAreCurrent) ?? true else {
+              repair.direct.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
+              repair.folder.map(WorkspaceLinkRelocation.relatedSourcesAreCurrent) ?? true else {
             message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
             return nil
         }
@@ -3897,27 +3649,13 @@ final class NotesModel: ObservableObject {
             return nil
         }
 
-        let directRepaired = directRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
-        let folderRepaired = folderRepair.map(WorkspaceLinkRelocation.apply)
-        let indexPatched = patchGlobalFileIndex {
-            $0.copyingSubtree(from: target, to: destination)
-        }
-        scheduleFilesystemMutationRefresh(
-            parentFolders: [folder],
-            globalIndexHandled: indexPatched
+        finalizeCopyOutcome(
+            from: target,
+            to: destination,
+            folder: folder,
+            directRepair: repair.direct,
+            folderRepair: repair.folder
         )
-
-        let skippedLinkSources = (folderRepair?.skippedCloudFiles ?? 0)
-            + (folderRepair?.skippedUnavailableFiles ?? 0)
-        if directRepaired == false || folderRepaired == false {
-            message = AppLanguage.current.text("Copied, but some links could not be preserved. Review the copy.")
-        } else if skippedLinkSources > 0 {
-            message = "\(AppLanguage.current.text("Copied. Some cloud-only or unavailable notes were not checked for relative links.")) (\(skippedLinkSources))"
-        } else if directRepair != nil || !(folderRepair?.edits.isEmpty ?? true) {
-            message = AppLanguage.current.text("Copied and related links were updated.")
-        } else {
-            message = nil
-        }
         return destination
     }
 
@@ -3949,20 +3687,29 @@ final class NotesModel: ObservableObject {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             message = AppLanguage.current.text("The destination already contains an item with this name."); return nil
         }
+        return await relocateItem(
+            from: target,
+            to: destination,
+            isDirectory: targetIsDirectory,
+            root: root,
+            parentFolders: [target.deletingLastPathComponent(), folder],
+            failureKey: "Could not move item",
+            navigationDecision: navigationDecision
+        )
+    }
 
-        let oldSelected = selected
-        let oldPDF = previewPDF
-        let oldImage = previewImage
-        let oldLeafnote = previewLeafnote
-        let oldRequested = requestedNote
-        let oldDraftRevision = draftRevision
-        let affected = isInside(oldSelected, item: target)
-            || isInside(oldPDF, item: target)
-            || isInside(oldImage, item: target)
-            || isInside(oldLeafnote, item: target)
-            || isInside(oldRequested, item: target)
-        if affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
-        if !affected && isDirty {
+    private func relocateItem(
+        from target: URL,
+        to destination: URL,
+        isDirectory: Bool,
+        root: URL,
+        parentFolders: [URL],
+        failureKey: String,
+        navigationDecision: UnsavedNoteDecision?
+    ) async -> URL? {
+        let snapshot = captureRelocationSurfaceSnapshot(for: target)
+        if snapshot.affected && !confirmLeavingNote(decision: navigationDecision) { return nil }
+        if !snapshot.affected && isDirty {
             guard await saveAsync(), !isDirty else { return nil }
         }
         guard fileOperationInProgress == nil else {
@@ -3975,6 +3722,62 @@ final class NotesModel: ObservableObject {
                 fileOperationInProgress = nil
             }
         }
+        guard let plans = await prepareRelocationLinks(
+            from: target,
+            to: destination,
+            isDirectory: isDirectory,
+            root: root
+        ) else { return nil }
+
+        let selectedRelatedEdit = snapshot.selected.flatMap { selected in
+            plans.related.edits.first {
+                $0.source.standardizedFileURL == selected.standardizedFileURL
+            }
+        }
+        guard verifyRelocationStateUnchanged(
+            target: target,
+            snapshot: snapshot,
+            plans: plans,
+            selectedRelatedEdit: selectedRelatedEdit
+        ) else { return nil }
+
+        do {
+            try FileManager.default.moveItem(at: target, to: destination)
+            finalizeRelocation(
+                from: target,
+                to: destination,
+                isDirectory: isDirectory,
+                parentFolders: parentFolders,
+                snapshot: snapshot,
+                plans: plans,
+                selectedRelatedEdit: selectedRelatedEdit
+            )
+            return destination
+        } catch {
+            message = "\(AppLanguage.current.text(failureKey)): \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private func captureRelocationSurfaceSnapshot(for target: URL) -> RelocationSurfaceSnapshot {
+        let affected = isInside(selected, item: target)
+            || isInside(previewPDF, item: target)
+            || isInside(previewImage, item: target)
+            || isInside(previewLeafnote, item: target)
+            || isInside(requestedNote, item: target)
+        return RelocationSurfaceSnapshot(
+            selected: selected, pdf: previewPDF, image: previewImage,
+            leafnote: previewLeafnote, requested: requestedNote,
+            draftRevision: draftRevision, affected: affected
+        )
+    }
+
+    private func prepareRelocationLinks(
+        from target: URL,
+        to destination: URL,
+        isDirectory: Bool,
+        root: URL
+    ) async -> PreparedRelocationLinks? {
         invalidateGlobalFileIndex()
         guard await ensureGlobalFileIndex(), self.root == root else {
             message = AppLanguage.current.text("The file changed while preparing the path change. Try again.")
@@ -3986,7 +3789,7 @@ final class NotesModel: ObservableObject {
         }
         let ownLinkRepair: WorkspaceLinkRelocation.Prepared?
         do {
-            ownLinkRepair = targetIsDirectory ? nil
+            ownLinkRepair = isDirectory ? nil
                 : try await WorkspaceLinkRelocation.prepare(
                     from: target,
                     to: destination,
@@ -4002,7 +3805,7 @@ final class NotesModel: ObservableObject {
             relatedLinkRepair = try await WorkspaceLinkRelocation.prepareRelatedSources(
                 from: target,
                 to: destination,
-                movingIsDirectory: targetIsDirectory,
+                movingIsDirectory: isDirectory,
                 root: root,
                 fileIndex: fileIndex
             )
@@ -4010,24 +3813,80 @@ final class NotesModel: ObservableObject {
             message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
             return nil
         }
-        let selectedRelatedEdit = oldSelected.flatMap { selected in
-            relatedLinkRepair.edits.first {
-                $0.source.standardizedFileURL == selected.standardizedFileURL
-            }
-        }
-        guard selected == oldSelected, previewPDF == oldPDF, previewImage == oldImage,
-              previewLeafnote == oldLeafnote,
-              requestedNote == oldRequested,
-              (!affected || draftRevision == oldDraftRevision),
-              (selectedRelatedEdit == nil || (!isDirty && draftRevision == oldDraftRevision)),
-              ownLinkRepair.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
-              WorkspaceLinkRelocation.relatedSourcesAreCurrent(relatedLinkRepair) else {
+        return PreparedRelocationLinks(own: ownLinkRepair, related: relatedLinkRepair)
+    }
+
+    private func verifyRelocationStateUnchanged(
+        target: URL,
+        snapshot: RelocationSurfaceSnapshot,
+        plans: PreparedRelocationLinks,
+        selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?
+    ) -> Bool {
+        let surfacesUnchanged = selected == snapshot.selected
+            && previewPDF == snapshot.pdf
+            && previewImage == snapshot.image
+            && previewLeafnote == snapshot.leafnote
+            && requestedNote == snapshot.requested
+        let draftUnchanged = (!snapshot.affected || draftRevision == snapshot.draftRevision)
+            && (selectedRelatedEdit == nil || (!isDirty && draftRevision == snapshot.draftRevision))
+        let sourcesCurrent = (plans.own.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true)
+            && WorkspaceLinkRelocation.relatedSourcesAreCurrent(plans.related)
+        guard surfacesUnchanged, draftUnchanged, sourcesCurrent else {
             message = selectedRelatedEdit != nil && isDirty
                 ? AppLanguage.current.text("Save or resolve the current note before changing this path because one of its links must be updated.")
                 : AppLanguage.current.text("The file changed while preparing the path change. Try again.")
-            return nil
+            return false
         }
+        return true
+    }
 
+    private func finalizeRelocation(
+        from target: URL,
+        to destination: URL,
+        isDirectory: Bool,
+        parentFolders: [URL],
+        snapshot: RelocationSurfaceSnapshot,
+        plans: PreparedRelocationLinks,
+        selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?
+    ) {
+        let repaired = plans.own.map { WorkspaceLinkRelocation.apply($0, to: destination) }
+        let relatedRepaired = WorkspaceLinkRelocation.apply(plans.related)
+        if relatedRepaired, !snapshot.affected, let edit = selectedRelatedEdit,
+           selected?.standardizedFileURL == edit.source.standardizedFileURL,
+           draft == edit.original, baseline == edit.original {
+            persistenceCoordinator.cancelAutoSave()
+            baseline = edit.updated
+            draft = edit.updated
+            persistenceCoordinator.cancelAutoSave()
+            if autoSavePending { autoSavePending = false }
+            savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
+        }
+        rebaseRelocatedSurfaces(snapshot: snapshot, from: target, to: destination)
+        LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
+        LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
+        let indexPatched = applyPathMutation(.init(oldURL: target, newURL: destination))
+        if isDirectory {
+            // Rebuild the lazy tree conservatively, while preserving the complete
+            // flat-file snapshot when the exact path rebase already updated it.
+            refresh(preserveGlobalFileIndex: indexPatched)
+        } else {
+            scheduleFilesystemMutationRefresh(
+                parentFolders: parentFolders,
+                globalIndexHandled: indexPatched
+            )
+        }
+        updateRelocationStatusMessage(
+            ownRepaired: repaired,
+            relatedRepaired: relatedRepaired,
+            plans: plans
+        )
+    }
+
+    private func rebaseRelocatedSurfaces(
+        snapshot: RelocationSurfaceSnapshot,
+        from target: URL,
+        to destination: URL
+    ) {
         func rebased(_ url: URL?) -> URL? {
             guard let url, isInside(url, item: target) else { return nil }
             let lhs = url.standardizedFileURL.path
@@ -4036,59 +3895,167 @@ final class NotesModel: ObservableObject {
             return destination.appendingPathComponent(String(lhs.dropFirst(rhs.count + 1)))
         }
 
-        do {
-            try FileManager.default.moveItem(at: target, to: destination)
-            let repaired = ownLinkRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
-            let relatedRepaired = WorkspaceLinkRelocation.apply(relatedLinkRepair)
-            if relatedRepaired, !affected, let edit = selectedRelatedEdit,
-               selected?.standardizedFileURL == edit.source.standardizedFileURL,
-               draft == edit.original, baseline == edit.original {
-                persistenceCoordinator.cancelAutoSave()
-                baseline = edit.updated
-                draft = edit.updated
-                persistenceCoordinator.cancelAutoSave()
-                if autoSavePending { autoSavePending = false }
-                savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
-            }
-            if let newSelected = rebased(oldSelected) ?? rebased(oldRequested) {
-                loadNote(newSelected)
-            } else if let newPDF = rebased(oldPDF) {
-                previewPDF = newPDF
-            } else if let newImage = rebased(oldImage) {
-                previewImage = newImage
-            } else if let newLeafnote = rebased(oldLeafnote) {
-                previewLeafnote = newLeafnote
-            }
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
-            let indexPatched = applyPathMutation(
-                .init(oldURL: target, newURL: destination)
-            )
-            if targetIsDirectory {
-                // The lazy tree still receives a conservative refresh, while the
-                // complete flat-file snapshot keeps the exact rebased identities.
-                refresh(preserveGlobalFileIndex: indexPatched)
-            } else {
-                scheduleFilesystemMutationRefresh(
-                    parentFolders: [target.deletingLastPathComponent(), folder],
-                    globalIndexHandled: indexPatched
-                )
-            }
-            let skippedLinkSources = relatedLinkRepair.skippedCloudFiles
-                + relatedLinkRepair.skippedUnavailableFiles
-            if repaired == false || !relatedRepaired || relatedLinkRepair.skippedAmbiguousLinks > 0 {
-                message = AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
-            } else if skippedLinkSources > 0 {
-                message = "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (\(skippedLinkSources))"
-            } else if ownLinkRepair != nil || !relatedLinkRepair.edits.isEmpty {
-                message = AppLanguage.current.text("Path changed and related links were updated.")
-            } else {
-                message = nil
-            }
-            return destination
-        } catch {
-            message = "\(AppLanguage.current.text("Could not move item")): \(error.localizedDescription)"
+        if let newSelected = rebased(snapshot.selected) ?? rebased(snapshot.requested) {
+            loadNote(newSelected)
+        } else if let newPDF = rebased(snapshot.pdf) {
+            previewPDF = newPDF
+        } else if let newImage = rebased(snapshot.image) {
+            previewImage = newImage
+        } else if let newLeafnote = rebased(snapshot.leafnote) {
+            previewLeafnote = newLeafnote
+        }
+    }
+
+    private func updateRelocationStatusMessage(
+        ownRepaired: Bool?,
+        relatedRepaired: Bool,
+        plans: PreparedRelocationLinks
+    ) {
+        let skippedLinkSources = plans.related.skippedCloudFiles + plans.related.skippedUnavailableFiles
+        if ownRepaired == false || !relatedRepaired || plans.related.skippedAmbiguousLinks > 0 {
+            message = AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
+        } else if skippedLinkSources > 0 {
+            message = "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (\(skippedLinkSources))"
+        } else if plans.own != nil || !plans.related.edits.isEmpty {
+            message = AppLanguage.current.text("Path changed and related links were updated.")
+        } else {
+            message = nil
+        }
+    }
+
+    private func validateCopyRequest(item: URL, to directory: URL) -> ValidatedCopyRequest? {
+        let target = item.standardizedFileURL
+        let folder = directory.standardizedFileURL
+        guard canManage(target), let root,
+              (folder == root.standardizedFileURL || WorkspaceFiles.contains(folder, in: root)) else {
+            message = AppLanguage.current.text("Choose a destination inside the notes folder.")
             return nil
+        }
+        var info = Darwin.stat()
+        guard folder.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+            message = AppLanguage.current.text("Choose an existing destination folder.")
+            return nil
+        }
+        var targetInfo = Darwin.stat()
+        guard target.path.withCString({ Darwin.lstat($0, &targetInfo) }) == 0 else {
+            message = AppLanguage.current.text("The original item is no longer available.")
+            return nil
+        }
+        let targetIsDirectory = (targetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
+        if targetIsDirectory && (folder == target || folder.path.hasPrefix(target.path + "/")) {
+            message = AppLanguage.current.text("A folder cannot be copied inside itself.")
+            return nil
+        }
+        let destination = folder.appendingPathComponent(target.lastPathComponent).standardizedFileURL
+        guard destination != target, !FileManager.default.fileExists(atPath: destination.path) else {
+            message = AppLanguage.current.text("The destination already contains an item with this name.")
+            return nil
+        }
+        return ValidatedCopyRequest(target: target, folder: folder, destination: destination, root: root, targetIsDirectory: targetIsDirectory)
+    }
+
+    private func hydrateCopySourceIfNeeded(_ target: URL, root: URL) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        do {
+            // A single iCloud file may be a dataless placeholder. Materialize
+            // the selected source before FileManager copies its contents.
+            try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(target)
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            return false
+        } catch {
+            let failure = AppLanguage.current.text("Could not copy item")
+            message = "\(failure): \(error.localizedDescription)"
+            return false
+        }
+
+        guard self.root?.standardizedFileURL == root.standardizedFileURL,
+              WorkspaceFiles.contains(target, in: root) else {
+            message = AppLanguage.current.text("The original item is no longer available.")
+            return false
+        }
+        var hydratedTargetInfo = Darwin.stat()
+        guard target.path.withCString({ Darwin.lstat($0, &hydratedTargetInfo) }) == 0,
+              (hydratedTargetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            message = AppLanguage.current.text("The original item is no longer available.")
+            return false
+        }
+        return true
+    }
+
+    private func prepareCopyLinkRepair(
+        from target: URL,
+        to destination: URL,
+        isDirectory: Bool,
+        isMarkdown: Bool,
+        root: URL
+    ) async -> (direct: WorkspaceLinkRelocation.Prepared?, folder: WorkspaceLinkRelocation.RelatedPlan?)? {
+        guard isDirectory || isMarkdown else { return (nil, nil) }
+        invalidateGlobalFileIndex()
+        guard await ensureGlobalFileIndex(), self.root == root else {
+            message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
+            return nil
+        }
+        guard let fileIndex = globalFileIndexSnapshot else {
+            message = AppLanguage.current.text("The file index is not ready. Try again.")
+            return nil
+        }
+        if isDirectory {
+            do {
+                let folderRepair = try await WorkspaceLinkRelocation.prepareCopiedSources(
+                    from: target,
+                    to: destination,
+                    root: root,
+                    fileIndex: fileIndex
+                )
+                return (nil, folderRepair)
+            } catch {
+                message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
+                return nil
+            }
+        }
+        do {
+            let directRepair = try await WorkspaceLinkRelocation.prepare(
+                from: target,
+                to: destination,
+                root: root,
+                fileIndex: fileIndex
+            )
+            return (directRepair, nil)
+        } catch {
+            message = "\(AppLanguage.current.text("Could not prepare file operation")): \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private func finalizeCopyOutcome(
+        from target: URL,
+        to destination: URL,
+        folder: URL,
+        directRepair: WorkspaceLinkRelocation.Prepared?,
+        folderRepair: WorkspaceLinkRelocation.RelatedPlan?
+    ) {
+        let directRepaired = directRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
+        let folderRepaired = folderRepair.map(WorkspaceLinkRelocation.apply)
+        let indexPatched = patchGlobalFileIndex {
+            $0.copyingSubtree(from: target, to: destination)
+        }
+        scheduleFilesystemMutationRefresh(
+            parentFolders: [folder],
+            globalIndexHandled: indexPatched
+        )
+
+        let skippedLinkSources = (folderRepair?.skippedCloudFiles ?? 0)
+            + (folderRepair?.skippedUnavailableFiles ?? 0)
+        if directRepaired == false || folderRepaired == false {
+            message = AppLanguage.current.text("Copied, but some links could not be preserved. Review the copy.")
+        } else if skippedLinkSources > 0 {
+            message = "\(AppLanguage.current.text("Copied. Some cloud-only or unavailable notes were not checked for relative links.")) (\(skippedLinkSources))"
+        } else if directRepair != nil || !(folderRepair?.edits.isEmpty ?? true) {
+            message = AppLanguage.current.text("Copied and related links were updated.")
+        } else {
+            message = nil
         }
     }
 
