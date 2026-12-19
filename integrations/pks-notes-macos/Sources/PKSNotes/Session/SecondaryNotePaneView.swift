@@ -62,6 +62,8 @@ struct SecondaryNotePaneView: View {
     @State private var headingTitles: [Int: String] = [:]
     @State private var lastHandledJumpID: UUID?
     @State private var lastHandledFindSequence: UInt64 = 0
+    @State private var liveJumpRequest: LiveMarkdownJumpRequest? = nil
+    @State private var liveFindSequence: UInt64 = 0
     @StateObject private var headingLocationStore = MarkdownHeadingLocationStore()
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
     @StateObject private var editorFocusObserver = SecondaryEditorFocusObserver()
@@ -278,7 +280,7 @@ struct SecondaryNotePaneView: View {
                             if link.relativeString.hasPrefix("#"),
                                let fragment = WorkspaceFiles.knowledgeFragment(in: link.relativeString),
                                let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
-                                editorPositionTracker.reveal(utf16Offset: matched.utf16Offset)
+                                liveJumpRequest = LiveMarkdownJumpRequest(utf16Offset: matched.utf16Offset, sequence: (liveJumpRequest?.sequence ?? 0) &+ 1)
                                 return true
                             }
                             guard link.scheme == nil || link.isFileURL,
@@ -300,7 +302,10 @@ struct SecondaryNotePaneView: View {
                             LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: session.fileURL, workspaceRoot: root)
                         },
                         workspaceRoot: root,
-                        currentNoteURL: session.fileURL
+                        currentNoteURL: session.fileURL,
+                        jumpRequest: liveJumpRequest,
+                        findRequestSequence: liveFindSequence,
+                        onFocusDidBegin: { onActivate?() }
                     )
                 } else {
                     TextEditor(text: draftBinding)
@@ -369,6 +374,10 @@ struct SecondaryNotePaneView: View {
         if session.readingMode == .read {
             session.readingMode = .edit
         }
+        if editorEngineMode == .livePreview {
+            liveFindSequence &+= 1
+            return
+        }
         Task { @MainActor in
             await Task.yield()
             if let textView = editorFocusObserver.textView {
@@ -383,13 +392,20 @@ struct SecondaryNotePaneView: View {
 
     private func applyPendingEditorJump() {
         guard let request = jumpRequest, request.id != lastHandledJumpID else { return }
+        let targetOffset: Int
         if let heading = request.heading {
             lastHandledJumpID = request.id
-            editorPositionTracker.reveal(utf16Offset: heading.utf16Offset)
+            targetOffset = heading.utf16Offset
         } else if let lineIndex = request.lineIndex {
             lastHandledJumpID = request.id
-            let offset = utf16Offset(forLineIndex: lineIndex, in: session.draft)
-            editorPositionTracker.reveal(utf16Offset: offset)
+            targetOffset = utf16Offset(forLineIndex: lineIndex, in: session.draft)
+        } else {
+            return
+        }
+        if editorEngineMode == .livePreview {
+            liveJumpRequest = LiveMarkdownJumpRequest(utf16Offset: targetOffset, sequence: (liveJumpRequest?.sequence ?? 0) &+ 1)
+        } else {
+            editorPositionTracker.reveal(utf16Offset: targetOffset)
         }
     }
 

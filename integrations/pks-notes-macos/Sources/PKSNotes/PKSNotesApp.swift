@@ -4473,7 +4473,7 @@ struct NotesWindow: View {
                     Text(language.text("Enter a name or words from a note."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else {
+                } else if !model.searchStatus.isEmpty {
                     Text(language.text("No matching files or notes."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -5514,9 +5514,8 @@ struct NotesWindow: View {
                         moveSearchResultSelection(by: -1)
                         return .handled
                     }
-                    .onChange(of: model.query) { _, _ in
-                        keyboardSearchResultID = nil
-                    }
+                    .onChange(of: model.query) { _, _ in keyboardSearchResultID = nil }
+                    .modifier(WorkspaceSearchDebounceModifier(query: model.query, sidebarTab: $sidebarTab, model: model))
                     .onExitCommand {
                         exitKnowledgeSearchField()
                     }

@@ -183,3 +183,77 @@ struct LiveMarkdownTagCapsuleBar: View {
         }
     }
 }
+
+struct LeafspanAdaptiveMarkdownEditor: View {
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+
+    @Binding var text: String
+    @FocusState.Binding var editorFocused: Bool
+    let theme: NotesTheme
+    let fontAdjustment: CGFloat
+    let lineAdjustment: CGFloat
+    let onOpenTags: () -> Void
+    let onOpenLink: (URL) -> Bool
+    let onConfigureTextView: (NSTextView, NSScrollView) -> Void
+    var workspaceRoot: URL? = nil
+    var currentNoteURL: URL? = nil
+    var jumpRequest: LiveMarkdownJumpRequest? = nil
+    var findRequestSequence: UInt64 = 0
+
+    private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
+    private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
+
+    var body: some View {
+        if LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview {
+            LiveMarkdownTextEditor(
+                text: $text,
+                theme: theme,
+                fontSize: bodySize,
+                lineSpacing: lineSpacingValue,
+                onOpenTags: onOpenTags,
+                onOpenLink: onOpenLink,
+                onConfigureTextView: onConfigureTextView,
+                onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
+                workspaceRoot: workspaceRoot,
+                currentNoteURL: currentNoteURL,
+                jumpRequest: jumpRequest,
+                findRequestSequence: findRequestSequence
+            )
+        } else {
+            TextEditor(text: $text)
+                .focused($editorFocused)
+                .font(.system(size: bodySize, design: theme.typography.design))
+                .lineSpacing(lineSpacingValue)
+                .foregroundColor(theme.ink)
+                .tint(theme.linkColor)
+                .scrollContentBackground(.hidden)
+                .background {
+                    EditorTextViewProbe { textView, scrollView in
+                        onConfigureTextView(textView, scrollView)
+                    }
+                    .frame(width: 0, height: 0)
+                }
+        }
+    }
+}
+
+struct WorkspaceSearchDebounceModifier: ViewModifier {
+    let query: String
+    @Binding var sidebarTab: SidebarTab
+    let model: NotesModel
+
+    func body(content: Content) -> some View {
+        content.task(id: query) {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                if !model.hits.isEmpty || model.searching || model.searchFailed { model.search() }
+                return
+            }
+            if sidebarTab != .search { sidebarTab = .search }
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled else { return }
+            model.search()
+        }
+    }
+}

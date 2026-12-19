@@ -30,6 +30,7 @@ struct LiveMarkdownTextEditor: View {
     var currentNoteURL: URL? = nil
     var jumpRequest: LiveMarkdownJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
+    var onFocusDidBegin: (() -> Void)? = nil
 
     @AppStorage(AppLanguage.defaultsKey) private var languageRaw = AppLanguage.system.rawValue
     @State private var selectionRange = NSRange(location: 0, length: 0)
@@ -45,6 +46,7 @@ struct LiveMarkdownTextEditor: View {
     @State private var findMatchIndex = 0
     @State private var findJumpRequest: LiveMarkdownJumpRequest?
     @State private var findJumpSequence: UInt64 = 0
+    @State private var segmentFocusSequence: UInt64 = 0
 
     private var isChinese: Bool {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
@@ -126,7 +128,15 @@ struct LiveMarkdownTextEditor: View {
         }
         .onAppear { refreshRichBlocks() }
         .onChange(of: text) { _, _ in refreshRichBlocks(); if showingFindBar { updateFindMatches(jumpToFirst: false) } }
-        .onChange(of: currentNoteURL) { _, _ in if showingFindBar { updateFindMatches(jumpToFirst: false) } }
+        .onChange(of: currentNoteURL) { _, _ in
+            editingBlockIDs.removeAll()
+            editingTable = nil
+            pendingSegmentFocus = nil
+            requestedFocusRange = nil
+            findJumpRequest = nil
+            refreshRichBlocks()
+            if showingFindBar { updateFindMatches(jumpToFirst: false) }
+        }
         .onChange(of: findRequestSequence) { _, seq in guard seq > 0 else { return }; showingFindBar = true; updateFindMatches(jumpToFirst: !findQuery.isEmpty) }
         .onChange(of: findQuery) { _, _ in updateFindMatches(jumpToFirst: true) }
         .onChange(of: jumpRequest) { _, req in
@@ -182,16 +192,22 @@ struct LiveMarkdownTextEditor: View {
                                     externalReferenceDefinitions: referenceDefinitions,
                                     pendingFocus: segmentFocus,
                                     onOpenLink: onOpenLink,
-                                    onResolveDroppedFileURLs: onResolveDroppedFileURLs
+                                    onResolveDroppedFileURLs: onResolveDroppedFileURLs,
+                                    onFocusDidBegin: onFocusDidBegin
                                 )
                             case .rich(let block):
                                 let safeLoc = min(max(0, block.range.location), ns.length)
                                 let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
                                 let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
+                                let activeFindMatch = (showingFindBar && findMatches.indices.contains(findMatchIndex)) ? findMatches[findMatchIndex] : nil
+                                let isBlockFindHighlighted = activeFindMatch.map { match in
+                                    match.location >= block.range.location && match.location < NSMaxRange(block.range)
+                                } ?? false
                                 MacLiveInlineRichBlockCard(
                                     block: block,
                                     rawSource: rawSlice,
                                     isEditingSource: editingBlockIDs.contains(block.id),
+                                    isFindHighlighted: isBlockFindHighlighted,
                                     theme: theme,
                                     isChinese: isChinese,
                                     workspaceRoot: workspaceRoot,
@@ -204,11 +220,13 @@ struct LiveMarkdownTextEditor: View {
                                         }
                                     },
                                     onUpdateSource: { updatedBlockSource in
+                                        var remainingEditing = editingBlockIDs
+                                        remainingEditing.remove(block.id)
                                         spliceSegment(block.range, with: updatedBlockSource)
                                         let updatedBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
                                         cachedRichBlocks = updatedBlocks
                                         editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                                            editingBlockIDs,
+                                            remainingEditing,
                                             editedBlock: block,
                                             updatedBlocks: updatedBlocks
                                         )
@@ -234,9 +252,10 @@ struct LiveMarkdownTextEditor: View {
         guard let req, let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else { return }
         proxy.scrollTo(target.stableID, anchor: .top)
         if let localOffset = target.localOffset {
+            segmentFocusSequence &+= 1
             pendingSegmentFocus = LiveMarkdownSegmentFocus(
                 stableID: target.stableID, localOffset: localOffset, length: req.length,
-                claimFocus: req.claimFocus, sequence: req.sequence
+                claimFocus: req.claimFocus, sequence: segmentFocusSequence
             )
         } else {
             pendingSegmentFocus = nil
@@ -254,6 +273,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     var pendingFocus: LiveMarkdownSegmentFocus? = nil
     let onOpenLink: ((URL) -> Bool)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
+    var onFocusDidBegin: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -283,6 +303,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.restyle(textView, isFocusedOverride: focused)
+            if focused { coordinator?.parent.onFocusDidBegin?() }
         }
 
         textView.string = text
@@ -794,60 +815,6 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 codeTextColor: ink,
                 highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)
             )
-        }
-    }
-}
-
-struct LeafspanAdaptiveMarkdownEditor: View {
-    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
-    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-
-    @Binding var text: String
-    @FocusState.Binding var editorFocused: Bool
-    let theme: NotesTheme
-    let fontAdjustment: CGFloat
-    let lineAdjustment: CGFloat
-    let onOpenTags: () -> Void
-    let onOpenLink: (URL) -> Bool
-    let onConfigureTextView: (NSTextView, NSScrollView) -> Void
-    var workspaceRoot: URL? = nil
-    var currentNoteURL: URL? = nil
-    var jumpRequest: LiveMarkdownJumpRequest? = nil
-    var findRequestSequence: UInt64 = 0
-
-    private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
-    private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
-
-    var body: some View {
-        if LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview {
-            LiveMarkdownTextEditor(
-                text: $text,
-                theme: theme,
-                fontSize: bodySize,
-                lineSpacing: lineSpacingValue,
-                onOpenTags: onOpenTags,
-                onOpenLink: onOpenLink,
-                onConfigureTextView: onConfigureTextView,
-                onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
-                workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL,
-                jumpRequest: jumpRequest,
-                findRequestSequence: findRequestSequence
-            )
-        } else {
-            TextEditor(text: $text)
-                .focused($editorFocused)
-                .font(.system(size: bodySize, design: theme.typography.design))
-                .lineSpacing(lineSpacingValue)
-                .foregroundColor(theme.ink)
-                .tint(theme.linkColor)
-                .scrollContentBackground(.hidden)
-                .background {
-                    EditorTextViewProbe { textView, scrollView in
-                        onConfigureTextView(textView, scrollView)
-                    }
-                    .frame(width: 0, height: 0)
-                }
         }
     }
 }
