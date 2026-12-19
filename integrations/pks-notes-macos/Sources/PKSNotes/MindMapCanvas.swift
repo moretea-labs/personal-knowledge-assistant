@@ -1117,40 +1117,7 @@ struct MindMapCanvas: View {
             drainPendingNodeCreationCommands()
         }
         .onChange(of: collapsed) { oldValue, newValue in
-            if suppressNextCollapsedReveal {
-                suppressNextCollapsedReveal = false
-                return
-            }
-            let changedIDs = oldValue.symmetricDifference(newValue)
-            let focusNodeID: Int?
-            if changedIDs.count == 1,
-               let changedID = changedIDs.first,
-               oldValue.contains(changedID),
-               !newValue.contains(changedID) {
-                focusNodeID = changedID
-            } else {
-                focusNodeID = nil
-            }
-
-            isLayoutRebuilding = true
-            Task { @MainActor in
-                await rebuildVisibleLayout(animated: true)
-                // Expanding a branch changes the vertical geometry of the whole
-                // subtree. Keep the branch that was just opened in view so its
-                // newly revealed descendants are reachable immediately.
-                guard let focusNodeID,
-                      let position = mapLayout.placements.first(where: { $0.id == focusNodeID })
-                else { return }
-                commitLivePinch()
-                commitWheelPan()
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                    viewportOffset = MindMapViewportGeometry.centeredOffset(
-                        for: position.center,
-                        mapSize: mapLayout.size,
-                        zoom: zoom
-                    )
-                }
-            }
+            handleCollapsedChange(from: oldValue, to: newValue)
         }
         .onChange(of: mapStyleID) { _, _ in
             isLayoutRebuilding = true
@@ -1859,6 +1826,43 @@ struct MindMapCanvas: View {
         .accessibilityIdentifier("pks-mind-map-details")
     }
 
+    private func handleCollapsedChange(from oldValue: Set<Int>, to newValue: Set<Int>) {
+        if suppressNextCollapsedReveal {
+            suppressNextCollapsedReveal = false
+            return
+        }
+        let changedIDs = oldValue.symmetricDifference(newValue)
+        let focusNodeID: Int?
+        if changedIDs.count == 1,
+           let changedID = changedIDs.first,
+           oldValue.contains(changedID),
+           !newValue.contains(changedID) {
+            focusNodeID = changedID
+        } else {
+            focusNodeID = nil
+        }
+
+        isLayoutRebuilding = true
+        Task { @MainActor in
+            await rebuildVisibleLayout(animated: true)
+            // Expanding a branch changes the vertical geometry of the whole
+            // subtree. Keep the branch that was just opened in view so its
+            // newly revealed descendants are reachable immediately.
+            guard let focusNodeID,
+                  let position = mapLayout.placements.first(where: { $0.id == focusNodeID })
+            else { return }
+            commitLivePinch()
+            commitWheelPan()
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                viewportOffset = MindMapViewportGeometry.centeredOffset(
+                    for: position.center,
+                    mapSize: mapLayout.size,
+                    zoom: zoom
+                )
+            }
+        }
+    }
+
     private var shortcutHelp: some View {
         let rows: [(String, String)] = [
             ("↑ / ↓", "Select previous / next node"),
@@ -1881,12 +1885,12 @@ struct MindMapCanvas: View {
         return VStack(alignment: .leading, spacing: 11) {
             Text(language.text("Mind Map Shortcuts"))
                 .font(.headline)
-            ForEach(rows.indices, id: \.self) { index in
+            ForEach(rows, id: \.0) { shortcut, description in
                 HStack(spacing: 14) {
-                    Text(rows[index].0)
+                    Text(shortcut)
                         .font(.system(.caption, design: .monospaced, weight: .medium))
                         .frame(width: 112, alignment: .leading)
-                    Text(language.text(rows[index].1))
+                    Text(language.text(description))
                         .font(.subheadline)
                     Spacer(minLength: 0)
                 }

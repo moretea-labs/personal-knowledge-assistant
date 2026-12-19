@@ -116,18 +116,22 @@ struct SecondaryNotePaneView: View {
             }
         }
         .onDisappear {
-            editorFocusObserver.detach()
-            editorPositionTracker.detach()
-            let pendingSave = saveTask
-            saveTask = nil
-            let session = session
-            Task { @MainActor in
-                pendingSave?.cancel()
-                await pendingSave?.value
-                _ = await DocumentSessionPersistence.flush(session)
-            }
+            handlePaneDisappear()
         }
         .accessibilityIdentifier("pks-secondary-note-pane")
+    }
+
+    private func handlePaneDisappear() {
+        editorFocusObserver.detach()
+        editorPositionTracker.detach()
+        let pendingSave = saveTask
+        saveTask = nil
+        let session = session
+        Task { @MainActor in
+            pendingSave?.cancel()
+            await pendingSave?.value
+            _ = await DocumentSessionPersistence.flush(session)
+        }
     }
 
     private var headerBar: some View {

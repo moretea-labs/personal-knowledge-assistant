@@ -3,26 +3,11 @@
     "integrations/pks-notes-ipad/Sources/IPadCompanionHost.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
     },
-    "integrations/pks-notes-ipad/Sources/IPadCoordinatedFileReader.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "integrations/pks-notes-ipad/Sources/IPadLibraryHubView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 2
-    },
     "integrations/pks-notes-ipad/Sources/IPadLibraryShelfComponents.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
     },
-    "integrations/pks-notes-ipad/Sources/IPadPDFPreview.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
     "integrations/pks-notes-ipad/Sources/IPadQuickCaptureSheet.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-ipad/Sources/IPadSettingsView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
     },
     "integrations/pks-notes-ipad/Sources/LeafspanIPadRootView.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 2
@@ -34,25 +19,13 @@
       "UNBOUNDED_ANIMATION_MODIFIER": 1
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownScrollOutline.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 2,
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MindMapCanvas.swift": {
-      "FOREACH_INDICES_DYNAMIC": 1,
-      "UNSTRUCTURED_TASK_IN_BODY": 1
+      "UNBOUNDED_ANIMATION_MODIFIER": 2
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift": {
       "UNBOUNDED_ANIMATION_MODIFIER": 1
     },
     "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift": {
-      "FOREACH_INDICES_DYNAMIC": 1,
       "UNBOUNDED_ANIMATION_MODIFIER": 2
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/Session/SecondaryNotePaneView.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/Sidebar/VoiceQuickCapturePanel.swift": {
-      "UNSTRUCTURED_TASK_IN_BODY": 1
     },
     "integrations/pks-notes-macos/scripts/generate-app-icon.swift": {
       "MAIN_THREAD_BLOCKING_CALL": 1
@@ -61,11 +34,11 @@
   "policy": "ratchet_only_down",
   "schemaVersion": 1,
   "totals": {
-    "FOREACH_INDICES_DYNAMIC": 2,
+    "FOREACH_INDICES_DYNAMIC": 0,
     "MAIN_THREAD_BLOCKING_CALL": 1,
     "NON_PRIVATE_VIEW_STATE": 0,
     "SYNC_CHILD_PROCESS_IN_RUNTIME": 0,
     "UNBOUNDED_ANIMATION_MODIFIER": 12,
-    "UNSTRUCTURED_TASK_IN_BODY": 10
+    "UNSTRUCTURED_TASK_IN_BODY": 0
   }
 }

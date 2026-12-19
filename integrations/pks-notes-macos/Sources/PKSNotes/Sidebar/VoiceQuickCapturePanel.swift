@@ -447,10 +447,10 @@ struct VoiceQuickCaptureHUDView: View {
                     }
                 }
             )
-            Task {
-                await voiceEngine.startRecording(existingText: draftText) { updated in
-                    applyLiveTranscript(updated)
-                }
+        }
+        .task {
+            await voiceEngine.startRecording(existingText: draftText) { updated in
+                applyLiveTranscript(updated)
             }
         }
         .onDisappear {

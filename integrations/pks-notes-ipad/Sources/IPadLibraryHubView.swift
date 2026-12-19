@@ -120,6 +120,49 @@ struct IPadLibraryHubView: View {
         }
     }
 
+    private func handleHoldVoiceCaptured(_ spoken: String) {
+        let trimmed = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            showShelfToast(String(localized: "No speech detected"))
+            return
+        }
+        guard let targetDir = currentFolder?.url ?? workspace.root else { return }
+        let root = workspace.root
+        Task {
+            do {
+                _ = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
+                    body: trimmed, title: "", tags: [],
+                    targetDirectory: targetDir, workspaceRoot: root, source: "voice-hold"
+                )
+                workspace.refresh()
+                showShelfToast(String(localized: "Saved Voice Note"))
+            } catch { workspace.errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func handleQuickCapture(
+        text: String,
+        title: String,
+        tags: [String],
+        openAfterSave: Bool,
+        source: String?
+    ) {
+        let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBody.isEmpty, let targetDir = currentFolder?.url ?? workspace.root else { return }
+        let root = workspace.root
+        Task {
+            do {
+                let result = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
+                    body: trimmedBody, title: title, tags: tags,
+                    targetDirectory: targetDir, workspaceRoot: root, source: source
+                )
+                let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
+                workspace.refresh(selecting: openAfterSave ? result.url : nil)
+                if openAfterSave { onOpenDocument(doc) } else { showShelfToast(result.isShortNote ? String(localized: "Saved Short Note") : String(localized: "Saved Note")) }
+            } catch { workspace.errorMessage = error.localizedDescription }
+        }
+    }
+
     private func consumeLibraryDeepLinkIfPending() {
         guard let action = platform.pendingDeepLinkAction else { return }
         switch action {
@@ -269,25 +312,7 @@ struct IPadLibraryHubView: View {
                         IPadLibraryQuickCaptureFAB(
                             onQuickNote: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false) },
                             onVoiceNote: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: true) },
-                            onHoldVoiceCaptured: { spoken in
-                                let trimmed = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !trimmed.isEmpty else {
-                                    showShelfToast(String(localized: "No speech detected"))
-                                    return
-                                }
-                                guard let targetDir = currentFolder?.url ?? workspace.root else { return }
-                                let root = workspace.root
-                                Task {
-                                    do {
-                                        _ = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
-                                            body: trimmed, title: "", tags: [],
-                                            targetDirectory: targetDir, workspaceRoot: root, source: "voice-hold"
-                                        )
-                                        workspace.refresh()
-                                        showShelfToast(String(localized: "Saved Voice Note"))
-                                    } catch { workspace.errorMessage = error.localizedDescription }
-                                }
-                            },
+                            onHoldVoiceCaptured: handleHoldVoiceCaptured,
                             onNewLongNote: { onCreateNote(currentFolder?.url) },
                             onNewHandwritten: { onCreateHandwritten(currentFolder?.url) }
                         )
@@ -298,22 +323,7 @@ struct IPadLibraryHubView: View {
             IPadQuickCaptureSheet(
                 suggestedTags: Array(workspace.tagIndex.tags.prefix(8).map(\.name)),
                 initialVoiceMode: presentation.initialVoiceMode,
-                onCapture: { text, title, tags, openAfterSave, source in
-                    let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmedBody.isEmpty, let targetDir = currentFolder?.url ?? workspace.root else { return }
-                    let root = workspace.root
-                    Task {
-                        do {
-                            let result = try await IPadShortNoteService.createQuickCaptureDocumentAsync(
-                                body: trimmedBody, title: title, tags: tags,
-                                targetDirectory: targetDir, workspaceRoot: root, source: source
-                            )
-                            let doc = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
-                            workspace.refresh(selecting: openAfterSave ? result.url : nil)
-                            if openAfterSave { onOpenDocument(doc) } else { showShelfToast(result.isShortNote ? String(localized: "Saved Short Note") : String(localized: "Saved Note")) }
-                        } catch { workspace.errorMessage = error.localizedDescription }
-                    }
-                }
+                onCapture: handleQuickCapture
             )
             .environmentObject(appearance)
         }

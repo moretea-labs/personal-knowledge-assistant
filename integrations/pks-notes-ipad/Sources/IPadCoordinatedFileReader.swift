@@ -170,30 +170,37 @@ struct IPadCloudStatusBadge: View {
             }
         }
         .task(id: url) {
-            presenter?.stop()
-            presenter = nil
-            let target = url.standardizedFileURL
-            let detected = await Task.detached(priority: .utility) {
-                LeafspanCloudFileInspector.status(for: target)
-            }.value
-            guard !Task.isCancelled else { return }
-            status = detected
-            if detected != .local {
-                let filePresenter = LeafspanDocumentFilePresenter(url: target) { _ in
-                    Task { @MainActor in
-                        let refreshed = await Task.detached(priority: .utility) {
-                            LeafspanCloudFileInspector.status(for: target)
-                        }.value
-                        status = refreshed
-                    }
-                }
-                presenter = filePresenter
-                filePresenter.start()
-            }
+            await observeCloudStatus(for: url)
         }
         .onDisappear {
             presenter?.stop()
             presenter = nil
+        }
+    }
+
+    @MainActor
+    private func observeCloudStatus(for url: URL) async {
+        presenter?.stop()
+        presenter = nil
+        let target = url.standardizedFileURL
+        let detected = await Task.detached(priority: .utility) {
+            LeafspanCloudFileInspector.status(for: target)
+        }.value
+        guard !Task.isCancelled else { return }
+        status = detected
+        if detected != .local {
+            let filePresenter = LeafspanDocumentFilePresenter(url: target) { _ in
+                Task { @MainActor in
+                    guard self.url.standardizedFileURL == target else { return }
+                    let refreshed = await Task.detached(priority: .utility) {
+                        LeafspanCloudFileInspector.status(for: target)
+                    }.value
+                    guard self.url.standardizedFileURL == target else { return }
+                    status = refreshed
+                }
+            }
+            presenter = filePresenter
+            filePresenter.start()
         }
     }
 

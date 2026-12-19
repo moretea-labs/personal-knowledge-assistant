@@ -90,10 +90,7 @@ struct IPadSettingsView: View {
             }
             .sheet(isPresented: $showingFeatureGuide) {
                 IPadFeatureGuideView(
-                    onCreateStarterGuide: {
-                        showingFeatureGuide = false
-                        Task { _ = await workspace.createStarterGuide() }
-                    },
+                    onCreateStarterGuide: handleCreateStarterGuideFromFeatureGuide,
                     onShowProPaywall: {
                         showingFeatureGuide = false
                         showingProPaywall = true
@@ -116,6 +113,11 @@ struct IPadSettingsView: View {
             }
             .onAppear { appearance.reloadCommunityThemes() }
         }
+    }
+
+    private func handleCreateStarterGuideFromFeatureGuide() {
+        showingFeatureGuide = false
+        Task { _ = await workspace.createStarterGuide() }
     }
 
     @ViewBuilder

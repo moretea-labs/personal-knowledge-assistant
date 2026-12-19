@@ -3765,8 +3765,7 @@ struct NotesWindow: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            ForEach(matches.indices, id: \.self) { i in
-                                let item = matches[i]
+                            ForEach(Array(matches.enumerated()), id: \.element.id) { i, item in
                                 LeafspanHoverContainer(onHoverChanged: { if $0 { model.prefetchFile(item.url) } }) { isHovered in
                                     Button {
                                         openQuickMatch(item)
@@ -3813,7 +3812,7 @@ struct NotesWindow: View {
                                     .buttonStyle(.plain)
                                     .disabled(pdfCaptureTask != nil)
                                 }
-                                .id(i)
+                                .id(item.id)
                                 .accessibilityIdentifier("pks-quick-open-\(item.id)")
                             }
                         }
@@ -3823,18 +3822,19 @@ struct NotesWindow: View {
                     }
                     .scrollIndicators(.hidden)
                     .onChange(of: quickOpenQuery) { _, _ in
-                        guard !matches.isEmpty else { return }
+                        guard let firstID = matches.first?.id else { return }
                         // Query changes should reveal the best-ranked result at the
                         // top. Keyboard navigation below still recenters deliberately.
-                        proxy.scrollTo(0, anchor: .top)
+                        proxy.scrollTo(firstID, anchor: .top)
                     }
                     .onChange(of: quickOpenIndex) { _, index in
                         guard matches.indices.contains(index) else { return }
+                        let targetID = matches[index].id
                         if index == 0 {
-                            proxy.scrollTo(index, anchor: .top)
+                            proxy.scrollTo(targetID, anchor: .top)
                         } else {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
-                                proxy.scrollTo(index, anchor: .center)
+                                proxy.scrollTo(targetID, anchor: .center)
                             }
                         }
                     }

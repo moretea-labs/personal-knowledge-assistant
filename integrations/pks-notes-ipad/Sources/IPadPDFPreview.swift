@@ -186,13 +186,7 @@ struct PDFFilePreview: View {
                     isCompactHUDVisible = false
                 }
             }
-            pagePersistTask?.cancel()
-            pagePersistTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled else { return }
-                pagePersistTask = nil
-                onPageChange?(newPage)
-            }
+            schedulePagePersistence(for: newPage)
         }
         .onChange(of: showsStudyNote) { _, active in
             onStudyModeChange?(active)
@@ -813,6 +807,16 @@ struct PDFFilePreview: View {
             onRemove: { annotations.removeAnnotation(page: active.page, annotation: active.annotation, in: doc, onSave: savePDFAnnotations) },
             onDismiss: { withAnimation(.easeInOut(duration: 0.15)) { annotations.selectedAnnotation = nil } }
         )
+    }
+
+    private func schedulePagePersistence(for newPage: Int) {
+        pagePersistTask?.cancel()
+        pagePersistTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            pagePersistTask = nil
+            onPageChange?(newPage)
+        }
     }
 
     private func flushPendingPagePersistIfNeeded() {

@@ -110,22 +110,7 @@ struct MarkdownScrollOutline: View {
             }
             .contentShape(Rectangle())
             .onHover { isInside in
-                pointerInside = isInside
-                hoverCloseTask?.cancel()
-                hoverCloseTask = nil
-                if isInside {
-                    hovering = true
-                } else {
-                    hoverCloseTask = Task { @MainActor in
-                        do {
-                            try await Task.sleep(for: .milliseconds(180))
-                        } catch {
-                            return
-                        }
-                        guard !Task.isCancelled, !pointerInside else { return }
-                        hovering = false
-                    }
-                }
+                handleHoverChange(isInside)
             }
             .onDisappear {
                 hoverCloseTask?.cancel()
@@ -156,6 +141,25 @@ struct MarkdownScrollOutline: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-markdown-scroll-outline")
+    }
+
+    private func handleHoverChange(_ isInside: Bool) {
+        pointerInside = isInside
+        hoverCloseTask?.cancel()
+        hoverCloseTask = nil
+        if isInside {
+            hovering = true
+        } else {
+            hoverCloseTask = Task { @MainActor in
+                do {
+                    try await Task.sleep(for: .milliseconds(180))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, !pointerInside else { return }
+                hovering = false
+            }
+        }
     }
 }
 

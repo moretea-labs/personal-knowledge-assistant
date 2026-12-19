@@ -397,32 +397,7 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: inkState.inputPolicy.fingerDraws) { _, newValue in
             fingerDrawsPreference = newValue
         }
-        .onChange(of: currentPageIndex) { _, newIndex in
-            if let workspaceDoc = workspace.document(at: url) {
-                foundation.updateSession(document: workspaceDoc) { session in
-                    session.viewport.page = newIndex + 1
-                }
-            }
-            // A page move/delete can shift the index of the page that is already loaded.
-            // The canvas still holds the right ink, so keep it instead of saving and reloading.
-            if let loaded = loadedLayer, layerForPage(at: newIndex)?.pageID == loaded.pageID {
-                return
-            }
-            saveTask?.cancel()
-            pageLoadTask?.cancel()
-            ocrTask?.cancel()
-            ocrTask = nil
-            // Save the ink only to the layer it was loaded from, never to
-            // `layerForPage(at: oldIndex)` of a descriptor that may already have changed.
-            flushCurrentPageSync()
-            loadedLayer = nil
-            selectedNodeID = nil
-            connectingFromNodeID = nil
-            resetEditHistory()
-            pageLoadTask = Task {
-                await loadPagePayload(at: newIndex)
-            }
-        }
+        .onChange(of: currentPageIndex) { _, newIndex in handleCurrentPageIndexChange(newIndex) }
         .onDisappear {
             saveTask?.cancel()
             pageLoadTask?.cancel()
@@ -2223,6 +2198,31 @@ struct IPadHandwrittenNoteView: View {
                 packageIntegrityReport = nil
             }
         }
+    }
+
+    private func handleCurrentPageIndexChange(_ newIndex: Int) {
+        if let workspaceDoc = workspace.document(at: url) {
+            foundation.updateSession(document: workspaceDoc) { session in
+                session.viewport.page = newIndex + 1
+            }
+        }
+        // A page move/delete can shift the index of the page that is already loaded.
+        // The canvas still holds the right ink, so keep it instead of saving and reloading.
+        if let loaded = loadedLayer, layerForPage(at: newIndex)?.pageID == loaded.pageID {
+            return
+        }
+        saveTask?.cancel()
+        pageLoadTask?.cancel()
+        ocrTask?.cancel()
+        ocrTask = nil
+        // Save the ink only to the layer it was loaded from, never to
+        // `layerForPage(at: oldIndex)` of a descriptor that may already have changed.
+        flushCurrentPageSync()
+        loadedLayer = nil
+        selectedNodeID = nil
+        connectingFromNodeID = nil
+        resetEditHistory()
+        pageLoadTask = Task { await loadPagePayload(at: newIndex) }
     }
 
     private func flushCurrentPageSync() {
