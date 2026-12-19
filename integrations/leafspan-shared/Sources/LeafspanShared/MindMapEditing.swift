@@ -757,166 +757,102 @@ public enum LeafspanMindMapEditing {
     ) -> LeafspanMindMapMoveOutcome? {
         guard nodeID != targetID else { return nil }
         let parsed = LeafspanMindMapProjection.nodes(in: source)
-        guard let sourcePosition = parsed.firstIndex(
-            where: { $0.id == nodeID }
-        ),
-        let targetPosition = parsed.firstIndex(
-            where: { $0.id == targetID }
-        ) else {
-            return nil
-        }
+        guard let sourcePosition = parsed.firstIndex(where: { $0.id == nodeID }),
+              let targetPosition = parsed.firstIndex(where: { $0.id == targetID }) else { return nil }
 
         var lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(nodeID),
-              lines.indices.contains(targetID),
-              let sourceMarker = listMarker(in: lines[nodeID])
-        else {
-            return nil
-        }
+        guard lines.indices.contains(nodeID), lines.indices.contains(targetID),
+              let sourceMarker = listMarker(in: lines[nodeID]) else { return nil }
 
         let count = contentLineCount(in: source, lines: lines)
-        let sourceSubtreeEnd = subtreeEndLine(
-            at: sourcePosition,
-            nodes: parsed,
-            lineCount: count
-        )
+        let sourceSubtreeEnd = subtreeEndLine(at: sourcePosition, nodes: parsed, lineCount: count)
         let sourceEnd = listItemBlockEnd(
-            at: sourcePosition,
-            nodes: parsed,
-            lineCount: count,
-            lineProvider: { lineAt($0, in: lines) }
+            at: sourcePosition, nodes: parsed, lineCount: count, lineProvider: { lineAt($0, in: lines) }
         ) ?? sourceSubtreeEnd
-        guard !(nodeID..<sourceEnd).contains(targetID) else {
-            return nil
-        }
-
         let sourceIndent = leadingIndentColumns(in: lines[nodeID])
-        guard hasSafelyIndentedListContent(
-            lines,
-            from: nodeID + 1,
-            to: sourceEnd,
-            baseIndent: sourceIndent
-        ) else {
+        guard !(nodeID..<sourceEnd).contains(targetID),
+              hasSafelyIndentedListContent(lines, from: nodeID + 1, to: sourceEnd, baseIndent: sourceIndent),
+              let insertion = resolveListMoveInsertion(
+                lines: lines, parsed: parsed, targetPosition: targetPosition,
+                targetID: targetID, placement: placement, count: count
+              ),
+              let moved = prepareMovedListLines(
+                lines, range: nodeID..<sourceEnd, delta: insertion.desiredIndent - sourceIndent,
+                sourceMarker: sourceMarker, targetMarker: insertion.targetMarker, placement: placement
+              ) else { return nil }
+
+        let removedCount = sourceEnd - nodeID
+        lines.removeSubrange(nodeID..<sourceEnd)
+        let adjustedInsertion = insertion.insertionLine > nodeID ? insertion.insertionLine - removedCount : insertion.insertionLine
+        guard adjustedInsertion >= 0, adjustedInsertion <= lines.count else { return nil }
+        lines.insert(contentsOf: moved, at: adjustedInsertion)
+        let updated = lines.joined(separator: "\n")
+        if placement == .child, !moveResultPreservesHierarchy(
+            before: parsed, after: updated, lineCount: lines.count,
+            movedRange: nodeID..<sourceEnd, insertedAt: adjustedInsertion, targetID: targetID
+        ) {
             return nil
         }
+        return .init(source: updated, movedNodeID: adjustedInsertion)
+    }
 
+    private static func resolveListMoveInsertion(
+        lines: [String], parsed: [LeafspanMindMapNode], targetPosition: Int,
+        targetID: Int, placement: LeafspanMindMapDropPlacement, count: Int
+    ) -> (insertionLine: Int, desiredIndent: Int, targetMarker: ListMarker?)? {
         let targetLine = lines[targetID]
         let targetMarker = listMarker(in: targetLine)
         let targetIsList = targetMarker != nil
         let targetIndent = leadingIndentColumns(in: targetLine)
-        let targetSubtreeEnd = subtreeEndLine(
-            at: targetPosition,
-            nodes: parsed,
-            lineCount: count
-        )
+        let targetSubtreeEnd = subtreeEndLine(at: targetPosition, nodes: parsed, lineCount: count)
         let targetEnd = targetIsList
-            ? (listItemBlockEnd(
-                at: targetPosition,
-                nodes: parsed,
-                lineCount: count,
-                lineProvider: { lineAt($0, in: lines) }
-            ) ?? targetSubtreeEnd)
+            ? (listItemBlockEnd(at: targetPosition, nodes: parsed, lineCount: count, lineProvider: { lineAt($0, in: lines) }) ?? targetSubtreeEnd)
             : targetSubtreeEnd
         let targetChildID = firstChildID(at: targetPosition, nodes: parsed)
         let targetFirstChild = targetChildID ?? targetEnd
 
-        let insertionLine: Int
-        let desiredIndent: Int
         switch placement {
         case .child:
-            if targetIsList {
-                guard hasSafelyIndentedListContent(
-                    lines,
-                    from: targetID + 1,
-                    to: targetFirstChild,
-                    baseIndent: targetIndent
-                ) else {
-                    return nil
-                }
+            if targetIsList, !hasSafelyIndentedListContent(lines, from: targetID + 1, to: targetFirstChild, baseIndent: targetIndent) {
+                return nil
             }
+            let desiredIndent: Int
             if let targetChildID, isListLine(lines[targetChildID]) {
                 // Match the existing children's actual indentation so the moved
                 // branch lands beside them instead of adopting them.
                 desiredIndent = leadingIndentColumns(in: lines[targetChildID])
             } else if targetIsList {
-                desiredIndent = listContinuationIndent(in: targetLine)
-                    ?? (targetIndent + 2)
+                desiredIndent = listContinuationIndent(in: targetLine) ?? (targetIndent + 2)
             } else {
                 desiredIndent = 0
             }
-            insertionLine = targetFirstChild
+            return (targetFirstChild, desiredIndent, targetMarker)
         case .before:
             guard targetIsList else { return nil }
-            desiredIndent = targetIndent
-            insertionLine = targetID
+            return (targetID, targetIndent, targetMarker)
         case .after:
-            guard targetIsList,
-                  hasSafelyIndentedListContent(
-                    lines,
-                    from: targetID + 1,
-                    to: targetEnd,
-                    baseIndent: targetIndent
-                  ) else {
+            guard targetIsList, hasSafelyIndentedListContent(lines, from: targetID + 1, to: targetEnd, baseIndent: targetIndent) else {
                 return nil
             }
-            desiredIndent = targetIndent
-            insertionLine = targetEnd
+            return (targetEnd, targetIndent, targetMarker)
         }
+    }
 
-        let delta = desiredIndent - sourceIndent
-        var moved = Array(lines[nodeID..<sourceEnd])
-        for index in moved.indices
-        where !moved[index].trimmingCharacters(in: .whitespaces).isEmpty {
-            guard let shifted = shiftingIndentation(
-                in: moved[index],
-                by: delta
-            ) else {
-                return nil
-            }
+    private static func prepareMovedListLines(
+        _ lines: [String], range: Range<Int>, delta: Int,
+        sourceMarker: ListMarker, targetMarker: ListMarker?, placement: LeafspanMindMapDropPlacement
+    ) -> [String]? {
+        var moved = Array(lines[range])
+        for index in moved.indices where !moved[index].trimmingCharacters(in: .whitespaces).isEmpty {
+            guard let shifted = shiftingIndentation(in: moved[index], by: delta) else { return nil }
             moved[index] = shifted
         }
-
         if let targetMarker {
-            guard let prefix = targetMarker.insertionPrefix(
-                for: sourceMarker,
-                placement: placement
-            ),
-            let rewrittenRoot = replacingListMarker(
-                in: moved[0],
-                with: prefix
-            ) else {
-                return nil
-            }
+            guard let prefix = targetMarker.insertionPrefix(for: sourceMarker, placement: placement),
+                  let rewrittenRoot = replacingListMarker(in: moved[0], with: prefix) else { return nil }
             moved[0] = rewrittenRoot
         }
-
-        let removedCount = sourceEnd - nodeID
-        lines.removeSubrange(nodeID..<sourceEnd)
-        let adjustedInsertion = insertionLine > nodeID
-            ? insertionLine - removedCount
-            : insertionLine
-        guard adjustedInsertion >= 0,
-              adjustedInsertion <= lines.count else {
-            return nil
-        }
-        lines.insert(contentsOf: moved, at: adjustedInsertion)
-        let updated = lines.joined(separator: "\n")
-        if placement == .child {
-            guard moveResultPreservesHierarchy(
-                before: parsed,
-                after: updated,
-                lineCount: lines.count,
-                movedRange: nodeID..<sourceEnd,
-                insertedAt: adjustedInsertion,
-                targetID: targetID
-            ) else {
-                return nil
-            }
-        }
-        return .init(
-            source: updated,
-            movedNodeID: adjustedInsertion
-        )
+        return moved
     }
 
     private static func moveHeadingSubtreeWithOutcome(

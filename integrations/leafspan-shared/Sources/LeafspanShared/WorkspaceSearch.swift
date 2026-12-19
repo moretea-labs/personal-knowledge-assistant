@@ -200,12 +200,65 @@ public enum LeafspanWorkspaceSearch {
         }
     }
 
+    private struct PreparedSearchQuery {
+        let terms: [String]
+        let rootPath: String
+        let canonicalRootPath: String
+        let rootPathPrefix: String
+        let rootPathPrefixLength: Int
+        let foldedRootPath: String
+        let foldedFolderPrefix: String
+        let foldedQuery: String
+        let foldedTerms: [String]
+        let fuzzyQueryTerms: [[Character]?]
+        let queryTransliteration: LeafspanSearchTransliterationKey
+        let canMatchPinyin: Bool
+        let rootTransliterationLength: Int
+    }
+
+    private struct BodyReadState {
+        var remainingBytes: Int
+        var attemptedFiles: Int = 0
+        var coverage: Coverage = Coverage()
+    }
+
     public static func search(
         entries: [LeafspanSearchEntry], root: URL, query: String,
         draftURL: URL? = nil, draft: String? = nil,
         searchBodies: Bool = true, limits: Limits = Limits(),
         cache: LeafspanWorkspaceSearchCache? = nil
     ) -> Result {
+        guard limits.results > 0, let prepared = prepareQuery(query, root: root) else {
+            return Result()
+        }
+        var state = BodyReadState(remainingBytes: max(0, limits.totalBytes))
+        var ranked: [(hit: LeafspanSearchHit, rank: Int, order: Int)] = []
+
+        for (order, entry) in entries.enumerated() {
+            if Task.isCancelled { break }
+            if let matched = evaluateEntry(
+                entry,
+                order: order,
+                prepared: prepared,
+                draftURL: draftURL,
+                draft: draft,
+                searchBodies: searchBodies,
+                limits: limits,
+                cache: cache,
+                state: &state
+            ) {
+                ranked.append(matched)
+            }
+        }
+        ranked.sort { $0.rank == $1.rank ? $0.order < $1.order : $0.rank < $1.rank }
+        state.coverage.limited = state.coverage.limited || ranked.count > limits.results
+        return Result(
+            hits: ranked.prefix(limits.results).map(\.hit),
+            coverage: state.coverage
+        )
+    }
+
+    private static func prepareQuery(_ query: String, root: URL) -> PreparedSearchQuery? {
         let rawTerms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         let terms: [String] = {
             if LeafspanChineseTokenizer.containsHan(query) {
@@ -214,16 +267,12 @@ public enum LeafspanWorkspaceSearch {
             }
             return rawTerms
         }()
-        guard !terms.isEmpty, limits.results > 0 else { return Result() }
+        guard !terms.isEmpty else { return nil }
         let rootPath = root.standardizedFileURL.path
         let canonicalRootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
         let rootPathPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        let rootPathPrefixLength = rootPathPrefix.count
         let foldedRootPath = fold(rootPath)
         let foldedFolderPrefix = foldedRootPath.hasSuffix("/") ? foldedRootPath : foldedRootPath + "/"
-        let foldedQuery = fold(query)
-        let foldedTerms = terms.map(fold)
-        let fuzzyQueryTerms = terms.map(fuzzyQueryCharacters)
         // Normalize the query once. NaturalLanguage tokenization and pinyin
         // transforms are substantially more expensive than literal path checks.
         let queryTransliteration = queryTransliterationKey(query)
@@ -231,178 +280,270 @@ public enum LeafspanWorkspaceSearch {
         let rootTransliterationLength = canMatchPinyin
             ? queryTransliterationKey(rootPath).value.count
             : 0
-        var result = Result()
-        var ranked: [(hit: LeafspanSearchHit, rank: Int, order: Int)] = []
-        var remainingBytes = max(0, limits.totalBytes)
-        var attemptedFiles = 0
+        return PreparedSearchQuery(
+            terms: terms,
+            rootPath: rootPath,
+            canonicalRootPath: canonicalRootPath,
+            rootPathPrefix: rootPathPrefix,
+            rootPathPrefixLength: rootPathPrefix.count,
+            foldedRootPath: foldedRootPath,
+            foldedFolderPrefix: foldedFolderPrefix,
+            foldedQuery: fold(query),
+            foldedTerms: terms.map(fold),
+            fuzzyQueryTerms: terms.map(fuzzyQueryCharacters),
+            queryTransliteration: queryTransliteration,
+            canMatchPinyin: canMatchPinyin,
+            rootTransliterationLength: rootTransliterationLength
+        )
+    }
 
-        for (order, entry) in entries.enumerated() {
-            if Task.isCancelled { break }
-            let item = entry.item
-            let itemPath = item.id
-            guard itemPath.hasPrefix(rootPathPrefix) else { continue }
-            let path = String(itemPath.dropFirst(rootPathPrefixLength))
-            // Quick Open already owns normalized folder/name keys for this exact
-            // workspace snapshot. Reuse them rather than case/diacritic-folding
-            // every path and filename again on each search keystroke.
-            let foldedPath: String
-            if entry.foldedFolder == foldedRootPath {
-                foldedPath = entry.foldedName
-            } else if entry.foldedFolder.hasPrefix(foldedFolderPrefix) {
-                let relativeFolder = entry.foldedFolder.dropFirst(foldedFolderPrefix.count)
-                foldedPath = relativeFolder.isEmpty
-                    ? entry.foldedName
-                    : String(relativeFolder) + "/" + entry.foldedName
-            } else {
-                foldedPath = fold(path)
-            }
-            let rawPathTerms = foldedTerms.allSatisfy { foldedPath.contains($0) }
-            var pathFuzzyTokens: [[Character]]?
-            let fuzzyPathTerms = terms.indices.allSatisfy { index in
-                guard !foldedPath.contains(foldedTerms[index]) else { return true }
-                guard let query = fuzzyQueryTerms[index] else { return false }
-                if pathFuzzyTokens == nil {
-                    pathFuzzyTokens = fuzzyTokens(in: path)
-                }
-                return fuzzyContains(pathFuzzyTokens ?? [], query: query)
-            }
-            let pathPinyinMatch = canMatchPinyin && !rawPathTerms
-                && matchesTransliteration(
-                    entry.pathTransliterationKey,
-                    query: queryTransliteration,
-                    minimumTokenStart: rootTransliterationLength
-                )
-            let nameMatch = fuzzyPathTerms || pathPinyinMatch
-            var content: String?
-            var containmentValidated = false
-            let isLeafnote = item.url.pathExtension.lowercased() == "leafnote"
-            if searchBodies, !nameMatch, (item.isMarkdown || isLeafnote) {
-                guard let itemStamp = LeafspanSearchFileAccess.fileStampIfContained(
-                    item.url, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
-                ) else { continue }
-                containmentValidated = true
-                if item.isMarkdown, item.url == draftURL, let draft {
-                    content = draft
-                } else if isLeafnote {
-                    let descriptorURL = item.url.appendingPathComponent("document.json", isDirectory: false)
-                    let descriptorPath = descriptorURL.standardizedFileURL.path
-                    if LeafspanSearchFileAccess.isDataless(descriptorURL) {
-                        result.coverage.skippedFiles += 1
-                    } else if attemptedFiles >= limits.files || remainingBytes <= 0 {
-                        result.coverage.limited = true
-                        result.coverage.skippedFiles += 1
-                    } else if let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
-                        descriptorURL, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
-                    ) {
-                        attemptedFiles += 1
-                        let budget = min(max(0, limits.bytesPerFile), remainingBytes)
-                        if let cached = cache?.cachedText(for: descriptorPath, matching: descriptorStamp),
-                           cached.bytes <= budget {
-                            remainingBytes -= cached.bytes
-                            result.coverage.readFiles += 1
-                            content = cached.text
-                        } else if let read = readLeafnoteSearchableText(descriptorURL, maxBytes: budget) {
-                            remainingBytes -= read.bytes
-                            result.coverage.readFiles += 1
-                            content = read.text
-                            cache?.store(
-                                text: read.text,
-                                bytes: read.bytes,
-                                for: descriptorPath,
-                                stamp: descriptorStamp
-                            )
-                        } else {
-                            result.coverage.skippedFiles += 1
-                        }
-                    } else {
-                        result.coverage.skippedFiles += 1
-                    }
-                } else if LeafspanSearchFileAccess.isDataless(item.url) {
-                    result.coverage.skippedFiles += 1
-                } else if attemptedFiles >= limits.files || remainingBytes <= 0 {
-                    result.coverage.limited = true
-                    result.coverage.skippedFiles += 1
-                } else {
-                    attemptedFiles += 1
-                    let budget = min(max(0, limits.bytesPerFile), remainingBytes)
-                    let itemStdPath = item.url.standardizedFileURL.path
-                    if let cached = cache?.cachedText(for: itemStdPath, matching: itemStamp),
-                       cached.bytes <= budget {
-                        remainingBytes -= cached.bytes
-                        result.coverage.readFiles += 1
-                        content = cached.text
-                    } else if let read = readLocalMarkdown(item.url, maxBytes: budget) {
-                        remainingBytes -= read.bytes
-                        result.coverage.readFiles += 1
-                        content = read.text
-                        cache?.store(
-                            text: read.text,
-                            bytes: read.bytes,
-                            for: itemStdPath,
-                            stamp: itemStamp
-                        )
-                    } else {
-                        result.coverage.skippedFiles += 1
-                    }
-                }
-            }
-            var contentTransliterationMatch: Range<String.Index>?
-            let contentMatch = content.map { body in
-                let literalMatch = foldedTerms.indices.allSatisfy { index in
-                    foldedPath.contains(foldedTerms[index]) || contains(body, terms[index])
-                }
-                guard !literalMatch else { return true }
-                contentTransliterationMatch = transliteratedMatchRange(
-                    in: body, query: queryTransliteration
-                )
-                return contentTransliterationMatch != nil
-            } ?? false
-            guard nameMatch || contentMatch else { continue }
-            if !containmentValidated,
-               LeafspanSearchFileAccess.fileStampIfContained(
-                   item.url, inRootPath: rootPath, canonicalRootPath: canonicalRootPath
-               ) == nil {
-                continue
-            }
-            let exactNameMatch = entry.foldedName.contains(foldedQuery)
-            let rawNameTerms = foldedTerms.allSatisfy { entry.foldedName.contains($0) }
-            var nameFuzzyTokens: [[Character]]?
-            let fuzzyNameTerms = terms.indices.allSatisfy { index in
-                guard !entry.foldedName.contains(foldedTerms[index]) else { return true }
-                guard let query = fuzzyQueryTerms[index] else { return false }
-                if nameFuzzyTokens == nil {
-                    nameFuzzyTokens = fuzzyTokens(in: item.name)
-                }
-                return fuzzyContains(nameFuzzyTokens ?? [], query: query)
-            }
-            let namePinyinMatch = canMatchPinyin
-                && !exactNameMatch && !rawNameTerms && !rawPathTerms
-                && matchesTransliteration(entry.nameTransliterationKey, query: queryTransliteration)
-            let rank: Int
-            if exactNameMatch { rank = 0 }
-            else if rawNameTerms { rank = 1 }
-            else if rawPathTerms { rank = 2 }
-            else if namePinyinMatch { rank = 3 }
-            else if pathPinyinMatch { rank = 4 }
-            else if fuzzyNameTerms { rank = 5 }
-            else if fuzzyPathTerms { rank = 6 }
-            else { rank = 7 }
-            let hit = LeafspanSearchHit(
-                documentId: "workspace:" + item.url.path, chunkId: nil,
-                title: item.name, uri: item.url.path, sourceType: "local",
-                snippet: content.map { body in
-                    if let contentTransliterationMatch {
-                        return excerpt(body, matching: contentTransliterationMatch)
-                    }
-                    return excerpt(body, terms: terms)
-                }, score: nil, headingPath: nil
+    private static func evaluateEntry(
+        _ entry: LeafspanSearchEntry,
+        order: Int,
+        prepared: PreparedSearchQuery,
+        draftURL: URL?,
+        draft: String?,
+        searchBodies: Bool,
+        limits: Limits,
+        cache: LeafspanWorkspaceSearchCache?,
+        state: inout BodyReadState
+    ) -> (hit: LeafspanSearchHit, rank: Int, order: Int)? {
+        let item = entry.item
+        guard item.id.hasPrefix(prepared.rootPathPrefix) else { return nil }
+        let path = String(item.id.dropFirst(prepared.rootPathPrefixLength))
+        let foldedPath = foldedRelativePath(for: entry, path: path, prepared: prepared)
+        let rawPathTerms = prepared.foldedTerms.allSatisfy { foldedPath.contains($0) }
+        let fuzzyPathTerms = matchesFuzzyTerms(in: foldedPath, rawText: path, prepared: prepared)
+        let pathPinyinMatch = prepared.canMatchPinyin && !rawPathTerms
+            && matchesTransliteration(
+                entry.pathTransliterationKey,
+                query: prepared.queryTransliteration,
+                minimumTokenStart: prepared.rootTransliterationLength
             )
-            ranked.append((hit, rank, order))
+        let nameMatch = fuzzyPathTerms || pathPinyinMatch
+        var content: String?
+        var containmentValidated = false
+        let isLeafnote = item.url.pathExtension.lowercased() == "leafnote"
+        if searchBodies, !nameMatch, (item.isMarkdown || isLeafnote) {
+            guard let itemStamp = LeafspanSearchFileAccess.fileStampIfContained(
+                item.url, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
+            ) else { return nil }
+            containmentValidated = true
+            content = loadSearchableBody(
+                for: item,
+                isLeafnote: isLeafnote,
+                itemStamp: itemStamp,
+                draftURL: draftURL,
+                draft: draft,
+                limits: limits,
+                cache: cache,
+                prepared: prepared,
+                state: &state
+            )
         }
-        ranked.sort { $0.rank == $1.rank ? $0.order < $1.order : $0.rank < $1.rank }
-        result.coverage.limited = result.coverage.limited || ranked.count > limits.results
-        result.hits = ranked.prefix(limits.results).map(\.hit)
-        return result
+        let bodyMatch = matchBodyContent(content, foldedPath: foldedPath, prepared: prepared)
+        guard nameMatch || bodyMatch.matched else { return nil }
+        if !containmentValidated,
+           LeafspanSearchFileAccess.fileStampIfContained(
+               item.url, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
+           ) == nil {
+            return nil
+        }
+        let rank = rankForMatch(
+            entry: entry,
+            rawPathTerms: rawPathTerms,
+            fuzzyPathTerms: fuzzyPathTerms,
+            pathPinyinMatch: pathPinyinMatch,
+            prepared: prepared
+        )
+        let hit = buildSearchHit(
+            item: item,
+            content: content,
+            transliterationMatch: bodyMatch.transliterationMatch,
+            terms: prepared.terms
+        )
+        return (hit, rank, order)
+    }
+
+    private static func foldedRelativePath(
+        for entry: LeafspanSearchEntry,
+        path: String,
+        prepared: PreparedSearchQuery
+    ) -> String {
+        // Quick Open already owns normalized folder/name keys for this exact
+        // workspace snapshot. Reuse them rather than case/diacritic-folding
+        // every path and filename again on each search keystroke.
+        if entry.foldedFolder == prepared.foldedRootPath {
+            return entry.foldedName
+        }
+        if entry.foldedFolder.hasPrefix(prepared.foldedFolderPrefix) {
+            let relativeFolder = entry.foldedFolder.dropFirst(prepared.foldedFolderPrefix.count)
+            return relativeFolder.isEmpty
+                ? entry.foldedName
+                : String(relativeFolder) + "/" + entry.foldedName
+        }
+        return fold(path)
+    }
+
+    private static func matchesFuzzyTerms(
+        in foldedText: String,
+        rawText: String,
+        prepared: PreparedSearchQuery
+    ) -> Bool {
+        var cachedTokens: [[Character]]?
+        return prepared.terms.indices.allSatisfy { index in
+            guard !foldedText.contains(prepared.foldedTerms[index]) else { return true }
+            guard let query = prepared.fuzzyQueryTerms[index] else { return false }
+            if cachedTokens == nil {
+                cachedTokens = fuzzyTokens(in: rawText)
+            }
+            return fuzzyContains(cachedTokens ?? [], query: query)
+        }
+    }
+
+    private static func loadSearchableBody(
+        for item: LeafspanSearchDocument,
+        isLeafnote: Bool,
+        itemStamp: LeafspanSearchFileStamp,
+        draftURL: URL?,
+        draft: String?,
+        limits: Limits,
+        cache: LeafspanWorkspaceSearchCache?,
+        prepared: PreparedSearchQuery,
+        state: inout BodyReadState
+    ) -> String? {
+        if item.isMarkdown, item.url == draftURL, let draft {
+            return draft
+        }
+        if isLeafnote {
+            let descriptorURL = item.url.appendingPathComponent("document.json", isDirectory: false)
+            if LeafspanSearchFileAccess.isDataless(descriptorURL) {
+                state.coverage.skippedFiles += 1
+                return nil
+            }
+            if state.attemptedFiles >= limits.files || state.remainingBytes <= 0 {
+                state.coverage.limited = true
+                state.coverage.skippedFiles += 1
+                return nil
+            }
+            guard let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
+                descriptorURL, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
+            ) else {
+                state.coverage.skippedFiles += 1
+                return nil
+            }
+            return readCachedOrLocalFile(
+                url: descriptorURL,
+                stamp: descriptorStamp,
+                limits: limits,
+                cache: cache,
+                state: &state,
+                reader: readLeafnoteSearchableText
+            )
+        }
+        if LeafspanSearchFileAccess.isDataless(item.url) {
+            state.coverage.skippedFiles += 1
+            return nil
+        }
+        if state.attemptedFiles >= limits.files || state.remainingBytes <= 0 {
+            state.coverage.limited = true
+            state.coverage.skippedFiles += 1
+            return nil
+        }
+        return readCachedOrLocalFile(
+            url: item.url,
+            stamp: itemStamp,
+            limits: limits,
+            cache: cache,
+            state: &state,
+            reader: readLocalMarkdown
+        )
+    }
+
+    private static func readCachedOrLocalFile(
+        url: URL,
+        stamp: LeafspanSearchFileStamp,
+        limits: Limits,
+        cache: LeafspanWorkspaceSearchCache?,
+        state: inout BodyReadState,
+        reader: (URL, Int) -> (text: String, bytes: Int)?
+    ) -> String? {
+        state.attemptedFiles += 1
+        let budget = min(max(0, limits.bytesPerFile), state.remainingBytes)
+        let stdPath = url.standardizedFileURL.path
+        if let cached = cache?.cachedText(for: stdPath, matching: stamp),
+           cached.bytes <= budget {
+            state.remainingBytes -= cached.bytes
+            state.coverage.readFiles += 1
+            return cached.text
+        }
+        if let read = reader(url, budget) {
+            state.remainingBytes -= read.bytes
+            state.coverage.readFiles += 1
+            cache?.store(text: read.text, bytes: read.bytes, for: stdPath, stamp: stamp)
+            return read.text
+        }
+        state.coverage.skippedFiles += 1
+        return nil
+    }
+
+    private static func matchBodyContent(
+        _ content: String?,
+        foldedPath: String,
+        prepared: PreparedSearchQuery
+    ) -> (matched: Bool, transliterationMatch: Range<String.Index>?) {
+        guard let body = content else { return (false, nil) }
+        let literalMatch = prepared.foldedTerms.indices.allSatisfy { index in
+            foldedPath.contains(prepared.foldedTerms[index]) || contains(body, prepared.terms[index])
+        }
+        if literalMatch { return (true, nil) }
+        let transliterationMatch = transliteratedMatchRange(
+            in: body, query: prepared.queryTransliteration
+        )
+        return (transliterationMatch != nil, transliterationMatch)
+    }
+
+    private static func rankForMatch(
+        entry: LeafspanSearchEntry,
+        rawPathTerms: Bool,
+        fuzzyPathTerms: Bool,
+        pathPinyinMatch: Bool,
+        prepared: PreparedSearchQuery
+    ) -> Int {
+        let exactNameMatch = entry.foldedName.contains(prepared.foldedQuery)
+        let rawNameTerms = prepared.foldedTerms.allSatisfy { entry.foldedName.contains($0) }
+        let fuzzyNameTerms = matchesFuzzyTerms(
+            in: entry.foldedName, rawText: entry.item.name, prepared: prepared
+        )
+        let namePinyinMatch = prepared.canMatchPinyin
+            && !exactNameMatch && !rawNameTerms && !rawPathTerms
+            && matchesTransliteration(entry.nameTransliterationKey, query: prepared.queryTransliteration)
+        if exactNameMatch { return 0 }
+        if rawNameTerms { return 1 }
+        if rawPathTerms { return 2 }
+        if namePinyinMatch { return 3 }
+        if pathPinyinMatch { return 4 }
+        if fuzzyNameTerms { return 5 }
+        if fuzzyPathTerms { return 6 }
+        return 7
+    }
+
+    private static func buildSearchHit(
+        item: LeafspanSearchDocument,
+        content: String?,
+        transliterationMatch: Range<String.Index>?,
+        terms: [String]
+    ) -> LeafspanSearchHit {
+        LeafspanSearchHit(
+            documentId: "workspace:" + item.url.path, chunkId: nil,
+            title: item.name, uri: item.url.path, sourceType: "local",
+            snippet: content.map { body in
+                if let transliterationMatch {
+                    return excerpt(body, matching: transliterationMatch)
+                }
+                return excerpt(body, terms: terms)
+            }, score: nil, headingPath: nil
+        )
     }
 
     public static func merging(local: [LeafspanSearchHit], remote: [LeafspanSearchHit]) -> [LeafspanSearchHit] {

@@ -189,24 +189,54 @@ public enum LeafspanMindMapProjection {
         )
     }
 
+    private struct ParentTitleKey: Hashable {
+        let parentID: Int?
+        let title: String
+    }
+
+    private struct TitleFingerprintKey: Hashable {
+        let title: String
+        let fingerprint: Int
+    }
+
     public static func lineIndexMap(
         from oldNodes: [LeafspanMindMapNode],
         to newNodes: [LeafspanMindMapNode]
     ) -> [Int: Int] {
         guard !oldNodes.isEmpty, !newNodes.isEmpty else { return [:] }
-
-        if oldNodes.count == newNodes.count,
-           oldNodes.enumerated().allSatisfy({ index, node in
-               node.title == newNodes[index].title
-                   && node.depth == newNodes[index].depth
-                   && node.attachedBodyFingerprint
-                       == newNodes[index].attachedBodyFingerprint
-           }) {
-            return Dictionary(uniqueKeysWithValues: zip(oldNodes, newNodes).map {
-                ($0.id, $1.id)
-            })
+        if nodesMatchInPlace(oldNodes, newNodes) {
+            return Dictionary(uniqueKeysWithValues: zip(oldNodes, newNodes).map { ($0.id, $1.id) })
         }
 
+        var result = diffBasedLineIndexMap(from: oldNodes, to: newNodes)
+        let ambiguousTitles = ambiguousNodeTitles(oldNodes: oldNodes, newNodes: newNodes)
+        guard !ambiguousTitles.isEmpty else { return result }
+
+        disambiguateLineIndexMap(
+            &result,
+            oldNodes: oldNodes,
+            newNodes: newNodes,
+            ambiguousTitles: ambiguousTitles
+        )
+        return result
+    }
+
+    private static func nodesMatchInPlace(
+        _ oldNodes: [LeafspanMindMapNode],
+        _ newNodes: [LeafspanMindMapNode]
+    ) -> Bool {
+        guard oldNodes.count == newNodes.count else { return false }
+        return oldNodes.enumerated().allSatisfy { index, node in
+            node.title == newNodes[index].title
+                && node.depth == newNodes[index].depth
+                && node.attachedBodyFingerprint == newNodes[index].attachedBodyFingerprint
+        }
+    }
+
+    private static func diffBasedLineIndexMap(
+        from oldNodes: [LeafspanMindMapNode],
+        to newNodes: [LeafspanMindMapNode]
+    ) -> [Int: Int] {
         let changes = newNodes.map(\.title)
             .difference(from: oldNodes.map(\.title))
             .inferringMoves()
@@ -233,13 +263,11 @@ public enum LeafspanMindMapProjection {
         result.reserveCapacity(oldNodes.count)
 
         for (oldPosition, node) in oldNodes.enumerated() {
-            while removedCursor < removed.count,
-                  removed[removedCursor] < oldPosition {
+            while removedCursor < removed.count, removed[removedCursor] < oldPosition {
                 removedCursor += 1
             }
             let afterRemovals = oldPosition - removedCursor
-            while insertedCursor < inserted.count,
-                  inserted[insertedCursor] <= afterRemovals + insertedCursor {
+            while insertedCursor < inserted.count, inserted[insertedCursor] <= afterRemovals + insertedCursor {
                 insertedCursor += 1
             }
             let shiftedPosition = afterRemovals + insertedCursor
@@ -257,70 +285,60 @@ public enum LeafspanMindMapProjection {
             guard newNodes.indices.contains(newPosition) else { continue }
             result[node.id] = newNodes[newPosition].id
         }
+        return result
+    }
 
-        let oldTitleCounts = Dictionary(grouping: oldNodes, by: \.title)
-            .mapValues(\.count)
-        let newTitleCounts = Dictionary(grouping: newNodes, by: \.title)
-            .mapValues(\.count)
-        let ambiguousTitles = Set(
-            oldTitleCounts.compactMap { $0.value > 1 ? $0.key : nil }
-        ).union(
-            newTitleCounts.compactMap { $0.value > 1 ? $0.key : nil }
-        )
-        guard !ambiguousTitles.isEmpty else { return result }
+    private static func ambiguousNodeTitles(
+        oldNodes: [LeafspanMindMapNode],
+        newNodes: [LeafspanMindMapNode]
+    ) -> Set<String> {
+        let oldTitleCounts = Dictionary(grouping: oldNodes, by: \.title).mapValues(\.count)
+        let newTitleCounts = Dictionary(grouping: newNodes, by: \.title).mapValues(\.count)
+        return Set(oldTitleCounts.compactMap { $0.value > 1 ? $0.key : nil })
+            .union(newTitleCounts.compactMap { $0.value > 1 ? $0.key : nil })
+    }
 
-        struct ParentTitleKey: Hashable {
-            let parentID: Int?
-            let title: String
+    private static func siblingGroups(
+        _ nodes: [LeafspanMindMapNode],
+        parents: [Int: Int]
+    ) -> [ParentTitleKey: [LeafspanMindMapNode]] {
+        Dictionary(grouping: nodes) {
+            ParentTitleKey(parentID: parents[$0.id], title: $0.title)
         }
-        struct TitleFingerprintKey: Hashable {
-            let title: String
-            let fingerprint: Int
-        }
+    }
 
-        func siblingGroups(
-            _ nodes: [LeafspanMindMapNode],
-            parents: [Int: Int]
-        ) -> [ParentTitleKey: [LeafspanMindMapNode]] {
-            Dictionary(grouping: nodes) {
-                ParentTitleKey(parentID: parents[$0.id], title: $0.title)
-            }
+    private static func subtreeFingerprints(for nodes: [LeafspanMindMapNode]) -> [Int: Int] {
+        let children = childrenByID(in: nodes)
+        var fingerprints: [Int: Int] = [:]
+        fingerprints.reserveCapacity(nodes.count)
+        for node in nodes.reversed() {
+            let childFingerprints = (children[node.id] ?? [])
+                .compactMap { fingerprints[$0] }
+                .sorted()
+            var hasher = Hasher()
+            hasher.combine(node.title)
+            hasher.combine(node.attachedBodyFingerprint)
+            hasher.combine(childFingerprints.count)
+            for child in childFingerprints { hasher.combine(child) }
+            fingerprints[node.id] = hasher.finalize()
         }
+        return fingerprints
+    }
 
+    private static func disambiguateLineIndexMap(
+        _ result: inout [Int: Int],
+        oldNodes: [LeafspanMindMapNode],
+        newNodes: [LeafspanMindMapNode],
+        ambiguousTitles: Set<String>
+    ) {
         let oldParents = parentByID(in: oldNodes)
         let newParents = parentByID(in: newNodes)
-        let ambiguousOldIDs = Set(
-            oldNodes.filter { ambiguousTitles.contains($0.title) }.map(\.id)
-        )
-        let ambiguousNewIDs = Set(
-            newNodes.filter { ambiguousTitles.contains($0.title) }.map(\.id)
-        )
-        let invalidatedMappings = result.compactMap { oldID, newID in
-            ambiguousOldIDs.contains(oldID) || ambiguousNewIDs.contains(newID)
-                ? oldID : nil
-        }
-        for oldID in invalidatedMappings {
+        let ambiguousOldIDs = Set(oldNodes.filter { ambiguousTitles.contains($0.title) }.map(\.id))
+        let ambiguousNewIDs = Set(newNodes.filter { ambiguousTitles.contains($0.title) }.map(\.id))
+        for oldID in result.compactMap({ oldID, newID in
+            ambiguousOldIDs.contains(oldID) || ambiguousNewIDs.contains(newID) ? oldID : nil
+        }) {
             result.removeValue(forKey: oldID)
-        }
-
-        func subtreeFingerprints(
-            for nodes: [LeafspanMindMapNode]
-        ) -> [Int: Int] {
-            let children = childrenByID(in: nodes)
-            var fingerprints: [Int: Int] = [:]
-            fingerprints.reserveCapacity(nodes.count)
-            for node in nodes.reversed() {
-                let childFingerprints = (children[node.id] ?? [])
-                    .compactMap { fingerprints[$0] }
-                    .sorted()
-                var hasher = Hasher()
-                hasher.combine(node.title)
-                hasher.combine(node.attachedBodyFingerprint)
-                hasher.combine(childFingerprints.count)
-                for child in childFingerprints { hasher.combine(child) }
-                fingerprints[node.id] = hasher.finalize()
-            }
-            return fingerprints
         }
 
         let oldGroups = siblingGroups(oldNodes, parents: oldParents)
@@ -329,66 +347,93 @@ public enum LeafspanMindMapProjection {
         let newFingerprints = subtreeFingerprints(for: newNodes)
         var mappedNewIDs = Set(result.values)
 
-        func mapWithinParentGroups() {
-            for oldNode in oldNodes
-            where ambiguousTitles.contains(oldNode.title)
-                && result[oldNode.id] == nil {
-                let oldParentID = oldParents[oldNode.id]
-                let newParentID = oldParentID.flatMap { result[$0] }
-                if oldParentID != nil && newParentID == nil { continue }
+        mapAmbiguousWithinParentGroups(
+            result: &result,
+            mappedNewIDs: &mappedNewIDs,
+            oldNodes: oldNodes,
+            ambiguousTitles: ambiguousTitles,
+            oldParents: oldParents,
+            oldGroups: oldGroups,
+            newGroups: newGroups,
+            oldFingerprints: oldFingerprints,
+            newFingerprints: newFingerprints
+        )
+        mapAmbiguousByUniqueFingerprint(
+            result: &result,
+            mappedNewIDs: &mappedNewIDs,
+            oldNodes: oldNodes,
+            newNodes: newNodes,
+            ambiguousTitles: ambiguousTitles,
+            oldFingerprints: oldFingerprints,
+            newFingerprints: newFingerprints
+        )
+        mapAmbiguousWithinParentGroups(
+            result: &result,
+            mappedNewIDs: &mappedNewIDs,
+            oldNodes: oldNodes,
+            ambiguousTitles: ambiguousTitles,
+            oldParents: oldParents,
+            oldGroups: oldGroups,
+            newGroups: newGroups,
+            oldFingerprints: oldFingerprints,
+            newFingerprints: newFingerprints
+        )
+    }
 
-                let oldSiblings = oldGroups[
-                    ParentTitleKey(parentID: oldParentID, title: oldNode.title)
-                ] ?? []
-                let newSiblings = newGroups[
-                    ParentTitleKey(parentID: newParentID, title: oldNode.title)
-                ] ?? []
-                guard oldSiblings.count == newSiblings.count,
-                      let occurrence = oldSiblings.firstIndex(
-                        where: { $0.id == oldNode.id }
-                      ),
-                      newSiblings.indices.contains(occurrence) else {
-                    continue
-                }
+    private static func mapAmbiguousWithinParentGroups(
+        result: inout [Int: Int],
+        mappedNewIDs: inout Set<Int>,
+        oldNodes: [LeafspanMindMapNode],
+        ambiguousTitles: Set<String>,
+        oldParents: [Int: Int],
+        oldGroups: [ParentTitleKey: [LeafspanMindMapNode]],
+        newGroups: [ParentTitleKey: [LeafspanMindMapNode]],
+        oldFingerprints: [Int: Int],
+        newFingerprints: [Int: Int]
+    ) {
+        for oldNode in oldNodes where ambiguousTitles.contains(oldNode.title) && result[oldNode.id] == nil {
+            let oldParentID = oldParents[oldNode.id]
+            let newParentID = oldParentID.flatMap { result[$0] }
+            if oldParentID != nil && newParentID == nil { continue }
 
-                let fingerprint = oldFingerprints[oldNode.id]
-                let oldMatches = oldSiblings.filter {
-                    oldFingerprints[$0.id] == fingerprint
-                }
-                let newMatches = newSiblings.filter {
-                    newFingerprints[$0.id] == fingerprint
-                }
-                let newID = oldMatches.count == 1 && newMatches.count == 1
-                    ? newMatches[0].id
-                    : newSiblings[occurrence].id
-                guard !mappedNewIDs.contains(newID) else { continue }
-                result[oldNode.id] = newID
-                mappedNewIDs.insert(newID)
+            let oldSiblings = oldGroups[ParentTitleKey(parentID: oldParentID, title: oldNode.title)] ?? []
+            let newSiblings = newGroups[ParentTitleKey(parentID: newParentID, title: oldNode.title)] ?? []
+            guard oldSiblings.count == newSiblings.count,
+                  let occurrence = oldSiblings.firstIndex(where: { $0.id == oldNode.id }),
+                  newSiblings.indices.contains(occurrence) else {
+                continue
             }
+
+            let fingerprint = oldFingerprints[oldNode.id]
+            let oldMatches = oldSiblings.filter { oldFingerprints[$0.id] == fingerprint }
+            let newMatches = newSiblings.filter { newFingerprints[$0.id] == fingerprint }
+            let newID = oldMatches.count == 1 && newMatches.count == 1
+                ? newMatches[0].id
+                : newSiblings[occurrence].id
+            guard !mappedNewIDs.contains(newID) else { continue }
+            result[oldNode.id] = newID
+            mappedNewIDs.insert(newID)
         }
+    }
 
-        mapWithinParentGroups()
-
+    private static func mapAmbiguousByUniqueFingerprint(
+        result: inout [Int: Int],
+        mappedNewIDs: inout Set<Int>,
+        oldNodes: [LeafspanMindMapNode],
+        newNodes: [LeafspanMindMapNode],
+        ambiguousTitles: Set<String>,
+        oldFingerprints: [Int: Int],
+        newFingerprints: [Int: Int]
+    ) {
         let oldFingerprintGroups = Dictionary(grouping: oldNodes) {
-            TitleFingerprintKey(
-                title: $0.title,
-                fingerprint: oldFingerprints[$0.id] ?? 0
-            )
+            TitleFingerprintKey(title: $0.title, fingerprint: oldFingerprints[$0.id] ?? 0)
         }
         let newFingerprintGroups = Dictionary(grouping: newNodes) {
-            TitleFingerprintKey(
-                title: $0.title,
-                fingerprint: newFingerprints[$0.id] ?? 0
-            )
+            TitleFingerprintKey(title: $0.title, fingerprint: newFingerprints[$0.id] ?? 0)
         }
-        for oldNode in oldNodes
-        where ambiguousTitles.contains(oldNode.title)
-            && result[oldNode.id] == nil {
+        for oldNode in oldNodes where ambiguousTitles.contains(oldNode.title) && result[oldNode.id] == nil {
             guard let fingerprint = oldFingerprints[oldNode.id] else { continue }
-            let key = TitleFingerprintKey(
-                title: oldNode.title,
-                fingerprint: fingerprint
-            )
+            let key = TitleFingerprintKey(title: oldNode.title, fingerprint: fingerprint)
             let oldMatches = oldFingerprintGroups[key] ?? []
             let newMatches = newFingerprintGroups[key] ?? []
             guard oldMatches.count == 1,
@@ -400,9 +445,6 @@ public enum LeafspanMindMapProjection {
             result[oldNode.id] = newNode.id
             mappedNewIDs.insert(newNode.id)
         }
-
-        mapWithinParentGroups()
-        return result
     }
 
     private struct MarkdownFence {

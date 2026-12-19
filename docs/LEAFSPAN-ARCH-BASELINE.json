@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "git_revision": "29decc251a1e2605cb143854d01c648d3cff3942",
+  "git_revision": "43c2c80ad1b71054f777924a5c2ac5dfc51e123b",
   "exceptions": [
     {
       "key": "import::integrations/leafspan-shared/Sources/LeafspanShared/PDFAnnotationInterop.swift::AppKit",
@@ -48,7 +48,7 @@
   "module_summary": {
     "LeafspanShared": {
       "files": 75,
-      "code_lines": 25889
+      "code_lines": 25997
     },
     "PKSNotes": {
       "files": 106,
@@ -67,7 +67,7 @@
     "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift": {
       "module": "LeafspanShared",
       "kind": "source",
-      "code_lines": 1476,
+      "code_lines": 1414,
       "limit": 1000
     },
     "integrations/pks-notes-ipad/Sources/IPadHandwrittenNoteView.swift": {
@@ -173,7 +173,7 @@
     "LeafspanShared::LeafspanMindMapEditing": {
       "module": "LeafspanShared",
       "type": "LeafspanMindMapEditing",
-      "code_lines": 1475,
+      "code_lines": 1413,
       "files": [
         "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift"
       ],
@@ -283,27 +283,6 @@
     }
   },
   "method_violations": {
-    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapCore.swift::LeafspanMindMapProjection.lineIndexMap": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindMapCore.swift",
-      "method": "LeafspanMindMapProjection.lineIndexMap",
-      "code_lines": 196,
-      "complexity": 43
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift::LeafspanMindMapEditing.moveListSubtreeWithOutcome": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/MindMapEditing.swift",
-      "method": "LeafspanMindMapEditing.moveListSubtreeWithOutcome",
-      "code_lines": 159,
-      "complexity": 27
-    },
-    "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift::LeafspanWorkspaceSearch.search": {
-      "module": "LeafspanShared",
-      "path": "integrations/leafspan-shared/Sources/LeafspanShared/WorkspaceSearch.swift",
-      "method": "LeafspanWorkspaceSearch.search",
-      "code_lines": 198,
-      "complexity": 59
-    },
     "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift::LucideIcon.fromSystemName": {
       "module": "PKSNotes",
       "path": "integrations/pks-notes-macos/Sources/PKSNotes/DesignSystem/LucideIcon.swift",
