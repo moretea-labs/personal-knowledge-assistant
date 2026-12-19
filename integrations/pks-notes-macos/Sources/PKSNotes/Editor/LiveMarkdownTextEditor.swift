@@ -2,6 +2,17 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
+struct LiveMarkdownJumpRequest: Equatable {
+    let utf16Offset: Int
+    let sequence: UInt64
+}
+
+private struct LiveMarkdownSegmentFocus: Equatable {
+    let stableID: String
+    let localOffset: Int
+    let sequence: UInt64
+}
+
 struct LiveMarkdownTextEditor: View {
     @Binding var text: String
     let theme: NotesTheme
@@ -13,10 +24,12 @@ struct LiveMarkdownTextEditor: View {
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
+    var jumpRequest: LiveMarkdownJumpRequest? = nil
 
     @AppStorage(AppLanguage.defaultsKey) private var languageRaw = AppLanguage.system.rawValue
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var pendingSegmentFocus: LiveMarkdownSegmentFocus?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
     @State private var editingBlockIDs: Set<String> = []
     @State private var editingTable: LeafspanLiveMarkdownTable?
@@ -81,6 +94,10 @@ struct LiveMarkdownTextEditor: View {
         }
         .onAppear { refreshRichBlocks() }
         .onChange(of: text) { _, _ in refreshRichBlocks() }
+        .onChange(of: jumpRequest) { _, req in
+            guard let req, cachedRichBlocks.isEmpty else { return }
+            requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: 0)
+        }
         .sheet(
             isPresented: Binding(
                 get: { editingTable != nil },
@@ -106,68 +123,90 @@ struct LiveMarkdownTextEditor: View {
         let segments = MacLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
         let referenceDefinitions = LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: text)
         let ns = text as NSString
-        return ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(segments.enumerated()), id: \.offset) { ordinal, segment in
-                    let stableID = MacLiveDocumentSegment.stableID(for: segment, ordinal: ordinal)
-                    Group {
-                        switch segment {
-                        case .text(_, let range, let slice):
-                            LiveMarkdownInlineNSTextViewRepresentable(
-                                text: Binding(
-                                    get: { slice },
-                                    set: { newSlice in
-                                        spliceSegment(range, with: newSlice)
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: true) {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { ordinal, segment in
+                        let stableID = MacLiveDocumentSegment.stableID(for: segment, ordinal: ordinal)
+                        Group {
+                            switch segment {
+                            case .text(_, let range, let slice):
+                                let segmentFocus = (pendingSegmentFocus?.stableID == stableID) ? pendingSegmentFocus : nil
+                                LiveMarkdownInlineNSTextViewRepresentable(
+                                    text: Binding(
+                                        get: { slice },
+                                        set: { newSlice in
+                                            spliceSegment(range, with: newSlice)
+                                        }
+                                    ),
+                                    theme: theme,
+                                    fontSize: fontSize,
+                                    lineSpacing: lineSpacing,
+                                    isChinese: isChinese,
+                                    externalReferenceDefinitions: referenceDefinitions,
+                                    pendingFocus: segmentFocus,
+                                    onOpenLink: onOpenLink,
+                                    onResolveDroppedFileURLs: onResolveDroppedFileURLs
+                                )
+                            case .rich(let block):
+                                let safeLoc = min(max(0, block.range.location), ns.length)
+                                let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
+                                let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
+                                MacLiveInlineRichBlockCard(
+                                    block: block,
+                                    rawSource: rawSlice,
+                                    isEditingSource: editingBlockIDs.contains(block.id),
+                                    theme: theme,
+                                    isChinese: isChinese,
+                                    workspaceRoot: workspaceRoot,
+                                    currentNoteURL: currentNoteURL,
+                                    onToggleEditSource: {
+                                        if editingBlockIDs.contains(block.id) {
+                                            editingBlockIDs.remove(block.id)
+                                        } else {
+                                            editingBlockIDs.insert(block.id)
+                                        }
+                                    },
+                                    onUpdateSource: { updatedBlockSource in
+                                        spliceSegment(block.range, with: updatedBlockSource)
+                                        let updatedBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
+                                        cachedRichBlocks = updatedBlocks
+                                        editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+                                            editingBlockIDs,
+                                            editedBlock: block,
+                                            updatedBlocks: updatedBlocks
+                                        )
+                                    },
+                                    onEditTable: { table in
+                                        editingTable = table
                                     }
-                                ),
-                                theme: theme,
-                                fontSize: fontSize,
-                                lineSpacing: lineSpacing,
-                                isChinese: isChinese,
-                                externalReferenceDefinitions: referenceDefinitions,
-                                onOpenLink: onOpenLink,
-                                onResolveDroppedFileURLs: onResolveDroppedFileURLs
-                            )
-                        case .rich(let block):
-                            let safeLoc = min(max(0, block.range.location), ns.length)
-                            let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
-                            let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
-                            MacLiveInlineRichBlockCard(
-                                block: block,
-                                rawSource: rawSlice,
-                                isEditingSource: editingBlockIDs.contains(block.id),
-                                theme: theme,
-                                isChinese: isChinese,
-                                workspaceRoot: workspaceRoot,
-                                currentNoteURL: currentNoteURL,
-                                onToggleEditSource: {
-                                    if editingBlockIDs.contains(block.id) {
-                                        editingBlockIDs.remove(block.id)
-                                    } else {
-                                        editingBlockIDs.insert(block.id)
-                                    }
-                                },
-                                onUpdateSource: { updatedBlockSource in
-                                    spliceSegment(block.range, with: updatedBlockSource)
-                                    let updatedBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
-                                    cachedRichBlocks = updatedBlocks
-                                    editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                                        editingBlockIDs,
-                                        editedBlock: block,
-                                        updatedBlocks: updatedBlocks
-                                    )
-                                },
-                                onEditTable: { table in
-                                    editingTable = table
-                                }
-                            )
+                                )
+                            }
                         }
+                        .id(stableID)
                     }
-                    .id(stableID)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 32)
+            }
+            .onChange(of: jumpRequest) { _, req in
+                guard let req,
+                      let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else {
+                    return
+                }
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(target.stableID, anchor: .top)
+                }
+                if let localOffset = target.localOffset {
+                    pendingSegmentFocus = LiveMarkdownSegmentFocus(
+                        stableID: target.stableID,
+                        localOffset: localOffset,
+                        sequence: req.sequence
+                    )
+                } else {
+                    pendingSegmentFocus = nil
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 32)
         }
     }
 }
@@ -228,6 +267,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     let lineSpacing: CGFloat
     let isChinese: Bool
     let externalReferenceDefinitions: [String: String]
+    var pendingFocus: LiveMarkdownSegmentFocus? = nil
     let onOpenLink: ((URL) -> Bool)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
 
@@ -264,6 +304,9 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         textView.string = text
         context.coordinator.textView = textView
         context.coordinator.applyInitialStyling(textView)
+        if let pendingFocus {
+            context.coordinator.applyPendingFocusIfNeeded(pendingFocus, in: textView)
+        }
         return textView
     }
 
@@ -282,6 +325,10 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             textView.invalidateIntrinsicContentSize()
         } else if !textView.hasMarkedText() {
             context.coordinator.restyleIfThemeChanged(textView)
+        }
+
+        if let pendingFocus {
+            context.coordinator.applyPendingFocusIfNeeded(pendingFocus, in: textView)
         }
     }
 
@@ -309,9 +356,36 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         private var lastStyledLength: Int = -1
         private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
         private var lastStyledIsFocused: Bool = false
+        private var lastAppliedJumpSequence: UInt64 = 0
 
         init(parent: LiveMarkdownInlineNSTextViewRepresentable) {
             self.parent = parent
+        }
+
+        func applyPendingFocusIfNeeded(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {
+            guard focus.sequence != lastAppliedJumpSequence else { return }
+            lastAppliedJumpSequence = focus.sequence
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView else { return }
+                let maxLen = (textView.string as NSString).length
+                let safeLoc = min(max(0, focus.localOffset), maxLen)
+                let targetRange = NSRange(location: safeLoc, length: 0)
+                textView.window?.makeFirstResponder(textView)
+                textView.setSelectedRange(targetRange)
+                if let layoutManager = textView.layoutManager,
+                   let textContainer = textView.textContainer {
+                    layoutManager.ensureLayout(for: textContainer)
+                    let glyphRange = layoutManager.glyphRange(forCharacterRange: targetRange, actualCharacterRange: nil)
+                    var rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
+                    rect.origin.x += textView.textContainerOrigin.x
+                    rect.origin.y += textView.textContainerOrigin.y
+                    rect.size.height = max(rect.size.height, 40)
+                    textView.scrollToVisible(rect.insetBy(dx: 0, dy: -28))
+                } else {
+                    textView.scrollRangeToVisible(targetRange)
+                }
+                self.restyle(textView)
+            }
         }
 
         func applyInitialStyling(_ textView: LiveMarkdownNSTextView) {
@@ -742,6 +816,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
     let onConfigureTextView: (NSTextView, NSScrollView) -> Void
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
+    var jumpRequest: LiveMarkdownJumpRequest? = nil
 
     private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
     private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
@@ -758,7 +833,8 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 onConfigureTextView: onConfigureTextView,
                 onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
                 workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL
+                currentNoteURL: currentNoteURL,
+                jumpRequest: jumpRequest
             )
         } else {
             TextEditor(text: $text)

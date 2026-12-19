@@ -121,4 +121,84 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         let linkBracketRange = ns.range(of: "[Migration Guide]")
         XCTAssertEqual(storage.attribute(.foregroundColor, at: linkBracketRange.location, effectiveRange: nil) as? NSColor, .clear)
     }
+
+    func testInlineCodeUsesCustomPillAttributeWithoutSmearingInterveningText() {
+        let source = "5. **Batch JDBC 能力**：Boot 4 需要区分 `spring-boot-starter-batch` 与 `spring-boot-starter-batch-jdbc`。如果需要持久化 JobRepository，不能只靠 `spring-boot-starter-jdbc` 和 DataSource 推断。"
+        let storage = NSTextStorage(string: source)
+        let theme = LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+
+        let ns = source as NSString
+        let firstCode = ns.range(of: "spring-boot-starter-batch")
+        XCTAssertNotNil(storage.attribute(.leafspanInlineCodeBackground, at: firstCode.location, effectiveRange: nil))
+        XCTAssertNil(storage.attribute(.backgroundColor, at: firstCode.location, effectiveRange: nil))
+
+        let plainMiddle = ns.range(of: "JobRepository")
+        XCTAssertNil(storage.attribute(.leafspanInlineCodeBackground, at: plainMiddle.location, effectiveRange: nil))
+        XCTAssertNil(storage.attribute(.backgroundColor, at: plainMiddle.location, effectiveRange: nil))
+    }
+
+    func testInlineTableFormatterRendersBoldCodeAndProportionalColumnWidths() {
+        let attributed = MacLiveInlineTableFormatter.attributedCell(
+            "**需要调整版本**，使用 `spring-boot-starter-batch-jdbc`",
+            isHeader: false,
+            theme: .paper
+        )
+        let plain = String(attributed.characters)
+        XCTAssertFalse(plain.contains("**"))
+        XCTAssertFalse(plain.contains("`"))
+        XCTAssertTrue(plain.contains("需要调整版本"))
+        XCTAssertTrue(plain.contains("spring-boot-starter-batch-jdbc"))
+
+        let weights = MacLiveInlineTableFormatter.columnWeights(
+            headers: ["#", "项目", "截图现状", "结论"],
+            rows: [
+                ["1", "Java 版本", "`maven.compiler.release=21`", "**符合要求**，Spring Boot 4 支持 Java 21"],
+                ["5", "Batch", "`spring-boot-starter-batch`", "**不能证明 Batch metadata 使用 JDBC**，需补 starter"]
+            ]
+        )
+        XCTAssertEqual(weights.count, 4)
+        XCTAssertLessThan(weights[0], 0.12)
+        XCTAssertGreaterThan(weights[3], weights[0] * 3)
+    }
+
+    func testSegmentedTargetSegmentResolvesHeadingOffsetsAcrossRichBlocks() {
+        let source = """
+        # 顶层标题
+
+        | # | 结论 |
+        |---|---|
+        | 1 | 正常 |
+
+        ## 固定判断顺序
+
+        1. 先看版本
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(source)
+        let segments = MacLiveDocumentSegment.split(text: source, richBlocks: doc.richBlocks)
+        let headingOffset = (source as NSString).range(of: "## 固定判断顺序").location
+
+        let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: headingOffset, in: segments)
+        XCTAssertNotNil(target)
+        XCTAssertEqual(target?.stableID, "mac-text-seg-2")
+        XCTAssertNotNil(target?.localOffset)
+    }
 }

@@ -68,6 +68,44 @@ enum MacLiveDocumentSegment: Identifiable, Equatable {
 
         return segments
     }
+
+    /// Resolves a document UTF-16 offset to the owning segment's stable SwiftUI ID
+    /// and local UTF-16 offset (non-nil for `.text` segments).
+    static func targetSegment(
+        forUTF16Offset offset: Int,
+        in segments: [MacLiveDocumentSegment]
+    ) -> (stableID: String, localOffset: Int?)? {
+        guard !segments.isEmpty else { return nil }
+        let clamped = max(0, offset)
+        var fallback: (stableID: String, localOffset: Int?)?
+
+        for (ordinal, segment) in segments.enumerated() {
+            let sid = stableID(for: segment, ordinal: ordinal)
+            switch segment {
+            case .text(_, let range, _):
+                if clamped >= range.location && clamped <= NSMaxRange(range) {
+                    return (sid, clamped - range.location)
+                }
+                if clamped >= range.location {
+                    fallback = (sid, range.length)
+                }
+            case .rich(let block):
+                if clamped >= block.range.location && clamped < NSMaxRange(block.range) {
+                    return (sid, nil)
+                }
+                if clamped >= block.range.location {
+                    fallback = (sid, nil)
+                }
+            }
+        }
+
+        if let fallback { return fallback }
+        let firstID = stableID(for: segments[0], ordinal: 0)
+        if case .text = segments[0] {
+            return (firstID, 0)
+        }
+        return (firstID, nil)
+    }
 }
 
 /// Renders a rich Markdown block (Mermaid diagram, GFM table, LaTeX math, inline image,
@@ -274,6 +312,125 @@ struct MacLiveInlineRichBlockCard: View {
     }
 }
 
+enum MacLiveInlineTableFormatter {
+    /// Renders inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[link](url)`) inside GFM table cells.
+    static func attributedCell(_ raw: String, isHeader: Bool, theme: NotesTheme) -> AttributedString {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return AttributedString("") }
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: true,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        var result = (try? AttributedString(markdown: trimmed, options: options))
+            ?? AttributedString(LeafspanLiveMarkdownTable.displayCellText(trimmed))
+        for run in result.runs {
+            let range = run.range
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                result[range].font = .system(size: 12, weight: isHeader ? .semibold : .regular, design: .monospaced)
+                result[range].backgroundColor = theme.codeBackground.opacity(0.95)
+            }
+            if run.link != nil {
+                result[range].foregroundColor = theme.linkColor
+                result[range].underlineStyle = .single
+            }
+        }
+        return result
+    }
+
+    /// Computes proportional column weights based on visual character lengths so narrow
+    /// index columns (e.g. `#`, `1`..`6`) stay compact and prose columns get generous width.
+    static func columnWeights(headers: [String], rows: [[String]]) -> [CGFloat] {
+        let colCount = headers.count
+        guard colCount > 0 else { return [] }
+        var rawWeights: [CGFloat] = []
+        rawWeights.reserveCapacity(colCount)
+        for col in 0..<colCount {
+            var maxVisual = visualLength(of: headers[col])
+            for row in rows where row.indices.contains(col) {
+                maxVisual = max(maxVisual, visualLength(of: row[col]))
+            }
+            if maxVisual <= 4.5 {
+                rawWeights.append(max(2.6, maxVisual))
+            } else {
+                rawWeights.append(min(max(maxVisual, 8.0), 42.0))
+            }
+        }
+        let total = max(1.0, rawWeights.reduce(0, +))
+        return rawWeights.map { $0 / total }
+    }
+
+    static func columnWidths(for availableWidth: CGFloat, weights: [CGFloat], spacing: CGFloat = 14, horizontalPadding: CGFloat = 24) -> [CGFloat] {
+        let colCount = weights.count
+        guard colCount > 0 else { return [] }
+        let inner = max(CGFloat(colCount) * 44, availableWidth - horizontalPadding - CGFloat(max(0, colCount - 1)) * spacing)
+        var widths = weights.map { w -> CGFloat in
+            let floorWidth: CGFloat = w < 0.08 ? 32 : 72
+            return max(floorWidth, inner * w)
+        }
+        let sum = widths.reduce(0, +)
+        if sum > inner, sum > 0 {
+            let scale = inner / sum
+            widths = widths.map { $0 * scale }
+        }
+        return widths
+    }
+
+    private static func visualLength(of raw: String) -> CGFloat {
+        let plain = LeafspanLiveMarkdownTable.displayCellText(raw)
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .replacingOccurrences(of: "~~", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var score: CGFloat = 0
+        for scalar in plain.unicodeScalars {
+            score += scalar.isASCII ? 1.0 : 1.75
+        }
+        return score
+    }
+}
+
+private struct ProportionalTableRowLayout: Layout {
+    let weights: [CGFloat]
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let totalWidth = max(120, proposal.width ?? 560)
+        let widths = MacLiveInlineTableFormatter.columnWidths(
+            for: totalWidth,
+            weights: weights,
+            spacing: spacing,
+            horizontalPadding: 0
+        )
+        var maxHeight: CGFloat = 0
+        for (idx, subview) in subviews.enumerated() {
+            let colW = widths.indices.contains(idx) ? widths[idx] : 72
+            let size = subview.sizeThatFits(ProposedViewSize(width: colW, height: nil))
+            maxHeight = max(maxHeight, size.height)
+        }
+        return CGSize(width: totalWidth, height: maxHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = MacLiveInlineTableFormatter.columnWidths(
+            for: bounds.width,
+            weights: weights,
+            spacing: spacing,
+            horizontalPadding: 0
+        )
+        var x = bounds.minX
+        for (idx, subview) in subviews.enumerated() {
+            let colW = widths.indices.contains(idx) ? widths[idx] : 72
+            subview.place(
+                at: CGPoint(x: x, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: colW, height: bounds.height)
+            )
+            x += colW + spacing
+        }
+    }
+}
+
 private struct MacLiveInlineTableView: View {
     let table: LeafspanLiveMarkdownTable
     let theme: NotesTheme
@@ -296,6 +453,10 @@ private struct MacLiveInlineTableView: View {
         }
     }
 
+    private var columnWeights: [CGFloat] {
+        MacLiveInlineTableFormatter.columnWeights(headers: table.headers, rows: table.rows)
+    }
+
     var body: some View {
         if table.headers.count <= 6 {
             tableContent
@@ -309,15 +470,16 @@ private struct MacLiveInlineTableView: View {
     }
 
     private var tableContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 14) {
+        let weights = columnWeights
+        return VStack(alignment: .leading, spacing: 0) {
+            ProportionalTableRowLayout(weights: weights, spacing: 14) {
                 ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, header in
-                    Text(LeafspanLiveMarkdownTable.displayCellText(header))
+                    Text(MacLiveInlineTableFormatter.attributedCell(header, isHeader: true, theme: theme))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(theme.ink)
                         .multilineTextAlignment(textAlignment(for: colIdx))
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(minWidth: 80, maxWidth: .infinity, alignment: alignment(for: colIdx))
+                        .frame(maxWidth: .infinity, alignment: alignment(for: colIdx))
                 }
             }
             .padding(.horizontal, 12)
@@ -327,15 +489,15 @@ private struct MacLiveInlineTableView: View {
             Divider()
 
             ForEach(Array(table.rows.enumerated()), id: \.offset) { rowIdx, row in
-                HStack(alignment: .top, spacing: 14) {
+                ProportionalTableRowLayout(weights: weights, spacing: 14) {
                     ForEach(Array(table.headers.enumerated()), id: \.offset) { colIdx, _ in
                         let cell = row.indices.contains(colIdx) ? row[colIdx] : ""
-                        Text(LeafspanLiveMarkdownTable.displayCellText(cell))
+                        Text(MacLiveInlineTableFormatter.attributedCell(cell, isHeader: false, theme: theme))
                             .font(.system(size: 13))
                             .foregroundStyle(theme.ink.opacity(0.88))
                             .multilineTextAlignment(textAlignment(for: colIdx))
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(minWidth: 80, maxWidth: .infinity, alignment: alignment(for: colIdx))
+                            .frame(maxWidth: .infinity, alignment: alignment(for: colIdx))
                     }
                 }
                 .padding(.horizontal, 12)

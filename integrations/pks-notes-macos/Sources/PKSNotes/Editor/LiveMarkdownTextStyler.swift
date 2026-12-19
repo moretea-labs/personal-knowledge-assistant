@@ -3,6 +3,7 @@ import LeafspanShared
 
 extension NSAttributedString.Key {
     static let leafspanCodeBlockBackground = NSAttributedString.Key("leafspan.liveMarkdown.codeBlockBackground")
+    static let leafspanInlineCodeBackground = NSAttributedString.Key("leafspan.liveMarkdown.inlineCodeBackground")
     static let leafspanBulletMarker = NSAttributedString.Key("leafspan.liveMarkdown.bulletMarker")
     static let leafspanTaskCheckbox = NSAttributedString.Key("leafspan.liveMarkdown.taskCheckbox")
     static let leafspanBlockquoteBar = NSAttributedString.Key("leafspan.liveMarkdown.blockquoteBar")
@@ -712,10 +713,10 @@ enum MacLiveMarkdownStyler {
             storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineCode(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .backgroundColor: theme.codeBackgroundColor], range: content)
+            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.accentColor, .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
+            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.accentColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
             styleMarker(lead); styleMarker(trail)
         case .image(let alt, _, let lead, let trail):
             if alt.length > 0 {

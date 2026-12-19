@@ -39,6 +39,7 @@ final class LiveMarkdownNSTextView: NSTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         drawCodeBlockCards(in: rect)
+        drawInlineCodePills(in: rect)
         drawBlockquoteBars(in: rect)
         drawHorizontalRules(in: rect)
         drawBulletMarkers(in: rect)
@@ -210,6 +211,35 @@ final class LiveMarkdownNSTextView: NSTextView {
             strokeColor.withAlphaComponent(0.22).setStroke()
             path.lineWidth = 0.5
             path.stroke()
+        }
+    }
+
+    private func drawInlineCodePills(in rect: NSRect) {
+        guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
+        let fullRange = NSRange(location: 0, length: textStorage.length)
+        let origin = textContainerOrigin
+        let emptySelection = NSRange(location: NSNotFound, length: 0)
+
+        textStorage.enumerateAttribute(.leafspanInlineCodeBackground, in: fullRange, options: []) { value, attrRange, _ in
+            guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.length > 0 else { return }
+            fillColor.setFill()
+            layoutManager.enumerateEnclosingRects(
+                forGlyphRange: glyphRange,
+                withinSelectedGlyphRange: emptySelection,
+                in: textContainer
+            ) { enclosingRect, _ in
+                guard enclosingRect.width > 0.5, enclosingRect.height > 0.5 else { return }
+                let pillRect = NSRect(
+                    x: origin.x + enclosingRect.minX - 2.5,
+                    y: origin.y + enclosingRect.minY - 0.5,
+                    width: enclosingRect.width + 5.0,
+                    height: enclosingRect.height + 1.0
+                )
+                guard pillRect.intersects(rect) else { return }
+                NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
+            }
         }
     }
 

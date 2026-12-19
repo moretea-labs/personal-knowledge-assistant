@@ -507,6 +507,7 @@ struct NotesWindow: View {
     @State private var showingHelpCenter = false
     @State private var showingBacklinks = false
     @State private var showingOutline = false
+    @State private var liveEditorJumpRequest: LiveMarkdownJumpRequest? = nil
     @AppStorage("LeafspanAuxiliaryListPresentation") private var auxiliaryListPresentation = "pane"
     @AppStorage("LeafspanShowMarkdownToolbar") private var showMarkdownToolbar = true
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -6403,58 +6404,45 @@ struct NotesWindow: View {
     private func jumpToOutlineHeading(_ heading: MarkdownOutlineHeading) {
         guard let targetNote = model.selected?.standardizedFileURL else { return }
         let revision = model.draftRevision
-        let key = MarkdownSemanticSnapshot.Key(
-            identity: targetNote.path,
-            revision: revision
-        )
+        let key = MarkdownSemanticSnapshot.Key(identity: targetNote.path, revision: revision)
         guard outlineSemanticKey == key,
               outlineHeadings.indices.contains(heading.id),
               outlineHeadings[heading.id] == heading else {
-            showingOutline = false
-            outlineHeadings = []
-            outlineSemanticKey = nil
+            showingOutline = false; outlineHeadings = []; outlineSemanticKey = nil
             return
         }
         let location = heading.utf16Offset
         let expectedSource = model.draft
 
-        // Outline navigation is a locator, not a mode switch. Read scrolls the
-        // preview, Edit moves the native text cursor, and Split synchronizes both.
-        if mode == .split {
-            splitScrollSynchronizer.suppressSync(for: 0.32)
-        }
-        if mode == .read || mode == .split {
-            model.requestMarkdownHeadingNavigation(heading)
-        }
+        if mode == .split { splitScrollSynchronizer.suppressSync(for: 0.32) }
+        if mode == .read || mode == .split { model.requestMarkdownHeadingNavigation(heading) }
         guard mode == .edit || mode == .split else { return }
 
-        // Resolve the owning document window before the sheet dismisses. After
-        // dismissal, keyWindow/mainWindow can point at another Leafspan window.
+        if isLivePreviewEngine {
+            liveEditorJumpRequest = LiveMarkdownJumpRequest(
+                utf16Offset: location,
+                sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
+            )
+            showingOutline = false
+            return
+        }
+
         let documentWindow = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow
         Task { @MainActor in
             editorFocused = true
-            // In Split the editor is already mounted; in Edit it may have just
-            // replaced the preview after another navigation action.
             try? await Task.sleep(for: .milliseconds(40))
             guard model.selected?.standardizedFileURL == targetNote,
-                  model.draftRevision == revision,
-                  model.draft == expectedSource,
+                  model.draftRevision == revision, model.draft == expectedSource,
                   !model.loadingNote, model.externalBody == nil,
                   mode == .edit || mode == .split,
-                  let documentWindow,
-                  documentWindow.isVisible,
+                  let documentWindow, documentWindow.isVisible,
                   let textView = markdownTextView(in: documentWindow.contentView),
                   textView.string == expectedSource else {
-                // Keep the current outline available for retry. A transient
-                // responder/window lookup failure must not disable navigation.
                 showingOutline = false
                 return
             }
             documentWindow.makeFirstResponder(textView)
-            let range = NSRange(
-                location: min(max(0, location), (textView.string as NSString).length),
-                length: 0
-            )
+            let range = NSRange(location: min(max(0, location), (textView.string as NSString).length), length: 0)
             textView.setSelectedRange(range)
             textView.scrollRangeToVisible(range)
         }
@@ -8142,7 +8130,8 @@ struct NotesWindow: View {
                         syncSplitScrollEnabled(); splitScrollSynchronizer.attachEditor(sv)
                     },
                     workspaceRoot: model.root,
-                    currentNoteURL: model.selected
+                    currentNoteURL: model.selected,
+                    jumpRequest: liveEditorJumpRequest
                 )
                     .frame(maxWidth: contentWidth)
                     .padding(.leading, horizontalInset)
