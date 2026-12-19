@@ -59,6 +59,11 @@ final class LiveMarkdownNSTextView: NSTextView {
         repositionCodeBlockCopyButtons()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        repositionCodeBlockCopyButtons()
+    }
+
     func refreshCodeBlockCopyButtons() {
         let current = string
         let h = current.hashValue
@@ -119,7 +124,8 @@ final class LiveMarkdownNSTextView: NSTextView {
             btn.codeBody = block.codeBody
             btn.blockRange = block.fullRange
             let isCopied = copiedCodeRange == block.fullRange
-            styleCopyButton(btn, isCopied: isCopied)
+            let cardFill = textStorage.attribute(.leafspanCodeBlockBackground, at: block.fullRange.location, effectiveRange: nil) as? NSColor
+            styleCopyButton(btn, isCopied: isCopied, cardFill: cardFill)
             btn.sizeToFit()
             let btnWidth = max(isCopied ? 68 : 56, btn.frame.width + 14)
             let btnHeight: CGFloat = 22
@@ -144,11 +150,16 @@ final class LiveMarkdownNSTextView: NSTextView {
         return btn
     }
 
-    private func styleCopyButton(_ btn: CodeBlockCopyButton, isCopied: Bool) {
+    private func styleCopyButton(_ btn: CodeBlockCopyButton, isCopied: Bool, cardFill: NSColor? = nil) {
         let title = isCopied
             ? (isChineseLocale ? "已复制" : "Copied")
             : (isChineseLocale ? "复制" : "Copy")
-        let tint: NSColor = isCopied ? .controlAccentColor : .secondaryLabelColor
+        let inkBase: NSColor = {
+            guard let fill = cardFill?.usingColorSpace(.sRGB) else { return .secondaryLabelColor }
+            let lum = 0.299 * fill.redComponent + 0.587 * fill.greenComponent + 0.114 * fill.blueComponent
+            return lum < 0.5 ? NSColor(white: 0.92, alpha: 0.85) : NSColor(white: 0.18, alpha: 0.78)
+        }()
+        let tint: NSColor = isCopied ? .controlAccentColor : inkBase
         let symbolName = isCopied ? "checkmark" : "doc.on.doc"
         let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
         btn.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
@@ -163,9 +174,17 @@ final class LiveMarkdownNSTextView: NSTextView {
         )
         btn.toolTip = isChineseLocale ? "复制代码块" : "Copy code block"
         btn.setAccessibilityTitle(isChineseLocale ? "复制代码块" : "Copy code block")
-        btn.layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.86).cgColor
-        btn.layer?.borderColor = (isCopied ? NSColor.controlAccentColor : NSColor.separatorColor)
-            .withAlphaComponent(isCopied ? 0.55 : 0.45).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let bgColor: NSColor = {
+                guard let fill = cardFill else { return NSColor.controlBackgroundColor.withAlphaComponent(0.86) }
+                return (fill.blended(withFraction: 0.14, of: backgroundColor) ?? fill).withAlphaComponent(0.92)
+            }()
+            let borderColor: NSColor = isCopied
+                ? NSColor.controlAccentColor.withAlphaComponent(0.55)
+                : inkBase.withAlphaComponent(0.22)
+            btn.layer?.backgroundColor = bgColor.cgColor
+            btn.layer?.borderColor = borderColor.cgColor
+        }
     }
 
     @objc private func handleCopyCodeBlock(_ sender: Any?) {
@@ -214,30 +233,46 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
+    static func inlineCodePillRects(
+        forGlyphRange glyphRange: NSRange,
+        layoutManager: NSLayoutManager,
+        textContainer: NSTextContainer,
+        origin: NSPoint
+    ) -> [NSRect] {
+        var rects: [NSRect] = []
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphRange) { _, usedRect, _, fragmentGlyphRange, _ in
+            let clipped = NSIntersectionRange(glyphRange, fragmentGlyphRange)
+            guard clipped.length > 0 else { return }
+            let fragmentBounds = layoutManager.boundingRect(forGlyphRange: clipped, in: textContainer)
+            let tightRect = fragmentBounds.intersection(usedRect)
+            let sourceRect = tightRect.isNull ? fragmentBounds : tightRect
+            guard sourceRect.width > 0.5, sourceRect.height > 0.5 else { return }
+            rects.append(NSRect(
+                x: origin.x + sourceRect.minX - 2.5,
+                y: origin.y + sourceRect.minY - 0.5,
+                width: sourceRect.width + 5.0,
+                height: sourceRect.height + 1.0
+            ))
+        }
+        return rects
+    }
+
     private func drawInlineCodePills(in rect: NSRect) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
         let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
-        let emptySelection = NSRange(location: NSNotFound, length: 0)
 
         textStorage.enumerateAttribute(.leafspanInlineCodeBackground, in: fullRange, options: []) { value, attrRange, _ in
             guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
             fillColor.setFill()
-            layoutManager.enumerateEnclosingRects(
+            for pillRect in Self.inlineCodePillRects(
                 forGlyphRange: glyphRange,
-                withinSelectedGlyphRange: emptySelection,
-                in: textContainer
-            ) { enclosingRect, _ in
-                guard enclosingRect.width > 0.5, enclosingRect.height > 0.5 else { return }
-                let pillRect = NSRect(
-                    x: origin.x + enclosingRect.minX - 2.5,
-                    y: origin.y + enclosingRect.minY - 0.5,
-                    width: enclosingRect.width + 5.0,
-                    height: enclosingRect.height + 1.0
-                )
-                guard pillRect.intersects(rect) else { return }
+                layoutManager: layoutManager,
+                textContainer: textContainer,
+                origin: origin
+            ) where pillRect.intersects(rect) {
                 NSBezierPath(roundedRect: pillRect, xRadius: 4, yRadius: 4).fill()
             }
         }

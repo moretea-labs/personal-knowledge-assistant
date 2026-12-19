@@ -201,4 +201,33 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(target?.stableID, "mac-text-seg-2")
         XCTAssertNotNil(target?.localOffset)
     }
+
+    @MainActor
+    func testWrappedInlineCodePillRectsStayTightPerLineFragment() {
+        let text = "Prefix spring-boot-starter-batch-jdbc suffix"
+        let codeRange = (text as NSString).range(of: "spring-boot-starter-batch-jdbc")
+        let storage = NSTextStorage(string: text, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        ])
+        let layoutManager = NSLayoutManager()
+        let textContainer = NSTextContainer(containerSize: NSSize(width: 220, height: 400))
+        textContainer.lineFragmentPadding = 0
+        layoutManager.addTextContainer(textContainer)
+        storage.addLayoutManager(layoutManager)
+
+        let glyphRange = layoutManager.glyphRange(forCharacterRange: codeRange, actualCharacterRange: nil)
+        layoutManager.ensureLayout(for: textContainer)
+        let pills = LiveMarkdownNSTextView.inlineCodePillRects(
+            forGlyphRange: glyphRange,
+            layoutManager: layoutManager,
+            textContainer: textContainer,
+            origin: .zero
+        )
+
+        XCTAssertGreaterThanOrEqual(pills.count, 2)
+        // First wrapped line pill should stop near the used text width, not extend past the container width.
+        XCTAssertLessThan(pills[0].maxX, textContainer.containerSize.width + 4)
+        // Second line pill should start near the left edge of the wrapped line.
+        XCTAssertLessThan(pills[1].minX, 10)
+    }
 }
