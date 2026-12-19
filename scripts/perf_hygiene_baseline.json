@@ -1,32 +1,5 @@
 {
   "files": {
-    "integrations/pks-notes-ipad/Sources/IPadCompanionHost.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-ipad/Sources/IPadLibraryShelfComponents.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-ipad/Sources/IPadQuickCaptureSheet.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-ipad/Sources/LeafspanIPadRootView.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 2
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/DiagramSurface.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/GlobalSearchPanelLayout.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/MarkdownScrollOutline.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 2
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/PDFReaderView.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 1
-    },
-    "integrations/pks-notes-macos/Sources/PKSNotes/PKSNotesApp.swift": {
-      "UNBOUNDED_ANIMATION_MODIFIER": 2
-    },
     "integrations/pks-notes-macos/scripts/generate-app-icon.swift": {
       "MAIN_THREAD_BLOCKING_CALL": 1
     }
@@ -38,7 +11,7 @@
     "MAIN_THREAD_BLOCKING_CALL": 1,
     "NON_PRIVATE_VIEW_STATE": 0,
     "SYNC_CHILD_PROCESS_IN_RUNTIME": 0,
-    "UNBOUNDED_ANIMATION_MODIFIER": 12,
+    "UNBOUNDED_ANIMATION_MODIFIER": 0,
     "UNSTRUCTURED_TASK_IN_BODY": 0
   }
 }

@@ -33,7 +33,8 @@ RULES = (
     "SYNC_CHILD_PROCESS_IN_RUNTIME",
 )
 
-RE_ANIMATION = re.compile(r"\.animation\s*\(([^)\n]*)\)")
+RE_ANIMATION_START = re.compile(r"\.animation\s*\(")
+RE_ANIMATION_BOUND_LABEL = re.compile(r"\b(?:value|body)\s*:")
 RE_FOREACH_INDICES = re.compile(r"\bForEach\s*\([^)\n]*\.indices\b")
 RE_TASK_SPAWN = re.compile(r"\bTask\s*(?:\.detached)?\s*\{")
 RE_ACTION_CONTEXT = re.compile(
@@ -50,6 +51,85 @@ RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
 def strip_comment(line: str) -> str:
     idx = line.find("//")
     return line[:idx] if idx >= 0 else line
+
+
+def extract_balanced_animation_call(
+    lines: list[str], start_idx: int, open_paren_col: int, max_lines: int = 20
+) -> tuple[str, str, bool] | None:
+    """Extract balanced-paren arguments for `.animation(...)` starting at `open_paren_col`.
+
+    Returns `(top_level_args, full_inner_args, has_trailing_closure)` or `None` if unbalanced.
+    """
+    depth = 0
+    in_string = False
+    escape = False
+    in_block_comment = False
+    top_level: list[str] = []
+    full_inner: list[str] = []
+    end_idx = min(len(lines), start_idx + max_lines)
+
+    for line_idx in range(start_idx, end_idx):
+        raw = lines[line_idx]
+        col = open_paren_col if line_idx == start_idx else 0
+        n = len(raw)
+        while col < n:
+            ch = raw[col]
+            nxt = raw[col + 1] if col + 1 < n else ""
+            if in_block_comment:
+                if ch == "*" and nxt == "/":
+                    in_block_comment = False
+                    col += 2
+                    continue
+                col += 1
+                continue
+            if in_string:
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_string = False
+                if depth >= 1:
+                    full_inner.append(ch)
+                col += 1
+                continue
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                in_block_comment = True
+                col += 2
+                continue
+            if ch == '"':
+                in_string = True
+                if depth >= 1:
+                    full_inner.append(ch)
+                col += 1
+                continue
+            if ch == "(":
+                if depth >= 1:
+                    full_inner.append(ch)
+                depth += 1
+                col += 1
+                continue
+            if ch == ")":
+                depth -= 1
+                if depth == 0:
+                    rest = strip_comment(raw[col + 1 :]).lstrip()
+                    has_trailing_closure = rest.startswith("{")
+                    return "".join(top_level), "".join(full_inner), has_trailing_closure
+                full_inner.append(ch)
+                col += 1
+                continue
+            if depth >= 1:
+                full_inner.append(ch)
+                if depth == 1:
+                    top_level.append(ch)
+            col += 1
+        if depth >= 1:
+            full_inner.append("\n")
+            if depth == 1:
+                top_level.append("\n")
+    return None
 
 
 def scan_swift(path: Path) -> list[tuple[str, int, str]]:
@@ -72,9 +152,16 @@ def scan_swift(path: Path) -> list[tuple[str, int, str]]:
             if in_body_depth <= 0:
                 in_body = False
                 in_body_depth = 0
-        for m in RE_ANIMATION.finditer(line):
-            inner = m.group(1)
-            if "value:" not in inner and "body:" not in inner and inner.strip():
+        for m in RE_ANIMATION_START.finditer(line):
+            extracted = extract_balanced_animation_call(lines, idx, m.end() - 1)
+            if extracted is None:
+                continue
+            top_level, full_inner, has_trailing_closure = extracted
+            if (
+                full_inner.strip()
+                and not has_trailing_closure
+                and not RE_ANIMATION_BOUND_LABEL.search(top_level)
+            ):
                 findings.append(("UNBOUNDED_ANIMATION_MODIFIER", lineno, line.strip()[:100]))
         if RE_FOREACH_INDICES.search(line):
             findings.append(("FOREACH_INDICES_DYNAMIC", lineno, line.strip()[:100]))
