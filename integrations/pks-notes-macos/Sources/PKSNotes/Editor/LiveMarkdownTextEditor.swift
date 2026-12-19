@@ -297,8 +297,8 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             coordinator?.parent.text = result.text
             coordinator?.restyle(textView)
         }
-        textView.onFocusChanged = { [weak coordinator = context.coordinator] _ in
-            coordinator?.restyle(textView)
+        textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
+            coordinator?.restyle(textView, isFocusedOverride: focused)
         }
 
         textView.string = text
@@ -459,11 +459,11 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             restyle(textView)
         }
 
-        func restyle(_ textView: LiveMarkdownNSTextView) {
+        func restyle(_ textView: LiveMarkdownNSTextView, isFocusedOverride: Bool? = nil) {
             guard let storage = textView.textStorage else { return }
             let savedSelection = textView.selectedRange()
             let currentText = textView.string
-            let isFocused = (textView.window?.firstResponder === textView)
+            let isFocused = isFocusedOverride ?? (textView.window?.firstResponder === textView)
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
             lastStyledIsFocused = isFocused
@@ -588,8 +588,8 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             coordinator?.parent.text = result.text
             coordinator?.restyle(textView)
         }
-        textView.onFocusChanged = { [weak coordinator = context.coordinator] _ in
-            coordinator?.restyle(textView)
+        textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
+            coordinator?.restyle(textView, isFocusedOverride: focused)
         }
 
         textView.string = text
@@ -724,11 +724,11 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             restyle(textView)
         }
 
-        func restyle(_ textView: LiveMarkdownNSTextView) {
+        func restyle(_ textView: LiveMarkdownNSTextView, isFocusedOverride: Bool? = nil) {
             guard let storage = textView.textStorage else { return }
             let savedSelection = textView.selectedRange()
             let currentText = textView.string
-            let isFocused = (textView.window?.firstResponder === textView)
+            let isFocused = isFocusedOverride ?? (textView.window?.firstResponder === textView)
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
             lastStyledIsFocused = isFocused

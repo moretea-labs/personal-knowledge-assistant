@@ -230,4 +230,16 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         // Second line pill should start near the left edge of the wrapped line.
         XCTAssertLessThan(pills[1].minX, 10)
     }
+
+    @MainActor
+    func testCopyButtonInkColorAdaptsToDarkAndLightCardFills() {
+        let darkFill = NSColor(srgbRed: 0.12, green: 0.14, blue: 0.18, alpha: 1.0)
+        let lightFill = NSColor(srgbRed: 0.94, green: 0.95, blue: 0.96, alpha: 1.0)
+
+        let darkInk = LiveMarkdownNSTextView.copyButtonInkColor(forCardFill: darkFill).usingColorSpace(.sRGB)!
+        let lightInk = LiveMarkdownNSTextView.copyButtonInkColor(forCardFill: lightFill).usingColorSpace(.sRGB)!
+
+        XCTAssertGreaterThan(darkInk.redComponent, 0.85)
+        XCTAssertLessThan(lightInk.redComponent, 0.30)
+    }
 }

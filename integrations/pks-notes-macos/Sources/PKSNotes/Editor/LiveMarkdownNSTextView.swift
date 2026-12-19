@@ -150,31 +150,33 @@ final class LiveMarkdownNSTextView: NSTextView {
         return btn
     }
 
+    static func copyButtonInkColor(forCardFill cardFill: NSColor?) -> NSColor {
+        guard let fill = cardFill?.usingColorSpace(.sRGB) else { return .secondaryLabelColor }
+        let lum = 0.299 * fill.redComponent + 0.587 * fill.greenComponent + 0.114 * fill.blueComponent
+        return lum < 0.5 ? NSColor(white: 0.92, alpha: 0.85) : NSColor(white: 0.18, alpha: 0.78)
+    }
+
     private func styleCopyButton(_ btn: CodeBlockCopyButton, isCopied: Bool, cardFill: NSColor? = nil) {
         let title = isCopied
             ? (isChineseLocale ? "已复制" : "Copied")
             : (isChineseLocale ? "复制" : "Copy")
-        let inkBase: NSColor = {
-            guard let fill = cardFill?.usingColorSpace(.sRGB) else { return .secondaryLabelColor }
-            let lum = 0.299 * fill.redComponent + 0.587 * fill.greenComponent + 0.114 * fill.blueComponent
-            return lum < 0.5 ? NSColor(white: 0.92, alpha: 0.85) : NSColor(white: 0.18, alpha: 0.78)
-        }()
-        let tint: NSColor = isCopied ? .controlAccentColor : inkBase
         let symbolName = isCopied ? "checkmark" : "doc.on.doc"
         let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
-        btn.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
-            .withSymbolConfiguration(config)
-        btn.contentTintColor = tint
-        btn.attributedTitle = NSAttributedString(
-            string: " " + title,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-                .foregroundColor: tint
-            ]
-        )
         btn.toolTip = isChineseLocale ? "复制代码块" : "Copy code block"
         btn.setAccessibilityTitle(isChineseLocale ? "复制代码块" : "Copy code block")
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            let inkBase = Self.copyButtonInkColor(forCardFill: cardFill)
+            let tint: NSColor = isCopied ? .controlAccentColor : inkBase
+            btn.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
+                .withSymbolConfiguration(config)
+            btn.contentTintColor = tint
+            btn.attributedTitle = NSAttributedString(
+                string: " " + title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
+                    .foregroundColor: tint
+                ]
+            )
             let bgColor: NSColor = {
                 guard let fill = cardFill else { return NSColor.controlBackgroundColor.withAlphaComponent(0.86) }
                 return (fill.blended(withFraction: 0.14, of: backgroundColor) ?? fill).withAlphaComponent(0.92)
