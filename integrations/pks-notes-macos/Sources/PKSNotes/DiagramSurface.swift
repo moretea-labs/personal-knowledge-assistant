@@ -64,6 +64,12 @@ struct LeafspanDiagramSurface: View {
         .background(theme.canvas)
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
+        .task(id: copiedSource) {
+            guard copiedSource else { return }
+            try? await Task.sleep(for: .milliseconds(1_200))
+            guard !Task.isCancelled else { return }
+            copiedSource = false
+        }
         .alert(
             isChinese ? "操作失败" : "Action failed",
             isPresented: errorBinding
@@ -189,10 +195,6 @@ struct LeafspanDiagramSurface: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(source, forType: .string)
         copiedSource = true
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            copiedSource = false
-        }
     }
 }
 
@@ -231,6 +233,21 @@ extension EnvironmentValues {
     }
 }
 
+enum LeafspanDiagramEscapePolicy {
+    static let escapeKeyCode: UInt16 = 53
+
+    static func shouldDismiss(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags,
+        hasPresentedAlert: Bool
+    ) -> Bool {
+        guard !hasPresentedAlert, keyCode == escapeKeyCode else { return false }
+        let significantModifiers = modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .numericPad, .function])
+        return significantModifiers.isEmpty
+    }
+}
+
 struct LeafspanDiagramExpandedView: View {
     let source: String
     let theme: NotesTheme
@@ -240,6 +257,7 @@ struct LeafspanDiagramExpandedView: View {
     @StateObject private var rendererController = LeafspanRichWebBlockController()
     @State private var showingSource = false
     @State private var copiedSource = false
+    @State private var escapeKeyMonitor: Any?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -282,10 +300,6 @@ struct LeafspanDiagramExpandedView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(source, forType: .string)
                         copiedSource = true
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 1_200_000_000)
-                            copiedSource = false
-                        }
                     } label: {
                         Label(
                             copiedSource
@@ -359,6 +373,7 @@ struct LeafspanDiagramExpandedView: View {
                     expandedControlIcon("xmark")
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
                 .help(isChinese ? "关闭" : "Close")
             }
             .padding(.top, 12)
@@ -367,6 +382,32 @@ struct LeafspanDiagramExpandedView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.canvas)
         .ignoresSafeArea()
+        .task(id: copiedSource) {
+            guard copiedSource else { return }
+            try? await Task.sleep(for: .milliseconds(1_200))
+            guard !Task.isCancelled else { return }
+            copiedSource = false
+        }
+        .onAppear {
+            guard escapeKeyMonitor == nil else { return }
+            escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard LeafspanDiagramEscapePolicy.shouldDismiss(
+                    keyCode: event.keyCode,
+                    modifierFlags: event.modifierFlags,
+                    hasPresentedAlert: rendererController.errorMessage != nil
+                ) else {
+                    return event
+                }
+                onClose()
+                return nil
+            }
+        }
+        .onDisappear {
+            if let monitor = escapeKeyMonitor {
+                NSEvent.removeMonitor(monitor)
+                escapeKeyMonitor = nil
+            }
+        }
         .onExitCommand {
             onClose()
         }

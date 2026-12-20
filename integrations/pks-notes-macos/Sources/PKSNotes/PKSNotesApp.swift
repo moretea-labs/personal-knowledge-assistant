@@ -958,7 +958,7 @@ struct NotesWindow: View {
         }
         .onChange(of: model.globalFileIndexRevision) { _, _ in
             guard showingBacklinks, model.globalFileIndexReady else { return }
-            model.loadRelationships()
+            refreshInspectedRelationships()
         }
         .onReceive(model.$globalQuickOpenEntries) { entries in
             guard showingQuickOpen else { return }
@@ -1068,7 +1068,9 @@ struct NotesWindow: View {
             } else {
                 pdfAnnotationStore.load(for: model.root)
             }
-            if showingBacklinks || (pdf != nil && model.root != nil && !model.isTransientExternalDocument) {
+            if showingBacklinks {
+                refreshInspectedRelationships()
+            } else if pdf != nil && model.root != nil && !model.isTransientExternalDocument && !inspectedIsSecondary {
                 // Always keep linked notes warm for the active PDF so the toolbar
                 // and capture sheet immediately surface existing linked notes.
                 model.loadRelationships()
@@ -3050,7 +3052,7 @@ struct NotesWindow: View {
         // after autosave. Never rescan the workspace for each keystroke.
         guard showingBacklinks, model.previewPDF != nil,
               !model.loadingNote, !model.isDirty else { return }
-        model.loadRelationships()
+        refreshInspectedRelationships()
     }
 
     private func openBacklinkLocation(
@@ -8132,7 +8134,8 @@ struct NotesWindow: View {
                     workspaceRoot: model.root,
                     currentNoteURL: model.selected,
                     jumpRequest: liveEditorJumpRequest,
-                    findRequestSequence: liveEditorFindSequence
+                    findRequestSequence: liveEditorFindSequence,
+                    onFocusDidBegin: { activePane = .primary }
                 )
                     .frame(maxWidth: contentWidth)
                     .padding(.leading, horizontalInset)

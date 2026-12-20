@@ -186,9 +186,7 @@ final class WorkspaceRelationshipCoordinator {
                 scanTask.cancel()
             }
             guard !Task.isCancelled,
-                  (self.relationshipTargetURL == note.standardizedFileURL
-                   || host.selected()?.standardizedFileURL == note.standardizedFileURL
-                   || host.previewPDF()?.standardizedFileURL == note.standardizedFileURL),
+                  self.relationshipTargetURL == note.standardizedFileURL,
                   host.root() == root else { return }
             self.cloudBacklinkCursor = nextCursor
             self.presentation.backlinks = scan.backlinks

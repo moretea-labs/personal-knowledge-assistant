@@ -1,0 +1,132 @@
+import AppKit
+import Foundation
+import XCTest
+@testable import PKSNotes
+
+final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
+
+    func testDiagramEscapePolicyDismissesOnlyPlainEscapeWithoutAlert() {
+        XCTAssertTrue(
+            LeafspanDiagramEscapePolicy.shouldDismiss(
+                keyCode: LeafspanDiagramEscapePolicy.escapeKeyCode,
+                modifierFlags: [],
+                hasPresentedAlert: false
+            )
+        )
+        XCTAssertTrue(
+            LeafspanDiagramEscapePolicy.shouldDismiss(
+                keyCode: LeafspanDiagramEscapePolicy.escapeKeyCode,
+                modifierFlags: [.capsLock, .function],
+                hasPresentedAlert: false
+            )
+        )
+        XCTAssertFalse(
+            LeafspanDiagramEscapePolicy.shouldDismiss(
+                keyCode: LeafspanDiagramEscapePolicy.escapeKeyCode,
+                modifierFlags: [.command],
+                hasPresentedAlert: false
+            )
+        )
+        XCTAssertFalse(
+            LeafspanDiagramEscapePolicy.shouldDismiss(
+                keyCode: LeafspanDiagramEscapePolicy.escapeKeyCode,
+                modifierFlags: [.option],
+                hasPresentedAlert: false
+            )
+        )
+        XCTAssertFalse(
+            LeafspanDiagramEscapePolicy.shouldDismiss(
+                keyCode: 36, // Return
+                modifierFlags: [],
+                hasPresentedAlert: false
+            )
+        )
+        XCTAssertFalse(
+            LeafspanDiagramEscapePolicy.shouldDismiss(
+                keyCode: LeafspanDiagramEscapePolicy.escapeKeyCode,
+                modifierFlags: [],
+                hasPresentedAlert: true
+            )
+        )
+    }
+
+    @MainActor
+    func testSecondaryPaneRelationshipsAreNotOverwrittenByPrimarySelection() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-split-rel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let left = root.appendingPathComponent("left.md")
+        let right = root.appendingPathComponent("right.md")
+        let linksLeft = root.appendingPathComponent("links-left.md")
+        let linksRight = root.appendingPathComponent("links-right.md")
+
+        try "# Left\n".write(to: left, atomically: true, encoding: .utf8)
+        try "# Right\n".write(to: right, atomically: true, encoding: .utf8)
+        try "See [Left](left.md)\n".write(to: linksLeft, atomically: true, encoding: .utf8)
+        try "See [Right](right.md)\n".write(to: linksRight, atomically: true, encoding: .utf8)
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        model.openFile(left)
+
+        // Wait until primary note is open.
+        for _ in 0..<40 {
+            if model.selected?.standardizedFileURL == left.standardizedFileURL, !model.loadingNote {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.selected?.standardizedFileURL, left.standardizedFileURL)
+
+        // Load relationships for the secondary pane (right.md) while primary (left.md) stays selected.
+        model.loadRelationships(for: right, draftText: "# Right\n")
+        for _ in 0..<80 {
+            if !model.loadingBacklinks,
+               model.backlinks.map(\.source.lastPathComponent) == ["links-right.md"] {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(
+            model.backlinks.map(\.source.lastPathComponent),
+            ["links-right.md"],
+            "Secondary pane inspector must show only backlinks targeting the secondary note."
+        )
+
+        // A stale primary-note refreshBacklinks call must not overwrite the secondary target.
+        let presentation = WorkspaceRelationshipPresentationState()
+        let coordinator = WorkspaceRelationshipCoordinator(presentation: presentation)
+        let items = [left, right, linksLeft, linksRight].map { NoteItem(url: $0, children: nil) }
+        let host = WorkspaceRelationshipCoordinator.Host(
+            root: { root },
+            selected: { left },
+            previewPDF: { nil },
+            previewLeafnote: { nil },
+            previewImage: { nil },
+            draft: { "# Left\n" },
+            globalFileIndexReady: { false },
+            globalFileIndexSnapshot: { nil },
+            globalFileIndexRevision: { 1 },
+            ensureGlobalFileIndex: { true },
+            libraryProvider: { EmbeddedPKSSearchProvider() },
+            message: { nil },
+            setMessage: { _ in },
+            openSourceLink: { _ in },
+            requestMarkdownAnchor: { _, _ in },
+            requestMarkdownAnchorIfNavigationStarted: { _, _ in },
+            openFile: { _, _, _, _ in }
+        )
+
+        coordinator.loadBacklinks(for: right, host: host)
+        // Simulate a direct stale scan for `left` (which is still `host.selected()`) while target is `right`.
+        coordinator.refreshBacklinks(for: left, files: items, host: host)
+        try await Task.sleep(for: .milliseconds(150))
+
+        XCTAssertFalse(
+            presentation.backlinks.contains { $0.source.lastPathComponent == "links-left.md" },
+            "A backlink scan for host.selected() must never publish when relationshipTargetURL points to another pane."
+        )
+    }
+}

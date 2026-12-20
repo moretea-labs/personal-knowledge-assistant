@@ -272,6 +272,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
     var currentNoteURL: URL? = nil
     var jumpRequest: LiveMarkdownJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
+    var onFocusDidBegin: (() -> Void)? = nil
 
     private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
     private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
@@ -290,11 +291,15 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 workspaceRoot: workspaceRoot,
                 currentNoteURL: currentNoteURL,
                 jumpRequest: jumpRequest,
-                findRequestSequence: findRequestSequence
+                findRequestSequence: findRequestSequence,
+                onFocusDidBegin: onFocusDidBegin
             )
         } else {
             TextEditor(text: $text)
                 .focused($editorFocused)
+                .onChange(of: editorFocused) { _, focused in
+                    if focused { onFocusDidBegin?() }
+                }
                 .font(.system(size: bodySize, design: theme.typography.design))
                 .lineSpacing(lineSpacingValue)
                 .foregroundColor(theme.ink)

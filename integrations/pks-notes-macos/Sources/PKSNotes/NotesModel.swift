@@ -2599,7 +2599,7 @@ final class NotesModel: ObservableObject {
         relationshipCoordinator.cancelBacklinks()
         backlinks = []
         loadingBacklinks = false
-        relationshipCoordinator.refreshBacklinks(for: pdf, host: makeRelationshipHost())
+        relationshipCoordinator.loadBacklinks(for: pdf, host: makeRelationshipHost())
     }
 
     func reloadPreviewPDF() {
