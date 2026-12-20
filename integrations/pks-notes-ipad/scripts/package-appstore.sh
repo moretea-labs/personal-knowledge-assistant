@@ -24,14 +24,18 @@ done
 echo "==> 1. Regenerating Xcode project via XcodeGen"
 (cd "${IPAD_DIR}" && xcodegen generate)
 
-echo "==> 2. Checking iPad localization parity"
+echo "==> 2. Running pre-archive static, localization, perf & contract gates"
 python3 "${REPO_ROOT}/scripts/check_ipad_localization.py"
+python3 "${REPO_ROOT}/scripts/check_perf_hygiene.py"
+python3 "${REPO_ROOT}/scripts/check_leafspan_architecture_ratchet.py"
+python3 "${REPO_ROOT}/scripts/check_leafspan_loop_contract.py"
 
 echo "==> 3. Archiving LeafspanIPad (Release, generic/platform=iOS)"
 mkdir -p "$(dirname "${ARCHIVE_PATH}")"
 rm -rf "${ARCHIVE_PATH}"
 
 xcodebuild archive \
+  -jobs 4 \
   -project "${IPAD_DIR}/LeafspanIPad.xcodeproj" \
   -scheme LeafspanIPad \
   -configuration Release \
@@ -39,6 +43,8 @@ xcodebuild archive \
   -archivePath "${ARCHIVE_PATH}" \
   DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM}" \
   CODE_SIGN_STYLE=Automatic \
+  COMPILATION_CACHE_ENABLE_CACHING=NO \
+  OTHER_SWIFT_FLAGS='$(inherited) -j 1' \
   -allowProvisioningUpdates
 
 APP_BUNDLE="${ARCHIVE_PATH}/Products/Applications/Leafspan.app"
@@ -64,6 +70,19 @@ echo "    UILaunchScreen.UIColorName    = ${LAUNCH_BG}"
 [[ -f "${APP_BUNDLE}/PrivacyInfo.xcprivacy" ]] || { echo "ERROR: Missing PrivacyInfo.xcprivacy in bundle" >&2; exit 1; }
 [[ -f "${APP_BUNDLE}/LeafspanShared_LeafspanShared.bundle/RichRender/mermaid.min.js" ]] || { echo "ERROR: Missing mermaid.min.js in RichRender bundle" >&2; exit 1; }
 [[ -f "${APP_BUNDLE}/LeafspanShared_LeafspanShared.bundle/RichRender/katex.min.css" ]] || { echo "ERROR: Missing katex.min.css in RichRender bundle" >&2; exit 1; }
+
+WIDGET_PLIST="${APP_BUNDLE}/PlugIns/LeafspanWidget.appex/Info.plist"
+if [[ -f "${WIDGET_PLIST}" ]]; then
+  WIDGET_SHORT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${WIDGET_PLIST}")
+  WIDGET_BUILD_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${WIDGET_PLIST}")
+  echo "    Widget ShortVersionString     = ${WIDGET_SHORT_VER}"
+  echo "    Widget BuildVersion           = ${WIDGET_BUILD_VER}"
+  [[ "${WIDGET_SHORT_VER}" == "${SHORT_VER}" ]] || { echo "ERROR: Widget CFBundleShortVersionString (${WIDGET_SHORT_VER}) != app (${SHORT_VER})" >&2; exit 1; }
+  [[ "${WIDGET_BUILD_VER}" == "${BUILD_VER}" ]] || { echo "ERROR: Widget CFBundleVersion (${WIDGET_BUILD_VER}) != app (${BUILD_VER})" >&2; exit 1; }
+else
+  echo "ERROR: Missing embedded widget extension Info.plist at ${WIDGET_PLIST}" >&2
+  exit 1
+fi
 
 echo "==> Archive verified successfully: ${ARCHIVE_PATH}"
 
