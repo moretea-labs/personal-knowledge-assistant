@@ -641,6 +641,8 @@ final class LiveMarkdownNSTextView: NSTextView {
     }
 
     func applyNoteSwitchText(_ newText: String) {
+        SlashCommandPopoverController.shared.dismiss()
+        WikiLinkPopoverController.shared.dismiss()
         if hasMarkedText() {
             unmarkText()
         }

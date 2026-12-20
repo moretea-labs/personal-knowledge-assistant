@@ -293,4 +293,22 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(richResult.shouldScheduleStructureRefresh)
         XCTAssertEqual(richResult.editingBlockIDs, [mermaidBlock.id])
     }
+
+    func testLayoutManagerRuleEndpointsAndWrappedBulletAlignment() {
+        // Horizontal rule must not double-add origin.x on wide or narrow widths
+        let wide = IPadLiveMarkdownLayoutManager.horizontalRuleEndpoints(originX: 16, containerWidth: 320)
+        XCTAssertEqual(wide.startX, 20, accuracy: 0.01)
+        XCTAssertEqual(wide.endX, 332, accuracy: 0.01)
+
+        let narrow = IPadLiveMarkdownLayoutManager.horizontalRuleEndpoints(originX: 16, containerWidth: 30)
+        XCTAssertEqual(narrow.startX, 20, accuracy: 0.01)
+        XCTAssertEqual(narrow.endX, 60, accuracy: 0.01)
+
+        // Bullet dot aligns vertically with the first line fragment, not wrapped total height
+        let firstLine = CGRect(x: 0, y: 10, width: 200, height: 22)
+        let dot = IPadLiveMarkdownLayoutManager.bulletDotRect(firstLineRect: firstLine, origin: CGPoint(x: 16, y: 8), level: 0)
+        XCTAssertEqual(dot.midY, 8 + 21, accuracy: 0.01)
+        XCTAssertEqual(dot.midX, 16 + 11, accuracy: 0.01)
+        XCTAssertEqual(dot.width, 6, accuracy: 0.01)
+    }
 }

@@ -191,6 +191,24 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         }
     }
 
+    static func bulletDotRect(firstLineRect: CGRect, origin: CGPoint, level: Int) -> CGRect {
+        let dotSize: CGFloat = level == 0 ? 6.0 : 5.0
+        let centerY = origin.y + firstLineRect.midY
+        let dotX = origin.x + 11.0 + CGFloat(max(0, level)) * 18.0
+        return CGRect(
+            x: dotX - dotSize / 2,
+            y: centerY - dotSize / 2,
+            width: dotSize,
+            height: dotSize
+        )
+    }
+
+    static func horizontalRuleEndpoints(originX: CGFloat, containerWidth: CGFloat) -> (startX: CGFloat, endX: CGFloat) {
+        let startX = originX + 4
+        let endX = max(startX + 40, originX + containerWidth - 4)
+        return (startX, endX)
+    }
+
     private func drawBulletMarkers(
         in charRange: NSRange,
         storage: NSTextStorage,
@@ -201,23 +219,11 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
             guard let marker = value as? IPadLiveMarkdownBulletMarker else { return }
             let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.location != NSNotFound,
-                  glyphRange.length > 0,
-                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                  glyphRange.length > 0 else {
                 return
             }
-            var rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
-            rect.origin.x += origin.x
-            rect.origin.y += origin.y
-
-            let dotSize: CGFloat = marker.level == 0 ? 6.0 : 5.0
-            let centerY = rect.midY
-            let dotX = origin.x + 11.0 + CGFloat(marker.level) * 18.0
-            let dotRect = CGRect(
-                x: dotX - dotSize / 2,
-                y: centerY - dotSize / 2,
-                width: dotSize,
-                height: dotSize
-            )
+            let firstLineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            let dotRect = Self.bulletDotRect(firstLineRect: firstLineRect, origin: origin, level: marker.level)
 
             ctx.setFillColor(marker.color.cgColor)
             ctx.setStrokeColor(marker.color.cgColor)
@@ -282,13 +288,12 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
             }
             let lineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
             let y = origin.y + lineRect.midY
-            let startX = origin.x + 4
-            let endX = origin.x + max(startX + 40, container.size.width - 4)
+            let endpoints = Self.horizontalRuleEndpoints(originX: origin.x, containerWidth: container.size.width)
 
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(1.0)
-            ctx.move(to: CGPoint(x: startX, y: y))
-            ctx.addLine(to: CGPoint(x: endX, y: y))
+            ctx.move(to: CGPoint(x: endpoints.startX, y: y))
+            ctx.addLine(to: CGPoint(x: endpoints.endX, y: y))
             ctx.strokePath()
         }
     }
