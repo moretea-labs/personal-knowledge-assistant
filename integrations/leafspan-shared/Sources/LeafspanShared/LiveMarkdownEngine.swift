@@ -833,18 +833,37 @@ public extension LeafspanLiveMarkdownEngine {
         return LeafspanLiveActiveLineBounds(startLine: startLine, endLine: line)
     }
 
-    /// Migrates an active inline rich-block editing ID when editing the block changes its
-    /// UTF-16 length (and therefore its `range`-encoded `id`).
+    /// Migrates active inline rich-block editing IDs when editing `editedBlock` changes its
+    /// UTF-16 length (and shifts the `range`-encoded `id` of subsequent rich blocks).
     static func remappingEditingBlockIDs(
         _ editingIDs: Set<String>,
+        previousBlocks: [LeafspanLiveRichBlock] = [],
         editedBlock: LeafspanLiveRichBlock,
-        updatedBlocks: [LeafspanLiveRichBlock]
+        updatedBlocks: [LeafspanLiveRichBlock],
+        replacementUTF16Length: Int? = nil
     ) -> Set<String> {
-        guard editingIDs.contains(editedBlock.id) else { return editingIDs }
-        var next = editingIDs
-        next.remove(editedBlock.id)
-        if let replacement = updatedBlocks.first(where: { $0.range.location == editedBlock.range.location }) {
-            next.insert(replacement.id)
+        guard !editingIDs.isEmpty else { return editingIDs }
+        let updatedEdited = updatedBlocks.first { $0.range.location == editedBlock.range.location }
+        let delta = (replacementUTF16Length ?? updatedEdited?.range.length ?? 0) - editedBlock.range.length
+        let prevByID = Dictionary(uniqueKeysWithValues: previousBlocks.map { ($0.id, $0) })
+        let updatedIDs = Set(updatedBlocks.map(\.id))
+        var next: Set<String> = []
+        for id in editingIDs {
+            if id == editedBlock.id {
+                if let replacement = updatedEdited { next.insert(replacement.id) }
+            } else if let prev = prevByID[id] {
+                if prev.range.location < editedBlock.range.location {
+                    if updatedIDs.contains(id) { next.insert(id) }
+                } else {
+                    let loc = max(0, prev.range.location + delta)
+                    if let hit = updatedBlocks.first(where: { $0.range.location == loc && $0.range.length == prev.range.length })
+                        ?? updatedBlocks.first(where: { $0.range.location == loc }) {
+                        next.insert(hit.id)
+                    }
+                }
+            } else {
+                next.insert(id)
+            }
         }
         return next
     }

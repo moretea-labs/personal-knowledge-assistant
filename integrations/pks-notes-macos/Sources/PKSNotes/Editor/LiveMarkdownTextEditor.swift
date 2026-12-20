@@ -96,7 +96,11 @@ struct LiveMarkdownTextEditor: View {
             let nextFM = updated.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updated) : nil
             if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
         }
-        if mightContainRichBlock(replacement) || replacement.contains("]:") {
+        if !cachedReferenceDefinitions.isEmpty || replacement.contains("]:") {
+            let nextRefs = updated.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updated) : [:]
+            if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
+        }
+        if mightContainRichBlock(replacement) {
             scheduleDebouncedStructureRefresh()
         }
     }
@@ -273,11 +277,12 @@ struct LiveMarkdownTextEditor: View {
                             if editingBlockIDs.contains(block.id) { editingBlockIDs.remove(block.id) } else { editingBlockIDs.insert(block.id) }
                         },
                         onUpdateSource: { updatedBlockSource in
-                            var remainingEditing = editingBlockIDs
-                            remainingEditing.remove(block.id)
+                            let prevBlocks = cachedRichBlocks
+                            var remaining = editingBlockIDs
+                            remaining.remove(block.id)
                             spliceSegment(block.range, with: updatedBlockSource)
                             refreshDocumentStructure()
-                            editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(remainingEditing, editedBlock: block, updatedBlocks: cachedRichBlocks)
+                            editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(remaining, previousBlocks: prevBlocks, editedBlock: block, updatedBlocks: cachedRichBlocks, replacementUTF16Length: (updatedBlockSource as NSString).length)
                         },
                         onEditTable: { editingTable = $0 }
                     )
@@ -367,21 +372,23 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
         if noteChanged {
             context.coordinator.lastNoteURL = currentNoteURL
-        }
-        if !textView.hasMarkedText() && (noteChanged || textView.string != text) {
             context.coordinator.isProgrammaticUpdate = true
-            if noteChanged {
-                textView.applyNoteSwitchText(text)
-            } else {
-                let savedSelection = textView.selectedRange()
-                textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
-            }
+            textView.applyNoteSwitchText(text)
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.lastMeasuredTextLength = -1
             context.coordinator.restyle(textView)
             textView.invalidateIntrinsicContentSize()
         } else if !textView.hasMarkedText() {
-            context.coordinator.restyleIfThemeChanged(textView)
+            if textView.string != text {
+                context.coordinator.isProgrammaticUpdate = true
+                textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange())
+                context.coordinator.isProgrammaticUpdate = false
+                context.coordinator.lastMeasuredTextLength = -1
+                context.coordinator.restyle(textView)
+                textView.invalidateIntrinsicContentSize()
+            } else {
+                context.coordinator.restyleIfThemeChanged(textView)
+            }
         }
 
         if let pendingFocus {
@@ -692,17 +699,10 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
-        if noteChanged {
-            context.coordinator.lastNoteURL = currentNoteURL
-        }
-        if !textView.hasMarkedText() && (noteChanged || textView.string != text) {
+        if noteChanged || (!textView.hasMarkedText() && textView.string != text) {
+            if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
             context.coordinator.isProgrammaticUpdate = true
-            if noteChanged {
-                textView.applyNoteSwitchText(text)
-            } else {
-                let savedSelection = textView.selectedRange()
-                textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
-            }
+            if noteChanged { textView.applyNoteSwitchText(text) } else { textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange()) }
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
         } else if !textView.hasMarkedText() {

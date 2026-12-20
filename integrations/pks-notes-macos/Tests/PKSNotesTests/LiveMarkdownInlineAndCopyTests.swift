@@ -516,4 +516,51 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(coordinator.lastMeasuredTextLength, -1)
         XCTAssertFalse(coordinator.lastMeasuredCaretInTrailingBlank)
     }
+
+    @MainActor
+    func testApplyNoteSwitchTextUnmarksActiveIMECompositionAndClearsUndo() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 200))
+        tv.allowsUndo = true
+        window.contentView?.addSubview(tv)
+        window.makeFirstResponder(tv)
+        tv.string = "Note A "
+        tv.setSelectedRange(NSRange(location: 7, length: 0))
+        tv.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(tv.hasMarkedText())
+
+        tv.applyNoteSwitchText("Note B clean")
+        XCTAssertFalse(tv.hasMarkedText())
+        XCTAssertEqual(tv.string, "Note B clean")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertFalse(tv.undoManager?.canUndo == true)
+    }
+
+    @MainActor
+    func testApplyExternalTextPreservingUndoRecordsUndoFromEmptyText() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 200))
+        tv.allowsUndo = true
+        window.contentView?.addSubview(tv)
+        tv.string = ""
+        tv.undoManager?.removeAllActions()
+
+        tv.applyExternalTextPreservingUndo("# Inserted", selection: NSRange(location: 10, length: 0))
+        XCTAssertEqual(tv.string, "# Inserted")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 10, length: 0))
+        XCTAssertTrue(tv.undoManager?.canUndo == true)
+
+        tv.undoManager?.undo()
+        XCTAssertEqual(tv.string, "")
+    }
 }

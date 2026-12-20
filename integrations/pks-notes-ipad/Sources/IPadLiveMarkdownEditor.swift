@@ -15,8 +15,7 @@ final class LiveMarkdownUITextView: UITextView {
         let newNS = newText as NSString
         let oldLen = oldNS.length
         let newLen = newNS.length
-        if oldLen == 0 {
-            text = newText
+        if oldLen == 0 && newLen == 0 {
             return
         }
         var prefix = 0
@@ -51,6 +50,10 @@ final class LiveMarkdownUITextView: UITextView {
     }
 
     func applyNoteSwitchText(_ newText: String) -> NSRange {
+        if markedTextRange != nil {
+            unmarkText()
+        }
+        isScribbleWriting = false
         text = newText
         undoManager?.removeAllActions()
         let zero = NSRange(location: 0, length: 0)
@@ -217,16 +220,21 @@ struct IPadLiveMarkdownEditor: View {
                                     onUpdateSource: { updatedSource in
                                         let currentNS = text as NSString
                                         guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return }
+                                        let previousBlocks = cachedRichBlocks
                                         var remainingEditing = editingBlockIDs
                                         remainingEditing.remove(block.id)
                                         let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedSource)
                                         let updatedBlocks = LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks
                                         editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
                                             remainingEditing,
+                                            previousBlocks: previousBlocks,
                                             editedBlock: block,
-                                            updatedBlocks: updatedBlocks
+                                            updatedBlocks: updatedBlocks,
+                                            replacementUTF16Length: (updatedSource as NSString).length
                                         )
                                         cachedRichBlocks = updatedBlocks
+                                        lastSplicedTextHash = updatedText.hashValue
+                                        lastSplicedTextLength = (updatedText as NSString).length
                                         text = updatedText
                                     },
                                     onEditTable: { table in
@@ -448,7 +456,39 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.text = text
         context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.restyle(textView)
+        applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: true)
         return textView
+    }
+
+    private func applyRequestedFocusIfNeeded(to textView: LiveMarkdownUITextView, coordinator: Coordinator, deferResponder: Bool) {
+        guard let focusRange = requestedFocusRange else { return }
+        let maxLen = ((textView.text ?? "") as NSString).length
+        let localLoc = focusRange.location - segmentOffset
+        guard isScrollEnabled || (localLoc >= 0 && localLoc <= maxLen) else { return }
+        let safeLoc = min(max(0, localLoc), maxLen)
+        let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
+        let clamped = NSRange(location: safeLoc, length: safeLen)
+        let globalClamped = NSRange(location: clamped.location + segmentOffset, length: clamped.length)
+        let focusBlock = {
+            textView.becomeFirstResponder()
+            textView.selectedRange = clamped
+            if isScrollEnabled { textView.scrollRangeToVisible(clamped) }
+            coordinator.restyle(textView, focusedOverride: true)
+            selectionRange = globalClamped
+            requestedFocusRange = nil
+        }
+        if deferResponder {
+            DispatchQueue.main.async(execute: focusBlock)
+        } else {
+            textView.becomeFirstResponder()
+            textView.selectedRange = clamped
+            if isScrollEnabled { textView.scrollRangeToVisible(clamped) }
+            coordinator.restyle(textView, focusedOverride: true)
+            DispatchQueue.main.async {
+                selectionRange = globalClamped
+                requestedFocusRange = nil
+            }
+        }
     }
 
     func updateUIView(_ textView: LiveMarkdownUITextView, context: Context) {
@@ -456,29 +496,21 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.tintColor = UIColor(theme.accent)
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
-        if noteChanged {
-            context.coordinator.lastNoteURL = currentNoteURL
-        }
-        if textView.markedTextRange == nil && !textView.isScribbleWriting && (noteChanged || textView.text != text) {
+        if noteChanged || (textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text) {
+            if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
             context.coordinator.isProgrammaticUpdate = true
             let finalRange: NSRange
             if noteChanged {
                 finalRange = textView.applyNoteSwitchText(text)
             } else {
                 let maxLen = (text as NSString).length
-                let chosen: NSRange
+                var chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
                 if selectionBox != nil {
-                    let globalDoc = fullDocumentText ?? text
-                    let globalRange = IPadMarkdownSnippetHelper.nsRange(in: globalDoc, selectionBox: selectionBox)
+                    let globalRange = IPadMarkdownSnippetHelper.nsRange(in: fullDocumentText ?? text, selectionBox: selectionBox)
                     let localLoc = globalRange.location - segmentOffset
                     if localLoc >= 0 && localLoc <= maxLen {
-                        let safeLen = min(max(0, globalRange.length), maxLen - localLoc)
-                        chosen = NSRange(location: localLoc, length: safeLen)
-                    } else {
-                        chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
+                        chosen = NSRange(location: localLoc, length: min(max(0, globalRange.length), maxLen - localLoc))
                     }
-                } else {
-                    chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
                 }
                 finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
             }
@@ -486,34 +518,12 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             context.coordinator.restyle(textView)
             let globalFinal = NSRange(location: finalRange.location + segmentOffset, length: finalRange.length)
             if selectionRange != globalFinal {
-                DispatchQueue.main.async {
-                    selectionRange = globalFinal
-                }
+                DispatchQueue.main.async { selectionRange = globalFinal }
             }
         } else if textView.markedTextRange == nil && !textView.isScribbleWriting {
             context.coordinator.restyleIfThemeChanged(textView)
         }
-
-        if let focusRange = requestedFocusRange {
-            let maxLen = ((textView.text ?? "") as NSString).length
-            let localLoc = focusRange.location - segmentOffset
-            if isScrollEnabled || (localLoc >= 0 && localLoc <= maxLen) {
-                let safeLoc = min(max(0, localLoc), maxLen)
-                let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
-                let clamped = NSRange(location: safeLoc, length: safeLen)
-                textView.becomeFirstResponder()
-                textView.selectedRange = clamped
-                if isScrollEnabled {
-                    textView.scrollRangeToVisible(clamped)
-                }
-                context.coordinator.restyle(textView, focusedOverride: true)
-                let globalClamped = NSRange(location: clamped.location + segmentOffset, length: clamped.length)
-                DispatchQueue.main.async {
-                    selectionRange = globalClamped
-                    requestedFocusRange = nil
-                }
-            }
-        }
+        applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: false)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {

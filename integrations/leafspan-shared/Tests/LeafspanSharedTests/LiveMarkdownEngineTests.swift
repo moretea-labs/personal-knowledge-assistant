@@ -604,4 +604,56 @@ struct LiveMarkdownEngineTests {
         #expect(shiftedSecondOnly[0].range == tableBlock.range)
         #expect(shiftedSecondOnly[1].range.location == mermaidBlock.range.location - 3)
     }
+
+    @Test("Remaps subsequent open rich-block editing IDs when an earlier block changes length or becomes plain text")
+    func remapsSubsequentEditingBlockIDsAfterEarlierBlockEdit() {
+        let initialMD = """
+        Intro
+
+        $$
+        a + b
+        $$
+
+        Middle
+
+        ```mermaid
+        graph TD
+          A --> B
+        ```
+        """
+        let oldBlocks = LeafspanLiveMarkdownEngine.parse(initialMD).richBlocks
+        #expect(oldBlocks.count == 2)
+        let mathBlock = oldBlocks[0]
+        let mermaidBlock = oldBlocks[1]
+
+        // Case 1: Math block grows in length while Mermaid block stays open in source-editing mode.
+        let grownMath = "$$\na + b + c + d\n$$"
+        let grownMD = (initialMD as NSString).replacingCharacters(in: mathBlock.range, with: grownMath)
+        let grownBlocks = LeafspanLiveMarkdownEngine.parse(grownMD).richBlocks
+        #expect(grownBlocks.count == 2)
+
+        let remappedAfterGrowth = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+            [mermaidBlock.id],
+            previousBlocks: oldBlocks,
+            editedBlock: mathBlock,
+            updatedBlocks: grownBlocks,
+            replacementUTF16Length: (grownMath as NSString).length
+        )
+        #expect(remappedAfterGrowth == [grownBlocks[1].id])
+
+        // Case 2: Math block is converted to plain text while Mermaid block remains open.
+        let plainReplacement = "Removed math"
+        let reducedMD = (initialMD as NSString).replacingCharacters(in: mathBlock.range, with: plainReplacement)
+        let reducedBlocks = LeafspanLiveMarkdownEngine.parse(reducedMD).richBlocks
+        #expect(reducedBlocks.count == 1)
+
+        let remappedAfterRemoval = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+            [mermaidBlock.id],
+            previousBlocks: oldBlocks,
+            editedBlock: mathBlock,
+            updatedBlocks: reducedBlocks,
+            replacementUTF16Length: (plainReplacement as NSString).length
+        )
+        #expect(remappedAfterRemoval == [reducedBlocks[0].id])
+    }
 }

@@ -612,8 +612,7 @@ final class LiveMarkdownNSTextView: NSTextView {
         let newNS = newText as NSString
         let oldLen = oldNS.length
         let newLen = newNS.length
-        if oldLen == 0 {
-            string = newText
+        if oldLen == 0 && newLen == 0 {
             let safeLoc = min(max(0, selection.location), newLen)
             let safeLen = min(max(0, selection.length), newLen - safeLoc)
             setSelectedRange(NSRange(location: safeLoc, length: safeLen))
@@ -642,6 +641,9 @@ final class LiveMarkdownNSTextView: NSTextView {
     }
 
     func applyNoteSwitchText(_ newText: String) {
+        if hasMarkedText() {
+            unmarkText()
+        }
         string = newText
         undoManager?.removeAllActions()
         setSelectedRange(NSRange(location: 0, length: 0))
