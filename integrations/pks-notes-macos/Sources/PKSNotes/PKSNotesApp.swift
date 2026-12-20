@@ -4055,208 +4055,185 @@ struct NotesWindow: View {
     }
 
     private func fileTreeRow(_ row: NoteTreePresentation.Row) -> some View {
-                        let stdURL = row.item.url.standardizedFileURL
-                        let isPrimaryOpen = currentPrimaryURL?.standardizedFileURL == stdURL
-                        let isSecondaryOpen = secondaryPane?.fileURL?.standardizedFileURL == stdURL
-                        let isMultiSelected = multiSelectedSidebarURLs.contains(where: { $0.standardizedFileURL == stdURL })
-                        let isPrimaryActive = isPrimaryOpen && (secondaryPane == nil || activePane == .primary)
-                        let isSecondaryActive = isSecondaryOpen && activePane == .secondary
-                        let isSelected = isPrimaryActive || isSecondaryActive || isMultiSelected
-                        return LeafspanHoverContainer { isHovered in
-                            Group {
-                                if !row.item.isFolder {
-                                    fileTreeDocumentRow(
-                                        row,
-                                        isSelected: isSelected,
-                                        isPrimaryOpen: isPrimaryOpen,
-                                        isSecondaryOpen: isSecondaryOpen,
-                                        isMultiSelected: isMultiSelected,
-                                        isHovered: isHovered
-                                    )
-                                } else {
-                                    HStack(spacing: 0) {
-                                // Both folders and documents reserve the same disclosure column.
-                                if row.item.isFolder {
-                                    Button {
-                                        treeCursorPath = row.id
-                                        treeFocused = true
-                                        toggleFolder(row.item.url)
-                                    } label: {
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                            .rotationEffect(.degrees(expandedFolderPaths.contains(row.item.id) ? 90 : 0))
-                                            .frame(width: NotesGeometry.disclosureWidth,
-                                                   height: NotesGeometry.treeRowHeight)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(language.text(expandedFolderPaths.contains(row.item.id)
-                                          ? "Collapse folder" : "Expand folder"))
-                                    .accessibilityLabel(
-                                        language.text(expandedFolderPaths.contains(row.item.id) ? "Collapse" : "Expand")
-                                        + " " + row.item.name
-                                    )
-                                } else {
-                                    Color.clear.frame(width: NotesGeometry.disclosureWidth,
-                                                      height: NotesGeometry.treeRowHeight)
-                                }
+        let stdURL = row.item.url.standardizedFileURL
+        let isPrimaryOpen = currentPrimaryURL?.standardizedFileURL == stdURL
+        let isSecondaryOpen = secondaryPane?.fileURL?.standardizedFileURL == stdURL
+        let isMultiSelected = multiSelectedSidebarURLs.contains(where: { $0.standardizedFileURL == stdURL })
+        let isPrimaryActive = isPrimaryOpen && (secondaryPane == nil || activePane == .primary)
+        let isSecondaryActive = isSecondaryOpen && activePane == .secondary
+        let isSelected = isPrimaryActive || isSecondaryActive || isMultiSelected
+        return LeafspanHoverContainer { isHovered in
+            Group {
+                if !row.item.isFolder {
+                    fileTreeDocumentRow(
+                        row,
+                        isSelected: isSelected,
+                        isPrimaryOpen: isPrimaryOpen,
+                        isSecondaryOpen: isSecondaryOpen,
+                        isMultiSelected: isMultiSelected,
+                        isHovered: isHovered
+                    )
+                } else {
+                    fileTreeFolderRow(row, isSelected: isSelected, isHovered: isHovered)
+                }
+            }
+            .padding(.leading, CGFloat(row.depth) * NotesGeometry.treeIndent)
+            .background(
+                fileTreeRowBackground(for: row, isSelected: isSelected, isHovered: isHovered),
+                in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+            )
+            .overlay {
+                if row.item.isFolder && fileDropTargetPath == row.id {
+                    RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
+                        .stroke(theme.linkColor.opacity(0.75), lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .contentShape(Rectangle())
+        }
+        .pointingHandCursor()
+        .contextMenu {
+            fileActions(
+                row.item.url,
+                knownIsFolder: row.item.isFolder,
+                knownCanManage: true
+            )
+        }
+        .help(row.item.url.path)
+        .id(row.id)
+        .accessibilityIdentifier(row.item.isFolder ? "pks-folder-\(row.item.name)" : row.item.id)
+    }
 
-                                if model.fileOperationInProgress?.standardizedFileURL == row.item.url.standardizedFileURL {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .frame(width: NotesGeometry.treeIconWidth,
-                                               height: NotesGeometry.treeRowHeight)
-                                        .accessibilityLabel(language.text("Updating files…"))
-                                } else if model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .frame(width: NotesGeometry.treeIconWidth,
-                                               height: NotesGeometry.treeRowHeight)
-                                        .accessibilityLabel(language.text("Opening note…"))
-                                } else {
-                                    Group {
-                                        if row.item.isFolder {
-                                            LeafspanIcon(
-                                                systemName: row.item.iconName,
-                                                size: NotesGeometry.treeSymbolSize,
-                                                strokeWidth: 1.45
-                                            )
-                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
-                                        } else {
-                                            LeafspanIcon(
-                                                systemName: row.item.iconName,
-                                                size: NotesGeometry.treeSymbolSize,
-                                                strokeWidth: 1.45
-                                            )
-                                            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
-                                            .draggable(row.item.url)
-                                        }
-                                    }
-                                    .frame(width: NotesGeometry.treeIconWidth,
-                                           height: NotesGeometry.treeRowHeight)
-                                }
+    private func fileTreeFolderRow(_ row: NoteTreePresentation.Row, isSelected: Bool, isHovered: Bool) -> some View {
+        HStack(spacing: 0) {
+            fileTreeFolderDisclosure(row)
+            fileTreeFolderIcon(row, isSelected: isSelected)
+            fileTreeFolderLabel(row)
+            fileTreeFolderAddButton(row, isHovered: isHovered)
+        }
+    }
 
-                                if row.item.isFolder {
-                                    Text(row.item.name)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                        .foregroundStyle(.primary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .lineLimit(1)
-                                        .frame(height: NotesGeometry.treeRowHeight)
-                                        .padding(.leading, NotesGeometry.treeTextGap)
-                                        .contentShape(Rectangle())
-                                        .draggable(row.item.url)
-                                        .dropDestination(for: URL.self) { urls, _ in
-                                            guard model.fileOperationInProgress == nil,
-                                                  let source = urls.first?.standardizedFileURL,
-                                                  model.canManage(source),
-                                                  source != row.item.url else { return false }
-                                            Task { @MainActor in
-                                                let moved = await model.moveItem(source, to: row.item.url)
-                                                if moved != nil {
-                                                    expandedFolderPaths.insert(row.item.url.path)
-                                                }
-                                                fileDropTargetPath = nil
-                                            }
-                                            return true
-                                        } isTargeted: { targeted in
-                                            fileDropTargetPath = targeted ? row.id : nil
-                                        }
-                                        .onTapGesture(count: 2) {
-                                            treeCursorPath = row.id
-                                            treeFocused = true
-                                            toggleFolder(row.item.url)
-                                        }
-                                        .simultaneousGesture(TapGesture(count: 1).onEnded {
-                                            treeCursorPath = row.id
-                                            treeFocused = true
-                                        })
-                                        .help(language.text("Double-click to expand or collapse"))
-                                        .accessibilityHint(language.text("Activate to expand or collapse"))
-                                        .accessibilityAddTraits(.isButton)
-                                        .accessibilityValue(language.text(
-                                            expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed"
-                                        ))
-                                        .accessibilityAction(.default) {
-                                            toggleFolder(row.item.url)
-                                        }
-                                    Button {
-                                            beginNewNote(in: row.item.url)
-                                        } label: {
-                                            Image(systemName: "plus")
-                                                .font(.system(size: 11, weight: .medium))
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 22, height: 22)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .padding(.trailing, 4)
-                                        .help(language.text("New Note Here"))
-                                        .accessibilityLabel(language.text("New Note Here"))
-                                        .opacity(
-                                            isHovered
-                                                || (treeFocused && treeCursorPath == row.id) ? 1 : 0
-                                        )
-                                        .allowsHitTesting(
-                                            isHovered
-                                                || (treeFocused && treeCursorPath == row.id)
-                                        )
-                                } else {
-                                    Button {
-                                        treeCursorPath = row.id
-                                        openFromSidebar(row.item.url)
-                                    } label: {
-                                        Text(row.item.name)
-                                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                                            .foregroundStyle(.primary)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .lineLimit(1)
-                                            .frame(height: NotesGeometry.treeRowHeight)
-                                            .padding(.leading, NotesGeometry.treeTextGap)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityIdentifier("pks-note-\(row.item.name)")
-                                }
-                            }
-                            }
-                        }
-                            .padding(.leading, CGFloat(row.depth) * NotesGeometry.treeIndent)
-                            .background(
-                                isSelected
-                                    ? Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11)
-                                    : fileDropTargetPath == row.id
-                                        ? theme.linkColor.opacity(0.12)
-                                        : treeFocused && treeCursorPath == row.id
-                                            ? Color.accentColor.opacity(0.075)
-                                            : isHovered
-                                                ? Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035)
-                                                : .clear,
-                                in: RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
-                            )
-                            .overlay {
-                                if row.item.isFolder && fileDropTargetPath == row.id {
-                                    RoundedRectangle(cornerRadius: NotesGeometry.selectionCorner)
-                                        .stroke(theme.linkColor.opacity(0.75), lineWidth: 1.5)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .contentShape(Rectangle())
-                        }
-                        .pointingHandCursor()
-                        .contextMenu {
-                            fileActions(
-                                row.item.url,
-                                knownIsFolder: row.item.isFolder,
-                                knownCanManage: true
-                            )
-                        }
-                        .help(row.item.url.path)
-                        .id(row.id)
-                        .accessibilityIdentifier(row.item.isFolder ? "pks-folder-\(row.item.name)" : row.item.id)
+    private func fileTreeFolderDisclosure(_ row: NoteTreePresentation.Row) -> some View {
+        let isExpanded = expandedFolderPaths.contains(row.item.id)
+        return Button {
+            treeCursorPath = row.id
+            treeFocused = true
+            toggleFolder(row.item.url)
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                .frame(width: NotesGeometry.disclosureWidth,
+                       height: NotesGeometry.treeRowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(language.text(isExpanded ? "Collapse folder" : "Expand folder"))
+        .accessibilityLabel(language.text(isExpanded ? "Collapse" : "Expand") + " " + row.item.name)
+    }
+
+    @ViewBuilder
+    private func fileTreeFolderIcon(_ row: NoteTreePresentation.Row, isSelected: Bool) -> some View {
+        let stdURL = row.item.url.standardizedFileURL
+        if model.fileOperationInProgress?.standardizedFileURL == stdURL {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: NotesGeometry.treeIconWidth, height: NotesGeometry.treeRowHeight)
+                .accessibilityLabel(language.text("Updating files…"))
+        } else if model.loadingNote && model.requestedNote?.standardizedFileURL == stdURL {
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: NotesGeometry.treeIconWidth, height: NotesGeometry.treeRowHeight)
+                .accessibilityLabel(language.text("Opening note…"))
+        } else {
+            LeafspanIcon(
+                systemName: row.item.iconName,
+                size: NotesGeometry.treeSymbolSize,
+                strokeWidth: 1.45
+            )
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary.opacity(0.75))
+            .frame(width: NotesGeometry.treeIconWidth, height: NotesGeometry.treeRowHeight)
+        }
+    }
+
+    private func fileTreeFolderLabel(_ row: NoteTreePresentation.Row) -> some View {
+        Text(row.item.name)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .lineLimit(1)
+            .frame(height: NotesGeometry.treeRowHeight)
+            .padding(.leading, NotesGeometry.treeTextGap)
+            .contentShape(Rectangle())
+            .draggable(row.item.url)
+            .dropDestination(for: URL.self) { urls, _ in
+                handleFolderDrop(urls, into: row.item.url)
+            } isTargeted: { targeted in
+                fileDropTargetPath = targeted ? row.id : nil
+            }
+            .onTapGesture(count: 2) {
+                treeCursorPath = row.id
+                treeFocused = true
+                toggleFolder(row.item.url)
+            }
+            .simultaneousGesture(TapGesture(count: 1).onEnded {
+                treeCursorPath = row.id
+                treeFocused = true
+            })
+            .help(language.text("Double-click to expand or collapse"))
+            .accessibilityHint(language.text("Activate to expand or collapse"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(language.text(
+                expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed"
+            ))
+            .accessibilityAction(.default) {
+                toggleFolder(row.item.url)
+            }
+    }
+
+    private func handleFolderDrop(_ urls: [URL], into destination: URL) -> Bool {
+        guard model.fileOperationInProgress == nil,
+              let source = urls.first?.standardizedFileURL,
+              model.canManage(source),
+              source != destination else { return false }
+        Task { @MainActor in
+            let moved = await model.moveItem(source, to: destination)
+            if moved != nil {
+                expandedFolderPaths.insert(destination.path)
+            }
+            fileDropTargetPath = nil
+        }
+        return true
+    }
+
+    private func fileTreeFolderAddButton(_ row: NoteTreePresentation.Row, isHovered: Bool) -> some View {
+        let isVisible = isHovered || (treeFocused && treeCursorPath == row.id)
+        return Button {
+            beginNewNote(in: row.item.url)
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 4)
+        .help(language.text("New Note Here"))
+        .accessibilityLabel(language.text("New Note Here"))
+        .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
+    }
+
+    private func fileTreeRowBackground(for row: NoteTreePresentation.Row, isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected { return Color.accentColor.opacity(colorScheme == .dark ? 0.20 : 0.11) }
+        if fileDropTargetPath == row.id { return theme.linkColor.opacity(0.12) }
+        if treeFocused && treeCursorPath == row.id { return Color.accentColor.opacity(0.075) }
+        if isHovered { return Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.035) }
+        return .clear
     }
 
     private func fileTreeDocumentRow(
@@ -5945,112 +5922,122 @@ struct NotesWindow: View {
         let canManage = knownCanManage ?? canPresentManageActions(for: url)
 
         if isFolder {
-            Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
-                beginNewNote(in: url)
-            }
-            Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
-                beginNewFolder(in: url)
+            folderFileActions(url, canManage: canManage)
+        } else {
+            documentFileActions(
+                url,
+                includesOpenInLeafspanAction: includesOpenInLeafspanAction,
+                canManage: canManage
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func folderFileActions(_ url: URL, canManage: Bool) -> some View {
+        Button(language.text("New Note Here"), systemImage: "square.and.pencil") {
+            beginNewNote(in: url)
+        }
+        Button(language.text("New Folder…"), systemImage: "folder.badge.plus") {
+            beginNewFolder(in: url)
+        }
+        Divider()
+        Button(language.text("Show in Finder"), systemImage: "folder") {
+            model.revealInFinder(url)
+        }
+        if canManage {
+            manageFileActions(url)
+        }
+    }
+
+    @ViewBuilder
+    private func documentFileActions(
+        _ url: URL,
+        includesOpenInLeafspanAction: Bool,
+        canManage: Bool
+    ) -> some View {
+        if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
+            Button(language.text("Import as Editable Mind Map"),
+                   systemImage: "point.3.connected.trianglepath.dotted") {
+                importAsEditableMindMap(url)
             }
             Divider()
-            Button(language.text("Show in Finder"), systemImage: "folder") {
-                model.revealInFinder(url)
+        }
+        documentOpenActions(url, includesOpenInLeafspanAction: includesOpenInLeafspanAction)
+        Button(language.text("Quick Look"), systemImage: "eye") {
+            SidebarQuickLookPresenter.shared.preview(url: url)
+        }
+        Button(language.text("Show in Finder"), systemImage: "folder") {
+            model.revealInFinder(url)
+        }
+        Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
+            model.copySource(WorkspacePathPresentation.canonicalAbsolutePath(for: url))
+        }
+        ShareLink(item: url) {
+            Label(language.text("Share…"), systemImage: "square.and.arrow.up")
+        }
+        if model.selected == url, model.isDirty {
+            Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {
+                model.saveDraftCopy()
             }
-            if canManage {
+            .accessibilityIdentifier("pks-save-draft-copy")
+        }
+        MarkdownFileContextActionsView(url: url, model: model, language: language)
+        if canManage {
+            manageFileActions(url)
+        }
+    }
+
+    @ViewBuilder
+    private func documentOpenActions(_ url: URL, includesOpenInLeafspanAction: Bool) -> some View {
+        if WorkspaceFiles.opensInsideLeafspan(url) {
+            if includesOpenInLeafspanAction {
+                Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
+                    model.openTransientFile(url)
+                }
+            }
+            if multiSelectedSidebarURLs.count >= 2 {
+                Button(language.text("Open Selected 2 Files Side by Side"), systemImage: "rectangle.split.2x1") {
+                    openTwoFilesSideBySide(multiSelectedSidebarURLs[0], multiSelectedSidebarURLs[1])
+                }
                 Divider()
-                Button(language.text("Rename…"), systemImage: "pencil") {
-                    beginRename(url)
+            }
+            Button(language.text("Open in Right Pane"), systemImage: "rectangle.split.2x1") {
+                openInSplitPane(url)
+            }
+            if secondaryPane != nil {
+                Button(language.text("Open in Left Pane"), systemImage: "sidebar.left") {
+                    activePane = .primary
+                    model.openFile(url)
                 }
-                .disabled(model.fileOperationInProgress != nil)
-                Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
-                    chooseDestination(for: url, copying: false)
-                }
-                .disabled(model.fileOperationInProgress != nil)
-                Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
-                    chooseDestination(for: url, copying: true)
-                }
-                .disabled(model.fileOperationInProgress != nil)
-                Button(role: .destructive) {
-                    requestMoveToTrash(url)
-                } label: {
-                    Label(language.text("Move to Trash"), systemImage: "trash")
-                }
-                .disabled(model.fileOperationInProgress != nil)
             }
         } else {
-            if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
-                Button(language.text("Import as Editable Mind Map"),
-                       systemImage: "point.3.connected.trianglepath.dotted") {
-                    importAsEditableMindMap(url)
-                }
-                Divider()
-            }
-            if WorkspaceFiles.opensInsideLeafspan(url) {
-                if includesOpenInLeafspanAction {
-                    Button(language.text("Open in Leafspan"), systemImage: "doc.text.magnifyingglass") {
-                        model.openTransientFile(url)
-                    }
-                }
-                if multiSelectedSidebarURLs.count >= 2 {
-                    Button(language.text("Open Selected 2 Files Side by Side"), systemImage: "rectangle.split.2x1") {
-                        openTwoFilesSideBySide(multiSelectedSidebarURLs[0], multiSelectedSidebarURLs[1])
-                    }
-                    Divider()
-                }
-                Button(language.text("Open in Right Pane"), systemImage: "rectangle.split.2x1") {
-                    openInSplitPane(url)
-                }
-                if secondaryPane != nil {
-                    Button(language.text("Open in Left Pane"), systemImage: "sidebar.left") {
-                        activePane = .primary
-                        model.openFile(url)
-                    }
-                }
-            } else {
-                Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
-                    model.openInDefaultApp(url)
-                }
-            }
-            Button(language.text("Quick Look"), systemImage: "eye") {
-                SidebarQuickLookPresenter.shared.preview(url: url)
-            }
-            Button(language.text("Show in Finder"), systemImage: "folder") {
-                model.revealInFinder(url)
-            }
-            Button(language.text("Copy Absolute Path"), systemImage: "doc.on.doc") {
-                model.copySource(WorkspacePathPresentation.canonicalAbsolutePath(for: url))
-            }
-            ShareLink(item: url) {
-                Label(language.text("Share…"), systemImage: "square.and.arrow.up")
-            }
-            if model.selected == url, model.isDirty {
-                Button(language.text("Save Draft Copy"), systemImage: "doc.badge.plus") {
-                    model.saveDraftCopy()
-                }
-                .accessibilityIdentifier("pks-save-draft-copy")
-            }
-            MarkdownFileContextActionsView(url: url, model: model, language: language)
-            if canManage {
-                Divider()
-                Button(language.text("Rename…"), systemImage: "pencil") {
-                    beginRename(url)
-                }
-                .disabled(model.fileOperationInProgress != nil)
-                Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
-                    chooseDestination(for: url, copying: false)
-                }
-                .disabled(model.fileOperationInProgress != nil)
-                Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
-                    chooseDestination(for: url, copying: true)
-                }
-                .disabled(model.fileOperationInProgress != nil)
-                Button(role: .destructive) {
-                    requestMoveToTrash(url)
-                } label: {
-                    Label(language.text("Move to Trash"), systemImage: "trash")
-                }
-                .disabled(model.fileOperationInProgress != nil)
+            Button(language.text("Open with Default App"), systemImage: "arrow.up.right.square") {
+                model.openInDefaultApp(url)
             }
         }
+    }
+
+    @ViewBuilder
+    private func manageFileActions(_ url: URL) -> some View {
+        Divider()
+        Button(language.text("Rename…"), systemImage: "pencil") {
+            beginRename(url)
+        }
+        .disabled(model.fileOperationInProgress != nil)
+        Button(language.text("Move to Folder…"), systemImage: "folder.badge.gearshape") {
+            chooseDestination(for: url, copying: false)
+        }
+        .disabled(model.fileOperationInProgress != nil)
+        Button(language.text("Copy to Folder…"), systemImage: "doc.on.doc") {
+            chooseDestination(for: url, copying: true)
+        }
+        .disabled(model.fileOperationInProgress != nil)
+        Button(role: .destructive) {
+            requestMoveToTrash(url)
+        } label: {
+            Label(language.text("Move to Trash"), systemImage: "trash")
+        }
+        .disabled(model.fileOperationInProgress != nil)
     }
 
     private func canPresentManageActions(for item: URL) -> Bool {
@@ -7582,153 +7569,161 @@ struct NotesWindow: View {
     }
 
     private func pdfReader(_ url: URL) -> some View {
-        NativePDFPreview(
+        let isExternal = model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
+        let matchesLoaded = loadedPDFURL?.standardizedFileURL == url.standardizedFileURL
+        return NativePDFPreview(
             url: url,
-            root: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
-                ? nil : model.root,
-            document: loadedPDFURL?.standardizedFileURL == url.standardizedFileURL
-                ? loadedPDFDocument : nil,
+            root: isExternal ? nil : model.root,
+            document: matchesLoaded ? loadedPDFDocument : nil,
             attemptedURL: loadedPDFURL,
-            loadFailure: loadedPDFURL?.standardizedFileURL == url.standardizedFileURL
-                ? loadedPDFLoadFailure : nil,
+            loadFailure: matchesLoaded ? loadedPDFLoadFailure : nil,
             isDownloading: loadedPDFIsDownloading,
             controller: pdfReaderController,
-            requestedPage: {
-                if searchRequestedPDFURL?.standardizedFileURL == url.standardizedFileURL,
-                   let searchPage = searchRequestedPDFPage {
-                    return searchPage
-                }
-                return model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
-                    ? nil : model.previewPDFPage
-            }(),
-            requestedAnchor: model.transientExternalURL?.standardizedFileURL == url.standardizedFileURL
-                ? nil : model.previewPDFAnchor,
+            requestedPage: resolvePDFRequestedPage(for: url, isExternal: isExternal),
+            requestedAnchor: isExternal ? nil : model.previewPDFAnchor,
             navigationSequence: model.previewPDFNavigationSequence &+ searchRequestedPDFSequence,
             onAddPageToNote: { page, selectedText, anchor in
-                beginPDFCapture(
-                    pdf: url,
-                    page: page,
-                    selectedText: selectedText,
-                    anchor: anchor
-                )
+                beginPDFCapture(pdf: url, page: page, selectedText: selectedText, anchor: anchor)
             },
-            onQuoteToCurrentNote: PDFStudyNoteTarget.resolve(
-                note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody
-            ).map { note in
-                { page, selectedText, anchor in
-                    guard PDFStudyNoteTarget.resolve(
-                        note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody
-                    )?.standardizedFileURL == note.standardizedFileURL else { return }
-                    let targetsMindMap = showingMindMap
-                    let existingTargetNode = targetsMindMap ? mindMapSelectionLine : nil
-                    Task { @MainActor in
-                        var targetNode = existingTargetNode
-                        if targetsMindMap, targetNode == nil {
-                            let identity = model.documentIdentity
-                            let revision = model.draftRevision
-                            targetNode = await model.markdownSemanticSnapshot(
-                                expectedIdentity: identity,
-                                expectedRevision: revision
-                            )?.nodes.first?.id
-                            guard model.selected?.standardizedFileURL
-                                == note.standardizedFileURL else { return }
-                            if mindMapSelectionLine == nil {
-                                mindMapSelectionLine = targetNode
-                            }
-                        }
-
-                        let saved: Bool
-                        if targetNode == nil,
-                           let root = model.root,
-                           model.selected?.standardizedFileURL == note.standardizedFileURL,
-                           let destination = PDFCitationReferenceComposer.destination(
-                               for: url, page: page, root: root, anchor: anchor
-                           ) {
-                            model.draft = PDFCitationReferenceComposer.appendingReferenceCitation(
-                                quote: selectedText,
-                                destination: destination,
-                                page: page,
-                                to: model.draft
-                            )
-                            saved = true
-                        } else {
-                            saved = await model.appendPDFReference(
-                                pdf: url, page: page, selectedText: selectedText,
-                                anchor: anchor, to: note, mindMapNodeID: targetNode
-                            )
-                        }
-                        guard saved, model.selected?.standardizedFileURL == note.standardizedFileURL else { return }
-                        compactStudyShowsStudyPane = true
-                        if targetNode != nil {
-                            // The citation is already visible on the selected map
-                            // node. Keep the study/map surface rather than switching
-                            // to the Markdown editor and losing spatial context.
-                            return
-                        }
-                        showingMindMap = false
-                        compactStudyShowsStudyPane = true
-                        if mode != .read {
-                            pendingMarkdownReveal = MarkdownEditorRevealRequest(
-                                note: note.standardizedFileURL,
-                                target: .end,
-                                keepsMindMapVisible: false
-                            )
-                            Task { @MainActor in
-                                await Task.yield()
-                                applyPendingMarkdownReveal()
-                            }
-                        }
-                    }
-                }
-            },
+            onQuoteToCurrentNote: makeQuoteToCurrentNoteAction(for: url),
             onAddHighlight: { page, quote, noteText, color, anchor in
                 pdfAnnotationStore.add(
-                    pdf: url,
-                    in: model.root,
-                    page: page,
-                    quote: quote,
-                    note: noteText,
-                    color: color,
-                    anchor: anchor
+                    pdf: url, in: model.root, page: page, quote: quote,
+                    note: noteText, color: color, anchor: anchor
                 )
                 syncPDFOverlays()
             },
-            onJumpToCitedNote: { sourceNote, lineIndex in
-                showingMindMap = false
-                showingMindMapSourcePane = false
-                compactStudyShowsStudyPane = true
-                pendingMarkdownReveal = MarkdownEditorRevealRequest(
-                    note: sourceNote.standardizedFileURL,
-                    target: .line(lineIndex),
-                    keepsMindMapVisible: false
-                )
-                pendingEditorFocus = sourceNote
-                model.openStudyNote(sourceNote)
-                if model.selected?.standardizedFileURL == sourceNote.standardizedFileURL {
-                    pendingEditorFocus = nil
-                    setReadingMode(.edit, identity: sourceNote.path)
-                    Task { @MainActor in
-                        await Task.yield()
-                        applyPendingMarkdownReveal()
-                    }
-                }
-            },
+            onJumpToCitedNote: jumpToCitedNoteFromPDF,
             theme: theme,
             annotationCount: pdfAnnotationStore.annotations(for: url, in: model.root).count,
             showingAnnotations: showingPDFAnnotations,
-            onToggleAnnotations: {
-                if showingPDFAnnotations {
-                    showingPDFAnnotations = false
-                } else {
-                    showingOutline = false
-                    showingBacklinks = false
-                    showingPDFAnnotations = true
-                }
-            },
+            onToggleAnnotations: togglePDFAnnotationsPanel,
             onReload: { model.reloadPreviewPDF() },
             isActive: secondaryPane == nil || activePane == .primary
         )
         .id(model.previewPDFReloadSequence)
+    }
+
+    private func resolvePDFRequestedPage(for url: URL, isExternal: Bool) -> Int? {
+        if searchRequestedPDFURL?.standardizedFileURL == url.standardizedFileURL,
+           let searchPage = searchRequestedPDFPage {
+            return searchPage
+        }
+        return isExternal ? nil : model.previewPDFPage
+    }
+
+    private func makeQuoteToCurrentNoteAction(for url: URL) -> ((Int, String?, PDFSourceAnchor?) -> Void)? {
+        PDFStudyNoteTarget.resolve(note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody).map { note in
+            { page, selectedText, anchor in
+                quotePDFSelectionToCurrentNote(pdf: url, note: note, page: page, selectedText: selectedText, anchor: anchor)
+            }
+        }
+    }
+
+    private func quotePDFSelectionToCurrentNote(
+        pdf url: URL,
+        note: URL,
+        page: Int,
+        selectedText: String?,
+        anchor: PDFSourceAnchor?
+    ) {
+        guard PDFStudyNoteTarget.resolve(
+            note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody
+        )?.standardizedFileURL == note.standardizedFileURL else { return }
+        let targetsMindMap = showingMindMap
+        let existingTargetNode = targetsMindMap ? mindMapSelectionLine : nil
+        Task { @MainActor in
+            var targetNode = existingTargetNode
+            if targetsMindMap, targetNode == nil {
+                targetNode = await model.markdownSemanticSnapshot(
+                    expectedIdentity: model.documentIdentity,
+                    expectedRevision: model.draftRevision
+                )?.nodes.first?.id
+                guard model.selected?.standardizedFileURL == note.standardizedFileURL else { return }
+                if mindMapSelectionLine == nil {
+                    mindMapSelectionLine = targetNode
+                }
+            }
+            let saved = await persistPDFQuoteReference(
+                pdf: url, note: note, page: page, selectedText: selectedText,
+                anchor: anchor, targetNode: targetNode
+            )
+            guard saved, model.selected?.standardizedFileURL == note.standardizedFileURL else { return }
+            revealQuotedNoteIfNeeded(note, targetNode: targetNode)
+        }
+    }
+
+    @MainActor
+    private func persistPDFQuoteReference(
+        pdf url: URL,
+        note: URL,
+        page: Int,
+        selectedText: String?,
+        anchor: PDFSourceAnchor?,
+        targetNode: Int?
+    ) async -> Bool {
+        if targetNode == nil,
+           let root = model.root,
+           model.selected?.standardizedFileURL == note.standardizedFileURL,
+           let destination = PDFCitationReferenceComposer.destination(
+               for: url, page: page, root: root, anchor: anchor
+           ) {
+            model.draft = PDFCitationReferenceComposer.appendingReferenceCitation(
+                quote: selectedText, destination: destination, page: page, to: model.draft
+            )
+            return true
+        }
+        return await model.appendPDFReference(
+            pdf: url, page: page, selectedText: selectedText,
+            anchor: anchor, to: note, mindMapNodeID: targetNode
+        )
+    }
+
+    @MainActor
+    private func revealQuotedNoteIfNeeded(_ note: URL, targetNode: Int?) {
+        compactStudyShowsStudyPane = true
+        if targetNode != nil {
+            // The citation is already visible on the selected map
+            // node. Keep the study/map surface rather than switching
+            // to the Markdown editor and losing spatial context.
+            return
+        }
+        showingMindMap = false
+        compactStudyShowsStudyPane = true
+        guard mode != .read else { return }
+        pendingMarkdownReveal = MarkdownEditorRevealRequest(
+            note: note.standardizedFileURL, target: .end, keepsMindMapVisible: false
+        )
+        Task { @MainActor in
+            await Task.yield()
+            applyPendingMarkdownReveal()
+        }
+    }
+
+    private func jumpToCitedNoteFromPDF(sourceNote: URL, lineIndex: Int) {
+        showingMindMap = false
+        showingMindMapSourcePane = false
+        compactStudyShowsStudyPane = true
+        pendingMarkdownReveal = MarkdownEditorRevealRequest(
+            note: sourceNote.standardizedFileURL,
+            target: .line(lineIndex),
+            keepsMindMapVisible: false
+        )
+        pendingEditorFocus = sourceNote
+        model.openStudyNote(sourceNote)
+        guard model.selected?.standardizedFileURL == sourceNote.standardizedFileURL else { return }
+        pendingEditorFocus = nil
+        setReadingMode(.edit, identity: sourceNote.path)
+        Task { @MainActor in
+            await Task.yield()
+            applyPendingMarkdownReveal()
+        }
+    }
+
+    private func togglePDFAnnotationsPanel() {
+        let next = !showingPDFAnnotations
+        if next { showingOutline = false; showingBacklinks = false }
+        showingPDFAnnotations = next
     }
 
     @MainActor
@@ -7866,142 +7861,7 @@ struct NotesWindow: View {
     private func studyNotePane(_ note: URL, showsHeader: Bool = true) -> some View {
         VStack(spacing: 0) {
             if showsHeader {
-                RelationshipStateInvalidationHost(state: model.relationshipState) {
-                    HStack(spacing: 8) {
-                    if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
-                        HStack(spacing: 2) {
-                            Button {
-                                setMindMapVisible(false)
-                            } label: {
-                                Text(language.text("Note"))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(showingMindMap ? .secondary : .primary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        showingMindMap
-                                            ? Color.clear
-                                            : (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92)),
-                                        in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                setMindMapVisible(true)
-                            } label: {
-                                Text(language.text("Mind Map"))
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(showingMindMap ? .primary : .secondary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        showingMindMap
-                                            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92))
-                                            : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(2)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
-                            in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                        )
-                        .fixedSize()
-                    } else {
-                        Image(systemName: "note.text")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    let folderHint = NoteTreePresentation.quickOpenFolder(for: note, in: model.root)
-                    if model.backlinks.count > 1 {
-                        Menu {
-                            ForEach(model.backlinks) { backlink in
-                                Button {
-                                    model.openStudyNote(backlink.source.standardizedFileURL)
-                                } label: {
-                                    if backlink.source.standardizedFileURL == note.standardizedFileURL {
-                                        Label(backlink.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(backlink.title)
-                                    }
-                                }
-                            }
-                            if let pdf = model.previewPDF {
-                                Divider()
-                                Button {
-                                    let page = pdfReaderController.referencePageForCurrentSelection()
-                                    beginPDFCapture(
-                                        pdf: pdf,
-                                        page: page,
-                                        selectedText: pdfReaderController.selectedText(),
-                                        anchor: pdfReaderController.selectedSourceAnchor()
-                                    )
-                                } label: {
-                                    Label(
-                                        language.resolved == .simplifiedChinese ? "新建关联笔记…" : "New Linked Note…",
-                                        systemImage: "plus"
-                                    )
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(note.deletingPathExtension().lastPathComponent)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 8.5, weight: .medium))
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .help("\(folderHint)/\(note.lastPathComponent)")
-                        .accessibilityLabel(note.deletingPathExtension().lastPathComponent)
-                    } else {
-                        Text(note.deletingPathExtension().lastPathComponent)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help("\(folderHint)/\(note.lastPathComponent)")
-                            .accessibilityLabel(note.deletingPathExtension().lastPathComponent)
-                    }
-                    LeafspanHoverIconButton(
-                        symbol: "scope",
-                        size: 22,
-                        cornerRadius: 6,
-                        symbolSize: 11
-                    ) {
-                        revealNoteInSidebar(note)
-                    }
-                    .help(language.resolved == .simplifiedChinese
-                          ? "在侧边栏定位（\(folderHint)）"
-                          : "Reveal in sidebar (\(folderHint))")
-                    .accessibilityLabel(language.text("Reveal in Sidebar"))
-                    Spacer(minLength: 8)
-                    if model.autoSavePending {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .accessibilityLabel(language.text("Save"))
-                    }
-                    studyNoteHeaderActions
-                        .fixedSize()
-                }
-                .padding(.horizontal, 12)
-                .frame(height: NotesGeometry.secondaryToolbarHeight)
-                .background(theme.chromeToolbarSurface(for: colorScheme))
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                        .frame(height: 0.5)
-                }
-                }
+                studyNoteHeader(note)
             }
             // The note and map are two views of the same canonical Markdown draft.
             // Preserve the normal read/edit mode whenever the map is not visible.
@@ -8034,6 +7894,147 @@ struct NotesWindow: View {
             handleStudyNotePaneDrop(providers, note: note)
         }
         .accessibilityIdentifier("pks-study-note-pane")
+    }
+
+    private func studyNoteHeader(_ note: URL) -> some View {
+        let folderHint = NoteTreePresentation.quickOpenFolder(for: note, in: model.root)
+        return RelationshipStateInvalidationHost(state: model.relationshipState) {
+            HStack(spacing: 8) {
+                studyNoteModeToggle()
+                studyNoteTitleControl(note, folderHint: folderHint)
+                LeafspanHoverIconButton(
+                    symbol: "scope",
+                    size: 22,
+                    cornerRadius: 6,
+                    symbolSize: 11
+                ) {
+                    revealNoteInSidebar(note)
+                }
+                .help(language.resolved == .simplifiedChinese
+                      ? "在侧边栏定位（\(folderHint)）"
+                      : "Reveal in sidebar (\(folderHint))")
+                .accessibilityLabel(language.text("Reveal in Sidebar"))
+                Spacer(minLength: 8)
+                if model.autoSavePending {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel(language.text("Save"))
+                }
+                studyNoteHeaderActions
+                    .fixedSize()
+            }
+            .padding(.horizontal, 12)
+            .frame(height: NotesGeometry.secondaryToolbarHeight)
+            .background(theme.chromeToolbarSurface(for: colorScheme))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(NotesGeometry.chromeHairline(for: colorScheme))
+                    .frame(height: 0.5)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func studyNoteModeToggle() -> some View {
+        if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
+            HStack(spacing: 2) {
+                studyNoteModeSegment(title: "Note", isActive: !showingMindMap) {
+                    setMindMapVisible(false)
+                }
+                studyNoteModeSegment(title: "Mind Map", isActive: showingMindMap) {
+                    setMindMapVisible(true)
+                }
+            }
+            .padding(2)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
+                in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+            )
+            .fixedSize()
+        } else {
+            Image(systemName: "note.text")
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func studyNoteModeSegment(
+        title: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let fill = isActive
+            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92))
+            : Color.clear
+        return Button(action: action) {
+            Text(language.text(title))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isActive ? .primary : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(fill, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func studyNoteTitleControl(_ note: URL, folderHint: String) -> some View {
+        let title = note.deletingPathExtension().lastPathComponent
+        if model.backlinks.count > 1 {
+            Menu {
+                ForEach(model.backlinks) { backlink in
+                    Button {
+                        model.openStudyNote(backlink.source.standardizedFileURL)
+                    } label: {
+                        if backlink.source.standardizedFileURL == note.standardizedFileURL {
+                            Label(backlink.title, systemImage: "checkmark")
+                        } else {
+                            Text(backlink.title)
+                        }
+                    }
+                }
+                if let pdf = model.previewPDF {
+                    Divider()
+                    Button {
+                        beginPDFCapture(
+                            pdf: pdf,
+                            page: pdfReaderController.referencePageForCurrentSelection(),
+                            selectedText: pdfReaderController.selectedText(),
+                            anchor: pdfReaderController.selectedSourceAnchor()
+                        )
+                    } label: {
+                        Label(
+                            language.resolved == .simplifiedChinese ? "新建关联笔记…" : "New Linked Note…",
+                            systemImage: "plus"
+                        )
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .help("\(folderHint)/\(note.lastPathComponent)")
+            .accessibilityLabel(title)
+        } else {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help("\(folderHint)/\(note.lastPathComponent)")
+                .accessibilityLabel(title)
+        }
     }
 
     private func revealNoteInSidebar(_ note: URL) {

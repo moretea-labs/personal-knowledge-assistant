@@ -25,6 +25,25 @@ struct MarkdownSmartEditingTests {
         )
         #expect(ordered?.text == "9. Ninth item\n10. ")
 
+        let renumbered = MarkdownSmartEditing.continueLineOnReturn(
+            in: "1. First\n2. Second\n3. Third",
+            selection: NSRange(location: 8, length: 0)
+        )
+        #expect(renumbered?.text == "1. First\n2. \n3. Second\n4. Third")
+        #expect(renumbered?.selection == NSRange(location: 12, length: 0))
+
+        let nestedPreserved = MarkdownSmartEditing.continueLineOnReturn(
+            in: "1. Parent A\n  1. Child A\n2. Parent B\n3. Parent C",
+            selection: NSRange(location: 11, length: 0)
+        )
+        #expect(nestedPreserved?.text == "1. Parent A\n2. \n  1. Child A\n3. Parent B\n4. Parent C")
+
+        let delimBoundary = MarkdownSmartEditing.continueLineOnReturn(
+            in: "1. Dot\n2) Paren",
+            selection: NSRange(location: 6, length: 0)
+        )
+        #expect(delimBoundary?.text == "1. Dot\n2. \n2) Paren")
+
         let quote = MarkdownSmartEditing.continueLineOnReturn(
             in: "> Wise words",
             selection: NSRange(location: 12, length: 0)

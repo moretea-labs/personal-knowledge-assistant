@@ -2,87 +2,6 @@ import LeafspanShared
 import SwiftUI
 import UIKit
 
-/// Subclassed UITextView for Typora-style live Markdown editing on iPadOS & iOS:
-/// - In-place checkbox tap toggling (`- [ ]` <-> `- [x]`)
-/// - Strict protection for Chinese/CJK IME (`markedTextRange`) and Apple Pencil Scribble (`UIScribbleInteraction`)
-final class LiveMarkdownUITextView: UITextView {
-    var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
-    var isScribbleWriting = false
-
-    func replaceTextPreservingUndo(_ newText: String) {
-        let current = text ?? ""
-        let oldNS = current as NSString
-        let newNS = newText as NSString
-        let oldLen = oldNS.length
-        let newLen = newNS.length
-        if oldLen == 0 && newLen == 0 {
-            return
-        }
-        var prefix = 0
-        let minLen = min(oldLen, newLen)
-        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < (minLen - prefix) &&
-            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-            suffix += 1
-        }
-        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-        if let start = position(from: beginningOfDocument, offset: replaceRange.location),
-           let end = position(from: start, offset: replaceRange.length),
-           let uiRange = textRange(from: start, to: end) {
-            replace(uiRange, withText: replacement)
-        } else {
-            text = newText
-        }
-    }
-
-    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) -> NSRange {
-        replaceTextPreservingUndo(newText)
-        let maxLen = ((text ?? "") as NSString).length
-        let clampedLoc = min(max(0, selection.location), maxLen)
-        let clampedLen = min(max(0, selection.length), maxLen - clampedLoc)
-        let finalRange = NSRange(location: clampedLoc, length: clampedLen)
-        selectedRange = finalRange
-        return finalRange
-    }
-
-    func applyNoteSwitchText(_ newText: String) -> NSRange {
-        if markedTextRange != nil {
-            unmarkText()
-        }
-        isScribbleWriting = false
-        text = newText
-        undoManager?.removeAllActions()
-        let zero = NSRange(location: 0, length: 0)
-        selectedRange = zero
-        return zero
-    }
-
-    func handleCheckboxTap(at point: CGPoint) -> Bool {
-        guard markedTextRange == nil, !isScribbleWriting else { return false }
-        let containerPoint = CGPoint(
-            x: point.x - textContainerInset.left,
-            y: point.y - textContainerInset.top
-        )
-        var fraction: CGFloat = 0
-        let charIndex = layoutManager.characterIndex(
-            for: containerPoint,
-            in: textContainer,
-            fractionOfDistanceBetweenInsertionPoints: &fraction
-        )
-        guard charIndex < (text as NSString).length,
-              let toggled = LeafspanLiveMarkdownEngine.togglingCheckbox(in: text, atUTF16Index: charIndex) else {
-            return false
-        }
-        replaceTextPreservingUndo(toggled.text)
-        onCheckboxToggled?(toggled)
-        return true
-    }
-}
-
 struct IPadLiveMarkdownEditor: View {
     @Binding var text: String
     @Binding var selectionBox: Any?
@@ -100,78 +19,130 @@ struct IPadLiveMarkdownEditor: View {
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var cachedFrontmatter: LeafspanLiveFrontmatterSummary?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
+    @State private var cachedSegments: [LeafspanLiveDocumentSegment] = []
+    @State private var cachedReferenceDefinitions: [String: String] = [:]
+    @State private var structureRefreshToken: UInt64 = 0
     @State private var lastSplicedTextHash: Int = 0
     @State private var lastSplicedTextLength: Int = -1
     @State private var editingBlockIDs: Set<String> = []
     @State private var editingTable: LeafspanLiveMarkdownTable?
 
-    private var frontmatter: LeafspanLiveFrontmatterSummary? {
-        LeafspanLiveMarkdownEngine.extractFrontmatter(in: text)
-    }
-
-    private func mightContainRichBlock(_ value: String) -> Bool {
+    private nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
         value.contains("![") || value.contains("$$") || value.contains("```") || value.contains("~~~") || value.contains("|")
     }
 
-    private func refreshRichBlocks() {
-        guard mightContainRichBlock(text) else {
+    struct SpliceSegmentResult: Equatable, Sendable {
+        let updatedText: String
+        let richBlocks: [LeafspanLiveRichBlock]
+        let segments: [LeafspanLiveDocumentSegment]
+        let editingBlockIDs: Set<String>
+        let lastSplicedTextHash: Int
+        let lastSplicedTextLength: Int
+        let shouldScheduleStructureRefresh: Bool
+    }
+
+    nonisolated static func computeSpliceSegmentSync(
+        in currentText: String,
+        range: NSRange,
+        replacement: String,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> SpliceSegmentResult? {
+        let ns = currentText as NSString
+        let safeLoc = min(max(0, range.location), ns.length)
+        let safeLen = min(max(0, range.length), ns.length - safeLoc)
+        let safeRange = NSRange(location: safeLoc, length: safeLen)
+        let updated = ns.replacingCharacters(in: safeRange, with: replacement)
+        guard updated != currentText else { return nil }
+        let delta = (replacement as NSString).length - safeLen
+        let shifted = LeafspanLiveMarkdownEngine.shiftingRichBlocks(previousBlocks, after: NSMaxRange(safeRange), by: delta)
+        let nextEditingIDs = shifted == previousBlocks
+            ? editingBlockIDs
+            : LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+                editingBlockIDs,
+                previousBlocks: previousBlocks,
+                updatedBlocks: shifted
+            )
+        let nextSegments = shifted.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updated, richBlocks: shifted)
+        return SpliceSegmentResult(
+            updatedText: updated,
+            richBlocks: shifted,
+            segments: nextSegments,
+            editingBlockIDs: nextEditingIDs,
+            lastSplicedTextHash: updated.hashValue,
+            lastSplicedTextLength: (updated as NSString).length,
+            shouldScheduleStructureRefresh: mightContainRichBlock(replacement)
+        )
+    }
+
+    private func refreshDocumentStructure(source: String? = nil) {
+        let current = source ?? text
+        let nextFM = current.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: current) : nil
+        if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
+        guard Self.mightContainRichBlock(current) else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
+            if !cachedSegments.isEmpty { cachedSegments = [] }
+            if !cachedReferenceDefinitions.isEmpty { cachedReferenceDefinitions = [:] }
+            if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
             return
         }
-        cachedRichBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
+        let parsed = LeafspanLiveMarkdownEngine.parse(current).richBlocks
+        if parsed != cachedRichBlocks {
+            editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: cachedRichBlocks, updatedBlocks: parsed)
+            cachedRichBlocks = parsed
+        }
+        let nextSegments = parsed.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: current, richBlocks: parsed)
+        if nextSegments != cachedSegments { cachedSegments = nextSegments }
+        let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
+        if nextRefs != cachedReferenceDefinitions { cachedReferenceDefinitions = nextRefs }
     }
 
     private func spliceSegment(_ range: NSRange, with replacement: String) {
-        let ns = text as NSString
-        guard range.location >= 0, NSMaxRange(range) <= ns.length else { return }
-        let updated = ns.replacingCharacters(in: range, with: replacement)
-        guard updated != text else { return }
-        let delta = (replacement as NSString).length - range.length
-        cachedRichBlocks = LeafspanLiveMarkdownEngine.shiftingRichBlocks(
-            cachedRichBlocks,
-            after: NSMaxRange(range),
-            by: delta
-        )
-        lastSplicedTextHash = updated.hashValue
-        lastSplicedTextLength = (updated as NSString).length
-        text = updated
-        if mightContainRichBlock(replacement) {
-            refreshRichBlocks()
+        guard let result = Self.computeSpliceSegmentSync(
+            in: text,
+            range: range,
+            replacement: replacement,
+            previousBlocks: cachedRichBlocks,
+            editingBlockIDs: editingBlockIDs
+        ) else { return }
+        cachedRichBlocks = result.richBlocks
+        cachedSegments = result.segments
+        if editingBlockIDs != result.editingBlockIDs {
+            editingBlockIDs = result.editingBlockIDs
         }
-    }
-
-    private var segments: [LeafspanLiveDocumentSegment] {
-        LeafspanLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
+        lastSplicedTextHash = result.lastSplicedTextHash
+        lastSplicedTextLength = result.lastSplicedTextLength
+        text = result.updatedText
+        if result.updatedText.hasPrefix("---") || cachedFrontmatter != nil {
+            let nextFM = result.updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: result.updatedText) : nil
+            if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
+        }
+        if !cachedReferenceDefinitions.isEmpty || replacement.contains("]:") {
+            let nextRefs = result.updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: result.updatedText) : [:]
+            if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
+        }
+        if result.shouldScheduleStructureRefresh { structureRefreshToken &+= 1 }
     }
 
     var body: some View {
+        let activeSegments = cachedSegments.isEmpty ? LeafspanLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks) : cachedSegments
         VStack(alignment: .leading, spacing: 0) {
-            if let frontmatter {
-                IPadLiveMarkdownTagCapsuleBar(
-                    frontmatter: frontmatter,
-                    theme: theme,
-                    onTap: onOpenTags
-                )
+            if let frontmatter = cachedFrontmatter {
+                IPadLiveMarkdownTagCapsuleBar(frontmatter: frontmatter, theme: theme, onTap: onOpenTags)
             }
             if cachedRichBlocks.isEmpty {
                 IPadLiveMarkdownUITextViewRepresentable(
-                    text: $text,
-                    selectionBox: $selectionBox,
-                    selectionRange: $selectionRange,
-                    requestedFocusRange: $requestedFocusRange,
-                    theme: theme,
-                    fontSize: fontSize,
-                    lineSpacing: lineSpacing,
-                    useSerifFont: useSerifFont,
-                    onOpenLink: onOpenLink,
-                    currentNoteURL: currentNoteURL
+                    text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
+                    theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
+                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL
                 )
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            let indexedSegments = segments.enumerated().map {
+                            let indexedSegments = activeSegments.enumerated().map {
                                 (ordinal: $0.offset, segment: $0.element, stableID: LeafspanLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset))
                             }
                             ForEach(indexedSegments, id: \.stableID) { item in
@@ -179,77 +150,60 @@ struct IPadLiveMarkdownEditor: View {
                                     switch item.segment {
                             case .text(_, let range, let slice):
                                 IPadLiveMarkdownUITextViewRepresentable(
-                                    text: Binding(
-                                        get: { slice },
-                                        set: { newSlice in
-                                            spliceSegment(range, with: newSlice)
-                                        }
-                                    ),
-                                    selectionBox: $selectionBox,
-                                    selectionRange: $selectionRange,
-                                    requestedFocusRange: $requestedFocusRange,
-                                    theme: theme,
-                                    fontSize: fontSize,
-                                    lineSpacing: lineSpacing,
-                                    useSerifFont: useSerifFont,
-                                    onOpenLink: onOpenLink,
-                                    isScrollEnabled: false,
-                                    segmentOffset: range.location,
-                                    fullDocumentText: text,
+                                    text: Binding(get: { slice }, set: { spliceSegment(range, with: $0) }),
+                                    selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
+                                    theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
+                                    onOpenLink: onOpenLink, isScrollEnabled: false, segmentOffset: range.location,
+                                    fullDocumentText: text, externalReferenceDefinitions: cachedReferenceDefinitions,
                                     currentNoteURL: currentNoteURL
                                 )
                             case .rich(let block):
                                 let ns = text as NSString
-                                let rawSource = (block.range.location >= 0 && NSMaxRange(block.range) <= ns.length)
-                                    ? ns.substring(with: block.range)
-                                    : ""
+                                let rawSource = (block.range.location >= 0 && NSMaxRange(block.range) <= ns.length) ? ns.substring(with: block.range) : ""
                                 IPadLiveInlineRichBlockCard(
-                                    block: block,
-                                    rawSource: rawSource,
-                                    isEditingSource: editingBlockIDs.contains(block.id),
-                                    theme: theme,
-                                    workspaceRoot: workspaceRoot,
-                                    currentNoteURL: currentNoteURL,
+                                    block: block, rawSource: rawSource, isEditingSource: editingBlockIDs.contains(block.id),
+                                    theme: theme, workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
                                     onToggleEditSource: {
-                                        if editingBlockIDs.contains(block.id) {
-                                            editingBlockIDs.remove(block.id)
-                                        } else {
-                                            editingBlockIDs.insert(block.id)
-                                        }
+                                        if editingBlockIDs.contains(block.id) { editingBlockIDs.remove(block.id) } else { editingBlockIDs.insert(block.id) }
                                     },
                                     onUpdateSource: { updatedSource in
-                                        let currentNS = text as NSString
+                                        let currentText = text
+                                        let currentNS = currentText as NSString
                                         guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return }
                                         let previousBlocks = cachedRichBlocks
                                         var remainingEditing = editingBlockIDs
                                         remainingEditing.remove(block.id)
                                         let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedSource)
-                                        let updatedBlocks = LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks
-                                        editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                                            remainingEditing,
-                                            previousBlocks: previousBlocks,
-                                            editedBlock: block,
-                                            updatedBlocks: updatedBlocks,
-                                            replacementUTF16Length: (updatedSource as NSString).length
-                                        )
+                                        let textChanged = updatedText != currentText
+                                        let updatedBlocks = Self.mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
+                                        let nextEditingIDs: Set<String> = updatedBlocks.isEmpty ? [] : LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(remainingEditing, previousBlocks: previousBlocks, editedBlock: block, updatedBlocks: updatedBlocks, replacementUTF16Length: (updatedSource as NSString).length)
+                                        let nextFM = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
+                                        let nextRefs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
+                                        structureRefreshToken = 0
+                                        if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
                                         cachedRichBlocks = updatedBlocks
-                                        lastSplicedTextHash = updatedText.hashValue
-                                        lastSplicedTextLength = (updatedText as NSString).length
+                                        cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
+                                        if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
+                                        editingBlockIDs = nextEditingIDs
+                                        lastSplicedTextHash = textChanged ? updatedText.hashValue : 0
+                                        lastSplicedTextLength = textChanged ? (updatedText as NSString).length : -1
                                         text = updatedText
                                     },
-                                    onEditTable: { table in
-                                        editingTable = table
-                                    }
+                                    onEditTable: { editingTable = $0 }
                                 )
                                     }
                                 }
                                 .id(item.stableID)
                             }
-                        if case .rich = segments.last {
+                        if case .rich = activeSegments.last {
                             Button {
-                                text += "\n\n"
-                                let endLoc = (text as NSString).length
-                                requestedFocusRange = NSRange(location: endLoc, length: 0)
+                                let updated = text + "\n\n"
+                                structureRefreshToken = 0
+                                lastSplicedTextHash = updated.hashValue
+                                lastSplicedTextLength = (updated as NSString).length
+                                text = updated
+                                refreshDocumentStructure(source: updated)
+                                requestedFocusRange = NSRange(location: (updated as NSString).length, length: 0)
                             } label: {
                                 Text(String(localized: "Tap to continue writing…"))
                                     .font(.subheadline)
@@ -262,21 +216,18 @@ struct IPadLiveMarkdownEditor: View {
                     }
                     .padding(.bottom, 24)
                     }
+                    .scrollDismissesKeyboard(.interactively)
                     .onChange(of: requestedFocusRange) { _, targetRange in
                         guard let targetRange else { return }
                         let targetLoc = targetRange.location
-                        if let targetEntry = segments.enumerated().first(where: { _, seg in
+                        if let targetEntry = activeSegments.enumerated().first(where: { _, seg in
                             switch seg {
-                            case .text(_, let range, _):
-                                return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
-                            case .rich(let block):
-                                return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
+                            case .text(_, let range, _): return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
+                            case .rich(let block): return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
                             }
                         }) {
                             let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                scrollProxy.scrollTo(targetID, anchor: .center)
-                            }
+                            withAnimation(.easeInOut(duration: 0.2)) { scrollProxy.scrollTo(targetID, anchor: .center) }
                         }
                     }
                 }
@@ -288,23 +239,40 @@ struct IPadLiveMarkdownEditor: View {
                 currentNoteURL: currentNoteURL,
                 workspaceRoot: workspaceRoot,
                 theme: theme,
-                onInsertedRange: { nextRange in
-                    requestedFocusRange = nextRange
-                }
+                onInsertedRange: { requestedFocusRange = $0 }
             )
         }
-        .sheet(
-            isPresented: Binding(
-                get: { editingTable != nil },
-                set: { if !$0 { editingTable = nil } }
-            )
-        ) {
+        .sheet(isPresented: Binding(get: { editingTable != nil }, set: { if !$0 { editingTable = nil } })) {
             if let table = editingTable {
                 IPadTableEditorSheet(
                     initialTable: table,
                     theme: theme,
                     onSave: { updated in
-                        text = updated.replacing(in: text)
+                        let currentText = text
+                        let prevBlocks = cachedRichBlocks
+                        let updatedText = updated.replacing(in: currentText)
+                        let textChanged = updatedText != currentText
+                        let updatedBlocks = Self.mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
+                        let nextEditingIDs: Set<String>
+                        if updatedBlocks.isEmpty {
+                            nextEditingIDs = []
+                        } else if let editedBlock = prevBlocks.first(where: { $0.range == table.range }) {
+                            let deltaLen = (updatedText as NSString).length - (currentText as NSString).length + table.range.length
+                            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(editingBlockIDs, previousBlocks: prevBlocks, editedBlock: editedBlock, updatedBlocks: updatedBlocks, replacementUTF16Length: deltaLen)
+                        } else {
+                            nextEditingIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: prevBlocks, updatedBlocks: updatedBlocks)
+                        }
+                        let nextFM = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
+                        let nextRefs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
+                        structureRefreshToken = 0
+                        if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
+                        cachedRichBlocks = updatedBlocks
+                        cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
+                        if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
+                        editingBlockIDs = nextEditingIDs
+                        lastSplicedTextHash = textChanged ? updatedText.hashValue : 0
+                        lastSplicedTextLength = textChanged ? (updatedText as NSString).length : -1
+                        text = updatedText
                         editingTable = nil
                     },
                     onCancel: { editingTable = nil }
@@ -312,27 +280,70 @@ struct IPadLiveMarkdownEditor: View {
             }
         }
         .onAppear {
-            refreshRichBlocks()
+            refreshDocumentStructure()
             applyPendingHeadingScrollIfNeeded()
+        }
+        .task(id: structureRefreshToken) {
+            guard structureRefreshToken > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled else { return }
+            refreshDocumentStructure()
         }
         .onChange(of: text) { _, newValue in
             let len = (newValue as NSString).length
             if newValue.hashValue == lastSplicedTextHash && len == lastSplicedTextLength {
                 lastSplicedTextLength = -1
+            } else if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(newValue) {
+                structureRefreshToken &+= 1
             } else {
-                refreshRichBlocks()
+                let nextFM = newValue.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: newValue) : nil
+                if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
             }
         }
         .onChange(of: currentNoteURL) { _, _ in
+            structureRefreshToken = 0
+            lastSplicedTextHash = 0
+            lastSplicedTextLength = -1
             editingBlockIDs.removeAll()
             editingTable = nil
             requestedFocusRange = nil
             selectionRange = NSRange(location: 0, length: 0)
-            refreshRichBlocks()
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            refreshDocumentStructure()
         }
         .onChange(of: scrollToHeadingID?.wrappedValue) { _, _ in
             applyPendingHeadingScrollIfNeeded()
         }
+    }
+
+    static func resolvedDeferredFocusRange(
+        requestedFocus: NSRange,
+        currentRequestedFocus: NSRange?,
+        scheduledNoteURL: URL?,
+        currentNoteURL: URL?,
+        textUTF16Length: Int,
+        segmentOffset: Int,
+        isScrollEnabled: Bool
+    ) -> (local: NSRange, global: NSRange)? {
+        guard scheduledNoteURL == currentNoteURL,
+              currentRequestedFocus == requestedFocus else {
+            return nil
+        }
+        let maxLen = max(0, textUTF16Length)
+        let localLoc = requestedFocus.location - segmentOffset
+        guard isScrollEnabled || (localLoc >= 0 && localLoc <= maxLen) else { return nil }
+        let safeLoc = min(max(0, localLoc), maxLen)
+        let safeLen = min(max(0, requestedFocus.length), maxLen - safeLoc)
+        let clamped = NSRange(location: safeLoc, length: safeLen)
+        let globalClamped = NSRange(location: clamped.location + segmentOffset, length: clamped.length)
+        return (clamped, globalClamped)
+    }
+
+    static func shouldPublishDeferredSelection(
+        scheduledNoteURL: URL?,
+        currentNoteURL: URL?
+    ) -> Bool {
+        scheduledNoteURL == currentNoteURL
     }
 
     static func isInternalNoteLink(_ url: URL) -> Bool {
@@ -357,39 +368,24 @@ private struct IPadLiveMarkdownTagCapsuleBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                Button {
-                    onTap?()
-                } label: {
+                Button { onTap?() } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "tag")
-                            .font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "tag").font(.system(size: 11, weight: .semibold))
                         if frontmatter.tags.isEmpty {
-                            Text("\(String(localized: "Properties")) (\(frontmatter.propertyCount))")
-                                .font(.system(size: 11.5, weight: .medium))
+                            Text("\(String(localized: "Properties")) (\(frontmatter.propertyCount))").font(.system(size: 11.5, weight: .medium))
                         }
                     }
-                    .foregroundStyle(theme.accent)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
+                    .foregroundStyle(theme.accent).padding(.horizontal, 9).padding(.vertical, 4)
                     .background(Capsule().fill(theme.accent.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(.plain)
 
                 ForEach(frontmatter.tags, id: \.self) { tag in
-                    Button {
-                        onTap?()
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(theme.ink.opacity(0.84))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(theme.surface))
-                    }
-                    .buttonStyle(.plain)
+                    Button { onTap?() } label: {
+                        Text("#\(tag)").font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.ink.opacity(0.84))
+                            .padding(.horizontal, 9).padding(.vertical, 4).background(Capsule().fill(theme.surface))
+                    }.buttonStyle(.plain)
                 }
-            }
-            .padding(.bottom, 8)
+            }.padding(.bottom, 8)
         }
     }
 }
@@ -407,6 +403,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var isScrollEnabled: Bool = true
     var segmentOffset: Int = 0
     var fullDocumentText: String? = nil
+    var externalReferenceDefinitions: [String: String] = [:]
     var currentNoteURL: URL? = nil
 
     func makeCoordinator() -> Coordinator {
@@ -422,12 +419,13 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> LiveMarkdownUITextView {
-        let textView = LiveMarkdownUITextView()
+        let textView = LiveMarkdownUITextView.makeConfigured()
         textView.delegate = context.coordinator
         textView.backgroundColor = .clear
         textView.isEditable = true
         textView.isSelectable = true
         textView.isScrollEnabled = isScrollEnabled
+        textView.keyboardDismissMode = .interactive
         textView.allowsEditingTextAttributes = false
         textView.smartQuotesType = .no
         textView.smartDashesType = .no
@@ -462,31 +460,48 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
     private func applyRequestedFocusIfNeeded(to textView: LiveMarkdownUITextView, coordinator: Coordinator, deferResponder: Bool) {
         guard let focusRange = requestedFocusRange else { return }
+        let scheduledNoteURL = currentNoteURL
         let maxLen = ((textView.text ?? "") as NSString).length
-        let localLoc = focusRange.location - segmentOffset
-        guard isScrollEnabled || (localLoc >= 0 && localLoc <= maxLen) else { return }
-        let safeLoc = min(max(0, localLoc), maxLen)
-        let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
-        let clamped = NSRange(location: safeLoc, length: safeLen)
-        let globalClamped = NSRange(location: clamped.location + segmentOffset, length: clamped.length)
-        let focusBlock = {
-            textView.becomeFirstResponder()
-            textView.selectedRange = clamped
-            if isScrollEnabled { textView.scrollRangeToVisible(clamped) }
-            coordinator.restyle(textView, focusedOverride: true)
-            selectionRange = globalClamped
-            requestedFocusRange = nil
-        }
+        guard let resolved = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: focusRange,
+            currentRequestedFocus: focusRange,
+            scheduledNoteURL: scheduledNoteURL,
+            currentNoteURL: currentNoteURL,
+            textUTF16Length: maxLen,
+            segmentOffset: segmentOffset,
+            isScrollEnabled: isScrollEnabled
+        ) else { return }
         if deferResponder {
-            DispatchQueue.main.async(execute: focusBlock)
+            DispatchQueue.main.async { [weak coordinator, weak textView] in
+                guard let coordinator, let textView, textView.window != nil else { return }
+                let liveLen = ((textView.text ?? "") as NSString).length
+                guard let live = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+                    requestedFocus: focusRange,
+                    currentRequestedFocus: coordinator.parent.requestedFocusRange,
+                    scheduledNoteURL: scheduledNoteURL,
+                    currentNoteURL: coordinator.parent.currentNoteURL,
+                    textUTF16Length: liveLen,
+                    segmentOffset: coordinator.parent.segmentOffset,
+                    isScrollEnabled: coordinator.parent.isScrollEnabled
+                ) else { return }
+                textView.becomeFirstResponder()
+                textView.selectedRange = live.local
+                if coordinator.parent.isScrollEnabled { textView.scrollRangeToVisible(live.local) }
+                coordinator.restyle(textView, focusedOverride: true)
+                coordinator.parent.selectionRange = live.global
+                coordinator.parent.requestedFocusRange = nil
+            }
         } else {
             textView.becomeFirstResponder()
-            textView.selectedRange = clamped
-            if isScrollEnabled { textView.scrollRangeToVisible(clamped) }
+            textView.selectedRange = resolved.local
+            if isScrollEnabled { textView.scrollRangeToVisible(resolved.local) }
             coordinator.restyle(textView, focusedOverride: true)
-            DispatchQueue.main.async {
-                selectionRange = globalClamped
-                requestedFocusRange = nil
+            DispatchQueue.main.async { [weak coordinator] in
+                guard let coordinator,
+                      coordinator.parent.currentNoteURL == scheduledNoteURL,
+                      coordinator.parent.requestedFocusRange == focusRange else { return }
+                coordinator.parent.selectionRange = resolved.global
+                coordinator.parent.requestedFocusRange = nil
             }
         }
     }
@@ -518,7 +533,15 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             context.coordinator.restyle(textView)
             let globalFinal = NSRange(location: finalRange.location + segmentOffset, length: finalRange.length)
             if selectionRange != globalFinal {
-                DispatchQueue.main.async { selectionRange = globalFinal }
+                let scheduledNoteURL = currentNoteURL
+                DispatchQueue.main.async { [weak coordinator = context.coordinator] in
+                    guard let coordinator,
+                          IPadLiveMarkdownEditor.shouldPublishDeferredSelection(
+                              scheduledNoteURL: scheduledNoteURL,
+                              currentNoteURL: coordinator.parent.currentNoteURL
+                          ) else { return }
+                    coordinator.parent.selectionRange = globalFinal
+                }
             }
         } else if textView.markedTextRange == nil && !textView.isScribbleWriting {
             context.coordinator.restyleIfThemeChanged(textView)
@@ -545,7 +568,10 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             guard recognizer.state == .ended,
                   let tv = recognizer.view as? LiveMarkdownUITextView else { return }
             let point = recognizer.location(in: tv)
-            _ = tv.handleCheckboxTap(at: point)
+            isProgrammaticUpdate = true
+            let handled = tv.handleCheckboxTap(at: point)
+            isProgrammaticUpdate = false
+            if !handled { return }
         }
 
         func gestureRecognizer(
@@ -652,7 +678,13 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let globalSel = NSRange(location: sel.location + parent.segmentOffset, length: sel.length)
             let targetDoc = parent.fullDocumentText ?? (tv.text ?? "")
             if parent.selectionRange != globalSel {
-                DispatchQueue.main.async {
+                let scheduledNoteURL = parent.currentNoteURL
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          IPadLiveMarkdownEditor.shouldPublishDeferredSelection(
+                              scheduledNoteURL: scheduledNoteURL,
+                              currentNoteURL: self.parent.currentNoteURL
+                          ) else { return }
                     self.parent.selectionRange = globalSel
                     self.parent.selectionBox = IPadMarkdownSnippetHelper.selectionBox(
                         for: globalSel,
@@ -724,12 +756,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 : nil
             lastThemeSignature = themeSignature()
 
-            let externalRefs: [String: String]
-            if let full = parent.fullDocumentText, full != currentText {
-                externalRefs = LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: full)
-            } else {
-                externalRefs = [:]
-            }
+            let externalRefs = parent.externalReferenceDefinitions
             let liveTheme = makeLiveTheme()
             IPadLiveMarkdownStyler.applyLiveStyling(
                 to: textView.textStorage,
@@ -796,58 +823,6 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 codeTextColor: ink,
                 highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
             )
-        }
-    }
-}
-
-
-struct IPadAdaptiveMarkdownTextEditor: View {
-    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
-    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-
-    @Binding var text: String
-    @Binding var selectionBox: Any?
-    let appearance: IPadAppearanceStore
-    let onOpenTags: () -> Void
-    let onOpenLink: ((URL) -> Bool)?
-    var workspaceRoot: URL? = nil
-    var currentNoteURL: URL? = nil
-    var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
-    var headings: [LeafspanMarkdownHeading] = []
-    var scrollToHeadingID: Binding<Int?>? = nil
-
-    private var isLive: Bool {
-        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
-    }
-
-    var body: some View {
-        if isLive {
-            IPadLiveMarkdownEditor(
-                text: $text,
-                selectionBox: $selectionBox,
-                theme: appearance.theme,
-                fontSize: appearance.readingScale.bodyPointSize,
-                lineSpacing: max(2, (appearance.readingScale.lineSpacing - 1) * 4),
-                useSerifFont: appearance.fontStyle == .serif,
-                onOpenTags: onOpenTags,
-                onOpenLink: onOpenLink,
-                workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL,
-                wikiLinkCandidates: wikiLinkCandidates,
-                headings: headings,
-                scrollToHeadingID: scrollToHeadingID
-            )
-        } else if #available(iOS 18.0, *) {
-            let selectionBinding = Binding<TextSelection?>(
-                get: { selectionBox as? TextSelection },
-                set: { newValue in
-                    guard (selectionBox as? TextSelection) != newValue else { return }
-                    selectionBox = newValue
-                }
-            )
-            TextEditor(text: $text, selection: selectionBinding)
-        } else {
-            TextEditor(text: $text)
         }
     }
 }

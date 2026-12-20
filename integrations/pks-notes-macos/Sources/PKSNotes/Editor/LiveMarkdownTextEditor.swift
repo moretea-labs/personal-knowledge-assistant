@@ -42,8 +42,130 @@ struct LiveMarkdownTextEditor: View {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
     }
 
-    private func mightContainRichBlock(_ value: String) -> Bool {
+    private nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
         value.contains("![") || value.contains("$$") || value.contains("```") || value.contains("~~~") || value.contains("|")
+    }
+
+    struct StructureSyncResult: Equatable, Sendable {
+        let updatedText: String
+        let frontmatter: LeafspanLiveFrontmatterSummary?
+        let richBlocks: [LeafspanLiveRichBlock]
+        let segments: [MacLiveDocumentSegment]
+        let referenceDefinitions: [String: String]
+        let editingBlockIDs: Set<String>
+        let lastSplicedTextHash: Int
+        let lastSplicedTextLength: Int
+    }
+
+    nonisolated static func resetSpliceDedupSentinel(hash: inout Int, length: inout Int) {
+        hash = 0
+        length = -1
+    }
+
+    nonisolated static func consumeSpliceDedupSentinel(for newValue: String, hash: Int, length: inout Int) -> Bool {
+        let len = (newValue as NSString).length
+        if newValue.hashValue == hash && len == length {
+            length = -1
+            return true
+        }
+        return false
+    }
+
+    nonisolated static func computeTableSaveSync(
+        in currentText: String,
+        table: LeafspanLiveMarkdownTable,
+        updatedTable: LeafspanLiveMarkdownTable,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> StructureSyncResult {
+        let updatedText = updatedTable.replacing(in: currentText)
+        let updatedBlocks = mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
+        let nextEditingIDs: Set<String>
+        if updatedBlocks.isEmpty {
+            nextEditingIDs = []
+        } else if let editedBlock = previousBlocks.first(where: { $0.range == table.range }) {
+            let replacementLen = (updatedText as NSString).length - (currentText as NSString).length + table.range.length
+            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+                editingBlockIDs,
+                previousBlocks: previousBlocks,
+                editedBlock: editedBlock,
+                updatedBlocks: updatedBlocks,
+                replacementUTF16Length: replacementLen
+            )
+        } else {
+            nextEditingIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+                editingBlockIDs,
+                previousBlocks: previousBlocks,
+                updatedBlocks: updatedBlocks
+            )
+        }
+        let frontmatter = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
+        let segments = updatedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
+        let refs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
+        let textChanged = updatedText != currentText
+        return StructureSyncResult(
+            updatedText: updatedText,
+            frontmatter: frontmatter,
+            richBlocks: updatedBlocks,
+            segments: segments,
+            referenceDefinitions: refs,
+            editingBlockIDs: nextEditingIDs,
+            lastSplicedTextHash: textChanged ? updatedText.hashValue : 0,
+            lastSplicedTextLength: textChanged ? (updatedText as NSString).length : -1
+        )
+    }
+
+    nonisolated static func computeRichBlockSourceUpdateSync(
+        in currentText: String,
+        block: LeafspanLiveRichBlock,
+        updatedBlockSource: String,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> StructureSyncResult? {
+        let currentNS = currentText as NSString
+        guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return nil }
+        var remaining = editingBlockIDs
+        remaining.remove(block.id)
+        let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedBlockSource)
+        let updatedBlocks = mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
+        let nextEditingIDs: Set<String>
+        if updatedBlocks.isEmpty {
+            nextEditingIDs = []
+        } else {
+            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+                remaining,
+                previousBlocks: previousBlocks,
+                editedBlock: block,
+                updatedBlocks: updatedBlocks,
+                replacementUTF16Length: (updatedBlockSource as NSString).length
+            )
+        }
+        let frontmatter = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
+        let segments = updatedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
+        let refs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
+        let textChanged = updatedText != currentText
+        return StructureSyncResult(
+            updatedText: updatedText,
+            frontmatter: frontmatter,
+            richBlocks: updatedBlocks,
+            segments: segments,
+            referenceDefinitions: refs,
+            editingBlockIDs: nextEditingIDs,
+            lastSplicedTextHash: textChanged ? updatedText.hashValue : 0,
+            lastSplicedTextLength: textChanged ? (updatedText as NSString).length : -1
+        )
+    }
+
+    private func applyStructureSyncResult(_ result: StructureSyncResult) {
+        richBlockRefreshTask?.cancel()
+        richBlockRefreshTask = nil
+        if cachedFrontmatter != result.frontmatter { cachedFrontmatter = result.frontmatter }
+        cachedRichBlocks = result.richBlocks
+        cachedSegments = result.segments
+        if cachedReferenceDefinitions != result.referenceDefinitions { cachedReferenceDefinitions = result.referenceDefinitions }
+        editingBlockIDs = result.editingBlockIDs
+        lastSplicedTextHash = result.lastSplicedTextHash
+        lastSplicedTextLength = result.lastSplicedTextLength
     }
 
     private func refreshDocumentStructure(source: String? = nil) {
@@ -51,14 +173,15 @@ struct LiveMarkdownTextEditor: View {
         let nextFrontmatter = current.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: current) : nil
         if cachedFrontmatter != nextFrontmatter { cachedFrontmatter = nextFrontmatter }
 
-        guard mightContainRichBlock(current) else {
+        guard Self.mightContainRichBlock(current) else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             if !cachedSegments.isEmpty { cachedSegments = [] }
             if !cachedReferenceDefinitions.isEmpty { cachedReferenceDefinitions = [:] }
+            if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
             return
         }
         let parsedBlocks = LeafspanLiveMarkdownEngine.parse(current).richBlocks
-        if parsedBlocks != cachedRichBlocks { cachedRichBlocks = parsedBlocks }
+        if parsedBlocks != cachedRichBlocks { editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: cachedRichBlocks, updatedBlocks: parsedBlocks); cachedRichBlocks = parsedBlocks }
         let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: current, richBlocks: parsedBlocks)
         if nextSegments != cachedSegments { cachedSegments = nextSegments }
         let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
@@ -78,29 +201,75 @@ struct LiveMarkdownTextEditor: View {
         LeafspanLiveMarkdownEngine.shiftingRichBlocks(blocks, after: editEnd, by: delta)
     }
 
-    private func spliceSegment(_ range: NSRange, with replacement: String) {
-        let ns = text as NSString
+    struct SpliceSegmentResult: Equatable, Sendable {
+        let updatedText: String
+        let richBlocks: [LeafspanLiveRichBlock]
+        let segments: [MacLiveDocumentSegment]
+        let editingBlockIDs: Set<String>
+        let lastSplicedTextHash: Int
+        let lastSplicedTextLength: Int
+        let shouldScheduleStructureRefresh: Bool
+    }
+
+    nonisolated static func computeSpliceSegmentSync(
+        in currentText: String,
+        range: NSRange,
+        replacement: String,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> SpliceSegmentResult? {
+        let ns = currentText as NSString
         let safeLoc = min(max(0, range.location), ns.length)
         let safeLen = min(max(0, range.length), ns.length - safeLoc)
         let safeRange = NSRange(location: safeLoc, length: safeLen)
         let updated = ns.replacingCharacters(in: safeRange, with: replacement)
-        guard updated != text else { return }
+        guard updated != currentText else { return nil }
         let delta = (replacement as NSString).length - safeLen
-        let shifted = shiftRichBlocks(cachedRichBlocks, after: NSMaxRange(safeRange), by: delta)
-        cachedRichBlocks = shifted
-        cachedSegments = shifted.isEmpty ? [] : MacLiveDocumentSegment.split(text: updated, richBlocks: shifted)
-        lastSplicedTextHash = updated.hashValue
-        lastSplicedTextLength = (updated as NSString).length
-        text = updated
-        if updated.hasPrefix("---") || cachedFrontmatter != nil {
-            let nextFM = updated.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updated) : nil
+        let shifted = LeafspanLiveMarkdownEngine.shiftingRichBlocks(previousBlocks, after: NSMaxRange(safeRange), by: delta)
+        let nextEditingIDs = shifted == previousBlocks
+            ? editingBlockIDs
+            : LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+                editingBlockIDs,
+                previousBlocks: previousBlocks,
+                updatedBlocks: shifted
+            )
+        let nextSegments = shifted.isEmpty ? [] : MacLiveDocumentSegment.split(text: updated, richBlocks: shifted)
+        return SpliceSegmentResult(
+            updatedText: updated,
+            richBlocks: shifted,
+            segments: nextSegments,
+            editingBlockIDs: nextEditingIDs,
+            lastSplicedTextHash: updated.hashValue,
+            lastSplicedTextLength: (updated as NSString).length,
+            shouldScheduleStructureRefresh: mightContainRichBlock(replacement)
+        )
+    }
+
+    private func spliceSegment(_ range: NSRange, with replacement: String) {
+        guard let result = Self.computeSpliceSegmentSync(
+            in: text,
+            range: range,
+            replacement: replacement,
+            previousBlocks: cachedRichBlocks,
+            editingBlockIDs: editingBlockIDs
+        ) else { return }
+        cachedRichBlocks = result.richBlocks
+        cachedSegments = result.segments
+        if editingBlockIDs != result.editingBlockIDs {
+            editingBlockIDs = result.editingBlockIDs
+        }
+        lastSplicedTextHash = result.lastSplicedTextHash
+        lastSplicedTextLength = result.lastSplicedTextLength
+        text = result.updatedText
+        if result.updatedText.hasPrefix("---") || cachedFrontmatter != nil {
+            let nextFM = result.updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: result.updatedText) : nil
             if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
         }
         if !cachedReferenceDefinitions.isEmpty || replacement.contains("]:") {
-            let nextRefs = updated.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updated) : [:]
+            let nextRefs = result.updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: result.updatedText) : [:]
             if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
         }
-        if mightContainRichBlock(replacement) {
+        if result.shouldScheduleStructureRefresh {
             scheduleDebouncedStructureRefresh()
         }
     }
@@ -158,10 +327,9 @@ struct LiveMarkdownTextEditor: View {
         .onAppear { refreshDocumentStructure() }
         .onDisappear { richBlockRefreshTask?.cancel() }
         .onChange(of: text) { _, newValue in
-            let len = (newValue as NSString).length
-            if newValue.hashValue == lastSplicedTextHash && len == lastSplicedTextLength {
-                lastSplicedTextLength = -1
-            } else if !cachedRichBlocks.isEmpty || mightContainRichBlock(newValue) {
+            if Self.consumeSpliceDedupSentinel(for: newValue, hash: lastSplicedTextHash, length: &lastSplicedTextLength) {
+                // Already synchronized by spliceSegment / table save / rich-block source commit.
+            } else if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(newValue) {
                 scheduleDebouncedStructureRefresh()
             } else {
                 let nextFM = newValue.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: newValue) : nil
@@ -171,6 +339,8 @@ struct LiveMarkdownTextEditor: View {
         }
         .onChange(of: currentNoteURL) { _, _ in
             richBlockRefreshTask?.cancel()
+            richBlockRefreshTask = nil
+            Self.resetSpliceDedupSentinel(hash: &lastSplicedTextHash, length: &lastSplicedTextLength)
             editingBlockIDs.removeAll()
             editingTable = nil
             pendingSegmentFocus = nil
@@ -198,9 +368,16 @@ struct LiveMarkdownTextEditor: View {
                     theme: theme,
                     isChinese: isChinese,
                     onSave: { updated in
-                        text = updated.replacing(in: text)
+                        let result = Self.computeTableSaveSync(
+                            in: text,
+                            table: table,
+                            updatedTable: updated,
+                            previousBlocks: cachedRichBlocks,
+                            editingBlockIDs: editingBlockIDs
+                        )
+                        applyStructureSyncResult(result)
                         editingTable = nil
-                        refreshDocumentStructure()
+                        if result.updatedText != text { text = result.updatedText }
                     },
                     onCancel: { editingTable = nil }
                 )
@@ -277,12 +454,15 @@ struct LiveMarkdownTextEditor: View {
                             if editingBlockIDs.contains(block.id) { editingBlockIDs.remove(block.id) } else { editingBlockIDs.insert(block.id) }
                         },
                         onUpdateSource: { updatedBlockSource in
-                            let prevBlocks = cachedRichBlocks
-                            var remaining = editingBlockIDs
-                            remaining.remove(block.id)
-                            spliceSegment(block.range, with: updatedBlockSource)
-                            refreshDocumentStructure()
-                            editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(remaining, previousBlocks: prevBlocks, editedBlock: block, updatedBlocks: cachedRichBlocks, replacementUTF16Length: (updatedBlockSource as NSString).length)
+                            guard let result = Self.computeRichBlockSourceUpdateSync(
+                                in: text,
+                                block: block,
+                                updatedBlockSource: updatedBlockSource,
+                                previousBlocks: cachedRichBlocks,
+                                editingBlockIDs: editingBlockIDs
+                            ) else { return }
+                            applyStructureSyncResult(result)
+                            if result.updatedText != text { text = result.updatedText }
                         },
                         onEditTable: { editingTable = $0 }
                     )
@@ -450,11 +630,27 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             self.parent = parent
         }
 
+        static func shouldApplyDeferredSegmentFocus(
+            scheduledSequence: UInt64,
+            currentSequence: UInt64,
+            scheduledNoteURL: URL?,
+            currentNoteURL: URL?
+        ) -> Bool {
+            scheduledSequence == currentSequence && scheduledNoteURL == currentNoteURL
+        }
+
         func applyPendingFocusIfNeeded(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {
             guard focus.sequence != lastAppliedJumpSequence else { return }
             lastAppliedJumpSequence = focus.sequence
+            let scheduledNoteURL = parent.currentNoteURL
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak textView] in
-                guard let self, let textView else { return }
+                guard let self, let textView,
+                      Self.shouldApplyDeferredSegmentFocus(
+                          scheduledSequence: focus.sequence,
+                          currentSequence: self.lastAppliedJumpSequence,
+                          scheduledNoteURL: scheduledNoteURL,
+                          currentNoteURL: self.parent.currentNoteURL
+                      ) else { return }
                 let maxLen = (textView.string as NSString).length
                 let safeLoc = min(max(0, focus.localOffset), maxLen)
                 let safeLen = min(max(0, focus.length), maxLen - safeLoc)
@@ -629,230 +825,3 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     }
 }
 
-
-private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
-    @Binding var text: String
-    @Binding var requestedFocusRange: NSRange?
-    var requestedFocusClaimsFirstResponder: Bool = true
-    let theme: NotesTheme
-    let fontSize: CGFloat
-    let lineSpacing: CGFloat
-    let isChinese: Bool
-    var currentNoteURL: URL? = nil
-    let onOpenLink: ((URL) -> Bool)?
-    let onConfigureTextView: ((NSTextView, NSScrollView) -> Void)?
-    var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
-    }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-
-        let textView = LiveMarkdownNSTextView()
-        textView.delegate = context.coordinator
-        textView.isEditable = true
-        textView.isSelectable = true
-        textView.isRichText = true
-        textView.importsGraphics = false
-        textView.drawsBackground = false
-        textView.allowsUndo = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.layoutManager?.allowsNonContiguousLayout = true
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
-        textView.insertionPointColor = NSColor(theme.linkColor)
-        textView.isChineseLocale = isChinese
-
-        textView.registerForDraggedTypes([.fileURL, .string])
-        textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
-        textView.onCheckboxToggled = { [weak coordinator = context.coordinator] result in
-            coordinator?.parent.text = result.text
-            coordinator?.restyle(textView)
-        }
-        textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
-            coordinator?.restyleIfNeeded(textView, isFocusedOverride: focused)
-        }
-
-        textView.string = text
-        scrollView.documentView = textView
-
-        context.coordinator.textView = textView
-        context.coordinator.lastNoteURL = currentNoteURL
-        context.coordinator.applyInitialStyling(textView)
-        onConfigureTextView?(textView, scrollView)
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        context.coordinator.parent = self
-        guard let textView = scrollView.documentView as? LiveMarkdownNSTextView else { return }
-        textView.insertionPointColor = NSColor(theme.linkColor)
-        textView.isChineseLocale = isChinese
-        textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
-
-        let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
-        if noteChanged || (!textView.hasMarkedText() && textView.string != text) {
-            if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
-            context.coordinator.isProgrammaticUpdate = true
-            if noteChanged { textView.applyNoteSwitchText(text) } else { textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange()) }
-            context.coordinator.isProgrammaticUpdate = false
-            context.coordinator.restyle(textView)
-        } else if !textView.hasMarkedText() {
-            context.coordinator.restyleIfThemeChanged(textView)
-        }
-
-        if let focusRange = requestedFocusRange {
-            let maxLen = (textView.string as NSString).length
-            let safeLoc = min(max(0, focusRange.location), maxLen)
-            let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
-            let clamped = NSRange(location: safeLoc, length: safeLen)
-            if requestedFocusClaimsFirstResponder { textView.window?.makeFirstResponder(textView) }
-            textView.setSelectedRange(clamped)
-            textView.scrollRangeToVisible(clamped)
-            if safeLen > 0 { textView.showFindIndicator(for: clamped) }
-            context.coordinator.restyleIfNeeded(textView)
-            DispatchQueue.main.async {
-                requestedFocusRange = nil
-            }
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: LiveMarkdownNSTextViewRepresentable
-        weak var textView: LiveMarkdownNSTextView?
-        var lastNoteURL: URL?
-        var isProgrammaticUpdate = false
-        private var lastThemeSignature: String = ""
-        private var lastStyledTextHash: Int = 0
-        private var lastStyledLength: Int = -1
-        private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
-        private var lastStyledSelection = NSRange(location: 0, length: 0)
-        private var lastStyledIsFocused: Bool = false
-        private var cachedDocument: LeafspanLiveMarkdownDocument?
-
-        init(parent: LiveMarkdownNSTextViewRepresentable) {
-            self.parent = parent
-        }
-
-        func applyInitialStyling(_ textView: LiveMarkdownNSTextView) {
-            restyle(textView)
-            lastThemeSignature = themeSignature()
-        }
-
-        func restyleIfThemeChanged(_ textView: LiveMarkdownNSTextView) {
-            let sig = themeSignature()
-            if sig != lastThemeSignature {
-                lastThemeSignature = sig
-                restyle(textView)
-            }
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard !isProgrammaticUpdate,
-                  let tv = notification.object as? LiveMarkdownNSTextView else { return }
-            guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else { return }
-            let updated = tv.string
-            if parent.text != updated { parent.text = updated }
-            restyle(tv)
-        }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard !isProgrammaticUpdate,
-                  let tv = notification.object as? LiveMarkdownNSTextView else { return }
-            guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else { return }
-            restyleIfNeeded(tv)
-            SlashCommandPopoverController.shared.revalidateCaret(in: tv)
-            WikiLinkPopoverController.shared.revalidateCaret(in: tv)
-        }
-
-        func textDidEndEditing(_ notification: Notification) {
-            SlashCommandPopoverController.shared.dismiss()
-            WikiLinkPopoverController.shared.dismiss()
-        }
-
-        func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            if let url = link as? URL, let handler = parent.onOpenLink {
-                if url.scheme == LeafspanWikiLinkCodec.scheme,
-                   let relativeURL = LeafspanWikiLinkCodec.relativeURL(fromWikiLink: url) {
-                    return handler(relativeURL)
-                }
-                return handler(url)
-            }
-            return false
-        }
-
-        func restyleIfNeeded(_ textView: LiveMarkdownNSTextView, isFocusedOverride: Bool? = nil) {
-            let currentText = textView.string
-            let textHash = currentText.hashValue
-            let textLen = (currentText as NSString).length
-            let isFocused = isFocusedOverride ?? (textView.window?.firstResponder === textView)
-            let savedSelection = textView.selectedRange()
-            let activeBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
-            let sig = themeSignature()
-            if textHash == lastStyledTextHash,
-               textLen == lastStyledLength,
-               isFocused == lastStyledIsFocused,
-               activeBounds == lastStyledActiveBounds,
-               sig == lastThemeSignature {
-                return
-            }
-            if textHash == lastStyledTextHash,
-               textLen == lastStyledLength,
-               sig == lastThemeSignature,
-               let doc = cachedDocument,
-               let storage = textView.textStorage,
-               MacLiveMarkdownStyler.applySelectionChangeStyling(
-                to: storage,
-                document: doc,
-                oldSelection: lastStyledSelection,
-                oldIsFocused: lastStyledIsFocused,
-                newSelection: savedSelection,
-                newIsFocused: isFocused,
-                theme: LiveMarkdownCoordinatorSupport.makeLiveTheme(parent.theme, fontSize: parent.fontSize, lineSpacing: parent.lineSpacing)
-               ) {
-                lastStyledIsFocused = isFocused
-                lastStyledActiveBounds = activeBounds
-                lastStyledSelection = savedSelection
-                LiveMarkdownCoordinatorSupport.applyTypingAttributes(to: textView, storage: storage, savedSelection: savedSelection, theme: parent.theme, fontSize: parent.fontSize, lineSpacing: parent.lineSpacing)
-                return
-            }
-            restyle(textView, isFocusedOverride: isFocused)
-        }
-
-        func restyle(_ textView: LiveMarkdownNSTextView, isFocusedOverride: Bool? = nil) {
-            guard let storage = textView.textStorage else { return }
-            let savedSelection = textView.selectedRange()
-            let currentText = textView.string
-            let isFocused = isFocusedOverride ?? (textView.window?.firstResponder === textView)
-            lastStyledTextHash = currentText.hashValue
-            lastStyledLength = (currentText as NSString).length
-            lastStyledIsFocused = isFocused
-            lastStyledSelection = savedSelection
-            lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
-            lastThemeSignature = themeSignature()
-            let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(parent.theme, fontSize: parent.fontSize, lineSpacing: parent.lineSpacing)
-            let result = MacLiveMarkdownStyler.applyLiveStyling(
-                to: storage,
-                selection: savedSelection,
-                theme: liveTheme,
-                isFocused: isFocused
-            )
-            cachedDocument = result?.document
-            textView.activeDecorations = result?.presentDecorations ?? []
-            LiveMarkdownCoordinatorSupport.applyTypingAttributes(to: textView, storage: storage, savedSelection: savedSelection, theme: parent.theme, fontSize: parent.fontSize, lineSpacing: parent.lineSpacing)
-            textView.refreshCodeBlockCopyButtons(precomputedBlocks: result?.fencedCodeBlocks ?? [])
-        }
-
-        private func themeSignature() -> String {
-            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.isChinese)"
-        }
-    }
-}

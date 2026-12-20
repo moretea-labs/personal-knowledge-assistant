@@ -231,6 +231,19 @@ public enum LeafspanLiveRichBlockKind: Equatable, Sendable {
     case math(source: String)
     case mermaid(source: String)
     case table(LeafspanLiveMarkdownTable)
+
+    public func hasSameCase(as other: LeafspanLiveRichBlockKind) -> Bool {
+        switch (self, other) {
+        case (.image, .image),
+             (.leafnoteEmbed, .leafnoteEmbed),
+             (.math, .math),
+             (.mermaid, .mermaid),
+             (.table, .table):
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 public struct LeafspanLiveRichBlock: Equatable, Identifiable, Sendable {
@@ -253,6 +266,28 @@ public struct LeafspanLiveRichBlock: Equatable, Identifiable, Sendable {
             return selStart >= rStart && selStart <= rEnd
         }
         return selStart <= rEnd && selEnd >= rStart
+    }
+
+    /// Preserves open rich-block source-edit IDs across a full re-parse when prior
+    /// `shiftingRichBlocks` updated `previousBlocks` ranges while keeping their original IDs.
+    public static func remappingShiftedEditingIDs(
+        _ editingIDs: Set<String>,
+        previousBlocks: [LeafspanLiveRichBlock],
+        updatedBlocks: [LeafspanLiveRichBlock]
+    ) -> Set<String> {
+        guard !editingIDs.isEmpty else { return editingIDs }
+        let updatedIDs = Set(updatedBlocks.map(\.id))
+        let prevByID = Dictionary(previousBlocks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var next: Set<String> = []
+        for id in editingIDs {
+            if updatedIDs.contains(id) {
+                next.insert(id)
+            } else if let prev = prevByID[id],
+                      let match = updatedBlocks.first(where: { $0.range == prev.range && $0.kind.hasSameCase(as: prev.kind) }) {
+                next.insert(match.id)
+            }
+        }
+        return next
     }
 }
 

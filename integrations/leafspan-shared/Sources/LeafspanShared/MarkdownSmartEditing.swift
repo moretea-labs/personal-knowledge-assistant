@@ -31,10 +31,22 @@ public enum MarkdownSmartEditing {
         }
 
         let insertion = lineEnding + marker.nextPrefix
-        let updated = ns.replacingCharacters(in: NSRange(location: location, length: 0), with: insertion)
+        let inserted = ns.replacingCharacters(in: NSRange(location: location, length: 0), with: insertion)
         let nextCaret = location + (insertion as NSString).length
+        let finalText: String
+        if let ordered = marker.orderedMeta {
+            finalText = renumberingFollowingOrderedItems(
+                in: inserted,
+                insertedLineLocation: lineRange.location + (lineContent as NSString).length + (lineEnding as NSString).length,
+                indent: ordered.indent,
+                delimiter: ordered.delimiter,
+                insertedNumber: ordered.nextNumber
+            )
+        } else {
+            finalText = inserted
+        }
         return MarkdownEditResult(
-            text: updated,
+            text: finalText,
             selection: NSRange(location: nextCaret, length: 0)
         )
     }
@@ -173,9 +185,105 @@ public enum MarkdownSmartEditing {
 
     // MARK: - Private Helpers
 
+    private struct OrderedMarkerMeta {
+        let indent: String
+        let number: Int
+        let nextNumber: Int
+        let delimiter: Character
+    }
+
     private struct ContinuableMarker {
         let prefixUTF16Length: Int
         let nextPrefix: String
+        let orderedMeta: OrderedMarkerMeta?
+    }
+
+    /// Renumbers contiguous sibling ordered list items immediately following the
+    /// newly inserted line, preserving nested sub-lists and original line endings.
+    private static func renumberingFollowingOrderedItems(
+        in text: String,
+        insertedLineLocation: Int,
+        indent: String,
+        delimiter: Character,
+        insertedNumber: Int
+    ) -> String {
+        let ns = text as NSString
+        guard insertedLineLocation >= 0, insertedLineLocation <= ns.length else { return text }
+        let insertedLineRange = ns.lineRange(for: NSRange(location: insertedLineLocation, length: 0))
+        var cursor = NSMaxRange(insertedLineRange)
+        guard cursor < ns.length else { return text }
+
+        let targetIndentWidth = indentVisualWidth(indent)
+        var expectedNumber = insertedNumber + 1
+        var suffixRebuilt = ""
+        var changed = false
+        let tailStart = cursor
+
+        while cursor < ns.length {
+            let lr = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let raw = ns.substring(with: lr)
+            let ending = detectedLineEnding(in: raw) ?? ""
+            let line = strippingTrailingLineEnding(raw)
+            let lineIndent = leadingWhitespace(of: line)
+            let lineIndentWidth = indentVisualWidth(lineIndent)
+            let rest = String(line.dropFirst(lineIndent.count))
+
+            if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                break
+            }
+            if lineIndentWidth < targetIndentWidth {
+                break
+            }
+            if lineIndentWidth > targetIndentWidth {
+                suffixRebuilt += raw
+                cursor = NSMaxRange(lr)
+                continue
+            }
+
+            if let parsed = parseOrderedListPrefix(in: rest), parsed.delimiter == delimiter {
+                let body = String(rest.dropFirst(parsed.prefixCharCount))
+                let updatedLine = "\(lineIndent)\(expectedNumber)\(delimiter) \(body)"
+                if updatedLine != line {
+                    changed = true
+                }
+                suffixRebuilt += updatedLine + ending
+                expectedNumber += 1
+                cursor = NSMaxRange(lr)
+                continue
+            }
+            break
+        }
+
+        guard changed else { return text }
+        let replaceRange = NSRange(location: tailStart, length: cursor - tailStart)
+        return ns.replacingCharacters(in: replaceRange, with: suffixRebuilt)
+    }
+
+    private static func indentVisualWidth(_ indent: String) -> Int {
+        var width = 0
+        for ch in indent {
+            width += (ch == "\t") ? 2 : 1
+        }
+        return width
+    }
+
+    private static func parseOrderedListPrefix(in rest: String) -> (number: Int, delimiter: Character, prefixCharCount: Int)? {
+        var digitCount = 0
+        for ch in rest {
+            if ch.isASCII && ch.isNumber {
+                digitCount += 1
+            } else {
+                break
+            }
+        }
+        guard digitCount > 0, digitCount <= 9 else { return nil }
+        let afterDigits = rest.dropFirst(digitCount)
+        guard let delim = afterDigits.first, (delim == "." || delim == ")"),
+              afterDigits.dropFirst().hasPrefix(" "),
+              let num = Int(rest.prefix(digitCount)) else {
+            return nil
+        }
+        return (num, delim, digitCount + 2)
     }
 
     private static func parseContinuableLine(_ line: String) -> ContinuableMarker? {
@@ -191,7 +299,8 @@ public enum MarkdownSmartEditing {
                     let prefix = "\(indent)\(marker) [ ] "
                     return ContinuableMarker(
                         prefixUTF16Length: (indent as NSString).length + 6,
-                        nextPrefix: prefix
+                        nextPrefix: prefix,
+                        orderedMeta: nil
                     )
                 }
             }
@@ -202,37 +311,32 @@ public enum MarkdownSmartEditing {
             let marker = rest.first!
             return ContinuableMarker(
                 prefixUTF16Length: (indent as NSString).length + 2,
-                nextPrefix: "\(indent)\(marker) "
+                nextPrefix: "\(indent)\(marker) ",
+                orderedMeta: nil
             )
         }
 
         // Ordered list: 1. , 12)
-        var digitCount = 0
-        for ch in rest {
-            if ch.isASCII && ch.isNumber {
-                digitCount += 1
-            } else {
-                break
-            }
-        }
-        if digitCount > 0 {
-            let afterDigits = rest.dropFirst(digitCount)
-            if let delim = afterDigits.first, (delim == "." || delim == ")"),
-               afterDigits.dropFirst().hasPrefix(" "),
-               let currentNumber = Int(rest.prefix(digitCount)) {
-                let prefixLen = (indent as NSString).length + digitCount + 2
-                return ContinuableMarker(
-                    prefixUTF16Length: prefixLen,
-                    nextPrefix: "\(indent)\(currentNumber + 1)\(delim) "
+        if let parsed = parseOrderedListPrefix(in: rest) {
+            let nextNumber = parsed.number + 1
+            return ContinuableMarker(
+                prefixUTF16Length: (indent as NSString).length + parsed.prefixCharCount,
+                nextPrefix: "\(indent)\(nextNumber)\(parsed.delimiter) ",
+                orderedMeta: OrderedMarkerMeta(
+                    indent: indent,
+                    number: parsed.number,
+                    nextNumber: nextNumber,
+                    delimiter: parsed.delimiter
                 )
-            }
+            )
         }
 
         // Blockquote: >
         if rest.hasPrefix("> ") {
             return ContinuableMarker(
                 prefixUTF16Length: (indent as NSString).length + 2,
-                nextPrefix: "\(indent)> "
+                nextPrefix: "\(indent)> ",
+                orderedMeta: nil
             )
         }
 

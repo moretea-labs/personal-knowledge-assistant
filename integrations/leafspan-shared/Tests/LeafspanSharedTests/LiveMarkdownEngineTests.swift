@@ -656,4 +656,71 @@ struct LiveMarkdownEngineTests {
         )
         #expect(remappedAfterRemoval == [reducedBlocks[0].id])
     }
+
+    @Test("Preserves open rich-block editing IDs across full re-parse after segment splice shifting")
+    func remapsShiftedEditingBlockIDsAcrossReparse() {
+        let initialMD = """
+        Intro
+
+        $$
+        a + b
+        $$
+
+        Middle
+
+        ```mermaid
+        graph TD
+          A --> B
+        ```
+        """
+        let oldBlocks = LeafspanLiveMarkdownEngine.parse(initialMD).richBlocks
+        #expect(oldBlocks.count == 2)
+        let mathBlock = oldBlocks[0]
+        let mermaidBlock = oldBlocks[1]
+
+        // Typing in the Intro segment shifts both blocks' ranges while keeping their prior IDs.
+        let prefixInsert = "Added prefix | "
+        let updatedMD = prefixInsert + initialMD
+        let shifted = LeafspanLiveMarkdownEngine.shiftingRichBlocks(
+            oldBlocks,
+            after: 0,
+            by: (prefixInsert as NSString).length
+        )
+        let reparsed = LeafspanLiveMarkdownEngine.parse(updatedMD).richBlocks
+        #expect(reparsed.count == 2)
+        #expect(reparsed[0].id != mathBlock.id)
+        #expect(reparsed[1].id != mermaidBlock.id)
+
+        let remapped = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+            [mathBlock.id, mermaidBlock.id, "stale:999:1"],
+            previousBlocks: shifted,
+            updatedBlocks: reparsed
+        )
+        #expect(remapped == [reparsed[0].id, reparsed[1].id])
+    }
+
+    @Test("Handles duplicate block IDs without trapping and requires matching kind in range fallback")
+    func remappingShiftedEditingIDsHandlesDuplicatesAndKindMismatch() {
+        let range = NSRange(location: 0, length: 12)
+        let prevMath = LeafspanLiveRichBlock(id: "dup-id", range: range, kind: .math(source: "x + 1"))
+        let prevMermaidDup = LeafspanLiveRichBlock(id: "dup-id", range: NSRange(location: 20, length: 10), kind: .mermaid(source: "graph TD"))
+        let updatedMermaidSameRange = LeafspanLiveRichBlock(id: "new-mermaid", range: range, kind: .mermaid(source: "graph LR"))
+        let updatedMathSameRange = LeafspanLiveRichBlock(id: "new-math", range: range, kind: .math(source: "x + 2"))
+
+        // Same range but incompatible kind drops the editing ID instead of re-attaching.
+        let mismatched = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+            ["dup-id"],
+            previousBlocks: [prevMath, prevMermaidDup],
+            updatedBlocks: [updatedMermaidSameRange]
+        )
+        #expect(mismatched.isEmpty)
+
+        // Same range with matching kind remaps cleanly using the first duplicate entry.
+        let matched = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+            ["dup-id"],
+            previousBlocks: [prevMath, prevMermaidDup],
+            updatedBlocks: [updatedMathSameRange]
+        )
+        #expect(matched == ["new-math"])
+    }
 }

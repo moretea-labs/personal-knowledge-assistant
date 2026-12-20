@@ -13,12 +13,14 @@ struct IPadMarkdownQuickInsertBar: View {
     let onInsertSnippet: (String) -> Void
     let onInsertSketch: (LeafspanHandwrittenStarterTemplate) -> Void
     let onShowAssetPicker: () -> Void
+    var onDismissKeyboard: (() -> Void)? = nil
 
     private var isCompact: Bool { horizontalSizeClass == .compact }
     private var buttonHeight: CGFloat { isCompact ? 42 : 38 }
 
     var body: some View {
         IPadFloatingGlassPill(cornerRadius: 16) {
+            HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     Button(action: onUndo) {
@@ -54,6 +56,8 @@ struct IPadMarkdownQuickInsertBar: View {
                     quickInsertButton(symbol: "italic", snippet: "*text*", accessibility: String(localized: "Italic"))
                     quickInsertButton(symbol: "text.quote", snippet: "\n> ", accessibility: String(localized: "Quote"))
                     quickInsertButton(symbol: "chevron.left.forwardslash.chevron.right", snippet: "\n```\n\n```\n", accessibility: String(localized: "Code Block"))
+                    quickInsertButton(symbol: "list.bullet", snippet: "\n- ", accessibility: String(localized: "Bullet List"))
+                    quickInsertButton(symbol: "list.number", snippet: "\n1. ", accessibility: String(localized: "Numbered List"))
                     quickInsertButton(symbol: "checklist", snippet: "\n- [ ] ", accessibility: String(localized: "Checklist"))
                     quickInsertButton(symbol: "link", snippet: "[title](url)", accessibility: String(localized: "Link"))
                     quickInsertButton(symbol: "link.badge.plus", snippet: "[[]]", accessibility: String(localized: "Wiki Link"))
@@ -104,7 +108,24 @@ struct IPadMarkdownQuickInsertBar: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
             }
-            .frame(maxWidth: isCompact ? .infinity : 460)
+            if let onDismissKeyboard {
+                Rectangle()
+                    .fill(theme.hairline)
+                    .frame(width: 1, height: 18)
+                Button(action: onDismissKeyboard) {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(theme.ink)
+                        .frame(minWidth: 42, minHeight: buttonHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Hide Keyboard"))
+                .accessibilityIdentifier("leafspan.markdown.hideKeyboard")
+                .padding(.trailing, 4)
+            }
+            }
+            .frame(maxWidth: isCompact ? .infinity : 508)
         }
     }
 

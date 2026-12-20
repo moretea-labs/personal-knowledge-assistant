@@ -333,8 +333,8 @@ public enum LeafspanLiveMarkdownEngine {
             }
         }
 
-        // Ordered list: 1. , 12)
-        let digits = trimmed.prefix { $0.isNumber }
+        // Ordered list: 1. , 12) (ASCII digits only for CommonMark + UTF-16 safety)
+        let digits = trimmed.prefix { $0.isASCII && $0.isNumber }
         if !digits.isEmpty, digits.count <= 9 {
             let afterDigits = trimmed.dropFirst(digits.count)
             if let punct = afterDigits.first, punct == "." || punct == ")", afterDigits.dropFirst().first == " " {

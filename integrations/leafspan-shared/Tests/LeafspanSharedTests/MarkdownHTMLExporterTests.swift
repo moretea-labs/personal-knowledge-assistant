@@ -59,4 +59,19 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("katex.min.js"))
         XCTAssertTrue(html.contains("mermaid.min.js"))
     }
+
+    func testOrderedListsPreserveStartNumberAndSplitDelimiters() {
+        let md = """
+        5. Fifth
+        6. Sixth
+        1) First paren
+        2) Second paren
+        """
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(title: "Ordered Lists", inlineRichAssets: false)
+        )
+        XCTAssertTrue(html.contains("<ol start=\"5\"><li>Fifth</li><li>Sixth</li></ol>"))
+        XCTAssertTrue(html.contains("<ol><li>First paren</li><li>Second paren</li></ol>"))
+    }
 }

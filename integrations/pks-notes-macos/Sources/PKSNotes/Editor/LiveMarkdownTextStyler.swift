@@ -410,7 +410,8 @@ enum MacLiveMarkdownStyler {
         p.lineSpacing = theme.lineSpacing
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
         p.firstLineHeadIndent = 8 + level * 18
-        let orderedExtra: CGFloat = (isOrdered && (line.syntaxPrefixRange?.length ?? 0) >= 4) ? 6 : 0
+        let extraChars = max(0, (line.syntaxPrefixRange?.length ?? 0) - 3)
+        let orderedExtra: CGFloat = isOrdered ? CGFloat(extraChars) * 8 : 0
         p.headIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
 
@@ -854,12 +855,10 @@ enum MacLiveMarkdownStyler {
 
         switch span {
         case .bold(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: false), range: content)
+            applyFontTrait(.boldFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
             styleMarker(lead); styleMarker(trail)
         case .italic(let content, let lead, let trail):
-            let existingFont = (content.location < storage.length) ? (storage.attribute(.font, at: content.location, effectiveRange: nil) as? NSFont) : nil
-            let isAlreadyBold = existingFont.map { NSFontManager.shared.traits(of: $0).contains(.boldFontMask) } ?? false
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: preserveBold || isAlreadyBold, italic: true), range: content)
+            applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
             storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
@@ -936,6 +935,27 @@ enum MacLiveMarkdownStyler {
         }
         guard end > idx else { return nil }
         return NSRange(location: lineLocation + idx, length: end - idx)
+    }
+
+    private static func applyFontTrait(
+        _ trait: NSFontTraitMask,
+        to content: NSRange,
+        in storage: NSTextStorage,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
+        theme: LeafspanLiveMarkdownTheme
+    ) {
+        guard content.location >= 0, content.length > 0, NSMaxRange(content) <= storage.length else { return }
+        var updates: [(NSRange, Bool, Bool)] = []
+        storage.enumerateAttribute(.font, in: content, options: []) { value, subrange, _ in
+            let traits = (value as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+            let bold = preserveBold || trait == .boldFontMask || traits.contains(.boldFontMask)
+            let italic = trait == .italicFontMask || traits.contains(.italicFontMask)
+            updates.append((subrange, bold, italic))
+        }
+        for (subrange, bold, italic) in updates {
+            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
+        }
     }
 
     private static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {

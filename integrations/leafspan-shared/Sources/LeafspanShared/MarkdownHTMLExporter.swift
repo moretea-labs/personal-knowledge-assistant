@@ -521,12 +521,25 @@ public enum LeafspanMarkdownHTMLExporter {
         hasMath: inout Bool
     ) -> String {
         var itemsHTML: [String] = []
-        while i < lines.count && isOrderedListLine(lines[i].trimmingCharacters(in: .whitespaces)) {
-            let itemText = stripOrderedListPrefix(lines[i].trimmingCharacters(in: .whitespaces))
-            let r = renderInline(itemText, references: references, baseURL: baseURL)
+        var startNumber: Int?
+        var activeDelimiter: Character?
+        while i < lines.count {
+            let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
+            guard let parsed = parseOrderedListLine(trimmed) else { break }
+            if let existingDelim = activeDelimiter, existingDelim != parsed.delimiter {
+                break
+            }
+            if startNumber == nil {
+                startNumber = parsed.number
+                activeDelimiter = parsed.delimiter
+            }
+            let r = renderInline(parsed.body, references: references, baseURL: baseURL)
             if r.hasMath { hasMath = true }
             itemsHTML.append("<li>\(r.html)</li>")
             i += 1
+        }
+        if let startNumber, startNumber != 1 {
+            return "<ol start=\"\(startNumber)\">\(itemsHTML.joined())</ol>"
         }
         return "<ol>\(itemsHTML.joined())</ol>"
     }
@@ -768,12 +781,23 @@ public enum LeafspanMarkdownHTMLExporter {
         String(trimmed.dropFirst(2))
     }
 
-    private static func isOrderedListLine(_ trimmed: String) -> Bool {
-        trimmed.range(of: #"^\d+\.\s+"#, options: .regularExpression) != nil
+    private static func parseOrderedListLine(_ trimmed: String) -> (number: Int, delimiter: Character, body: String)? {
+        var digits = 0
+        for ch in trimmed {
+            if ch.isASCII && ch.isNumber { digits += 1 } else { break }
+        }
+        guard digits > 0, digits <= 9 else { return nil }
+        let afterDigits = trimmed.dropFirst(digits)
+        guard let delim = afterDigits.first, delim == "." || delim == ")",
+              afterDigits.dropFirst().hasPrefix(" "),
+              let number = Int(trimmed.prefix(digits)) else {
+            return nil
+        }
+        return (number, delim, String(afterDigits.dropFirst(2)))
     }
 
-    private static func stripOrderedListPrefix(_ trimmed: String) -> String {
-        trimmed.replacingOccurrences(of: #"^\d+\.\s+"#, with: "", options: .regularExpression)
+    private static func isOrderedListLine(_ trimmed: String) -> Bool {
+        parseOrderedListLine(trimmed) != nil
     }
 
     private static func resolveResourceURL(_ raw: String, baseURL: URL?) -> String {

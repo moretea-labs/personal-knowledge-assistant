@@ -115,6 +115,7 @@ struct MacLiveInlineRichBlockCard: View {
     let block: LeafspanLiveRichBlock
     let rawSource: String
     let isEditingSource: Bool
+    var isFindHighlighted: Bool = false
     let theme: NotesTheme
     let isChinese: Bool
     let workspaceRoot: URL?
@@ -125,6 +126,7 @@ struct MacLiveInlineRichBlockCard: View {
 
     @State private var draftSource: String = ""
     @State private var isHovering = false
+    @FocusState private var isSourceEditorFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -155,15 +157,34 @@ struct MacLiveInlineRichBlockCard: View {
                     .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
                 }
 
+                if isEditingSource {
+                    Button {
+                        draftSource = rawSource
+                        onToggleEditSource()
+                    } label: {
+                        Text(isChinese ? "取消" : "Cancel")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.ink.opacity(0.65))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule(style: .continuous).fill(theme.codeBackground.opacity(0.75)))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(isSourceEditorFocused ? KeyboardShortcut(.escape, modifiers: []) : nil)
+                    .accessibilityIdentifier("leafspan.liveRichBlock.cancelSource")
+                }
+
                 Button {
                     if isEditingSource {
                         if draftSource != rawSource {
                             onUpdateSource(draftSource)
+                        } else {
+                            onToggleEditSource()
                         }
                     } else {
                         draftSource = rawSource
+                        onToggleEditSource()
                     }
-                    onToggleEditSource()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: isEditingSource ? "checkmark.circle.fill" : "chevron.left.forwardslash.chevron.right")
@@ -179,19 +200,15 @@ struct MacLiveInlineRichBlockCard: View {
                     .background(Capsule(style: .continuous).fill(theme.codeBackground.opacity(0.9)))
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut((isEditingSource && isSourceEditorFocused) ? KeyboardShortcut(.return, modifiers: [.command]) : nil)
                 .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
             .opacity(isEditingSource || isHovering || isAlwaysVisibleHeader ? 1 : 0.72)
             .animation(.easeOut(duration: 0.14), value: isHovering)
 
             if isEditingSource {
-                TextEditor(text: Binding(
-                    get: { draftSource },
-                    set: { newValue in
-                        draftSource = newValue
-                        onUpdateSource(newValue)
-                    }
-                ))
+                TextEditor(text: $draftSource)
+                .focused($isSourceEditorFocused)
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(theme.ink)
                 .scrollContentBackground(.hidden)
@@ -215,8 +232,10 @@ struct MacLiveInlineRichBlockCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    isEditingSource ? theme.linkColor.opacity(0.45) : theme.ink.opacity(0.09),
-                    lineWidth: isEditingSource ? 1 : 0.75
+                    isEditingSource
+                        ? theme.linkColor.opacity(0.45)
+                        : (isFindHighlighted ? theme.linkColor.opacity(0.75) : theme.ink.opacity(0.09)),
+                    lineWidth: (isEditingSource || isFindHighlighted) ? 1.5 : 0.75
                 )
         )
         .onHover { isHovering = $0 }
@@ -227,6 +246,14 @@ struct MacLiveInlineRichBlockCard: View {
             if editing {
                 draftSource = rawSource
             }
+        }
+        .onChange(of: rawSource) { _, updated in
+            if !isEditingSource {
+                draftSource = updated
+            }
+        }
+        .onChange(of: currentNoteURL) { _, _ in
+            draftSource = rawSource
         }
     }
 
@@ -278,9 +305,8 @@ struct MacLiveInlineRichBlockCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         case .table(let table):
             MacLiveInlineTableView(table: table, theme: theme)
+                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { onEditTable(table) }
         }
     }
 

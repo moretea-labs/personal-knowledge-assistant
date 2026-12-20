@@ -563,4 +563,263 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         tv.undoManager?.undo()
         XCTAssertEqual(tv.string, "")
     }
+
+    func testDeferredSegmentFocusRejectsSupersededSequenceOrNoteSwitch() {
+        let noteA = URL(fileURLWithPath: "/tmp/NoteA.md")
+        let noteB = URL(fileURLWithPath: "/tmp/NoteB.md")
+
+        XCTAssertTrue(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 3,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteA
+            )
+        )
+        XCTAssertFalse(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 4,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteA
+            )
+        )
+        XCTAssertFalse(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 3,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteB
+            )
+        )
+    }
+
+    func testItalicWrappingBoldPreservesBoldTraitOnInnerSpan() {
+        let source = "_hello **world** end_"
+        let storage = NSTextStorage(string: source)
+        let theme = LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+
+        let ns = source as NSString
+        let helloFont = storage.attribute(.font, at: ns.range(of: "hello").location, effectiveRange: nil) as? NSFont
+        let worldFont = storage.attribute(.font, at: ns.range(of: "world").location, effectiveRange: nil) as? NSFont
+        let helloTraits = helloFont.map { NSFontManager.shared.traits(of: $0) } ?? []
+        let worldTraits = worldFont.map { NSFontManager.shared.traits(of: $0) } ?? []
+        XCTAssertTrue(helloTraits.contains(.italicFontMask), "Expected italic on hello for \(source)")
+        XCTAssertFalse(helloTraits.contains(.boldFontMask), "Expected non-bold on hello for \(source)")
+        XCTAssertTrue(worldTraits.contains(.italicFontMask), "Expected italic on world for \(source)")
+        XCTAssertTrue(worldTraits.contains(.boldFontMask), "Expected bold on world for \(source)")
+    }
+
+    func testTableSaveSyncReparsesUpdatedTextAndRemapsShiftedEditingBlockIDs() throws {
+        let source = """
+        # Plan
+
+        | Col1 | Col2 |
+        | --- | --- |
+        | A | B |
+
+        ```mermaid
+        flowchart TD
+          A --> B
+        ```
+        """
+        let initialBlocks = LeafspanLiveMarkdownEngine.parse(source).richBlocks
+        XCTAssertEqual(initialBlocks.count, 2)
+        let tableBlock = initialBlocks[0]
+        let mermaidBlock = initialBlocks[1]
+        guard case .table(let initialTable) = tableBlock.kind else {
+            XCTFail("Expected first rich block to be a table")
+            return
+        }
+        let updatedTable = initialTable
+            .addingRow()
+            .updatingCell(row: 1, column: 0, to: "Longer Row Value")
+            .updatingCell(row: 1, column: 1, to: "Expanded Cell Content")
+
+        let result = LiveMarkdownTextEditor.computeTableSaveSync(
+            in: source,
+            table: initialTable,
+            updatedTable: updatedTable,
+            previousBlocks: initialBlocks,
+            editingBlockIDs: [mermaidBlock.id]
+        )
+
+        XCTAssertNotEqual(result.updatedText, source)
+        XCTAssertTrue(result.updatedText.contains("Expanded Cell Content"))
+        XCTAssertEqual(result.richBlocks.count, 2)
+        let shiftedMermaid = result.richBlocks[1]
+        XCTAssertGreaterThan(shiftedMermaid.range.location, mermaidBlock.range.location)
+        XCTAssertEqual(result.editingBlockIDs, [shiftedMermaid.id])
+        XCTAssertEqual(result.lastSplicedTextHash, result.updatedText.hashValue)
+        XCTAssertEqual(result.lastSplicedTextLength, (result.updatedText as NSString).length)
+    }
+
+    func testRichBlockSourceUpdateSyncReparsesUpdatedTextAndRemapsRemainingEditingBlockIDs() throws {
+        let source = """
+        Intro
+
+        $$
+        x = 1
+        $$
+
+        ```mermaid
+        flowchart TD
+          X --> Y
+        ```
+        """
+        let initialBlocks = LeafspanLiveMarkdownEngine.parse(source).richBlocks
+        XCTAssertEqual(initialBlocks.count, 2)
+        let mathBlock = initialBlocks[0]
+        let mermaidBlock = initialBlocks[1]
+        let updatedMath = """
+        $$
+        x = 1 + 2 + 3 + 4 + 5
+        $$
+        """
+
+        let result = try XCTUnwrap(
+            LiveMarkdownTextEditor.computeRichBlockSourceUpdateSync(
+                in: source,
+                block: mathBlock,
+                updatedBlockSource: updatedMath,
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mathBlock.id, mermaidBlock.id]
+            )
+        )
+
+        XCTAssertTrue(result.updatedText.contains("1 + 2 + 3 + 4 + 5"))
+        XCTAssertEqual(result.richBlocks.count, 2)
+        let shiftedMermaid = result.richBlocks[1]
+        XCTAssertGreaterThan(shiftedMermaid.range.location, mermaidBlock.range.location)
+        XCTAssertEqual(result.editingBlockIDs, [shiftedMermaid.id])
+        XCTAssertEqual(result.lastSplicedTextHash, result.updatedText.hashValue)
+        XCTAssertEqual(result.lastSplicedTextLength, (result.updatedText as NSString).length)
+
+        // No-op commit closes edited block without arming a stale splice sentinel.
+        let unchangedSlice = (source as NSString).substring(with: mathBlock.range)
+        let noOp = try XCTUnwrap(
+            LiveMarkdownTextEditor.computeRichBlockSourceUpdateSync(
+                in: source,
+                block: mathBlock,
+                updatedBlockSource: unchangedSlice,
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mathBlock.id, mermaidBlock.id]
+            )
+        )
+        XCTAssertEqual(noOp.updatedText, source)
+        XCTAssertEqual(noOp.editingBlockIDs, [mermaidBlock.id])
+        XCTAssertEqual(noOp.lastSplicedTextLength, -1)
+    }
+
+    func testNoteSwitchResetsSpliceDedupSentinelSoMatchingNoteIsNotSkipped() {
+        let noteBody = "# Same Template\n\n```swift\nprint(1)\n```"
+        var hash = noteBody.hashValue
+        var length = (noteBody as NSString).length
+
+        // Normal splice consumes sentinel once.
+        XCTAssertTrue(LiveMarkdownTextEditor.consumeSpliceDedupSentinel(for: noteBody, hash: hash, length: &length))
+        XCTAssertEqual(length, -1)
+        XCTAssertFalse(LiveMarkdownTextEditor.consumeSpliceDedupSentinel(for: noteBody, hash: hash, length: &length))
+
+        // Arm sentinel again, then simulate switching to another note with identical content.
+        hash = noteBody.hashValue
+        length = (noteBody as NSString).length
+        LiveMarkdownTextEditor.resetSpliceDedupSentinel(hash: &hash, length: &length)
+        XCTAssertEqual(hash, 0)
+        XCTAssertEqual(length, -1)
+        XCTAssertFalse(LiveMarkdownTextEditor.consumeSpliceDedupSentinel(for: noteBody, hash: hash, length: &length))
+    }
+
+    func testSpliceSegmentRemapsEditingBlockIDsAcrossShiftAndSubsequentReparse() throws {
+        let source = """
+        Intro
+
+        $$
+        x = 1
+        $$
+
+        ```mermaid
+        flowchart TD
+          A --> B
+        ```
+        """
+        let initialBlocks = LeafspanLiveMarkdownEngine.parse(source).richBlocks
+        XCTAssertEqual(initialBlocks.count, 2)
+        let mermaidBlock = initialBlocks[1]
+        let insertion = "Expanded header line\n\n"
+        let insertDelta = (insertion as NSString).length
+
+        let result = try XCTUnwrap(
+            LiveMarkdownTextEditor.computeSpliceSegmentSync(
+                in: source,
+                range: NSRange(location: 0, length: 0),
+                replacement: insertion,
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mermaidBlock.id]
+            )
+        )
+
+        XCTAssertEqual(result.updatedText, insertion + source)
+        XCTAssertEqual(result.richBlocks.count, 2)
+        let shiftedMermaid = result.richBlocks[1]
+        XCTAssertEqual(shiftedMermaid.range.location, mermaidBlock.range.location + insertDelta)
+        XCTAssertEqual(result.editingBlockIDs, [shiftedMermaid.id])
+        XCTAssertEqual(result.lastSplicedTextHash, result.updatedText.hashValue)
+        XCTAssertEqual(result.lastSplicedTextLength, (result.updatedText as NSString).length)
+        XCTAssertFalse(result.shouldScheduleStructureRefresh)
+
+        // Subsequent full reparse (e.g. debounced structure refresh) remaps editingBlockIDs
+        // to the newly parsed block's range-encoded ID via the shifted ranges.
+        let reparsedBlocks = LeafspanLiveMarkdownEngine.parse(result.updatedText).richBlocks
+        XCTAssertEqual(reparsedBlocks.count, 2)
+        let reparsedMermaid = reparsedBlocks[1]
+        let remappedAfterReparse = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+            result.editingBlockIDs,
+            previousBlocks: result.richBlocks,
+            updatedBlocks: reparsedBlocks
+        )
+        XCTAssertEqual(remappedAfterReparse, [reparsedMermaid.id])
+
+        // No-op splice returns nil so caller does not arm a stale sentinel.
+        XCTAssertNil(
+            LiveMarkdownTextEditor.computeSpliceSegmentSync(
+                in: source,
+                range: NSRange(location: 0, length: 5),
+                replacement: "Intro",
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mermaidBlock.id]
+            )
+        )
+
+        // Rich-block marker insertion flags debounced structure refresh.
+        let richResult = try XCTUnwrap(
+            LiveMarkdownTextEditor.computeSpliceSegmentSync(
+                in: source,
+                range: NSRange(location: 0, length: 0),
+                replacement: "$$\ny = 2\n$$\n\n",
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mermaidBlock.id]
+            )
+        )
+        XCTAssertTrue(richResult.shouldScheduleStructureRefresh)
+        XCTAssertEqual(richResult.editingBlockIDs, [mermaidBlock.id])
+    }
 }

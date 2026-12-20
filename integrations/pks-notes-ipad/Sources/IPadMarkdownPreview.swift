@@ -463,33 +463,6 @@ struct MarkdownFilePreview: View {
             .padding(.bottom, 76)
             .background(appearance.theme.canvas)
             .accessibilityLabel(String(localized: "Markdown Editor"))
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    IPadMarkdownKeyboardAccessory(
-                        theme: appearance.theme,
-                        canUndo: markdownUndoHistory.canUndo || undoManager?.canUndo == true,
-                        canRedo: markdownUndoHistory.canRedo || undoManager?.canRedo == true,
-                        onUndo: { performMarkdownUndo() },
-                        onRedo: { performMarkdownRedo() },
-                        onApplyCommand: { cmd in applyMarkdownTransform { IPadMarkdownSnippetHelper.applyCommand(cmd, to: $0, selectionBox: $1) } },
-                        onSmartPaste: {
-                            guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
-                            applyMarkdownTransform { IPadMarkdownSnippetHelper.smartPaste(text, into: $0, selectionBox: $1) }
-                        },
-                        onIndent: { outdent in applyMarkdownTransform { IPadMarkdownSnippetHelper.indentList(in: $0, selectionBox: $1, outdent: outdent) } },
-                        onInsertSnippet: { appendMarkdownSnippet($0) },
-                        onInsertSketch: { insertLinkedSketch() },
-                        onShowAssetPicker: { showsAssetPicker = true }
-                    )
-                    Spacer()
-                    Button {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                    }
-                    .accessibilityLabel(String(localized: "Hide Keyboard"))
-                }
-            }
 
             VStack(spacing: 8) {
                 if case .error(let voiceError) = liveVoiceEngine.state, !voiceError.isEmpty {
@@ -549,7 +522,8 @@ struct MarkdownFilePreview: View {
             onRedo: { performMarkdownRedo() },
             onInsertSnippet: { appendMarkdownSnippet($0) },
             onInsertSketch: { insertLinkedSketch(template: $0) },
-            onShowAssetPicker: { showsAssetPicker = true }
+            onShowAssetPicker: { showsAssetPicker = true },
+            onDismissKeyboard: { dismissKeyboard() }
         )
     }
 
@@ -725,9 +699,16 @@ struct MarkdownFilePreview: View {
         )
     }
 
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
         let resolved: IPadMarkdownMode = (isLivePreviewEngine && newMode != .mindMap) ? .edit : newMode
+        if resolved != .edit && resolved != .split {
+            dismissKeyboard()
+        }
         onActivate?()
         expandedRichBlock = nil
         mode = resolved

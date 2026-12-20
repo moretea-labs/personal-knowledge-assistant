@@ -162,4 +162,135 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         let editedStableIDs = editedSegments.enumerated().map { LeafspanLiveDocumentSegment.stableID(for: $1, ordinal: $0) }
         XCTAssertEqual(initialStableIDs, editedStableIDs)
     }
+
+    func testDeferredFocusRangeRejectsStaleRequestsAndClampsLiveTextLength() {
+        let noteA = URL(fileURLWithPath: "/tmp/NoteA.md")
+        let noteB = URL(fileURLWithPath: "/tmp/NoteB.md")
+        let req = NSRange(location: 25, length: 10)
+
+        // Matching note and request clamps safely to live shortened buffer
+        let live = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: req,
+            currentRequestedFocus: req,
+            scheduledNoteURL: noteA,
+            currentNoteURL: noteA,
+            textUTF16Length: 20,
+            segmentOffset: 10,
+            isScrollEnabled: false
+        )
+        XCTAssertEqual(live?.local, NSRange(location: 15, length: 5))
+        XCTAssertEqual(live?.global, NSRange(location: 25, length: 5))
+
+        // Note switch invalidates deferred focus
+        XCTAssertNil(IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: req,
+            currentRequestedFocus: req,
+            scheduledNoteURL: noteA,
+            currentNoteURL: noteB,
+            textUTF16Length: 40,
+            segmentOffset: 0,
+            isScrollEnabled: true
+        ))
+
+        // Superseded request invalidates stale deferred focus
+        XCTAssertNil(IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: req,
+            currentRequestedFocus: NSRange(location: 5, length: 0),
+            scheduledNoteURL: noteA,
+            currentNoteURL: noteA,
+            textUTF16Length: 40,
+            segmentOffset: 0,
+            isScrollEnabled: true
+        ))
+
+        // Segmented editor rejects offset outside live segment bounds
+        XCTAssertNil(IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: NSRange(location: 50, length: 0),
+            currentRequestedFocus: NSRange(location: 50, length: 0),
+            scheduledNoteURL: noteA,
+            currentNoteURL: noteA,
+            textUTF16Length: 10,
+            segmentOffset: 10,
+            isScrollEnabled: false
+        ))
+    }
+
+    func testDeferredSelectionPublishRejectsNoteSwitch() {
+        let noteA = URL(fileURLWithPath: "/tmp/NoteA.md")
+        let noteB = URL(fileURLWithPath: "/tmp/NoteB.md")
+        XCTAssertTrue(IPadLiveMarkdownEditor.shouldPublishDeferredSelection(scheduledNoteURL: noteA, currentNoteURL: noteA))
+        XCTAssertFalse(IPadLiveMarkdownEditor.shouldPublishDeferredSelection(scheduledNoteURL: noteA, currentNoteURL: noteB))
+        XCTAssertFalse(IPadLiveMarkdownEditor.shouldPublishDeferredSelection(scheduledNoteURL: noteA, currentNoteURL: nil))
+    }
+
+    func testSpliceSegmentRemapsEditingBlockIDsAcrossShiftAndSubsequentReparse() throws {
+        let source = """
+        Intro
+
+        $$
+        x = 1
+        $$
+
+        ```mermaid
+        flowchart TD
+          A --> B
+        ```
+        """
+        let initialBlocks = LeafspanLiveMarkdownEngine.parse(source).richBlocks
+        XCTAssertEqual(initialBlocks.count, 2)
+        let mermaidBlock = initialBlocks[1]
+        let insertion = "Expanded header line\n\n"
+        let insertDelta = (insertion as NSString).length
+
+        let result = try XCTUnwrap(
+            IPadLiveMarkdownEditor.computeSpliceSegmentSync(
+                in: source,
+                range: NSRange(location: 0, length: 0),
+                replacement: insertion,
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mermaidBlock.id]
+            )
+        )
+
+        XCTAssertEqual(result.updatedText, insertion + source)
+        XCTAssertEqual(result.richBlocks.count, 2)
+        let shiftedMermaid = result.richBlocks[1]
+        XCTAssertEqual(shiftedMermaid.range.location, mermaidBlock.range.location + insertDelta)
+        XCTAssertEqual(result.editingBlockIDs, [shiftedMermaid.id])
+        XCTAssertEqual(result.lastSplicedTextHash, result.updatedText.hashValue)
+        XCTAssertEqual(result.lastSplicedTextLength, (result.updatedText as NSString).length)
+        XCTAssertFalse(result.shouldScheduleStructureRefresh)
+
+        let reparsedBlocks = LeafspanLiveMarkdownEngine.parse(result.updatedText).richBlocks
+        XCTAssertEqual(reparsedBlocks.count, 2)
+        let reparsedMermaid = reparsedBlocks[1]
+        let remappedAfterReparse = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+            result.editingBlockIDs,
+            previousBlocks: result.richBlocks,
+            updatedBlocks: reparsedBlocks
+        )
+        XCTAssertEqual(remappedAfterReparse, [reparsedMermaid.id])
+
+        XCTAssertNil(
+            IPadLiveMarkdownEditor.computeSpliceSegmentSync(
+                in: source,
+                range: NSRange(location: 0, length: 5),
+                replacement: "Intro",
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mermaidBlock.id]
+            )
+        )
+
+        let richResult = try XCTUnwrap(
+            IPadLiveMarkdownEditor.computeSpliceSegmentSync(
+                in: source,
+                range: NSRange(location: 0, length: 0),
+                replacement: "$$\ny = 2\n$$\n\n",
+                previousBlocks: initialBlocks,
+                editingBlockIDs: [mermaidBlock.id]
+            )
+        )
+        XCTAssertTrue(richResult.shouldScheduleStructureRefresh)
+        XCTAssertEqual(richResult.editingBlockIDs, [mermaidBlock.id])
+    }
 }

@@ -130,6 +130,8 @@
 "Italic" = "Italic";
 "Quote" = "Quote";
 "Code Block" = "Code Block";
+"Bullet List" = "Bullet List";
+"Numbered List" = "Numbered List";
 "Checklist" = "Checklist";
 "Link" = "Link";
 "Resize Split View" = "Resize Split View";

@@ -130,6 +130,8 @@
 "Italic" = "斜体";
 "Quote" = "引用块";
 "Code Block" = "代码块";
+"Bullet List" = "无序列表";
+"Numbered List" = "有序列表";
 "Checklist" = "待办列表";
 "Link" = "链接";
 "Resize Split View" = "调整分屏比例";

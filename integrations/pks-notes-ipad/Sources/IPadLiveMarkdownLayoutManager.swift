@@ -1,0 +1,295 @@
+import UIKit
+
+extension NSAttributedString.Key {
+    static let leafspanIPadBulletMarker = NSAttributedString.Key("leafspan.ipad.liveMarkdown.bulletMarker")
+    static let leafspanIPadTaskCheckbox = NSAttributedString.Key("leafspan.ipad.liveMarkdown.taskCheckbox")
+    static let leafspanIPadBlockquoteBar = NSAttributedString.Key("leafspan.ipad.liveMarkdown.blockquoteBar")
+    static let leafspanIPadHorizontalRule = NSAttributedString.Key("leafspan.ipad.liveMarkdown.horizontalRule")
+    static let leafspanIPadCodeBlockBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.codeBlockBackground")
+    static let leafspanIPadInlineCodeBackground = NSAttributedString.Key("leafspan.ipad.liveMarkdown.inlineCodeBackground")
+}
+
+final class IPadLiveMarkdownTaskCheckbox: NSObject {
+    let checked: Bool
+    let accentColor: UIColor
+    let mutedColor: UIColor
+
+    init(checked: Bool, accentColor: UIColor, mutedColor: UIColor) {
+        self.checked = checked
+        self.accentColor = accentColor
+        self.mutedColor = mutedColor
+    }
+}
+
+final class IPadLiveMarkdownBulletMarker: NSObject {
+    let level: Int
+    let color: UIColor
+
+    init(level: Int, color: UIColor) {
+        self.level = level
+        self.color = color
+    }
+}
+
+final class IPadLiveMarkdownBlockquoteBar: NSObject {
+    let depth: Int
+    let color: UIColor
+
+    init(depth: Int, color: UIColor) {
+        self.depth = depth
+        self.color = color
+    }
+}
+
+/// Lossless TextKit 1 layout manager for iOS/iPadOS live Markdown decorations.
+/// Draws bullet dots, blockquote vertical bars, and horizontal rules without
+/// mutating underlying UTF-16 text (safe for CJK IME and Apple Pencil Scribble).
+final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
+    override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+
+        guard let storage = textStorage,
+              let ctx = UIGraphicsGetCurrentContext() else {
+            return
+        }
+
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        guard charRange.length > 0, NSMaxRange(charRange) <= storage.length else { return }
+
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+
+        drawCodeBlockCards(in: charRange, storage: storage, origin: origin, context: ctx)
+        drawInlineCodePills(in: charRange, storage: storage, origin: origin, context: ctx)
+    }
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+
+        guard let storage = textStorage,
+              let ctx = UIGraphicsGetCurrentContext() else {
+            return
+        }
+
+        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        guard charRange.length > 0, NSMaxRange(charRange) <= storage.length else { return }
+
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+
+        drawBulletMarkers(in: charRange, storage: storage, origin: origin, context: ctx)
+        drawTaskCheckboxes(in: charRange, storage: storage, origin: origin, context: ctx)
+        drawBlockquoteBars(in: charRange, storage: storage, origin: origin, context: ctx)
+        drawHorizontalRules(in: charRange, storage: storage, origin: origin, context: ctx)
+    }
+
+    private func drawInlineCodePills(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadInlineCodeBackground, in: charRange, options: []) { value, attrRange, _ in
+            guard let color = value as? UIColor else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            ctx.setFillColor(color.cgColor)
+            self.enumerateEnclosingRects(
+                forGlyphRange: glyphRange,
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: container
+            ) { rect, _ in
+                let pillRect = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -2, dy: -1)
+                let path = UIBezierPath(roundedRect: pillRect, cornerRadius: 4)
+                ctx.addPath(path.cgPath)
+                ctx.fillPath()
+            }
+        }
+    }
+
+    private func drawCodeBlockCards(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadCodeBlockBackground, in: charRange, options: []) { value, attrRange, _ in
+            guard let color = value as? UIColor else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            var rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            let cardWidth = max(rect.width, container.size.width)
+            rect = CGRect(
+                x: origin.x,
+                y: origin.y + rect.minY - 2,
+                width: cardWidth,
+                height: rect.height + 4
+            )
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: 8)
+            ctx.setFillColor(color.cgColor)
+            ctx.addPath(path.cgPath)
+            ctx.fillPath()
+        }
+    }
+
+    private func drawTaskCheckboxes(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadTaskCheckbox, in: charRange, options: []) { value, attrRange, _ in
+            guard let box = value as? IPadLiveMarkdownTaskCheckbox else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            var rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            rect.origin.x += origin.x
+            rect.origin.y += origin.y
+
+            let side: CGFloat = 15.0
+            let boxRect = CGRect(
+                x: rect.minX + max(0, (rect.width - side) / 2),
+                y: rect.midY - side / 2,
+                width: side,
+                height: side
+            )
+            let rounded = UIBezierPath(roundedRect: boxRect, cornerRadius: 4.0)
+
+            if box.checked {
+                ctx.setFillColor(box.accentColor.cgColor)
+                ctx.addPath(rounded.cgPath)
+                ctx.fillPath()
+
+                let check = UIBezierPath()
+                check.move(to: CGPoint(x: boxRect.minX + 3.6, y: boxRect.midY + 0.2))
+                check.addLine(to: CGPoint(x: boxRect.minX + 6.4, y: boxRect.maxY - 3.6))
+                check.addLine(to: CGPoint(x: boxRect.maxX - 3.4, y: boxRect.minY + 4.0))
+                ctx.setStrokeColor(UIColor.white.cgColor)
+                ctx.setLineWidth(1.75)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
+                ctx.addPath(check.cgPath)
+                ctx.strokePath()
+            } else {
+                ctx.setStrokeColor(box.mutedColor.withAlphaComponent(0.65).cgColor)
+                ctx.setLineWidth(1.35)
+                ctx.addPath(rounded.cgPath)
+                ctx.strokePath()
+            }
+        }
+    }
+
+    private func drawBulletMarkers(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadBulletMarker, in: charRange, options: []) { value, attrRange, _ in
+            guard let marker = value as? IPadLiveMarkdownBulletMarker else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            var rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            rect.origin.x += origin.x
+            rect.origin.y += origin.y
+
+            let dotSize: CGFloat = marker.level == 0 ? 6.0 : 5.0
+            let centerY = rect.midY
+            let dotX = origin.x + 11.0 + CGFloat(marker.level) * 18.0
+            let dotRect = CGRect(
+                x: dotX - dotSize / 2,
+                y: centerY - dotSize / 2,
+                width: dotSize,
+                height: dotSize
+            )
+
+            ctx.setFillColor(marker.color.cgColor)
+            ctx.setStrokeColor(marker.color.cgColor)
+            ctx.setLineWidth(1.25)
+
+            switch marker.level % 3 {
+            case 0:
+                ctx.fillEllipse(in: dotRect)
+            case 1:
+                ctx.strokeEllipse(in: dotRect)
+            default:
+                let sq = UIBezierPath(roundedRect: dotRect, cornerRadius: 1.0)
+                ctx.addPath(sq.cgPath)
+                ctx.fillPath()
+            }
+        }
+    }
+
+    private func drawBlockquoteBars(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadBlockquoteBar, in: charRange, options: []) { value, attrRange, _ in
+            guard let bar = value as? IPadLiveMarkdownBlockquoteBar else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            let rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            let top = origin.y + rect.minY + 1
+            let height = max(12, rect.height - 2)
+            let barWidth: CGFloat = 2.5
+
+            ctx.setFillColor(bar.color.cgColor)
+            for idx in 0..<max(1, bar.depth) {
+                let x = origin.x + 2.0 + CGFloat(idx) * 14.0
+                let barRect = CGRect(x: x, y: top, width: barWidth, height: height)
+                let path = UIBezierPath(roundedRect: barRect, cornerRadius: barWidth / 2)
+                ctx.addPath(path.cgPath)
+                ctx.fillPath()
+            }
+        }
+    }
+
+    private func drawHorizontalRules(
+        in charRange: NSRange,
+        storage: NSTextStorage,
+        origin: CGPoint,
+        context ctx: CGContext
+    ) {
+        storage.enumerateAttribute(.leafspanIPadHorizontalRule, in: charRange, options: []) { value, attrRange, _ in
+            guard let color = value as? UIColor else { return }
+            let glyphRange = self.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound,
+                  glyphRange.length > 0,
+                  let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
+                return
+            }
+            let lineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            let y = origin.y + lineRect.midY
+            let startX = origin.x + 4
+            let endX = origin.x + max(startX + 40, container.size.width - 4)
+
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.move(to: CGPoint(x: startX, y: y))
+            ctx.addLine(to: CGPoint(x: endX, y: y))
+            ctx.strokePath()
+        }
+    }
+}

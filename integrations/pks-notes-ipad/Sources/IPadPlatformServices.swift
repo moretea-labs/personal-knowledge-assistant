@@ -172,7 +172,7 @@ struct LeafspanIPadCommands: Commands {
             Button(String(localized: "Open Workspace…")) {
                 platform.requestWorkspacePicker()
             }
-            .keyboardShortcut("o", modifiers: .command)
+            .keyboardShortcut("o", modifiers: [.command, .option])
 
             Button(String(localized: "Quick Open")) {
                 platform.requestQuickOpen()
