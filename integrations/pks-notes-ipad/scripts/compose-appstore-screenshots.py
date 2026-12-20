@@ -323,7 +323,7 @@ SPECS = {
             **LIGHT_WARM,
             "badge": "CLEAN NOTES & SEARCH",
             "title": "Write Clearly, Find Anything Fast",
-            "subtitle": "Keep drafts organized on your iPad, offline with no account",
+            "subtitle": "Keep notes & voice captures offline — no account needed",
         }),
         ("02_markdown_editorial_reader.png", "05_effortless_formatting.png", {
             **LIGHT_PAPER,

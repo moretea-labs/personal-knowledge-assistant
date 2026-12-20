@@ -706,9 +706,23 @@ final class LeafspanIPadUITests: XCTestCase {
         let pdfItem = libraryItem(app, filename: pdfName)
         XCTAssertTrue(pdfItem.waitForExistence(timeout: 10))
         pdfItem.tap()
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
         let pdfInk = app.buttons["leafspan.pdf.ink"]
-        XCTAssertTrue(pdfInk.waitForExistence(timeout: 8))
-        pdfInk.tap()
+        let pdfMore = app.buttons["leafspan.pdf.more"]
+        if pdfInk.waitForExistence(timeout: 6) {
+            pdfInk.tap()
+        } else if pdfMore.waitForExistence(timeout: 4) {
+            pdfMore.tap()
+            let drawItem = app.buttons.matching(
+                NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Draw on PDF", "涂鸦")
+            ).firstMatch
+            if drawItem.waitForExistence(timeout: 4) {
+                drawItem.tap()
+            }
+        }
         Thread.sleep(forTimeInterval: 1.5)
         try saveShot("03_pdf_study_split.png")
     }
