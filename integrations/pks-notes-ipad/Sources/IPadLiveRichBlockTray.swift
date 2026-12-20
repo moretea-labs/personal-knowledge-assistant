@@ -85,6 +85,7 @@ struct IPadLiveInlineRichBlockCard: View {
     @State private var draftSource: String = ""
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var didCopySource: Bool = false
+    @State private var copyFeedbackToken: Int = 0
 
     private var palette: LeafspanRichRenderPalette {
         colorScheme == .dark ? .dark : .light
@@ -116,9 +117,7 @@ struct IPadLiveInlineRichBlockCard: View {
                     Button {
                         UIPasteboard.general.string = rawSource
                         didCopySource = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                            didCopySource = false
-                        }
+                        copyFeedbackToken &+= 1
                     } label: {
                         Image(systemName: didCopySource ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11.5, weight: .medium))
@@ -146,15 +145,34 @@ struct IPadLiveInlineRichBlockCard: View {
                     .accessibilityIdentifier("leafspan.liveRichBlock.expand")
                 }
 
+                if isEditingSource {
+                    Button {
+                        draftSource = rawSource
+                        onToggleEditSource()
+                    } label: {
+                        Text(String(localized: "Cancel"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(theme.ink.opacity(0.64))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .accessibilityIdentifier("leafspan.liveRichBlock.cancelSource")
+                }
+
                 Button {
                     if isEditingSource {
                         if draftSource != rawSource {
                             onUpdateSource(draftSource)
+                        } else {
+                            onToggleEditSource()
                         }
                     } else {
                         draftSource = rawSource
+                        onToggleEditSource()
                     }
-                    onToggleEditSource()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: isEditingSource ? "checkmark.circle.fill" : "chevron.left.forwardslash.chevron.right")
@@ -168,17 +186,12 @@ struct IPadLiveInlineRichBlockCard: View {
                     .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut(isEditingSource ? KeyboardShortcut(.return, modifiers: [.command]) : nil)
                 .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
 
             if isEditingSource {
-                TextEditor(text: Binding(
-                    get: { draftSource },
-                    set: { newValue in
-                        draftSource = newValue
-                        onUpdateSource(newValue)
-                    }
-                ))
+                TextEditor(text: $draftSource)
                 .font(.system(size: 13.5, design: .monospaced))
                 .foregroundStyle(theme.ink)
                 .scrollContentBackground(.hidden)
@@ -201,10 +214,24 @@ struct IPadLiveInlineRichBlockCard: View {
         .onAppear {
             draftSource = rawSource
         }
+        .task(id: copyFeedbackToken) {
+            guard copyFeedbackToken > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled else { return }
+            didCopySource = false
+        }
         .onChange(of: isEditingSource) { _, editing in
             if editing {
                 draftSource = rawSource
             }
+        }
+        .onChange(of: rawSource) { _, updated in
+            if !isEditingSource {
+                draftSource = updated
+            }
+        }
+        .onChange(of: currentNoteURL) { _, _ in
+            draftSource = rawSource
         }
         .sheet(
             isPresented: Binding(
