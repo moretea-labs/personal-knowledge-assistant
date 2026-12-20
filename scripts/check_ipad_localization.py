@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Verify iPad Localizable.strings integrity and key parity across locales.
+"""Verify iPad Localizable.strings and InfoPlist.strings integrity and key parity across locales.
 
 Checks:
-1. `plutil -lint` succeeds for both `en.lproj` and `zh-Hans.lproj`.
+1. `plutil -lint` succeeds for both `en.lproj` and `zh-Hans.lproj` across:
+   - `Resources/Localizable.strings`
+   - `Resources/InfoPlist.strings`
+   - `WidgetExtension/Resources/Localizable.strings`
+   - `WidgetExtension/Resources/InfoPlist.strings`
 2. Every `String(localized: "...")` literal in `integrations/pks-notes-ipad/Sources`
    is present in both English and Simplified Chinese `Localizable.strings` files.
-3. No interpolated runtime keys (`\\(...)`) are passed to `String(localized:)`.
+3. No interpolated runtime keys (`\(...)`) are passed to `String(localized:)`.
+4. Required user-facing `Info.plist` keys (`CFBundleDisplayName`,
+   `NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription` for app;
+   `CFBundleDisplayName` for widget) exist in both locales with full key parity.
+5. `WidgetExtension/Resources` `Localizable.strings` has full key parity between locales.
 """
 from __future__ import annotations
 
@@ -18,13 +26,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 IPAD_DIR = ROOT / "integrations/pks-notes-ipad"
-SOURCES_DIR = IPAD_DIR / "Sources"
-RESOURCES_DIR = IPAD_DIR / "Resources"
 
 LOCALIZED_CALL_RE = re.compile(r'String\(\s*localized:\s*"((?:[^"\\]|\\.)*)"')
 
+APP_REQUIRED_INFOPLIST_KEYS = {
+    "CFBundleDisplayName",
+    "NSMicrophoneUsageDescription",
+    "NSSpeechRecognitionUsageDescription",
+}
+WIDGET_REQUIRED_INFOPLIST_KEYS = {
+    "CFBundleDisplayName",
+}
+
 
 def parse_strings_plutil(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing localization file: {path}")
     lint = subprocess.run(["plutil", "-lint", str(path)], text=True, capture_output=True)
     if lint.returncode != 0:
         raise RuntimeError(f"plutil -lint failed for {path}: {lint.stderr.strip() or lint.stdout.strip()}")
@@ -66,6 +83,33 @@ def collect_code_keys(sources_dir: Path) -> tuple[set[str], list[tuple[Path, int
     return keys, interpolated
 
 
+def check_pair(
+    label: str,
+    en_path: Path,
+    zh_path: Path,
+    required_keys: set[str] | None = None,
+    require_exact_parity: bool = False,
+) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    errors: list[str] = []
+    en_map = parse_strings_plutil(en_path)
+    zh_map = parse_strings_plutil(zh_path)
+    if required_keys:
+        missing_en = sorted(required_keys - set(en_map.keys()))
+        missing_zh = sorted(required_keys - set(zh_map.keys()))
+        if missing_en:
+            errors.append(f"{label} en missing required keys: {', '.join(missing_en)}")
+        if missing_zh:
+            errors.append(f"{label} zh-Hans missing required keys: {', '.join(missing_zh)}")
+    if require_exact_parity:
+        only_en = sorted(set(en_map.keys()) - set(zh_map.keys()))
+        only_zh = sorted(set(zh_map.keys()) - set(en_map.keys()))
+        if only_en:
+            errors.append(f"{label} missing in zh-Hans: {', '.join(only_en)}")
+        if only_zh:
+            errors.append(f"{label} missing in en: {', '.join(only_zh)}")
+    return en_map, zh_map, errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate Leafspan iPad localization strings.")
     parser.add_argument("--ipad-dir", type=Path, default=IPAD_DIR)
@@ -82,6 +126,34 @@ def main(argv: list[str] | None = None) -> int:
     missing_en = sorted(code_keys - set(en_map.keys()))
     missing_zh = sorted(code_keys - set(zh_map.keys()))
 
+    pair_errors: list[str] = []
+    app_ip_en, app_ip_zh, errs = check_pair(
+        "App InfoPlist.strings",
+        args.ipad_dir / "Resources/en.lproj/InfoPlist.strings",
+        args.ipad_dir / "Resources/zh-Hans.lproj/InfoPlist.strings",
+        required_keys=APP_REQUIRED_INFOPLIST_KEYS,
+        require_exact_parity=True,
+    )
+    pair_errors.extend(errs)
+
+    widget_res = args.ipad_dir / "WidgetExtension/Resources"
+    widget_ip_en, widget_ip_zh, errs = check_pair(
+        "Widget InfoPlist.strings",
+        widget_res / "en.lproj/InfoPlist.strings",
+        widget_res / "zh-Hans.lproj/InfoPlist.strings",
+        required_keys=WIDGET_REQUIRED_INFOPLIST_KEYS,
+        require_exact_parity=True,
+    )
+    pair_errors.extend(errs)
+
+    widget_loc_en, widget_loc_zh, errs = check_pair(
+        "Widget Localizable.strings",
+        widget_res / "en.lproj/Localizable.strings",
+        widget_res / "zh-Hans.lproj/Localizable.strings",
+        require_exact_parity=True,
+    )
+    pair_errors.extend(errs)
+
     if interpolated:
         print("Interpolated String(localized:) keys found (use String(format: String(localized: ...))):", file=sys.stderr)
         for path, line, key in interpolated:
@@ -94,13 +166,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Missing keys in zh-Hans.lproj/Localizable.strings ({len(missing_zh)}):", file=sys.stderr)
         for key in missing_zh:
             print(f"  - {key}", file=sys.stderr)
+    for err in pair_errors:
+        print(err, file=sys.stderr)
 
-    if interpolated or missing_en or missing_zh:
+    if interpolated or missing_en or missing_zh or pair_errors:
         return 1
 
     print(
         f"iPad localization OK: {len(code_keys)} code keys checked; "
-        f"en={len(en_map)} keys, zh-Hans={len(zh_map)} keys."
+        f"app Localizable en={len(en_map)}/zh-Hans={len(zh_map)}, "
+        f"app InfoPlist en={len(app_ip_en)}/zh-Hans={len(app_ip_zh)}, "
+        f"widget Localizable en={len(widget_loc_en)}/zh-Hans={len(widget_loc_zh)}, "
+        f"widget InfoPlist en={len(widget_ip_en)}/zh-Hans={len(widget_ip_zh)}."
     )
     return 0
 

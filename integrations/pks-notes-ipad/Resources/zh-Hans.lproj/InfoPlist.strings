@@ -1,0 +1,4 @@
+/* Localized Info.plist strings (Simplified Chinese) */
+"CFBundleDisplayName" = "Leafspan";
+"NSMicrophoneUsageDescription" = "Leafspan 使用麦克风录制语音笔记并在本地转写。";
+"NSSpeechRecognitionUsageDescription" = "Leafspan 使用语音识别将你的语音笔记转写为 Markdown。";
