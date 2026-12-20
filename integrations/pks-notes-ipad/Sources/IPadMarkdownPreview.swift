@@ -41,6 +41,7 @@ struct MarkdownFilePreview: View {
     @State private var splitActivePane: IPadCompanionPane = .primary
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
     @State private var showsAssetPicker = false
+    @State private var isKeyboardVisible = false
     @State private var showsLocalGraph = false
     @State private var showsTagEditor = false
     @State private var showsProPaywall = false
@@ -482,7 +483,14 @@ struct MarkdownFilePreview: View {
             .padding(.bottom, 16)
             .padding(.horizontal, 16)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardVisible = false
+        }
         .onDisappear {
+            isKeyboardVisible = false
             liveVoiceStartTask?.cancel()
             liveVoiceStartTask = nil
             if liveVoiceEngine.isListeningOrPaused || liveVoiceEngine.state == .requestingPermission {
@@ -523,7 +531,7 @@ struct MarkdownFilePreview: View {
             onInsertSnippet: { appendMarkdownSnippet($0) },
             onInsertSketch: { insertLinkedSketch(template: $0) },
             onShowAssetPicker: { showsAssetPicker = true },
-            onDismissKeyboard: { dismissKeyboard() }
+            onDismissKeyboard: isKeyboardVisible ? { dismissKeyboard() } : nil
         )
     }
 

@@ -304,10 +304,15 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(narrow.startX, 20, accuracy: 0.01)
         XCTAssertEqual(narrow.endX, 60, accuracy: 0.01)
 
-        // Bullet dot aligns vertically with the first line fragment, not wrapped total height
-        let firstLine = CGRect(x: 0, y: 10, width: 200, height: 22)
-        let dot = IPadLiveMarkdownLayoutManager.bulletDotRect(firstLineRect: firstLine, origin: CGPoint(x: 16, y: 8), level: 0)
-        XCTAssertEqual(dot.midY, 8 + 21, accuracy: 0.01)
+        // Bullet dot aligns vertically with the first line's visible glyph height, excluding trailing lineSpacing
+        let firstLine = CGRect(x: 0, y: 10, width: 200, height: 32)
+        let dot = IPadLiveMarkdownLayoutManager.bulletDotRect(
+            firstLineRect: firstLine,
+            origin: CGPoint(x: 16, y: 8),
+            level: 0,
+            textLineHeight: 22
+        )
+        XCTAssertEqual(dot.midY, 8 + 10 + 11, accuracy: 0.01)
         XCTAssertEqual(dot.midX, 16 + 11, accuracy: 0.01)
         XCTAssertEqual(dot.width, 6, accuracy: 0.01)
     }

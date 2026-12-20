@@ -191,9 +191,15 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         }
     }
 
-    static func bulletDotRect(firstLineRect: CGRect, origin: CGPoint, level: Int) -> CGRect {
+    static func bulletDotRect(
+        firstLineRect: CGRect,
+        origin: CGPoint,
+        level: Int,
+        textLineHeight: CGFloat? = nil
+    ) -> CGRect {
         let dotSize: CGFloat = level == 0 ? 6.0 : 5.0
-        let centerY = origin.y + firstLineRect.midY
+        let visibleHeight = textLineHeight.map { min(firstLineRect.height, max(dotSize, $0)) } ?? firstLineRect.height
+        let centerY = origin.y + firstLineRect.minY + visibleHeight / 2
         let dotX = origin.x + 11.0 + CGFloat(max(0, level)) * 18.0
         return CGRect(
             x: dotX - dotSize / 2,
@@ -222,8 +228,16 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                   glyphRange.length > 0 else {
                 return
             }
+            let textLineHeight = attrRange.location < storage.length
+                ? (storage.attribute(.font, at: attrRange.location, effectiveRange: nil) as? UIFont)?.lineHeight
+                : nil
             let firstLineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
-            let dotRect = Self.bulletDotRect(firstLineRect: firstLineRect, origin: origin, level: marker.level)
+            let dotRect = Self.bulletDotRect(
+                firstLineRect: firstLineRect,
+                origin: origin,
+                level: marker.level,
+                textLineHeight: textLineHeight
+            )
 
             ctx.setFillColor(marker.color.cgColor)
             ctx.setStrokeColor(marker.color.cgColor)
