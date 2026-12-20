@@ -27,10 +27,23 @@ pub(super) fn copy_preserved_user_records(src: &Connection, dst: &Connection) ->
     Ok(())
 }
 
+fn prepare_optional_source_table<'a>(
+    src: &'a Connection,
+    sql: &str,
+) -> rusqlite::Result<Option<rusqlite::Statement<'a>>> {
+    match src.prepare(sql) {
+        Ok(stmt) => Ok(Some(stmt)),
+        Err(err) if err.to_string().contains("no such table:") => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 fn copy_corrections(src: &Connection, dst: &Connection) -> rusqlite::Result<()> {
-    let Ok(mut stmt) = src.prepare(
+    let Some(mut stmt) = prepare_optional_source_table(
+        src,
         "SELECT id,target_id,field,old_value,new_value,reason,created_at FROM corrections",
-    ) else {
+    )?
+    else {
         return Ok(());
     };
     let rows = stmt.query_map([], |r| {
@@ -55,9 +68,11 @@ fn copy_corrections(src: &Connection, dst: &Connection) -> rusqlite::Result<()> 
 }
 
 fn copy_verified_medical_observations(src: &Connection, dst: &Connection) -> rusqlite::Result<()> {
-    let Ok(mut stmt) = src.prepare(
+    let Some(mut stmt) = prepare_optional_source_table(
+        src,
         "SELECT id,observation_type,value,unit,observed_at,source_document_id,source_anchor,extraction_method,confidence,verified,created_at FROM medical_observations WHERE verified=1",
-    ) else {
+    )?
+    else {
         return Ok(());
     };
     let rows = stmt.query_map([], |r| {
@@ -88,9 +103,11 @@ fn copy_verified_medical_observations(src: &Connection, dst: &Connection) -> rus
 }
 
 fn copy_user_correction_records(src: &Connection, dst: &Connection) -> rusqlite::Result<()> {
-    let Ok(mut stmt) = src.prepare(
+    let Some(mut stmt) = prepare_optional_source_table(
+        src,
         "SELECT id,domain,record_type,entity_key,data_json,source_document_id,authority,confidence,observed_at,created_at,updated_at FROM structured_records WHERE authority='user_correction'",
-    ) else {
+    )?
+    else {
         return Ok(());
     };
     let rows = stmt.query_map([], |r| {
@@ -251,4 +268,79 @@ pub(super) fn replace_document_chunks(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_migrated_memory_db() -> Connection {
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        migrate(&conn).expect("migrate schema");
+        conn
+    }
+
+    #[test]
+    fn copy_preserved_user_records_copies_only_preserved_rows() {
+        let src = open_migrated_memory_db();
+        let dst = open_migrated_memory_db();
+
+        src.execute(
+            "INSERT INTO corrections(id,target_id,field,old_value,new_value,reason,created_at) VALUES('c1','d1','title','old','new','fix','2026-12-20T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO medical_observations(id,observation_type,value,unit,observed_at,source_document_id,source_anchor,extraction_method,confidence,verified,created_at) VALUES('m1','bp',120.0,'mmHg','2026-12-20','d1',NULL,'manual',1.0,1,'2026-12-20T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO medical_observations(id,observation_type,value,unit,observed_at,source_document_id,source_anchor,extraction_method,confidence,verified,created_at) VALUES('m2','bp',130.0,'mmHg','2026-12-20','d1',NULL,'auto',0.5,0,'2026-12-20T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO structured_records(id,domain,record_type,entity_key,data_json,source_document_id,authority,confidence,observed_at,created_at,updated_at) VALUES('r1','health','note','k1','{}',NULL,'user_correction',1.0,NULL,'2026-12-20T00:00:00Z','2026-12-20T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        src.execute(
+            "INSERT INTO structured_records(id,domain,record_type,entity_key,data_json,source_document_id,authority,confidence,observed_at,created_at,updated_at) VALUES('r2','health','note','k2','{}',NULL,'extracted',0.8,NULL,'2026-12-20T00:00:00Z','2026-12-20T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        copy_preserved_user_records(&src, &dst).expect("copy should succeed");
+
+        let c_count: i64 = dst.query_row("SELECT COUNT(*) FROM corrections", [], |r| r.get(0)).unwrap();
+        let m_count: i64 = dst.query_row("SELECT COUNT(*) FROM medical_observations", [], |r| r.get(0)).unwrap();
+        let r_count: i64 = dst.query_row("SELECT COUNT(*) FROM structured_records", [], |r| r.get(0)).unwrap();
+        assert_eq!((c_count, m_count, r_count), (1, 1, 1));
+    }
+
+    #[test]
+    fn copy_preserved_user_records_skips_missing_optional_tables() {
+        let src = Connection::open_in_memory().expect("open empty src db");
+        let dst = open_migrated_memory_db();
+        copy_preserved_user_records(&src, &dst).expect("missing optional tables should be skipped");
+    }
+
+    #[test]
+    fn copy_preserved_user_records_rolls_back_and_propagates_error() {
+        let src = Connection::open_in_memory().expect("open src db");
+        src.execute_batch(
+            "CREATE TABLE corrections(id TEXT,target_id TEXT,field TEXT,old_value TEXT,new_value TEXT,reason TEXT,created_at TEXT);
+             INSERT INTO corrections VALUES('c1','d1','title','old','new','fix','2026-12-20T00:00:00Z');
+             CREATE TABLE medical_observations(id TEXT,wrong_col TEXT);",
+        )
+        .unwrap();
+        let dst = open_migrated_memory_db();
+
+        let err = copy_preserved_user_records(&src, &dst).expect_err("schema mismatch must propagate");
+        assert!(err.to_string().contains("no such column"));
+
+        let c_count: i64 = dst.query_row("SELECT COUNT(*) FROM corrections", [], |r| r.get(0)).unwrap();
+        assert_eq!(c_count, 0, "transaction must roll back partial inserts on error");
+    }
 }
