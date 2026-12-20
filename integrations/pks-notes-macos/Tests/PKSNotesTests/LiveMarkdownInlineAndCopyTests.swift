@@ -335,4 +335,59 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertGreaterThan(visible!.length, 0)
         XCTAssertLessThan(visible!.length, totalLength / 2)
     }
+
+    @MainActor
+    func testEmbeddedRichBlockWebViewPassesHitTestThroughForSmoothScrolling() {
+        let webView = RichBlockWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        webView.passesScrollWheelToNextResponder = true
+        XCTAssertNil(webView.hitTest(NSPoint(x: 120, y: 120)))
+
+        webView.passesScrollWheelToNextResponder = false
+        XCTAssertNotNil(webView.hitTest(NSPoint(x: 120, y: 120)))
+    }
+
+    func testRichBlockHeightCachePersistsAndIgnoresInvalidValues() {
+        let key = "mermaid-embedded-test-\(UUID().uuidString)"
+        XCTAssertNil(LeafspanRichBlockHeightCache.height(for: key))
+        LeafspanRichBlockHeightCache.set(0, for: key)
+        XCTAssertNil(LeafspanRichBlockHeightCache.height(for: key))
+        LeafspanRichBlockHeightCache.set(428, for: key)
+        XCTAssertEqual(LeafspanRichBlockHeightCache.height(for: key), 428)
+    }
+
+    func testStylerReportsMinimalDecorationFlagsForPlainProse() {
+        let theme = LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+        let plainStorage = NSTextStorage(string: "# Heading\n\nJust a regular paragraph with **bold** text.")
+        let plainResult = MacLiveMarkdownStyler.applyLiveStyling(
+            to: plainStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        XCTAssertEqual(plainResult?.presentDecorations, [])
+
+        let richStorage = NSTextStorage(string: "- item with `code`\n> quote\n---\n- [x] done")
+        let richResult = MacLiveMarkdownStyler.applyLiveStyling(
+            to: richStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        XCTAssertEqual(
+            richResult?.presentDecorations,
+            [.bulletMarkers, .inlineCodePills, .blockquoteBars, .horizontalRules, .taskCheckboxes]
+        )
+    }
 }

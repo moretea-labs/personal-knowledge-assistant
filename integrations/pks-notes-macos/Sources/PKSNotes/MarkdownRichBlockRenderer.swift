@@ -281,6 +281,28 @@ enum MarkdownMathPreprocessor {
 
 typealias LeafspanRichBlockKind = LeafspanShared.LeafspanRichBlockKind
 
+enum LeafspanRichBlockHeightCache {
+    private static let lock = NSLock()
+    private static let maxEntries = 256
+    private nonisolated(unsafe) static var heights: [String: CGFloat] = [:]
+
+    static func height(for key: String) -> CGFloat? {
+        lock.lock()
+        defer { lock.unlock() }
+        return heights[key]
+    }
+
+    static func set(_ height: CGFloat, for key: String) {
+        guard height.isFinite, height > 16 else { return }
+        lock.lock()
+        if heights.count >= maxEntries, heights[key] == nil {
+            heights.removeAll(keepingCapacity: true)
+        }
+        heights[key] = height
+        lock.unlock()
+    }
+}
+
 /// Offline, transparent, auto-sizing WKWebView renderer for Mermaid diagrams and KaTeX block formulas.
 struct LeafspanRichWebBlockView: View {
     let kind: LeafspanRichBlockKind
@@ -291,7 +313,7 @@ struct LeafspanRichWebBlockView: View {
     var controller: LeafspanRichWebBlockController? = nil
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var renderedHeight: CGFloat = 110
+    @State private var renderedHeight: CGFloat? = nil
 
     var body: some View {
         let inkHex = Self.hexString(from: theme.ink, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#E6E8EC" : "#22262C")
@@ -299,6 +321,7 @@ struct LeafspanRichWebBlockView: View {
         let bgHex = Self.hexString(from: theme.codeBackground, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#22252C" : "#F3F5F7")
         let canvasHex = Self.hexString(from: theme.canvas, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#111318" : "#FFFFFF")
         let renderKey = "\(kind)-\(interactionMode)-\(colorScheme == .dark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(canvasHex)-\(source.hashValue)"
+        let resolvedHeight = renderedHeight ?? LeafspanRichBlockHeightCache.height(for: renderKey) ?? 110
 
         RichWebBlockRepresentable(
             kind: kind,
@@ -313,7 +336,7 @@ struct LeafspanRichWebBlockView: View {
             renderKey: renderKey,
             renderedHeight: $renderedHeight
         )
-        .frame(height: viewportHeight ?? max(kind == .math ? 56 : 110, renderedHeight))
+        .frame(height: viewportHeight ?? max(kind == .math ? 56 : 110, resolvedHeight))
     }
 
     private static func hexString(from color: Color, dark: Bool, fallback: String) -> String {
@@ -332,6 +355,27 @@ struct LeafspanRichWebBlockView: View {
     }
 }
 
+/// Embedded renderers yield hit-testing and wheel events to the Markdown reader.
+/// Expanded renderers keep native WebKit scrolling and magnification for pan/zoom.
+final class RichBlockWebView: WKWebView {
+    var passesScrollWheelToNextResponder = true
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if passesScrollWheelToNextResponder {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if passesScrollWheelToNextResponder {
+            nextResponder?.scrollWheel(with: event)
+        } else {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
 private struct RichWebBlockRepresentable: NSViewRepresentable {
     let kind: LeafspanRichBlockKind
     let source: String
@@ -343,7 +387,7 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
     let interactionMode: LeafspanRichBlockInteractionMode
     let controller: LeafspanRichWebBlockController?
     let renderKey: String
-    @Binding var renderedHeight: CGFloat
+    @Binding var renderedHeight: CGFloat?
 
     final class Coordinator: NSObject, WKScriptMessageHandler {
         var lastRenderKey: String = ""
@@ -355,24 +399,15 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
             if let num = message.body as? NSNumber {
                 let h = CGFloat(num.doubleValue)
                 if h.isFinite && h > 16 {
+                    let rounded = ceil(h)
+                    let key = lastRenderKey
                     DispatchQueue.main.async {
-                        self.onHeight?(ceil(h))
+                        if !key.isEmpty {
+                            LeafspanRichBlockHeightCache.set(rounded, for: key)
+                        }
+                        self.onHeight?(rounded)
                     }
                 }
-            }
-        }
-    }
-
-    /// Embedded renderers yield wheel events to the Markdown reader. Expanded
-    /// renderers keep native WebKit scrolling and magnification for pan/zoom.
-    final class RichBlockWebView: WKWebView {
-        var passesScrollWheelToNextResponder = true
-
-        override func scrollWheel(with event: NSEvent) {
-            if passesScrollWheelToNextResponder {
-                nextResponder?.scrollWheel(with: event)
-            } else {
-                super.scrollWheel(with: event)
             }
         }
     }
@@ -380,7 +415,7 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
         let c = Coordinator()
         c.onHeight = { newHeight in
-            if abs(renderedHeight - newHeight) > 1 {
+            if abs((renderedHeight ?? 0) - newHeight) > 1 {
                 renderedHeight = newHeight
             }
         }
@@ -405,7 +440,7 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.onHeight = { newHeight in
-            if abs(renderedHeight - newHeight) > 1 {
+            if abs((renderedHeight ?? 0) - newHeight) > 1 {
                 renderedHeight = newHeight
             }
         }

@@ -214,6 +214,8 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
+    static let eagerSegmentThreshold = 36
+
     private var segmentedLiveEditor: some View {
         let segments = cachedSegments.isEmpty ? MacLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks) : cachedSegments
         let indexedSegments = segments.enumerated().map { (ordinal: $0.offset, segment: $0.element, stableID: MacLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset)) }
@@ -221,71 +223,15 @@ struct LiveMarkdownTextEditor: View {
         let ns = text as NSString
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(indexedSegments, id: \.stableID) { item in
-                        VStack(alignment: .leading, spacing: 0) {
-                            switch item.segment {
-                            case .text(_, let range, let slice):
-                                let segmentFocus = (pendingSegmentFocus?.stableID == item.stableID) ? pendingSegmentFocus : nil
-                                LiveMarkdownInlineNSTextViewRepresentable(
-                                    text: Binding(
-                                        get: { slice },
-                                        set: { newSlice in
-                                            spliceSegment(range, with: newSlice)
-                                        }
-                                    ),
-                                    theme: theme,
-                                    fontSize: fontSize,
-                                    lineSpacing: lineSpacing,
-                                    isChinese: isChinese,
-                                    externalReferenceDefinitions: referenceDefinitions,
-                                    pendingFocus: segmentFocus,
-                                    onOpenLink: onOpenLink,
-                                    onResolveDroppedFileURLs: onResolveDroppedFileURLs,
-                                    onFocusDidBegin: onFocusDidBegin
-                                )
-                            case .rich(let block):
-                                let safeLoc = min(max(0, block.range.location), ns.length)
-                                let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
-                                let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
-                                let activeFindMatch = (showingFindBar && findMatches.indices.contains(findMatchIndex)) ? findMatches[findMatchIndex] : nil
-                                let isBlockFindHighlighted = activeFindMatch.map { match in
-                                    match.location >= block.range.location && match.location < NSMaxRange(block.range)
-                                } ?? false
-                                MacLiveInlineRichBlockCard(
-                                    block: block,
-                                    rawSource: rawSlice,
-                                    isEditingSource: editingBlockIDs.contains(block.id),
-                                    isFindHighlighted: isBlockFindHighlighted,
-                                    theme: theme,
-                                    isChinese: isChinese,
-                                    workspaceRoot: workspaceRoot,
-                                    currentNoteURL: currentNoteURL,
-                                    onToggleEditSource: {
-                                        if editingBlockIDs.contains(block.id) {
-                                            editingBlockIDs.remove(block.id)
-                                        } else {
-                                            editingBlockIDs.insert(block.id)
-                                        }
-                                    },
-                                    onUpdateSource: { updatedBlockSource in
-                                        var remainingEditing = editingBlockIDs
-                                        remainingEditing.remove(block.id)
-                                        spliceSegment(block.range, with: updatedBlockSource)
-                                        refreshDocumentStructure()
-                                        editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                                            remainingEditing,
-                                            editedBlock: block,
-                                            updatedBlocks: cachedRichBlocks
-                                        )
-                                    },
-                                    onEditTable: { table in
-                                        editingTable = table
-                                    }
-                                )
-                            }
+                Group {
+                    if indexedSegments.count <= Self.eagerSegmentThreshold {
+                        VStack(alignment: .leading, spacing: 8) {
+                            segmentRows(indexedSegments, ns: ns, referenceDefinitions: referenceDefinitions)
                         }
-                        .id(item.stableID)
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            segmentRows(indexedSegments, ns: ns, referenceDefinitions: referenceDefinitions)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,6 +239,54 @@ struct LiveMarkdownTextEditor: View {
             }
             .onChange(of: jumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
             .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
+        }
+    }
+
+    @ViewBuilder
+    private func segmentRows(
+        _ indexedSegments: [(ordinal: Int, segment: MacLiveDocumentSegment, stableID: String)],
+        ns: NSString,
+        referenceDefinitions: [String: String]
+    ) -> some View {
+        ForEach(indexedSegments, id: \.stableID) { item in
+            VStack(alignment: .leading, spacing: 0) {
+                switch item.segment {
+                case .text(_, let range, let slice):
+                    let segmentFocus = (pendingSegmentFocus?.stableID == item.stableID) ? pendingSegmentFocus : nil
+                    LiveMarkdownInlineNSTextViewRepresentable(
+                        text: Binding(
+                            get: { slice },
+                            set: { newSlice in spliceSegment(range, with: newSlice) }
+                        ),
+                        theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
+                        externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
+                        onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
+                    )
+                case .rich(let block):
+                    let safeLoc = min(max(0, block.range.location), ns.length)
+                    let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
+                    let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
+                    let activeFindMatch = (showingFindBar && findMatches.indices.contains(findMatchIndex)) ? findMatches[findMatchIndex] : nil
+                    let isBlockFindHighlighted = activeFindMatch.map { $0.location >= block.range.location && $0.location < NSMaxRange(block.range) } ?? false
+                    MacLiveInlineRichBlockCard(
+                        block: block, rawSource: rawSlice, isEditingSource: editingBlockIDs.contains(block.id),
+                        isFindHighlighted: isBlockFindHighlighted, theme: theme, isChinese: isChinese,
+                        workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
+                        onToggleEditSource: {
+                            if editingBlockIDs.contains(block.id) { editingBlockIDs.remove(block.id) } else { editingBlockIDs.insert(block.id) }
+                        },
+                        onUpdateSource: { updatedBlockSource in
+                            var remainingEditing = editingBlockIDs
+                            remainingEditing.remove(block.id)
+                            spliceSegment(block.range, with: updatedBlockSource)
+                            refreshDocumentStructure()
+                            editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(remainingEditing, editedBlock: block, updatedBlocks: cachedRichBlocks)
+                        },
+                        onEditTable: { editingTable = $0 }
+                    )
+                }
+            }
+            .id(item.stableID)
         }
     }
 
@@ -594,6 +588,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                 isFocused: isFocused
             )
             cachedDocument = result?.document
+            textView.activeDecorations = result?.presentDecorations ?? []
             LiveMarkdownCoordinatorSupport.applyTypingAttributes(to: textView, storage: storage, savedSelection: savedSelection, theme: parent.theme, fontSize: parent.fontSize, lineSpacing: parent.lineSpacing)
             textView.refreshCodeBlockCopyButtons(precomputedBlocks: result?.fencedCodeBlocks ?? [])
             textView.needsDisplay = true
@@ -640,6 +635,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.layoutManager?.allowsNonContiguousLayout = true
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.insertionPointColor = NSColor(theme.linkColor)
@@ -817,6 +813,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 isFocused: isFocused
             )
             cachedDocument = result?.document
+            textView.activeDecorations = result?.presentDecorations ?? []
             LiveMarkdownCoordinatorSupport.applyTypingAttributes(to: textView, storage: storage, savedSelection: savedSelection, theme: parent.theme, fontSize: parent.fontSize, lineSpacing: parent.lineSpacing)
             textView.refreshCodeBlockCopyButtons(precomputedBlocks: result?.fencedCodeBlocks ?? [])
         }

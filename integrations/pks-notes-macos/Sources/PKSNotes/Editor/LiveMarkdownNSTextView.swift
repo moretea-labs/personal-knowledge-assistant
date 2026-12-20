@@ -16,6 +16,7 @@ final class LiveMarkdownNSTextView: NSTextView {
     var onResolveDroppedFileURLs: (([URL]) -> String?)?
     var onFocusChanged: ((Bool) -> Void)?
     var isChineseLocale: Bool = false
+    var activeDecorations: LiveMarkdownDecorationFlags = .all
 
     private var codeCopyButtons: [CodeBlockCopyButton] = []
     private var copiedCodeRange: NSRange?
@@ -43,14 +44,27 @@ final class LiveMarkdownNSTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let visibleRange = Self.visibleCharacterRange(for: rect, in: self),
+        guard !activeDecorations.isEmpty,
+              let visibleRange = Self.visibleCharacterRange(for: rect, in: self),
               visibleRange.length > 0 else { return }
-        drawCodeBlockCards(in: rect, visibleCharRange: visibleRange)
-        drawInlineCodePills(in: rect, visibleCharRange: visibleRange)
-        drawBlockquoteBars(in: rect, visibleCharRange: visibleRange)
-        drawHorizontalRules(in: rect, visibleCharRange: visibleRange)
-        drawBulletMarkers(in: rect, visibleCharRange: visibleRange)
-        drawTaskCheckboxes(in: rect, visibleCharRange: visibleRange)
+        if activeDecorations.contains(.codeBlockCards) {
+            drawCodeBlockCards(in: rect, visibleCharRange: visibleRange)
+        }
+        if activeDecorations.contains(.inlineCodePills) {
+            drawInlineCodePills(in: rect, visibleCharRange: visibleRange)
+        }
+        if activeDecorations.contains(.blockquoteBars) {
+            drawBlockquoteBars(in: rect, visibleCharRange: visibleRange)
+        }
+        if activeDecorations.contains(.horizontalRules) {
+            drawHorizontalRules(in: rect, visibleCharRange: visibleRange)
+        }
+        if activeDecorations.contains(.bulletMarkers) {
+            drawBulletMarkers(in: rect, visibleCharRange: visibleRange)
+        }
+        if activeDecorations.contains(.taskCheckboxes) {
+            drawTaskCheckboxes(in: rect, visibleCharRange: visibleRange)
+        }
     }
 
     static func visibleCharacterRange(for rect: NSRect, in textView: NSTextView) -> NSRange? {
@@ -74,7 +88,7 @@ final class LiveMarkdownNSTextView: NSTextView {
         guard rawCharRange.length > 0, rawCharRange.location < textStorage.length else { return nil }
         let clamped = NSIntersectionRange(rawCharRange, NSRange(location: 0, length: textStorage.length))
         guard clamped.length > 0 else { return nil }
-        return (textStorage.string as NSString).lineRange(for: clamped)
+        return textStorage.mutableString.lineRange(for: clamped)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
