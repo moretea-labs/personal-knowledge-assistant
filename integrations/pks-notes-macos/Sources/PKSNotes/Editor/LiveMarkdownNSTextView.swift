@@ -669,4 +669,40 @@ final class LiveMarkdownNSTextView: NSTextView {
             setSelectedRange(NSRange(location: safeLoc, length: safeLen))
         }
     }
+
+    func measureInlineContentHeight(
+        targetWidth: CGFloat,
+        trimTrailingSeparatorBlankLines: Bool
+    ) -> CGFloat {
+        guard let textContainer, let layoutManager else { return 28 }
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            if let storage = textStorage, storage.length > 0 {
+                layoutManager.invalidateLayout(
+                    forCharacterRange: NSRange(location: 0, length: storage.length),
+                    actualCharacterRange: nil
+                )
+            }
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        var contentHeight = layoutManager.usedRect(for: textContainer).height
+        if trimTrailingSeparatorBlankLines, let storage = textStorage, storage.length > 0 {
+            let ns = storage.string as NSString
+            let isFocused = window?.firstResponder === self
+            var lastVisibleChar = storage.length - 1
+            while lastVisibleChar >= 0 {
+                let ch = ns.character(at: lastVisibleChar)
+                if ch == 10 || ch == 13 || ch == 32 || ch == 9 { lastVisibleChar -= 1 } else { break }
+            }
+            let caretInTrailingBlank = isFocused && selectedRange().location > lastVisibleChar + 1
+            if lastVisibleChar >= 0 && lastVisibleChar < storage.length - 1 && !caretInTrailingBlank {
+                let glyphIndex = layoutManager.glyphIndexForCharacter(at: lastVisibleChar)
+                if glyphIndex < layoutManager.numberOfGlyphs {
+                    let lineRect = layoutManager.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+                    contentHeight = min(contentHeight, lineRect.maxY)
+                }
+            }
+        }
+        return max(24, ceil(contentHeight + textContainerInset.height * 2 + 4))
+    }
 }

@@ -253,6 +253,12 @@ struct LiveMarkdownTextEditor: View {
                 switch item.segment {
                 case .text(_, let range, let slice):
                     let segmentFocus = (pendingSegmentFocus?.stableID == item.stableID) ? pendingSegmentFocus : nil
+                    let hasFollowingRichBlock: Bool = {
+                        let nextIndex = item.ordinal + 1
+                        guard indexedSegments.indices.contains(nextIndex) else { return false }
+                        if case .rich = indexedSegments[nextIndex].segment { return true }
+                        return false
+                    }()
                     LiveMarkdownInlineNSTextViewRepresentable(
                         text: Binding(
                             get: { slice },
@@ -260,6 +266,7 @@ struct LiveMarkdownTextEditor: View {
                         ),
                         theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                         externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
+                        hasFollowingRichBlock: hasFollowingRichBlock,
                         onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                     )
                 case .rich(let block):
@@ -305,7 +312,7 @@ struct LiveMarkdownTextEditor: View {
     }
 }
 
-private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
+struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     @Binding var text: String
     let theme: NotesTheme
     let fontSize: CGFloat
@@ -313,6 +320,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     let isChinese: Bool
     let externalReferenceDefinitions: [String: String]
     var pendingFocus: LiveMarkdownSegmentFocus? = nil
+    var hasFollowingRichBlock: Bool = false
     let onOpenLink: ((URL) -> Bool)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
     var onFocusDidBegin: (() -> Void)? = nil
@@ -386,26 +394,21 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         let h = current.hashValue
         let len = (current as NSString).length
         let sig = coord.themeSignature()
-        if abs(targetWidth - coord.lastMeasuredWidth) <= 0.5,
+        let containerWidthMatches = nsView.textContainer.map { abs($0.containerSize.width - targetWidth) <= 0.5 } ?? false
+        if containerWidthMatches,
+           abs(targetWidth - coord.lastMeasuredWidth) <= 0.5,
            h == coord.lastMeasuredTextHash,
            len == coord.lastMeasuredTextLength,
-           sig == coord.lastMeasuredThemeSig {
+           sig == coord.lastMeasuredThemeSig,
+           hasFollowingRichBlock == coord.lastMeasuredTrimmedTrailing {
             return CGSize(width: targetWidth, height: coord.lastMeasuredHeight)
         }
-        guard let textContainer = nsView.textContainer,
-              let layoutManager = nsView.layoutManager else {
-            return CGSize(width: targetWidth, height: 28)
-        }
-        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
-            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
-        }
-        layoutManager.ensureLayout(for: textContainer)
-        let used = layoutManager.usedRect(for: textContainer)
-        let height = max(24, ceil(used.height + nsView.textContainerInset.height * 2 + 6))
+        let height = nsView.measureInlineContentHeight(targetWidth: targetWidth, trimTrailingSeparatorBlankLines: hasFollowingRichBlock)
         coord.lastMeasuredWidth = targetWidth
         coord.lastMeasuredTextHash = h
         coord.lastMeasuredTextLength = len
         coord.lastMeasuredThemeSig = sig
+        coord.lastMeasuredTrimmedTrailing = hasFollowingRichBlock
         coord.lastMeasuredHeight = height
         return CGSize(width: targetWidth, height: height)
     }
@@ -418,6 +421,7 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         var lastMeasuredTextHash: Int = 0
         var lastMeasuredTextLength: Int = -1
         var lastMeasuredThemeSig: String = ""
+        var lastMeasuredTrimmedTrailing: Bool = false
         var lastMeasuredHeight: CGFloat = 28
         private var lastThemeSignature: String = ""
         private var lastStyledTextHash: Int = 0
@@ -489,18 +493,15 @@ private struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             let updated = tv.string
             if parent.text != updated { parent.text = updated }
             restyle(tv)
-            if let tc = tv.textContainer, let lm = tv.layoutManager {
-                lm.ensureLayout(for: tc)
-                let newHeight = max(24, ceil(lm.usedRect(for: tc).height + tv.textContainerInset.height * 2 + 6))
-                if abs(newHeight - lastMeasuredHeight) > 0.5 {
-                    lastMeasuredHeight = newHeight
-                    lastMeasuredTextHash = updated.hashValue
-                    lastMeasuredTextLength = (updated as NSString).length
-                    lastMeasuredThemeSig = themeSignature()
-                    tv.invalidateIntrinsicContentSize()
-                }
-            } else {
-                lastMeasuredTextLength = -1
+            let targetWidth = max(200, tv.bounds.width > 1 ? tv.bounds.width : (lastMeasuredWidth > 0 ? lastMeasuredWidth : 640))
+            let newHeight = tv.measureInlineContentHeight(targetWidth: targetWidth, trimTrailingSeparatorBlankLines: parent.hasFollowingRichBlock)
+            if abs(newHeight - lastMeasuredHeight) > 0.5 {
+                lastMeasuredWidth = targetWidth
+                lastMeasuredHeight = newHeight
+                lastMeasuredTextHash = updated.hashValue
+                lastMeasuredTextLength = (updated as NSString).length
+                lastMeasuredThemeSig = themeSignature()
+                lastMeasuredTrimmedTrailing = parent.hasFollowingRichBlock
                 tv.invalidateIntrinsicContentSize()
             }
         }

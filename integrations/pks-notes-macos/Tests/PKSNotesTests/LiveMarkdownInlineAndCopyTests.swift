@@ -390,4 +390,36 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             [.bulletMarkers, .inlineCodePills, .blockquoteBars, .horizontalRules, .taskCheckboxes]
         )
     }
+
+    @MainActor
+    func testInlineSegmentHeightTrimsTrailingSeparatorNewlinesAndRecomputesOnWidthChange() {
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 720, height: 100))
+        tv.isVerticallyResizable = false
+        tv.isHorizontallyResizable = false
+        tv.textContainerInset = NSSize(width: 0, height: 2)
+        tv.font = .systemFont(ofSize: 15)
+        tv.string = "## Heading\n\nThis is a moderately long paragraph that should wrap onto multiple lines when the pane narrows in split view.\n\n"
+
+        let untrimmedWide = tv.measureInlineContentHeight(
+            targetWidth: 720,
+            trimTrailingSeparatorBlankLines: false
+        )
+        let trimmedWide = tv.measureInlineContentHeight(
+            targetWidth: 720,
+            trimTrailingSeparatorBlankLines: true
+        )
+        XCTAssertLessThan(trimmedWide, untrimmedWide - 10)
+
+        let trimmedNarrow = tv.measureInlineContentHeight(
+            targetWidth: 260,
+            trimTrailingSeparatorBlankLines: true
+        )
+        XCTAssertGreaterThan(trimmedNarrow, trimmedWide)
+
+        let rewidened = tv.measureInlineContentHeight(
+            targetWidth: 720,
+            trimTrailingSeparatorBlankLines: true
+        )
+        XCTAssertEqual(rewidened, trimmedWide, accuracy: 1.0)
+    }
 }

@@ -1544,62 +1544,43 @@ final class NotesModel: ObservableObject {
     }
 
     private func ensureGlobalFileIndex() async -> Bool {
-        guard let root else { return false }
-        if globalFileIndexReady { return true }
-
-        let generation = globalFileIndexGeneration
-        let scan: Task<WorkspaceFileIndexSnapshot, Never>
-        if let current = globalFileScanTask, globalFileScanGeneration == generation {
-            scan = current
-        } else {
-            indexingFiles = true
-            let task = Task.detached(priority: .utility) {
-                var quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
-                var markdownFiles: [URL] = []
-                var insertionOrder = 0
-                let tokenCache = NoteTreePresentation.TransliterationTokenCache(reservingCapacity: 1_024)
-
-                WorkspaceFiles.visitFlatFiles(in: root) { url in
-                    let item = NoteItem(url: url, children: nil)
-                    quickOpenEntries.append(.init(
-                        item: item, insertionOrder: insertionOrder, tokenCache: tokenCache
-                    ))
-                    insertionOrder += 1
-                    if item.isMarkdown {
-                        markdownFiles.append(url)
+        for _ in 0..<3 {
+            guard let root, !Task.isCancelled else { return false }
+            if globalFileIndexReady { return true }
+            let generation = globalFileIndexGeneration
+            let scan: Task<WorkspaceFileIndexSnapshot, Never>
+            if let current = globalFileScanTask, globalFileScanGeneration == generation {
+                scan = current
+            } else {
+                indexingFiles = true
+                let task = Task.detached(priority: .utility) {
+                    var quickOpenEntries: [NoteTreePresentation.QuickOpenEntry] = []
+                    var markdownFiles: [URL] = []
+                    var insertionOrder = 0
+                    let tokenCache = NoteTreePresentation.TransliterationTokenCache(reservingCapacity: 1_024)
+                    WorkspaceFiles.visitFlatFiles(in: root) { url in
+                        let item = NoteItem(url: url, children: nil)
+                        quickOpenEntries.append(.init(item: item, insertionOrder: insertionOrder, tokenCache: tokenCache))
+                        insertionOrder += 1
+                        if item.isMarkdown { markdownFiles.append(url) }
                     }
+                    guard !Task.isCancelled else {
+                        return WorkspaceFileIndexSnapshot(root: root, quickOpenEntries: [], linkCandidates: .empty)
+                    }
+                    NoteTreePresentation.sortQuickOpenEntries(&quickOpenEntries)
+                    return WorkspaceFileIndexSnapshot(root: root, quickOpenEntries: quickOpenEntries, markdownFiles: markdownFiles)
                 }
-
-                guard !Task.isCancelled else {
-                    return WorkspaceFileIndexSnapshot(
-                        root: root,
-                        quickOpenEntries: [],
-                        linkCandidates: .empty
-                    )
-                }
-
-                NoteTreePresentation.sortQuickOpenEntries(&quickOpenEntries)
-                return WorkspaceFileIndexSnapshot(
-                    root: root,
-                    quickOpenEntries: quickOpenEntries,
-                    markdownFiles: markdownFiles
-                )
+                globalFileScanTask = task; globalFileScanGeneration = generation; scan = task
             }
-            globalFileScanTask = task
-            globalFileScanGeneration = generation
-            scan = task
+            let snapshot = await scan.value
+            guard self.root == root, !Task.isCancelled else { return false }
+            if globalFileIndexGeneration != generation { continue }
+            publishGlobalFileIndexSnapshot(snapshot)
+            indexingFiles = false
+            if globalFileScanGeneration == generation { globalFileScanTask = nil }
+            return true
         }
-
-        let snapshot = await scan.value
-        guard self.root == root, globalFileIndexGeneration == generation else { return false }
-        // Publish readiness before the derived entries so the SwiftUI receive path
-        // can swap from shallow/local results to the complete index immediately.
-        publishGlobalFileIndexSnapshot(snapshot)
-        indexingFiles = false
-        if globalFileScanGeneration == generation {
-            globalFileScanTask = nil
-        }
-        return true
+        return globalFileIndexReady
     }
 
     func prepareGlobalFileIndex() {

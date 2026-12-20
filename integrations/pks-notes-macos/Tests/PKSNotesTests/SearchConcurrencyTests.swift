@@ -161,4 +161,37 @@ extension SearchConcurrencyTests {
         XCTAssertEqual(complete.hits.map(\.uri), [note.path])
         XCTAssertTrue(model.globalFileIndexReady)
     }
+
+    @MainActor
+    func testWorkspaceSearchCoordinatorReturnsLatestSnapshotResultUnderContinuousRevisionChurn() async throws {
+        let (_, root) = try workspace()
+        let note = root.appendingPathComponent("00-Spring Batch 6 官方学习导航.md")
+        try "# Spring Batch 6\n官方机制与升级导航".write(to: note, atomically: true, encoding: .utf8)
+        let entry = NoteTreePresentation.QuickOpenEntry(
+            item: NoteItem(url: note, children: nil),
+            insertionOrder: 0
+        )
+
+        let presentation = WorkspaceSearchPresentationState()
+        let coordinator = WorkspaceSearchCoordinator(presentation: presentation)
+        var revision: UInt64 = 1
+        let host = WorkspaceSearchCoordinator.Host(
+            root: { root },
+            files: { [entry.item] },
+            selected: { note },
+            draft: { "" },
+            globalFileIndexReady: { true },
+            globalFileIndexRevision: {
+                // Simulate continuous iCloud/FSEvents revision bumps on every check.
+                revision &+= 1
+                return revision
+            },
+            globalQuickOpenEntries: { [entry] },
+            ensureGlobalFileIndex: { true },
+            libraryProvider: { EmbeddedPKSSearchProvider() }
+        )
+
+        let result = await coordinator.searchWorkspace("Spring", host: host)
+        XCTAssertEqual(result.hits.map(\.uri), [note.path])
+    }
 }

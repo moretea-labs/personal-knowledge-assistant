@@ -120,9 +120,18 @@ final class WorkspaceSearchCoordinator {
         searchPrefix: String, isNestedScope: Bool, searchBodies: Bool,
         host: Host
     ) async -> WorkspaceSearch.Result {
-        for _ in 0..<2 {
-            guard host.root() == workspaceRoot,
-                  await host.ensureGlobalFileIndex(), !Task.isCancelled else {
+        var latestResult: WorkspaceSearch.Result?
+        for _ in 0..<3 {
+            guard !Task.isCancelled, host.root() == workspaceRoot else {
+                return WorkspaceSearch.Result()
+            }
+            guard await host.ensureGlobalFileIndex() else {
+                if Task.isCancelled || host.root() != workspaceRoot {
+                    return WorkspaceSearch.Result()
+                }
+                continue
+            }
+            guard !Task.isCancelled, host.root() == workspaceRoot else {
                 return WorkspaceSearch.Result()
             }
             let snapshotRevision = host.globalFileIndexRevision()
@@ -150,14 +159,16 @@ final class WorkspaceSearchCoordinator {
             guard !Task.isCancelled, host.root() == workspaceRoot else {
                 return WorkspaceSearch.Result()
             }
+            latestResult = result
             if host.globalFileIndexRevision() == snapshotRevision {
                 return result
             }
-            // One retry is enough to join the newest snapshot after a concurrent
-            // local patch or external invalidation without allowing stale results
-            // to overwrite the current search session.
+            // Retry to join the newest snapshot after a concurrent local patch or
+            // external iCloud/FSEvents invalidation. If continuous external churn
+            // keeps bumping the revision across all attempts, return the most recent
+            // valid snapshot result rather than falsely reporting zero matches.
         }
-        return WorkspaceSearch.Result()
+        return latestResult ?? WorkspaceSearch.Result()
     }
 
     func search(host: Host) {
