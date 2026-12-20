@@ -62,6 +62,11 @@ struct LiveMarkdownFencedCodeBlock: Equatable {
     let language: String
 }
 
+struct MacLiveMarkdownStylingResult {
+    let document: LeafspanLiveMarkdownDocument
+    let fencedCodeBlocks: [LiveMarkdownFencedCodeBlock]
+}
+
 enum LiveMarkdownCodeBlockExtractor {
     /// Extracts fenced code blocks from live Markdown source along with their clean
     /// code body (excluding opening and closing fence lines) for one-click copying.
@@ -69,6 +74,11 @@ enum LiveMarkdownCodeBlockExtractor {
         let ns = source as NSString
         guard ns.length > 0, (source.contains("```") || source.contains("~~~")) else { return [] }
         let doc = LeafspanLiveMarkdownEngine.parse(source)
+        return extract(from: doc, nsText: ns)
+    }
+
+    static func extract(from doc: LeafspanLiveMarkdownDocument, nsText: NSString) -> [LiveMarkdownFencedCodeBlock] {
+        guard nsText.length > 0 else { return [] }
         var results: [LiveMarkdownFencedCodeBlock] = []
         var openStart: Int?
         var openLanguage = ""
@@ -79,7 +89,7 @@ enum LiveMarkdownCodeBlockExtractor {
             case .codeFence(let isOpening):
                 if isOpening {
                     openStart = line.fullLineRange.location
-                    let raw = ns.substring(with: line.lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let raw = nsText.substring(with: line.lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
                     let stripped = raw.drop(while: { $0 == "`" || $0 == "~" })
                     openLanguage = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
                         .split(whereSeparator: { $0.isWhitespace })
@@ -100,7 +110,7 @@ enum LiveMarkdownCodeBlockExtractor {
                 }
             case .codeBlockBody:
                 if openStart != nil {
-                    bodyLines.append(ns.substring(with: line.lineRange))
+                    bodyLines.append(nsText.substring(with: line.lineRange))
                 }
             default:
                 break
@@ -111,28 +121,27 @@ enum LiveMarkdownCodeBlockExtractor {
 }
 
 enum MacLiveMarkdownStyler {
+    @discardableResult
     static func applyLiveStyling(
         to textStorage: NSTextStorage,
         selection: NSRange,
         theme: LeafspanLiveMarkdownTheme,
         externalReferenceDefinitions: [String: String] = [:],
         isFocused: Bool = true
-    ) {
+    ) -> MacLiveMarkdownStylingResult? {
         let totalRange = NSRange(location: 0, length: textStorage.length)
-        guard totalRange.length > 0 else { return }
+        guard totalRange.length > 0 else { return nil }
 
-        let nsText = textStorage.string as NSString
+        let source = textStorage.string
+        let nsText = source as NSString
         let doc = LeafspanLiveMarkdownEngine.parse(
-            textStorage.string,
+            source,
             externalReferenceDefinitions: externalReferenceDefinitions
         )
         let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
         let monoFont = NSFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = NSFont.systemFont(ofSize: 0.01)
-
-        let baseParagraph = NSMutableParagraphStyle()
-        baseParagraph.lineSpacing = theme.lineSpacing
-        baseParagraph.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
+        let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
 
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
@@ -149,14 +158,13 @@ enum MacLiveMarkdownStyler {
         for line in doc.lines where line.kind != .frontmatter {
             if case .codeFence(let isOpening) = line.kind {
                 if isOpening {
-                    let rawFence = nsText.substring(with: line.lineRange)
-                    activeCodeLanguage = parseFenceLanguage(from: rawFence)
+                    activeCodeLanguage = parseFenceLanguage(from: nsText.substring(with: line.lineRange))
                 } else {
                     activeCodeLanguage = nil
                 }
             }
             let isActive = isFocused && line.isActive(selection: selection)
-            applyLineStyle(
+            applyLineAndSpans(
                 line,
                 nsText: nsText,
                 activeCodeLanguage: activeCodeLanguage,
@@ -166,20 +174,123 @@ enum MacLiveMarkdownStyler {
                 monoFont: monoFont,
                 hiddenFont: hiddenFont
             )
-            let lineFontSize = fontSize(for: line.kind, theme: theme)
-            let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
-            for span in line.inlineSpans {
-                applyInlineSpan(
-                    span,
-                    to: textStorage,
-                    isActiveLine: isActive,
-                    baseFontSize: lineFontSize,
-                    preserveBold: isHeadingLine,
-                    theme: theme,
-                    hiddenFont: hiddenFont,
-                    monoFont: monoFont
-                )
+        }
+        let fencedCodeBlocks = (source.contains("```") || source.contains("~~~"))
+            ? LiveMarkdownCodeBlockExtractor.extract(from: doc, nsText: nsText)
+            : []
+        return MacLiveMarkdownStylingResult(document: doc, fencedCodeBlocks: fencedCodeBlocks)
+    }
+
+    /// Incrementally restyles ONLY the lines whose active syntax-reveal state changed
+    /// when the selection/focus moved without editing the underlying text.
+    /// Returns `true` if handled incrementally, or `false` if a full restyle is required.
+    static func applySelectionChangeStyling(
+        to textStorage: NSTextStorage,
+        document doc: LeafspanLiveMarkdownDocument,
+        oldSelection: NSRange,
+        oldIsFocused: Bool,
+        newSelection: NSRange,
+        newIsFocused: Bool,
+        theme: LeafspanLiveMarkdownTheme
+    ) -> Bool {
+        let totalLen = textStorage.length
+        guard totalLen > 0 else { return true }
+        if let fm = doc.frontmatter {
+            let wasFmActive = oldIsFocused && LeafspanLiveMarkdownEngine.selectionIntersects(oldSelection, range: fm.range)
+            let isFmActive = newIsFocused && LeafspanLiveMarkdownEngine.selectionIntersects(newSelection, range: fm.range)
+            if wasFmActive != isFmActive { return false }
+        }
+
+        let nsText = textStorage.string as NSString
+        var activeCodeLanguage: String?
+        var changedLines: [(line: LeafspanLiveMarkdownLine, isActive: Bool, codeLanguage: String?)] = []
+
+        for line in doc.lines where line.kind != .frontmatter {
+            if case .codeFence(let isOpening) = line.kind {
+                if isOpening {
+                    activeCodeLanguage = parseFenceLanguage(from: nsText.substring(with: line.lineRange))
+                } else {
+                    activeCodeLanguage = nil
+                }
             }
+            let wasActive = oldIsFocused && line.isActive(selection: oldSelection)
+            let isActive = newIsFocused && line.isActive(selection: newSelection)
+            if wasActive != isActive {
+                guard NSMaxRange(line.fullLineRange) <= totalLen else { return false }
+                changedLines.append((line, isActive, activeCodeLanguage))
+            }
+        }
+
+        guard !changedLines.isEmpty else { return true }
+
+        let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let monoFont = NSFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let hiddenFont = NSFont.systemFont(ofSize: 0.01)
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: theme.inkColor,
+            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
+        ]
+
+        textStorage.beginEditing()
+        defer { textStorage.endEditing() }
+
+        for entry in changedLines {
+            textStorage.setAttributes(baseAttrs, range: entry.line.fullLineRange)
+            applyLineAndSpans(
+                entry.line,
+                nsText: nsText,
+                activeCodeLanguage: entry.codeLanguage,
+                to: textStorage,
+                isActive: entry.isActive,
+                theme: theme,
+                monoFont: monoFont,
+                hiddenFont: hiddenFont
+            )
+        }
+        return true
+    }
+
+    private static func makeBaseParagraph(lineSpacing: CGFloat) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = lineSpacing
+        p.paragraphSpacing = max(4, lineSpacing * 0.65)
+        return p
+    }
+
+    private static func applyLineAndSpans(
+        _ line: LeafspanLiveMarkdownLine,
+        nsText: NSString,
+        activeCodeLanguage: String?,
+        to textStorage: NSTextStorage,
+        isActive: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        monoFont: NSFont,
+        hiddenFont: NSFont
+    ) {
+        applyLineStyle(
+            line,
+            nsText: nsText,
+            activeCodeLanguage: activeCodeLanguage,
+            to: textStorage,
+            isActive: isActive,
+            theme: theme,
+            monoFont: monoFont,
+            hiddenFont: hiddenFont
+        )
+        let lineFontSize = fontSize(for: line.kind, theme: theme)
+        let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
+        for span in line.inlineSpans {
+            applyInlineSpan(
+                span,
+                to: textStorage,
+                isActiveLine: isActive,
+                baseFontSize: lineFontSize,
+                preserveBold: isHeadingLine,
+                theme: theme,
+                hiddenFont: hiddenFont,
+                monoFont: monoFont
+            )
         }
     }
 
@@ -374,7 +485,7 @@ enum MacLiveMarkdownStyler {
             .paragraphStyle: p
         ], range: line.lineRange)
         storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
-        applyCodeSyntaxHighlighting(
+        LiveMarkdownCodeSyntaxHighlighter.apply(
             in: storage,
             nsText: nsText,
             lineRange: line.lineRange,
@@ -755,6 +866,75 @@ enum MacLiveMarkdownStyler {
         }
     }
 
+    private static func parseFenceLanguage(from rawLine: String) -> String {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = trimmed.drop(while: { $0 == "`" || $0 == "~" })
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map { String($0).lowercased() } ?? ""
+    }
+
+    private static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
+        let ns = rawLine as NSString
+        var idx = 0
+        while idx < ns.length {
+            let ch = ns.character(at: idx)
+            if ch == 32 || ch == 9 || ch == 96 || ch == 126 { idx += 1 } else { break }
+        }
+        var end = ns.length
+        while end > idx {
+            let ch = ns.character(at: end - 1)
+            if ch == 32 || ch == 9 || ch == 10 || ch == 13 { end -= 1 } else { break }
+        }
+        guard end > idx else { return nil }
+        return NSRange(location: lineLocation + idx, length: end - idx)
+    }
+
+    private static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
+        LiveMarkdownFontCache.bodyFont(size: size, serif: serif, bold: bold, italic: italic)
+    }
+}
+
+private enum LiveMarkdownFontCache {
+    private struct Key: Hashable {
+        let sizeTenths: Int
+        let serif: Bool
+        let bold: Bool
+        let italic: Bool
+    }
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var cache: [Key: NSFont] = [:]
+
+    static func bodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
+        let key = Key(sizeTenths: Int((size * 10).rounded()), serif: serif, bold: bold, italic: italic)
+        lock.lock()
+        if let cached = cache[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let base: NSFont
+        if serif, let serifDesc = NSFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif),
+           let serifFont = NSFont(descriptor: serifDesc, size: size) {
+            base = serifFont
+        } else {
+            base = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        }
+        var traits: NSFontTraitMask = []
+        if bold { traits.insert(.boldFontMask) }
+        if italic { traits.insert(.italicFontMask) }
+        let resolved = traits.isEmpty ? base : NSFontManager.shared.convert(base, toHaveTrait: traits)
+        lock.lock()
+        if cache.count > 128 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = resolved
+        lock.unlock()
+        return resolved
+    }
+}
+
+private enum LiveMarkdownCodeSyntaxHighlighter {
     private static let codeKeywords: Set<String> = [
         "func", "let", "var", "struct", "class", "enum", "protocol", "extension",
         "import", "return", "if", "else", "guard", "switch", "case", "default",
@@ -793,40 +973,7 @@ enum MacLiveMarkdownStyler {
             : NSColor(calibratedRed: 0.68, green: 0.38, blue: 0.10, alpha: 1)
     }
 
-    private static func parseFenceLanguage(from rawLine: String) -> String {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stripped = trimmed.drop(while: { $0 == "`" || $0 == "~" })
-        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(whereSeparator: { $0.isWhitespace })
-            .first
-            .map { String($0).lowercased() } ?? ""
-    }
-
-    private static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
-        let ns = rawLine as NSString
-        var idx = 0
-        while idx < ns.length {
-            let ch = ns.character(at: idx)
-            if ch == 32 || ch == 9 || ch == 96 || ch == 126 {
-                idx += 1
-            } else {
-                break
-            }
-        }
-        var end = ns.length
-        while end > idx {
-            let ch = ns.character(at: end - 1)
-            if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-                end -= 1
-            } else {
-                break
-            }
-        }
-        guard end > idx else { return nil }
-        return NSRange(location: lineLocation + idx, length: end - idx)
-    }
-
-    private static func applyCodeSyntaxHighlighting(
+    static func apply(
         in storage: NSTextStorage,
         nsText: NSString,
         lineRange: NSRange,
@@ -888,19 +1035,5 @@ enum MacLiveMarkdownStyler {
                 )
             }
         }
-    }
-
-    private static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
-        var base: NSFont
-        if serif, let serifDesc = NSFont.systemFont(ofSize: size).fontDescriptor.withDesign(.serif),
-           let serifFont = NSFont(descriptor: serifDesc, size: size) {
-            base = serifFont
-        } else {
-            base = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        }
-        var traits: NSFontTraitMask = []
-        if bold { traits.insert(.boldFontMask) }
-        if italic { traits.insert(.italicFontMask) }
-        return traits.isEmpty ? base : NSFontManager.shared.convert(base, toHaveTrait: traits)
     }
 }

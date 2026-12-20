@@ -2,6 +2,78 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
+struct LiveMarkdownJumpRequest: Equatable {
+    let utf16Offset: Int
+    var length: Int = 0
+    var claimFocus: Bool = true
+    let sequence: UInt64
+}
+
+struct LiveMarkdownSegmentFocus: Equatable {
+    let stableID: String
+    let localOffset: Int
+    var length: Int = 0
+    var claimFocus: Bool = true
+    let sequence: UInt64
+}
+
+enum LiveMarkdownCoordinatorSupport {
+    static func makeLiveTheme(_ theme: NotesTheme, fontSize: CGFloat, lineSpacing: CGFloat) -> LeafspanLiveMarkdownTheme {
+        let ink = NSColor(theme.ink)
+        let link = NSColor(theme.linkColor)
+        return LeafspanLiveMarkdownTheme(
+            bodyFontSize: fontSize,
+            lineSpacing: lineSpacing,
+            useSerifFont: theme.typography.design == .serif,
+            inkColor: ink,
+            mutedInkColor: ink.withAlphaComponent(0.58),
+            syntaxRevealColor: ink.withAlphaComponent(0.38),
+            accentColor: link,
+            linkColor: link,
+            codeBackgroundColor: NSColor(theme.codeBackground),
+            codeTextColor: ink,
+            highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)
+        )
+    }
+
+    static func applyTypingAttributes(
+        to textView: LiveMarkdownNSTextView,
+        storage: NSTextStorage,
+        savedSelection: NSRange,
+        theme: NotesTheme,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat
+    ) {
+        let fallbackFont: NSFont
+        if theme.typography.design == .serif,
+           let descriptor = NSFont.systemFont(ofSize: fontSize).fontDescriptor.withDesign(.serif),
+           let serifFont = NSFont(descriptor: descriptor, size: fontSize) {
+            fallbackFont = serifFont
+        } else {
+            fallbackFont = NSFont.systemFont(ofSize: fontSize)
+        }
+        let baseParagraph = NSMutableParagraphStyle()
+        baseParagraph.lineSpacing = lineSpacing
+        baseParagraph.paragraphSpacing = max(4, lineSpacing * 0.65)
+        var resolvedTyping: [NSAttributedString.Key: Any] = [
+            .font: fallbackFont,
+            .foregroundColor: NSColor(theme.ink),
+            .paragraphStyle: baseParagraph
+        ]
+        if storage.length > 0 {
+            let sampleIndex = savedSelection.location > 0 ? min(savedSelection.location - 1, storage.length - 1) : 0
+            let attrs = storage.attributes(at: sampleIndex, effectiveRange: nil)
+            if let sampledFont = attrs[.font] as? NSFont, sampledFont.pointSize >= 1.0 { resolvedTyping[.font] = sampledFont }
+            if let sampledColor = attrs[.foregroundColor] as? NSColor, sampledColor != .clear { resolvedTyping[.foregroundColor] = sampledColor }
+            if let sampledParagraph = attrs[.paragraphStyle] as? NSParagraphStyle,
+               sampledParagraph.maximumLineHeight == 0 || sampledParagraph.maximumLineHeight >= 1.0 {
+                resolvedTyping[.paragraphStyle] = sampledParagraph
+            }
+        }
+        textView.typingAttributes = resolvedTyping
+    }
+}
+
 enum LiveMarkdownFindMatcher {
     static func matchRanges(for query: String, in text: String) -> [NSRange] {
         guard !query.isEmpty, !text.isEmpty else { return [] }

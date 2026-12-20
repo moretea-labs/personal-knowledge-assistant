@@ -264,4 +264,75 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(ns.substring(with: matches[2]), "StepScope")
         XCTAssertTrue(LiveMarkdownFindMatcher.matchRanges(for: "", in: doc).isEmpty)
     }
+
+    func testIncrementalSelectionChangeRestyleMatchesFullRestyle() {
+        let source = """
+        # Title Heading
+        Regular **bold** paragraph
+        - First bullet item
+        ```swift
+        let x = 42
+        ```
+        """
+        let theme = LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+        let ns = source as NSString
+        let line1Sel = NSRange(location: 2, length: 0)
+        let line2Sel = NSRange(location: ns.range(of: "bold").location, length: 0)
+
+        let incrementalStorage = NSTextStorage(string: source)
+        let result = MacLiveMarkdownStyler.applyLiveStyling(
+            to: incrementalStorage,
+            selection: line1Sel,
+            theme: theme,
+            isFocused: true
+        )
+        XCTAssertNotNil(result)
+        XCTAssertEqual(result?.fencedCodeBlocks.count, 1)
+        XCTAssertEqual(result?.fencedCodeBlocks.first?.language, "swift")
+
+        let handled = MacLiveMarkdownStyler.applySelectionChangeStyling(
+            to: incrementalStorage,
+            document: result!.document,
+            oldSelection: line1Sel,
+            oldIsFocused: true,
+            newSelection: line2Sel,
+            newIsFocused: true,
+            theme: theme
+        )
+        XCTAssertTrue(handled)
+
+        let hashColor = incrementalStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(hashColor, .clear)
+        let boldMarkerLoc = ns.range(of: "**bold**").location
+        let markerColor = incrementalStorage.attribute(.foregroundColor, at: boldMarkerLoc, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(markerColor, theme.syntaxRevealColor)
+    }
+
+    @MainActor
+    func testVisibleCharacterRangeBoundsDrawingToViewportRect() {
+        let longText = (1...120).map { "Line \($0): some markdown text with `code_\($0)` inside." }.joined(separator: "\n")
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 2600))
+        tv.textContainer?.containerSize = NSSize(width: 520, height: CGFloat.greatestFiniteMagnitude)
+        tv.string = longText
+        tv.layoutManager?.ensureLayout(for: tv.textContainer!)
+
+        let topRect = NSRect(x: 0, y: 0, width: 520, height: 200)
+        let visible = LiveMarkdownNSTextView.visibleCharacterRange(for: topRect, in: tv)
+        XCTAssertNotNil(visible)
+        let totalLength = (longText as NSString).length
+        XCTAssertGreaterThan(visible!.length, 0)
+        XCTAssertLessThan(visible!.length, totalLength / 2)
+    }
 }

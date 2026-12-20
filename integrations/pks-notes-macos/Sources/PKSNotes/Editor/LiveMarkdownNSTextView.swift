@@ -23,6 +23,11 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var cachedCodeBlocks: [LiveMarkdownFencedCodeBlock] = []
     private var lastCodeBlocksTextHash: Int = 0
     private var lastCodeBlocksLength: Int = -1
+    private var lastLayoutWidth: CGFloat = -1
+    private var lastLayoutAppearanceName: NSAppearance.Name?
+    private var lastLayoutCopiedRange: NSRange?
+    private var lastLayoutChineseLocale: Bool = false
+    private var codeButtonsDirty: Bool = true
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -38,18 +43,45 @@ final class LiveMarkdownNSTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        drawCodeBlockCards(in: rect)
-        drawInlineCodePills(in: rect)
-        drawBlockquoteBars(in: rect)
-        drawHorizontalRules(in: rect)
-        drawBulletMarkers(in: rect)
-        drawTaskCheckboxes(in: rect)
+        guard let visibleRange = Self.visibleCharacterRange(for: rect, in: self),
+              visibleRange.length > 0 else { return }
+        drawCodeBlockCards(in: rect, visibleCharRange: visibleRange)
+        drawInlineCodePills(in: rect, visibleCharRange: visibleRange)
+        drawBlockquoteBars(in: rect, visibleCharRange: visibleRange)
+        drawHorizontalRules(in: rect, visibleCharRange: visibleRange)
+        drawBulletMarkers(in: rect, visibleCharRange: visibleRange)
+        drawTaskCheckboxes(in: rect, visibleCharRange: visibleRange)
+    }
+
+    static func visibleCharacterRange(for rect: NSRect, in textView: NSTextView) -> NSRange? {
+        guard let textStorage = textView.textStorage,
+              let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer,
+              textStorage.length > 0 else { return nil }
+        let origin = textView.textContainerOrigin
+        let containerRect = NSRect(
+            x: max(0, rect.minX - origin.x),
+            y: max(0, rect.minY - origin.y - 40),
+            width: max(rect.width, textContainer.containerSize.width),
+            height: rect.height + 80
+        )
+        let glyphRange = layoutManager.glyphRange(forBoundingRectWithoutAdditionalLayout: containerRect, in: textContainer)
+        let effectiveGlyphRange = glyphRange.length > 0
+            ? glyphRange
+            : layoutManager.glyphRange(forBoundingRect: containerRect, in: textContainer)
+        guard effectiveGlyphRange.length > 0 else { return nil }
+        let rawCharRange = layoutManager.characterRange(forGlyphRange: effectiveGlyphRange, actualGlyphRange: nil)
+        guard rawCharRange.length > 0, rawCharRange.location < textStorage.length else { return nil }
+        let clamped = NSIntersectionRange(rawCharRange, NSRange(location: 0, length: textStorage.length))
+        guard clamped.length > 0 else { return nil }
+        return (textStorage.string as NSString).lineRange(for: clamped)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         let widthChanged = abs(newSize.width - frame.size.width) > 0.5
         super.setFrameSize(newSize)
         if widthChanged {
+            codeButtonsDirty = true
             repositionCodeBlockCopyButtons()
         }
     }
@@ -61,17 +93,28 @@ final class LiveMarkdownNSTextView: NSTextView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        codeButtonsDirty = true
         repositionCodeBlockCopyButtons()
     }
 
-    func refreshCodeBlockCopyButtons() {
+    func refreshCodeBlockCopyButtons(precomputedBlocks: [LiveMarkdownFencedCodeBlock]? = nil) {
         let current = string
         let h = current.hashValue
         let len = (current as NSString).length
-        if h != lastCodeBlocksTextHash || len != lastCodeBlocksLength {
+        if let precomputedBlocks {
+            lastCodeBlocksTextHash = h
+            lastCodeBlocksLength = len
+            if cachedCodeBlocks != precomputedBlocks {
+                cachedCodeBlocks = precomputedBlocks
+                codeButtonsDirty = true
+            } else if !cachedCodeBlocks.isEmpty {
+                codeButtonsDirty = true
+            }
+        } else if h != lastCodeBlocksTextHash || len != lastCodeBlocksLength {
             lastCodeBlocksTextHash = h
             lastCodeBlocksLength = len
             cachedCodeBlocks = LiveMarkdownCodeBlockExtractor.extract(from: current)
+            codeButtonsDirty = true
         }
         repositionCodeBlockCopyButtons()
     }
@@ -83,6 +126,7 @@ final class LiveMarkdownNSTextView: NSTextView {
                 codeCopyButtons.forEach { $0.removeFromSuperview() }
                 codeCopyButtons.removeAll()
             }
+            codeButtonsDirty = false
             return
         }
 
@@ -90,6 +134,20 @@ final class LiveMarkdownNSTextView: NSTextView {
         let padding = textContainer.lineFragmentPadding
         let cardWidth = max(0, textContainer.containerSize.width - padding * 2)
         guard cardWidth > 60 else { return }
+
+        let appearanceName = effectiveAppearance.name
+        let needsStyleRefresh = codeButtonsDirty
+            || appearanceName != lastLayoutAppearanceName
+            || copiedCodeRange != lastLayoutCopiedRange
+            || isChineseLocale != lastLayoutChineseLocale
+        let widthChanged = abs(cardWidth - lastLayoutWidth) > 0.5
+        guard needsStyleRefresh || widthChanged else { return }
+
+        lastLayoutWidth = cardWidth
+        lastLayoutAppearanceName = appearanceName
+        lastLayoutCopiedRange = copiedCodeRange
+        lastLayoutChineseLocale = isChineseLocale
+        codeButtonsDirty = false
 
         var validBlocks: [(LiveMarkdownFencedCodeBlock, NSRect)] = []
         let totalLen = textStorage.length
@@ -124,17 +182,22 @@ final class LiveMarkdownNSTextView: NSTextView {
             btn.codeBody = block.codeBody
             btn.blockRange = block.fullRange
             let isCopied = copiedCodeRange == block.fullRange
-            let cardFill = textStorage.attribute(.leafspanCodeBlockBackground, at: block.fullRange.location, effectiveRange: nil) as? NSColor
-            styleCopyButton(btn, isCopied: isCopied, cardFill: cardFill)
-            btn.sizeToFit()
+            if needsStyleRefresh {
+                let cardFill = textStorage.attribute(.leafspanCodeBlockBackground, at: block.fullRange.location, effectiveRange: nil) as? NSColor
+                styleCopyButton(btn, isCopied: isCopied, cardFill: cardFill)
+                btn.sizeToFit()
+            }
             let btnWidth = max(isCopied ? 68 : 56, btn.frame.width + 14)
             let btnHeight: CGFloat = 22
-            btn.frame = NSRect(
+            let newFrame = NSRect(
                 x: max(cardRect.minX + 6, cardRect.maxX - btnWidth - 8),
                 y: cardRect.minY + 5,
                 width: btnWidth,
                 height: btnHeight
             )
+            if !btn.frame.equalTo(newFrame) {
+                btn.frame = newFrame
+            }
         }
     }
 
@@ -204,7 +267,7 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
-    private func drawCodeBlockCards(in rect: NSRect) {
+    private func drawCodeBlockCards(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
         let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
@@ -212,9 +275,14 @@ final class LiveMarkdownNSTextView: NSTextView {
         let cardWidth = max(0, textContainer.containerSize.width - padding * 2)
         guard cardWidth > 0 else { return }
 
-        textStorage.enumerateAttribute(.leafspanCodeBlockBackground, in: fullRange, options: []) { value, attrRange, _ in
+        var lastDrawnEnd = -1
+        textStorage.enumerateAttribute(.leafspanCodeBlockBackground, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
-            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            var effective = NSRange(location: 0, length: 0)
+            _ = textStorage.attribute(.leafspanCodeBlockBackground, at: attrRange.location, longestEffectiveRange: &effective, in: fullRange)
+            guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
+            lastDrawnEnd = NSMaxRange(effective)
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
             let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
             guard bounding.height > 0 else { return }
@@ -259,12 +327,11 @@ final class LiveMarkdownNSTextView: NSTextView {
         return rects
     }
 
-    private func drawInlineCodePills(in rect: NSRect) {
+    private func drawInlineCodePills(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
 
-        textStorage.enumerateAttribute(.leafspanInlineCodeBackground, in: fullRange, options: []) { value, attrRange, _ in
+        textStorage.enumerateAttribute(.leafspanInlineCodeBackground, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let fillColor = value as? NSColor, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
@@ -280,12 +347,11 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
-    private func drawBulletMarkers(in rect: NSRect) {
+    private func drawBulletMarkers(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
 
-        textStorage.enumerateAttribute(.leafspanBulletMarker, in: fullRange, options: []) { value, attrRange, _ in
+        textStorage.enumerateAttribute(.leafspanBulletMarker, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let marker = value as? LiveMarkdownBulletMarker, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
@@ -318,12 +384,11 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
-    private func drawTaskCheckboxes(in rect: NSRect) {
+    private func drawTaskCheckboxes(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
 
-        textStorage.enumerateAttribute(.leafspanTaskCheckbox, in: fullRange, options: []) { value, attrRange, _ in
+        textStorage.enumerateAttribute(.leafspanTaskCheckbox, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let box = value as? LiveMarkdownTaskCheckbox, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
@@ -358,15 +423,20 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
-    private func drawBlockquoteBars(in rect: NSRect) {
+    private func drawBlockquoteBars(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
         let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
         let padding = textContainer.lineFragmentPadding
 
-        textStorage.enumerateAttribute(.leafspanBlockquoteBar, in: fullRange, options: []) { value, attrRange, _ in
+        var lastDrawnEnd = -1
+        textStorage.enumerateAttribute(.leafspanBlockquoteBar, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let bar = value as? LiveMarkdownBlockquoteBar, attrRange.length > 0 else { return }
-            let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            var effective = NSRange(location: 0, length: 0)
+            _ = textStorage.attribute(.leafspanBlockquoteBar, at: attrRange.location, longestEffectiveRange: &effective, in: fullRange)
+            guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
+            lastDrawnEnd = NSMaxRange(effective)
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
             let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
             guard bounding.height > 0 else { return }
@@ -386,15 +456,14 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
-    private func drawHorizontalRules(in rect: NSRect) {
+    private func drawHorizontalRules(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
-        let fullRange = NSRange(location: 0, length: textStorage.length)
         let origin = textContainerOrigin
         let padding = textContainer.lineFragmentPadding
         let width = max(0, textContainer.containerSize.width - padding * 2)
         guard width > 0 else { return }
 
-        textStorage.enumerateAttribute(.leafspanHorizontalRule, in: fullRange, options: []) { value, attrRange, _ in
+        textStorage.enumerateAttribute(.leafspanHorizontalRule, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let color = value as? NSColor, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
             guard glyphRange.length > 0 else { return }
