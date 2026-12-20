@@ -778,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
     stages = parse_stages(args.stages)
     coordinator = None if args.no_coordinator else (args.resource_coordinator if args.resource_coordinator.is_file() else None)
 
-    free_gb = check_disk_space_gb(ROOT_DIR, args.min_free_gb)
+    free_gb = check_disk_space_gb(ROOT_DIR, 0.0 if args.dry_run else args.min_free_gb)
     ginfo = git_info(ROOT_DIR)
     needs_ipad = any(s in ("ipad-unit-tests", "ipad-ui-tests") for s in stages)
     primary_sim: dict[str, str] | None = None
@@ -794,6 +794,8 @@ def main(argv: list[str] | None = None) -> int:
             "head": ginfo["head"],
             "main_checkout_dirty_count": ginfo["dirty_count"],
             "free_disk_gb": round(free_gb, 1),
+            "min_free_gb": args.min_free_gb,
+            "disk_space_ok": free_gb >= args.min_free_gb,
             "resource_coordinator": str(coordinator) if coordinator else None,
             "primary_simulator": primary_sim,
             "stages": stages,

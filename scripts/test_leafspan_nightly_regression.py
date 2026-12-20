@@ -125,6 +125,25 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             payload["stages"],
             ["static-governance", "shared-kernel", "macos-ui-smoke", "perf-benchmarks"],
         )
+        self.assertIn("disk_space_ok", payload)
+
+        low_disk_proc = subprocess.run(
+            [
+                "python3",
+                str(Path(__file__).resolve().parent / "run_leafspan_nightly_regression.py"),
+                "--stages",
+                "static-governance",
+                "--min-free-gb",
+                "999999",
+                "--dry-run",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        low_disk_payload = json.loads(low_disk_proc.stdout)
+        self.assertTrue(low_disk_payload["dry_run"])
+        self.assertFalse(low_disk_payload["disk_space_ok"])
 
 
     def test_ephemeral_simulator_is_created_lazily_only_for_ipad_stages(self) -> None:
