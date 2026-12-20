@@ -154,11 +154,12 @@ struct IPadLiveMarkdownEditor: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            let indexedSegments = Array(segments.enumerated())
-                            ForEach(indexedSegments, id: \.offset) { offset, segment in
-                                let segStableID = LeafspanLiveDocumentSegment.stableID(for: segment, ordinal: offset)
+                            let indexedSegments = segments.enumerated().map {
+                                (ordinal: $0.offset, segment: $0.element, stableID: LeafspanLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset))
+                            }
+                            ForEach(indexedSegments, id: \.stableID) { item in
                                 Group {
-                                    switch segment {
+                                    switch item.segment {
                             case .text(_, let range, let slice):
                                 IPadLiveMarkdownUITextViewRepresentable(
                                     text: Binding(
@@ -203,10 +204,12 @@ struct IPadLiveMarkdownEditor: View {
                                     onUpdateSource: { updatedSource in
                                         let currentNS = text as NSString
                                         guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return }
+                                        var remainingEditing = editingBlockIDs
+                                        remainingEditing.remove(block.id)
                                         let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedSource)
                                         let updatedBlocks = LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks
                                         editingBlockIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                                            editingBlockIDs,
+                                            remainingEditing,
                                             editedBlock: block,
                                             updatedBlocks: updatedBlocks
                                         )
@@ -219,7 +222,7 @@ struct IPadLiveMarkdownEditor: View {
                                 )
                                     }
                                 }
-                                .id(segStableID)
+                                .id(item.stableID)
                             }
                         if case .rich = segments.last {
                             Button {
@@ -292,6 +295,13 @@ struct IPadLiveMarkdownEditor: View {
             applyPendingHeadingScrollIfNeeded()
         }
         .onChange(of: text) { _, _ in
+            refreshRichBlocks()
+        }
+        .onChange(of: currentNoteURL) { _, _ in
+            editingBlockIDs.removeAll()
+            editingTable = nil
+            requestedFocusRange = nil
+            selectionRange = NSRange(location: 0, length: 0)
             refreshRichBlocks()
         }
         .onChange(of: scrollToHeadingID?.wrappedValue) { _, _ in

@@ -86,6 +86,7 @@ struct IPadLiveInlineRichBlockCard: View {
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var didCopySource: Bool = false
     @State private var copyFeedbackToken: Int = 0
+    @FocusState private var isSourceEditorFocused: Bool
 
     private var palette: LeafspanRichRenderPalette {
         colorScheme == .dark ? .dark : .light
@@ -158,7 +159,7 @@ struct IPadLiveInlineRichBlockCard: View {
                             .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(.escape, modifiers: [])
+                    .keyboardShortcut(isSourceEditorFocused ? KeyboardShortcut(.escape, modifiers: []) : nil)
                     .accessibilityIdentifier("leafspan.liveRichBlock.cancelSource")
                 }
 
@@ -186,12 +187,13 @@ struct IPadLiveInlineRichBlockCard: View {
                     .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(isEditingSource ? KeyboardShortcut(.return, modifiers: [.command]) : nil)
+                .keyboardShortcut((isEditingSource && isSourceEditorFocused) ? KeyboardShortcut(.return, modifiers: [.command, .shift]) : nil)
                 .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
 
             if isEditingSource {
                 TextEditor(text: $draftSource)
+                .focused($isSourceEditorFocused)
                 .font(.system(size: 13.5, design: .monospaced))
                 .foregroundStyle(theme.ink)
                 .scrollContentBackground(.hidden)

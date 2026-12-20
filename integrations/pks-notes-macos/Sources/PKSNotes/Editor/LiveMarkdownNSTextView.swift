@@ -670,6 +670,19 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
+    var isCaretInTrailingSeparatorBlankLines: Bool {
+        guard let storage = textStorage, storage.length > 0 else { return false }
+        let isFocused = window?.firstResponder === self
+        guard isFocused else { return false }
+        let ns = storage.string as NSString
+        var lastVisibleChar = storage.length - 1
+        while lastVisibleChar >= 0 {
+            let ch = ns.character(at: lastVisibleChar)
+            if ch == 10 || ch == 13 || ch == 32 || ch == 9 { lastVisibleChar -= 1 } else { break }
+        }
+        return lastVisibleChar >= 0 && lastVisibleChar < storage.length - 1 && selectedRange().location > lastVisibleChar + 1
+    }
+
     func measureInlineContentHeight(
         targetWidth: CGFloat,
         trimTrailingSeparatorBlankLines: Bool
@@ -688,13 +701,12 @@ final class LiveMarkdownNSTextView: NSTextView {
         var contentHeight = layoutManager.usedRect(for: textContainer).height
         if trimTrailingSeparatorBlankLines, let storage = textStorage, storage.length > 0 {
             let ns = storage.string as NSString
-            let isFocused = window?.firstResponder === self
             var lastVisibleChar = storage.length - 1
             while lastVisibleChar >= 0 {
                 let ch = ns.character(at: lastVisibleChar)
                 if ch == 10 || ch == 13 || ch == 32 || ch == 9 { lastVisibleChar -= 1 } else { break }
             }
-            let caretInTrailingBlank = isFocused && selectedRange().location > lastVisibleChar + 1
+            let caretInTrailingBlank = isCaretInTrailingSeparatorBlankLines
             if lastVisibleChar >= 0 && lastVisibleChar < storage.length - 1 && !caretInTrailingBlank {
                 let glyphIndex = layoutManager.glyphIndexForCharacter(at: lastVisibleChar)
                 if glyphIndex < layoutManager.numberOfGlyphs {

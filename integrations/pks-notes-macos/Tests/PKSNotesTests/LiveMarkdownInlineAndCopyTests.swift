@@ -422,4 +422,37 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         )
         XCTAssertEqual(rewidened, trimmedWide, accuracy: 1.0)
     }
+
+    @MainActor
+    func testInlineSegmentExpandsWhenFocusedCaretEntersTrailingBlankLines() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 720, height: 100))
+        tv.isVerticallyResizable = false
+        tv.isHorizontallyResizable = false
+        tv.textContainerInset = NSSize(width: 0, height: 2)
+        tv.font = .systemFont(ofSize: 15)
+        tv.string = "Paragraph line\n\n"
+        window.contentView?.addSubview(tv)
+        window.makeFirstResponder(tv)
+
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        XCTAssertFalse(tv.isCaretInTrailingSeparatorBlankLines)
+        let collapsedHeight = tv.measureInlineContentHeight(targetWidth: 720, trimTrailingSeparatorBlankLines: true)
+
+        let endLocation = (tv.string as NSString).length
+        tv.setSelectedRange(NSRange(location: endLocation, length: 0))
+        XCTAssertTrue(tv.isCaretInTrailingSeparatorBlankLines)
+        let expandedHeight = tv.measureInlineContentHeight(targetWidth: 720, trimTrailingSeparatorBlankLines: true)
+        XCTAssertGreaterThan(expandedHeight, collapsedHeight + 10)
+
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(tv.isCaretInTrailingSeparatorBlankLines)
+        let unfocusedHeight = tv.measureInlineContentHeight(targetWidth: 720, trimTrailingSeparatorBlankLines: true)
+        XCTAssertEqual(unfocusedHeight, collapsedHeight, accuracy: 1.0)
+    }
 }

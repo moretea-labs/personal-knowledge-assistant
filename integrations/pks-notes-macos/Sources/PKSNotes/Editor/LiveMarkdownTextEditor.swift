@@ -394,13 +394,15 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         let h = current.hashValue
         let len = (current as NSString).length
         let sig = coord.themeSignature()
+        let caretInTrailingBlank = hasFollowingRichBlock && nsView.isCaretInTrailingSeparatorBlankLines
         let containerWidthMatches = nsView.textContainer.map { abs($0.containerSize.width - targetWidth) <= 0.5 } ?? false
         if containerWidthMatches,
            abs(targetWidth - coord.lastMeasuredWidth) <= 0.5,
            h == coord.lastMeasuredTextHash,
            len == coord.lastMeasuredTextLength,
            sig == coord.lastMeasuredThemeSig,
-           hasFollowingRichBlock == coord.lastMeasuredTrimmedTrailing {
+           hasFollowingRichBlock == coord.lastMeasuredTrimmedTrailing,
+           caretInTrailingBlank == coord.lastMeasuredCaretInTrailingBlank {
             return CGSize(width: targetWidth, height: coord.lastMeasuredHeight)
         }
         let height = nsView.measureInlineContentHeight(targetWidth: targetWidth, trimTrailingSeparatorBlankLines: hasFollowingRichBlock)
@@ -409,6 +411,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         coord.lastMeasuredTextLength = len
         coord.lastMeasuredThemeSig = sig
         coord.lastMeasuredTrimmedTrailing = hasFollowingRichBlock
+        coord.lastMeasuredCaretInTrailingBlank = caretInTrailingBlank
         coord.lastMeasuredHeight = height
         return CGSize(width: targetWidth, height: height)
     }
@@ -422,6 +425,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         var lastMeasuredTextLength: Int = -1
         var lastMeasuredThemeSig: String = ""
         var lastMeasuredTrimmedTrailing: Bool = false
+        var lastMeasuredCaretInTrailingBlank: Bool = false
         var lastMeasuredHeight: CGFloat = 28
         private var lastThemeSignature: String = ""
         private var lastStyledTextHash: Int = 0
@@ -502,6 +506,16 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                 lastMeasuredTextLength = (updated as NSString).length
                 lastMeasuredThemeSig = themeSignature()
                 lastMeasuredTrimmedTrailing = parent.hasFollowingRichBlock
+                lastMeasuredCaretInTrailingBlank = parent.hasFollowingRichBlock && tv.isCaretInTrailingSeparatorBlankLines
+                tv.invalidateIntrinsicContentSize()
+            }
+        }
+
+        private func revalidateTrailingBlankHeightIfNeeded(_ tv: LiveMarkdownNSTextView) {
+            guard parent.hasFollowingRichBlock else { return }
+            let caretInTrailingBlank = tv.isCaretInTrailingSeparatorBlankLines
+            if caretInTrailingBlank != lastMeasuredCaretInTrailingBlank {
+                lastMeasuredCaretInTrailingBlank = caretInTrailingBlank
                 tv.invalidateIntrinsicContentSize()
             }
         }
@@ -511,6 +525,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                   let tv = notification.object as? LiveMarkdownNSTextView else { return }
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else { return }
             restyleIfNeeded(tv)
+            revalidateTrailingBlankHeightIfNeeded(tv)
             SlashCommandPopoverController.shared.revalidateCaret(in: tv)
             WikiLinkPopoverController.shared.revalidateCaret(in: tv)
         }
@@ -518,6 +533,9 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         func textDidEndEditing(_ notification: Notification) {
             SlashCommandPopoverController.shared.dismiss()
             WikiLinkPopoverController.shared.dismiss()
+            if let tv = notification.object as? LiveMarkdownNSTextView {
+                revalidateTrailingBlankHeightIfNeeded(tv)
+            }
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
