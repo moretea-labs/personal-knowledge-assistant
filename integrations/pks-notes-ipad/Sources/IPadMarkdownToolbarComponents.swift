@@ -390,3 +390,39 @@ struct IPadMarkdownKeyboardAccessory: View {
         }
     }
 }
+
+struct IPadEditorEngineToggleButton: View {
+    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
+    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+    let theme: IPadActiveTheme
+    let compact: Bool
+
+    private var isLive: Bool {
+        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+    }
+
+    var body: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                editorEngineModeRaw = isLive
+                    ? LeafspanMarkdownEditorEngineMode.classicSource.rawValue
+                    : LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+            }
+        } label: {
+            Image(systemName: isLive ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: compact ? 13.5 : 15, weight: .medium))
+                .foregroundStyle(isLive ? theme.accent : theme.ink)
+                .frame(width: compact ? 30 : 32, height: compact ? 30 : 32)
+                .background(
+                    Circle().fill(compact ? theme.surface : .clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            isLive
+                ? String(localized: "Switch to Classic Source & Split")
+                : String(localized: "Switch to Live Preview")
+        )
+        .accessibilityIdentifier("leafspan.markdown.engineToggle")
+    }
+}

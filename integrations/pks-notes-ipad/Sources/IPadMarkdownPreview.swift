@@ -97,7 +97,7 @@ struct MarkdownFilePreview: View {
                     selectionRequest: $mindMapSelectionRequest,
                     onCommit: commitMindMapTransaction,
                     isActive: isActive
-                )
+                ).id(url.standardizedFileURL)
             } else if mode == .split {
                 IPadCompanionHost(
                     activePane: $splitActivePane,

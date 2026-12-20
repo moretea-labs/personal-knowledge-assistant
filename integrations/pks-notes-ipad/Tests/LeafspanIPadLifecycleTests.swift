@@ -350,7 +350,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let bundle = Bundle.main
         let info = try XCTUnwrap(bundle.infoDictionary)
 
-        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.2")
+        XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "1.5")
         let orientations = try XCTUnwrap(info["UISupportedInterfaceOrientations"] as? [String])
         XCTAssertTrue(orientations.contains("UIInterfaceOrientationPortrait"))
         let buildNumber = try XCTUnwrap(info["CFBundleVersion"] as? String)
@@ -367,6 +367,51 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
 
         let privacyURL = bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
         XCTAssertNotNil(privacyURL, "PrivacyInfo.xcprivacy must be bundled in Leafspan.app")
+    }
+
+    func testLiveMarkdownStylerFocusAwareCollapseAndExpandedKeywords() throws {
+        let accent = UIColor(red: 0.12, green: 0.45, blue: 0.88, alpha: 1)
+        let theme = IPadLiveMarkdownTheme(
+            bodyFontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            inkColor: .label,
+            mutedInkColor: .secondaryLabel,
+            syntaxRevealColor: .tertiaryLabel,
+            accentColor: accent,
+            linkColor: .systemBlue,
+            codeBackgroundColor: .secondarySystemBackground,
+            codeTextColor: .label,
+            highlightBackgroundColor: .systemYellow
+        )
+        let sample = "# Heading\n\n```java\npublic sealed class Demo implements Runnable {\n    override synchronized void run() {}\n}\n```"
+        let storage = NSTextStorage(string: sample)
+
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        let unfocusedPrefixFont = try XCTUnwrap(storage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        XCTAssertLessThan(unfocusedPrefixFont.pointSize, 1.0, "Unfocused live editor should collapse heading syntax prefix")
+
+        let nsSample = sample as NSString
+        for kw in ["sealed", "implements", "override", "synchronized", "void"] {
+            let range = nsSample.range(of: kw)
+            XCTAssertNotEqual(range.location, NSNotFound)
+            let color = storage.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? UIColor
+            XCTAssertEqual(color, accent, "Expected expanded v1.5 keyword '\(kw)' to be highlighted")
+        }
+
+        IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: true
+        )
+        let focusedPrefixFont = try XCTUnwrap(storage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+        XCTAssertGreaterThan(focusedPrefixFont.pointSize, 1.0, "Focused live editor should reveal active heading syntax prefix")
     }
 
     func testIPadMarkdownModeResolvedDefaultRespectsLivePreviewEngine() {

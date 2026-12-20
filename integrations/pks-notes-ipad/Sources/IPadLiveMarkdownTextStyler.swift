@@ -20,7 +20,8 @@ enum IPadLiveMarkdownStyler {
         to textStorage: NSTextStorage,
         selection: NSRange,
         theme: IPadLiveMarkdownTheme,
-        externalReferenceDefinitions: [String: String] = [:]
+        externalReferenceDefinitions: [String: String] = [:],
+        isFocused: Bool = true
     ) {
         let totalRange = NSRange(location: 0, length: textStorage.length)
         guard totalRange.length > 0 else { return }
@@ -46,13 +47,13 @@ enum IPadLiveMarkdownStyler {
             .paragraphStyle: baseParagraph
         ], range: totalRange)
 
-        applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+        applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, isFocused: isFocused, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
 
         let nsText = textStorage.string as NSString
         var activeCodeLanguage: String? = nil
 
         for line in doc.lines where line.kind != .frontmatter {
-            let isActive = line.isActive(selection: selection)
+            let isActive = isFocused && line.isActive(selection: selection)
             applyLineStyle(
                 line,
                 to: textStorage,
@@ -84,12 +85,13 @@ enum IPadLiveMarkdownStyler {
         _ fm: LeafspanLiveFrontmatterSummary?,
         to storage: NSTextStorage,
         selection: NSRange,
+        isFocused: Bool,
         theme: IPadLiveMarkdownTheme,
         monoFont: UIFont,
         hiddenFont: UIFont
     ) {
         guard let fm else { return }
-        if LeafspanLiveMarkdownEngine.selectionIntersects(selection, range: fm.range) {
+        if isFocused && LeafspanLiveMarkdownEngine.selectionIntersects(selection, range: fm.range) {
             storage.addAttributes([.font: monoFont, .foregroundColor: theme.syntaxRevealColor], range: fm.range)
         } else {
             let p = NSMutableParagraphStyle()
@@ -613,9 +615,12 @@ enum IPadLiveMarkdownStyler {
         "func", "let", "var", "struct", "class", "enum", "protocol", "extension",
         "import", "return", "if", "else", "guard", "switch", "case", "default",
         "for", "while", "in", "break", "continue", "async", "await", "throws",
-        "try", "catch", "private", "public", "static", "final", "self", "nil",
-        "true", "false", "init", "def", "from", "as", "with", "None", "True",
-        "False", "const", "function", "export", "interface", "type", "new", "null",
+        "throw", "try", "catch", "finally", "private", "public", "protected",
+        "static", "final", "abstract", "override", "synchronized", "extends",
+        "implements", "void", "boolean", "int", "long", "double", "float",
+        "this", "super", "record", "sealed", "self", "nil", "true", "false",
+        "init", "def", "from", "as", "with", "None", "True", "False",
+        "const", "function", "export", "interface", "type", "new", "null",
         "fn", "pub", "mut", "match", "impl", "package", "go", "defer", "select",
         "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
         "flowchart", "graph", "subgraph", "end", "sequenceDiagram", "classDiagram",

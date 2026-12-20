@@ -84,6 +84,7 @@ struct IPadLiveInlineRichBlockCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var draftSource: String = ""
     @State private var expandedRichBlock: IPadExpandedRichBlock?
+    @State private var didCopySource: Bool = false
 
     private var palette: LeafspanRichRenderPalette {
         colorScheme == .dark ? .dark : .light
@@ -109,6 +110,25 @@ struct IPadLiveInlineRichBlockCard: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
+                }
+
+                if !isEditingSource {
+                    Button {
+                        UIPasteboard.general.string = rawSource
+                        didCopySource = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                            didCopySource = false
+                        }
+                    } label: {
+                        Image(systemName: didCopySource ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(didCopySource ? theme.accent : theme.ink.opacity(0.68))
+                            .padding(5)
+                            .background(Circle().fill(theme.canvas.opacity(0.75)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Copy"))
+                    .accessibilityIdentifier("leafspan.liveRichBlock.copy")
                 }
 
                 if !isEditingSource, let expandable = expandableRichBlock(for: block.kind) {

@@ -1,11 +1,60 @@
 #!/usr/bin/env python3
-"""Compose 6 localized 2048x2732 (13-inch iPad Pro) App Store promo screenshots per locale."""
+"""Compose localized App Store promo screenshots for iPad 13" (2048x2732) and iPhone 6.7"/6.9" (1290x2796)."""
 
+import argparse
 from pathlib import Path
 import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-W, H = 2048, 2732
+DEVICE_PROFILES = {
+    "ipad": {
+        "portrait": (2048, 2732),
+        "landscape": (2732, 2048),
+        "raw_subdir": "raw6",
+        "out_subdir": "final",
+        "bezel": 30,
+        "bezel_landscape": 26,
+        "outer_radius": 68,
+        "inner_radius": 64,
+        "screen_radius": 38,
+        "side_pad": 180,
+        "text_pad": 220,
+        "sub_pad": 260,
+        "badge_size_en": 32,
+        "badge_size_zh": 34,
+        "title_size_en": 86,
+        "title_size_zh": 92,
+        "sub_size_en": 44,
+        "sub_size_zh": 44,
+        "pill_y": 108,
+        "frame_min_top": 515,
+        "bottom_margin": 92,
+    },
+    "iphone": {
+        "portrait": (1290, 2796),
+        "landscape": (2796, 1290),
+        "raw_subdir": "raw-iphone",
+        "out_subdir": "final-iphone",
+        "bezel": 22,
+        "bezel_landscape": 20,
+        "outer_radius": 108,
+        "inner_radius": 102,
+        "screen_radius": 82,
+        "side_pad": 130,
+        "text_pad": 120,
+        "sub_pad": 140,
+        "badge_size_en": 26,
+        "badge_size_zh": 28,
+        "title_size_en": 66,
+        "title_size_zh": 70,
+        "sub_size_en": 34,
+        "sub_size_zh": 36,
+        "pill_y": 104,
+        "frame_min_top": 490,
+        "bottom_margin": 84,
+    },
+}
+W, H = DEVICE_PROFILES["ipad"]["portrait"]
 
 FONT_PATHS_EN_BOLD = [
     "/System/Library/Fonts/HelveticaNeue.ttc",
@@ -89,30 +138,32 @@ def wrap_text(draw, text, font, max_w):
     return lines
 
 
-def compose_card(raw_path: Path, out_path: Path, spec: dict, is_zh: bool):
-    is_landscape = spec.get("orientation") == "landscape"
-    cw, ch = (2732, 2048) if is_landscape else (W, H)
+def compose_card(raw_path: Path, out_path: Path, spec: dict, is_zh: bool, device: str = "ipad"):
+    profile = DEVICE_PROFILES[device]
+    is_landscape = spec.get("orientation") == "landscape" and device == "ipad"
+    cw, ch = profile["landscape"] if is_landscape else profile["portrait"]
     bg = make_gradient(cw, ch, spec["bg_top"], spec["bg_bot"], spec.get("glow"))
     canvas = bg.convert("RGBA")
     draw = ImageDraw.Draw(canvas)
 
     if is_zh:
-        font_badge = load_font(FONT_PATHS_ZH_BOLD, 30 if is_landscape else 34, index=2)
-        font_title = load_font(FONT_PATHS_ZH_BOLD, 78 if is_landscape else 92, index=2)
-        font_sub = load_font(FONT_PATHS_ZH_REG, 38 if is_landscape else 44, index=0)
+        font_badge = load_font(FONT_PATHS_ZH_BOLD, 30 if is_landscape else profile["badge_size_zh"], index=2)
+        font_title = load_font(FONT_PATHS_ZH_BOLD, 78 if is_landscape else profile["title_size_zh"], index=2)
+        font_sub = load_font(FONT_PATHS_ZH_REG, 38 if is_landscape else profile["sub_size_zh"], index=0)
     else:
-        font_badge = load_font(FONT_PATHS_EN_BOLD, 28 if is_landscape else 32, index=1)
-        font_title = load_font(FONT_PATHS_EN_BOLD, 76 if is_landscape else 86, index=1)
-        font_sub = load_font(FONT_PATHS_EN_REG, 38 if is_landscape else 44, index=0)
+        font_badge = load_font(FONT_PATHS_EN_BOLD, 28 if is_landscape else profile["badge_size_en"], index=1)
+        font_title = load_font(FONT_PATHS_EN_BOLD, 76 if is_landscape else profile["title_size_en"], index=1)
+        font_sub = load_font(FONT_PATHS_EN_REG, 38 if is_landscape else profile["sub_size_en"], index=0)
 
     # Pill badge
     badge_text = spec["badge"]
     bb = draw.textbbox((0, 0), badge_text, font=font_badge)
     bw, bh = bb[2] - bb[0], bb[3] - bb[1]
-    pill_w = bw + 60
-    pill_h = bh + (24 if is_landscape else 30)
+    pill_pad_x = 48 if device == "iphone" else 60
+    pill_w = bw + pill_pad_x
+    pill_h = bh + (24 if is_landscape else (24 if device == "iphone" else 30))
     pill_x = (cw - pill_w) // 2
-    pill_y = 62 if is_landscape else 108
+    pill_y = 62 if is_landscape else profile["pill_y"]
     draw.rounded_rectangle(
         [pill_x, pill_y, pill_x + pill_w, pill_y + pill_h],
         radius=pill_h // 2,
@@ -121,39 +172,39 @@ def compose_card(raw_path: Path, out_path: Path, spec: dict, is_zh: bool):
         width=2,
     )
     draw.text(
-        (pill_x + 30, pill_y + (pill_h - bh) // 2 - bb[1]),
+        (pill_x + pill_pad_x // 2, pill_y + (pill_h - bh) // 2 - bb[1]),
         badge_text,
         font=font_badge,
         fill=spec["badge_fg"],
     )
 
     # Headline
-    title_y = pill_y + pill_h + (28 if is_landscape else 44)
-    title_lines = wrap_text(draw, spec["title"], font_title, cw - 220)
+    title_y = pill_y + pill_h + (28 if is_landscape else (36 if device == "iphone" else 44))
+    title_lines = wrap_text(draw, spec["title"], font_title, cw - profile["text_pad"])
     cur_y = title_y
     for line in title_lines:
         tb = draw.textbbox((0, 0), line, font=font_title)
         tw, th = tb[2] - tb[0], tb[3] - tb[1]
         draw.text(((cw - tw) // 2, cur_y - tb[1]), line, font=font_title, fill=spec["title_fg"])
-        cur_y += th + (16 if is_landscape else 24)
+        cur_y += th + (16 if is_landscape else (18 if device == "iphone" else 24))
 
     # Subtitle
     cur_y += 8 if is_landscape else 12
-    sub_lines = wrap_text(draw, spec["subtitle"], font_sub, cw - 260)
+    sub_lines = wrap_text(draw, spec["subtitle"], font_sub, cw - profile["sub_pad"])
     for line in sub_lines:
         sb = draw.textbbox((0, 0), line, font=font_sub)
         sw, sh = sb[2] - sb[0], sb[3] - sb[1]
         draw.text(((cw - sw) // 2, cur_y - sb[1]), line, font=font_sub, fill=spec["sub_fg"])
-        cur_y += sh + (12 if is_landscape else 16)
+        cur_y += sh + (12 if is_landscape else (12 if device == "iphone" else 16))
 
     # Device frame placement
     screen_raw = ImageOps.exif_transpose(Image.open(raw_path)).convert("RGB")
     sw0, sh0 = screen_raw.size
-    frame_top = max(cur_y + (36 if is_landscape else 56), 330 if is_landscape else 515)
-    bottom_margin = 66 if is_landscape else 92
-    bezel = 26 if is_landscape else 30
+    frame_top = max(cur_y + (36 if is_landscape else 48), 330 if is_landscape else profile["frame_min_top"])
+    bottom_margin = 66 if is_landscape else profile["bottom_margin"]
+    bezel = profile["bezel_landscape"] if is_landscape else profile["bezel"]
     max_screen_h = ch - frame_top - bottom_margin - bezel * 2
-    max_screen_w = cw - 180 - bezel * 2
+    max_screen_w = cw - profile["side_pad"] - bezel * 2
     scale = min(max_screen_w / sw0, max_screen_h / sh0)
     target_sw = int(round(sw0 * scale))
     target_sh = int(round(sh0 * scale))
@@ -170,29 +221,29 @@ def compose_card(raw_path: Path, out_path: Path, spec: dict, is_zh: bool):
     sd = ImageDraw.Draw(shadow)
     sd.rounded_rectangle(
         [frame_x + 8, frame_y + 28, frame_x + frame_w + 8, frame_y + frame_h + 28],
-        radius=66,
+        radius=profile["inner_radius"] + 2,
         fill=(10, 20, 16, 95),
     )
     shadow = shadow.filter(ImageFilter.GaussianBlur(radius=46))
     canvas = Image.alpha_composite(canvas, shadow)
 
-    # Outer metallic rim + dark iPad Pro bezel
+    # Outer metallic rim + dark device bezel
     fd = ImageDraw.Draw(canvas)
     fd.rounded_rectangle(
         [frame_x - 4, frame_y - 4, frame_x + frame_w + 4, frame_y + frame_h + 4],
-        radius=68,
+        radius=profile["outer_radius"],
         fill=(110, 118, 114, 255) if not spec.get("dark") else (92, 102, 98, 255),
     )
     fd.rounded_rectangle(
         [frame_x, frame_y, frame_x + frame_w, frame_y + frame_h],
-        radius=64,
+        radius=profile["inner_radius"],
         fill=(22, 24, 26, 255),
     )
 
     # Rounded mask for screen
     mask = Image.new("L", (target_sw, target_sh), 0)
     md = ImageDraw.Draw(mask)
-    md.rounded_rectangle([0, 0, target_sw, target_sh], radius=38, fill=255)
+    md.rounded_rectangle([0, 0, target_sw, target_sh], radius=profile["screen_radius"], fill=255)
     canvas.paste(screen_resized.convert("RGBA"), (frame_x + bezel, frame_y + bezel), mask)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -276,9 +327,9 @@ SPECS = {
         }),
         ("02_markdown_editorial_reader.png", "05_effortless_formatting.png", {
             **LIGHT_PAPER,
-            "badge": "EFFORTLESS LAYOUT",
-            "title": "Reports, Math & Charts Stay Neat",
-            "subtitle": "Write freely while outlines, equations, and charts stay tidy",
+            "badge": "LIVE MARKDOWN & DIAGRAMS",
+            "title": "Write Live Markdown With Math & Charts",
+            "subtitle": "Clean instant layout with callouts, tables, LaTeX, and Mermaid",
         }),
     ],
     "zh-Hans": [
@@ -286,7 +337,7 @@ SPECS = {
             **LIGHT_SKY,
             "badge": "PDF 阅读与批注",
             "title": "边读 PDF 边记笔记，重点随手收",
-            "subtitle": "看论文、读资料划重点，想法直接记在旁边",
+            "subtitle": "看论文、读资料划重点，摘录自动附带可跳回页码",
         }),
         ("05_editable_mind_maps_pro.png", "02_editable_mind_maps.png", {
             **LIGHT_PAPER,
@@ -302,23 +353,30 @@ SPECS = {
         }),
         ("01_library_workspace.png", "04_clean_notes_library.png", {
             **LIGHT_WARM,
-            "badge": "清爽笔记 · 本地留存",
-            "title": "清爽记笔记，千篇一秒找得到",
-            "subtitle": "日常灵感与长文安心留在本地，纯离线、免账号",
+            "badge": "离线笔记 · 语音闪记",
+            "title": "清爽记笔记，语音与搜索一秒直达",
+            "subtitle": "本地留存免账号，随时语音速记、桌面小组件随手记",
         }),
         ("02_markdown_editorial_reader.png", "05_effortless_formatting.png", {
             **LIGHT_PAPER,
-            "badge": "自动排版 · 公式与图表",
-            "title": "写报告做公式图表，排版自动好看",
-            "subtitle": "专注写内容，章节目录、数学公式与流程图自动呈现",
+            "badge": "所见即所得 · 公式与图表",
+            "title": "所见即所得写作，公式图表自动美排",
+            "subtitle": "边写边看成品排版，提示框、表格、LaTeX 与 Mermaid 一气呵成",
         }),
     ],
 }
 
 def main():
+    parser = argparse.ArgumentParser(description="Compose App Store promo screenshots for iPad or iPhone.")
+    parser.add_argument("--device", choices=sorted(DEVICE_PROFILES.keys()), default="ipad")
+    parser.add_argument("--raw-dir", type=Path, default=None, help="Override raw screenshots root directory")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Override composed screenshots output directory")
+    args = parser.parse_args()
+
+    profile = DEVICE_PROFILES[args.device]
     root = Path("integrations/pks-notes-ipad/.build/appstore/screenshots")
-    raw_base = root / "raw6"
-    final_base = root / "final"
+    raw_base = args.raw_dir or (root / profile["raw_subdir"])
+    final_base = args.out_dir or (root / profile["out_subdir"])
     for locale, items in SPECS.items():
         # Clear stale files in final/<locale>
         out_dir = final_base / locale
@@ -330,7 +388,7 @@ def main():
             if not raw_path.exists():
                 print(f"ERROR: missing {raw_path}", file=sys.stderr)
                 sys.exit(1)
-            compose_card(raw_path, out_dir / out_name, spec, is_zh=locale.startswith("zh"))
+            compose_card(raw_path, out_dir / out_name, spec, is_zh=locale.startswith("zh"), device=args.device)
 
 
 if __name__ == "__main__":

@@ -467,7 +467,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 if isScrollEnabled {
                     textView.scrollRangeToVisible(clamped)
                 }
-                context.coordinator.restyle(textView)
+                context.coordinator.restyle(textView, focusedOverride: true)
                 let globalClamped = NSRange(location: clamped.location + segmentOffset, length: clamped.length)
                 DispatchQueue.main.async {
                     selectionRange = globalClamped
@@ -485,6 +485,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         private var lastStyledTextHash: Int = 0
         private var lastStyledLength: Int = -1
         private var lastStyledActiveBounds: LeafspanLiveActiveLineBounds?
+        private var lastStyledFocused: Bool = false
 
         init(parent: IPadLiveMarkdownUITextViewRepresentable) {
             self.parent = parent
@@ -650,31 +651,49 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             return defaultAction
         }
 
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            guard let tv = textView as? LiveMarkdownUITextView else { return }
+            restyle(tv, focusedOverride: true)
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            guard let tv = textView as? LiveMarkdownUITextView else { return }
+            restyle(tv, focusedOverride: false)
+        }
+
         func restyleIfNeeded(_ textView: LiveMarkdownUITextView) {
             let currentText = textView.text ?? ""
             let textHash = currentText.hashValue
             let textLen = (currentText as NSString).length
-            let activeBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: textView.selectedRange)
+            let isFocused = textView.isFirstResponder
+            let activeBounds = isFocused
+                ? LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: textView.selectedRange)
+                : nil
             let sig = themeSignature()
             if textHash == lastStyledTextHash,
                textLen == lastStyledLength,
                activeBounds == lastStyledActiveBounds,
+               isFocused == lastStyledFocused,
                sig == lastThemeSignature {
                 return
             }
-            restyle(textView)
+            restyle(textView, focusedOverride: isFocused)
         }
 
-        func restyle(_ textView: LiveMarkdownUITextView) {
+        func restyle(_ textView: LiveMarkdownUITextView, focusedOverride: Bool? = nil) {
             guard !isRestyling else { return }
             isRestyling = true
             defer { isRestyling = false }
 
             let savedSelection = textView.selectedRange
             let currentText = textView.text ?? ""
+            let isFocused = focusedOverride ?? textView.isFirstResponder
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
-            lastStyledActiveBounds = LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
+            lastStyledFocused = isFocused
+            lastStyledActiveBounds = isFocused
+                ? LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
+                : nil
             lastThemeSignature = themeSignature()
 
             let externalRefs: [String: String]
@@ -688,7 +707,8 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 to: textView.textStorage,
                 selection: savedSelection,
                 theme: liveTheme,
-                externalReferenceDefinitions: externalRefs
+                externalReferenceDefinitions: externalRefs,
+                isFocused: isFocused
             )
             let fallbackFont: UIFont
             if parent.useSerifFont,
@@ -749,43 +769,6 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
             )
         }
-    }
-}
-
-
-struct IPadEditorEngineToggleButton: View {
-    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
-    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-    let theme: IPadActiveTheme
-    let compact: Bool
-
-    private var isLive: Bool {
-        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
-    }
-
-    var body: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                editorEngineModeRaw = isLive
-                    ? LeafspanMarkdownEditorEngineMode.classicSource.rawValue
-                    : LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-            }
-        } label: {
-            Image(systemName: isLive ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
-                .font(.system(size: compact ? 13.5 : 15, weight: .medium))
-                .foregroundStyle(isLive ? theme.accent : theme.ink)
-                .frame(width: compact ? 30 : 32, height: compact ? 30 : 32)
-                .background(
-                    Circle().fill(compact ? theme.surface : .clear)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            isLive
-                ? String(localized: "Switch to Classic Source & Split")
-                : String(localized: "Switch to Live Preview")
-        )
-        .accessibilityIdentifier("leafspan.markdown.engineToggle")
     }
 }
 
