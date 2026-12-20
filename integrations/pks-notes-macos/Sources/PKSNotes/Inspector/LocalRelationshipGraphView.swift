@@ -28,6 +28,14 @@ struct LocalRelationshipGraphView: View {
     @State private var showLocateSearch = false
     @State private var locateQuery = ""
 
+    nonisolated static func resolvedCenterURL(
+        inspectedDocumentURL: URL?,
+        inspectedPDFURL: URL?,
+        selectedURL: URL?
+    ) -> URL? {
+        inspectedDocumentURL ?? inspectedPDFURL ?? selectedURL
+    }
+
     private var isChinese: Bool {
         language.resolved == .simplifiedChinese
     }

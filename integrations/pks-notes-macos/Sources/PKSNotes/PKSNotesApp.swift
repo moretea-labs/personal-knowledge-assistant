@@ -6783,6 +6783,7 @@ struct NotesWindow: View {
             },
             inspectedDocumentTitle: inspectedDocumentTitle,
             inspectedDocumentIcon: inspectedDocumentIcon,
+            inspectedDocumentURL: inspectedDocumentURL,
             inspectedPDFURL: inspectedPDFURL,
             inspectedIsMarkdown: inspectedIsMarkdown,
             inspectedIsEmptyPicker: inspectedIsEmptyPicker,
@@ -8489,6 +8490,7 @@ struct NotesWindow: View {
             mindMapSelectionLine = nil
             pendingMindMapSelectionUTF16Offset = range.location
         }
+        let needsEditorMount = keepMindMapVisible ? !showingMindMapSourcePane : (showingMindMap || mode != .edit)
         pendingMarkdownReveal = MarkdownEditorRevealRequest(
             note: note.standardizedFileURL,
             target: .line(line),
@@ -8499,51 +8501,45 @@ struct NotesWindow: View {
         } else {
             showingMindMap = false
             showingMindMapSourcePane = false
-            if model.previewPDF != nil {
-                // A PDF backlink targets this Markdown line, not the PDF pane.
-                compactStudyShowsStudyPane = true
-            }
+            if model.previewPDF != nil { compactStudyShowsStudyPane = true }
         }
         setReadingMode(.edit)
         Task { @MainActor in
-            await Task.yield()
+            if isLivePreviewEngine && needsEditorMount {
+                try? await Task.sleep(for: .milliseconds(80))
+            } else {
+                await Task.yield()
+            }
             applyPendingMarkdownReveal()
         }
     }
 
     @MainActor
     private func applyPendingMarkdownReveal() {
-        guard let request = pendingMarkdownReveal else { return }
-        guard !model.loadingNote else { return }
+        guard let request = pendingMarkdownReveal, !model.loadingNote else { return }
         guard let selectedNote = model.selected,
               selectedNote.standardizedFileURL == request.note.standardizedFileURL else {
-            pendingMarkdownReveal = nil
-            return
+            pendingMarkdownReveal = nil; return
         }
         let presentationIsCurrent = request.keepsMindMapVisible
             ? showingMindMap && showingMindMapSourcePane
             : !showingMindMap && mode == .edit
-        guard presentationIsCurrent else {
+        guard presentationIsCurrent else { pendingMarkdownReveal = nil; return }
+        let nodeLine = request.keepsMindMapVisible ? mindMapSelectionLine : nil
+        if isLivePreviewEngine {
+            let jump = request.liveJumpRequest(in: model.draft, selectedNote: selectedNote, selectedNodeLine: nodeLine, nextSequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1)
             pendingMarkdownReveal = nil
-            return
+            guard let jump else { return }
+            editorFocused = true; liveEditorJumpRequest = jump; return
         }
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow,
               let textView = markdownTextView(in: window.contentView),
-              textView.window === window,
-              textView.string == model.draft else { return }
-        guard let range = request.selectionRange(
-            in: textView.string,
-            selectedNote: selectedNote,
-            selectedNodeLine: request.keepsMindMapVisible ? mindMapSelectionLine : nil
-        ) else {
-            pendingMarkdownReveal = nil
-            return
+              textView.window === window, textView.string == model.draft else { return }
+        guard let range = request.selectionRange(in: textView.string, selectedNote: selectedNote, selectedNodeLine: nodeLine) else {
+            pendingMarkdownReveal = nil; return
         }
-        pendingMarkdownReveal = nil
-        editorFocused = true
-        window.makeFirstResponder(textView)
-        textView.setSelectedRange(range)
-        textView.scrollRangeToVisible(range)
+        pendingMarkdownReveal = nil; editorFocused = true
+        window.makeFirstResponder(textView); textView.setSelectedRange(range); textView.scrollRangeToVisible(range)
     }
 
 

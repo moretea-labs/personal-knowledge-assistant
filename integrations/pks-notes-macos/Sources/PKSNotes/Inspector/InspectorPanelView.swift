@@ -38,6 +38,7 @@ struct InspectorPanelView: View {
 
     var inspectedDocumentTitle: String? = nil
     var inspectedDocumentIcon: String = "doc.text"
+    var inspectedDocumentURL: URL? = nil
     var inspectedPDFURL: URL? = nil
     var inspectedIsMarkdown: Bool = true
     var inspectedIsEmptyPicker: Bool = false
@@ -216,21 +217,14 @@ struct InspectorPanelView: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
 
                     LocalRelationshipGraphView(
-                        centerURL: inspectedPDFURL ?? model.selected,
+                        centerURL: LocalRelationshipGraphView.resolvedCenterURL(inspectedDocumentURL: inspectedDocumentURL, inspectedPDFURL: inspectedPDFURL, selectedURL: model.selected),
                         centerTitle: inspectedDocumentTitle ?? model.title,
                         root: model.root,
                         outgoingLinks: inspectedIsMarkdown ? outgoingLinkPresentations : [],
                         backlinks: relationshipState.backlinks,
                         theme: theme,
-                        onOpenPath: { path in
-                            model.openFile(URL(fileURLWithPath: path))
-                        },
-                        onOpenLinkTarget: { target in
-                            _ = model.openKnowledgeLink(
-                                target,
-                                onUnresolved: { onBeginLinkRepair(target) }
-                            )
-                        }
+                        onOpenPath: { model.openFile(URL(fileURLWithPath: $0)) },
+                        onOpenLinkTarget: { target in _ = model.openKnowledgeLink(target, onUnresolved: { onBeginLinkRepair(target) }) }
                     )
 
                 if inspectedIsMarkdown {

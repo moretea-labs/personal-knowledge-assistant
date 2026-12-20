@@ -425,5 +425,24 @@ struct MarkdownEditorRevealRequest: Equatable {
             return NSRange(location: (source as NSString).length, length: 0)
         }
     }
+
+    func liveJumpRequest(
+        in source: String,
+        selectedNote: URL?,
+        selectedNodeLine: Int?,
+        nextSequence: UInt64
+    ) -> LiveMarkdownJumpRequest? {
+        guard let range = selectionRange(
+            in: source,
+            selectedNote: selectedNote,
+            selectedNodeLine: selectedNodeLine
+        ) else { return nil }
+        return LiveMarkdownJumpRequest(
+            utf16Offset: range.location,
+            length: range.length,
+            claimFocus: true,
+            sequence: nextSequence
+        )
+    }
 }
 

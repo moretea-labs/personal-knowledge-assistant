@@ -129,4 +129,67 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
             "A backlink scan for host.selected() must never publish when relationshipTargetURL points to another pane."
         )
     }
+
+    func testMarkdownRevealBuildsLiveJumpRequestForTargetLine() {
+        let note = URL(fileURLWithPath: "/tmp/example.md")
+        let source = "# Title\n\n## Section A\nBody A\n\n## Section B\nBody B\n"
+        let request = MarkdownEditorRevealRequest(
+            note: note,
+            target: .line(5),
+            keepsMindMapVisible: true
+        )
+
+        let jump = request.liveJumpRequest(
+            in: source,
+            selectedNote: note,
+            selectedNodeLine: 5,
+            nextSequence: 7
+        )
+        let expectedRange = MarkdownOutline.lineRange(in: source, lineIndex: 5)
+        XCTAssertEqual(jump?.utf16Offset, expectedRange?.location)
+        XCTAssertEqual(jump?.length, expectedRange?.length)
+        XCTAssertEqual(jump?.claimFocus, true)
+        XCTAssertEqual(jump?.sequence, 7)
+
+        // Mismatched note must not produce a jump request.
+        XCTAssertNil(
+            request.liveJumpRequest(
+                in: source,
+                selectedNote: URL(fileURLWithPath: "/tmp/other.md"),
+                selectedNodeLine: 5,
+                nextSequence: 8
+            )
+        )
+    }
+
+    func testInspectorRelationshipCenterURLPrefersInspectedDocumentOverPrimarySelection() {
+        let primary = URL(fileURLWithPath: "/tmp/primary.md")
+        let secondary = URL(fileURLWithPath: "/tmp/secondary.md")
+        let pdf = URL(fileURLWithPath: "/tmp/paper.pdf")
+
+        XCTAssertEqual(
+            LocalRelationshipGraphView.resolvedCenterURL(
+                inspectedDocumentURL: secondary,
+                inspectedPDFURL: nil,
+                selectedURL: primary
+            ),
+            secondary
+        )
+        XCTAssertEqual(
+            LocalRelationshipGraphView.resolvedCenterURL(
+                inspectedDocumentURL: nil,
+                inspectedPDFURL: pdf,
+                selectedURL: primary
+            ),
+            pdf
+        )
+        XCTAssertEqual(
+            LocalRelationshipGraphView.resolvedCenterURL(
+                inspectedDocumentURL: nil,
+                inspectedPDFURL: nil,
+                selectedURL: primary
+            ),
+            primary
+        )
+    }
 }
