@@ -455,4 +455,65 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         let unfocusedHeight = tv.measureInlineContentHeight(targetWidth: 720, trimTrailingSeparatorBlankLines: true)
         XCTAssertEqual(unfocusedHeight, collapsedHeight, accuracy: 1.0)
     }
+
+    @MainActor
+    func testApplyNoteSwitchTextClearsUndoStackAndResetsSelection() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 200))
+        tv.allowsUndo = true
+        window.contentView?.addSubview(tv)
+        tv.string = "Note A initial"
+        tv.applyExternalTextPreservingUndo("Note A edited", selection: NSRange(location: 13, length: 0))
+        XCTAssertTrue(tv.undoManager?.canUndo == true)
+
+        tv.applyNoteSwitchText("Note B fresh")
+        XCTAssertEqual(tv.string, "Note B fresh")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertFalse(tv.undoManager?.canUndo == true)
+    }
+
+    @MainActor
+    func testRevalidateTrailingBlankHeightInvalidatesSizeThatFitsCache() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let tv = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 720, height: 100))
+        tv.isVerticallyResizable = false
+        tv.isHorizontallyResizable = false
+        tv.textContainerInset = NSSize(width: 0, height: 2)
+        tv.font = .systemFont(ofSize: 15)
+        tv.string = "Paragraph line\n\n"
+        window.contentView?.addSubview(tv)
+        window.makeFirstResponder(tv)
+
+        let representable = LiveMarkdownInlineNSTextViewRepresentable(
+            text: .constant(tv.string),
+            theme: .paper,
+            fontSize: 15,
+            lineSpacing: 4,
+            isChinese: false,
+            externalReferenceDefinitions: [:],
+            hasFollowingRichBlock: true,
+            onOpenLink: nil
+        )
+        let coordinator = representable.makeCoordinator()
+        coordinator.lastMeasuredTextLength = (tv.string as NSString).length
+        coordinator.lastMeasuredCaretInTrailingBlank = false
+
+        let endLocation = (tv.string as NSString).length
+        tv.setSelectedRange(NSRange(location: endLocation, length: 0))
+        XCTAssertTrue(tv.isCaretInTrailingSeparatorBlankLines)
+
+        coordinator.revalidateTrailingBlankHeightIfNeeded(tv)
+        XCTAssertEqual(coordinator.lastMeasuredTextLength, -1)
+        XCTAssertFalse(coordinator.lastMeasuredCaretInTrailingBlank)
+    }
 }

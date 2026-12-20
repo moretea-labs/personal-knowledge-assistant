@@ -563,4 +563,45 @@ struct LiveMarkdownEngineTests {
         #expect(LeafspanLiveMarkdownTable.displayCellText("See [API][api-ref]!") == "See API!")
         #expect(LeafspanLiveMarkdownTable.displayCellText("$\\alpha + \\beta$") == "$\\alpha + \\beta$")
     }
+
+    @Test("Shifts trailing rich block and table ranges after segment splice without disturbing earlier blocks")
+    func shiftsRichBlocksAfterSplicePreservingTableMetadata() {
+        let md = """
+        Intro
+
+        | A | B |
+        | - | - |
+        | 1 | 2 |
+
+        Middle
+
+        ```mermaid
+        graph TD
+          A --> B
+        ```
+        """
+        let blocks = LeafspanLiveMarkdownEngine.parse(md).richBlocks
+        #expect(blocks.count == 2)
+        let tableBlock = blocks[0]
+        let mermaidBlock = blocks[1]
+
+        // Edit before both blocks (+5 UTF-16 units)
+        let shiftedAll = LeafspanLiveMarkdownEngine.shiftingRichBlocks(blocks, after: 5, by: 5)
+        #expect(shiftedAll[0].range.location == tableBlock.range.location + 5)
+        #expect(shiftedAll[1].range.location == mermaidBlock.range.location + 5)
+        if case .table(let shiftedTable) = shiftedAll[0].kind {
+            #expect(shiftedTable.range == shiftedAll[0].range)
+        } else {
+            Issue.record("Expected table rich block at index 0")
+        }
+
+        // Edit between table and mermaid (-3 UTF-16 units)
+        let shiftedSecondOnly = LeafspanLiveMarkdownEngine.shiftingRichBlocks(
+            blocks,
+            after: NSMaxRange(tableBlock.range) + 2,
+            by: -3
+        )
+        #expect(shiftedSecondOnly[0].range == tableBlock.range)
+        #expect(shiftedSecondOnly[1].range.location == mermaidBlock.range.location - 3)
+    }
 }

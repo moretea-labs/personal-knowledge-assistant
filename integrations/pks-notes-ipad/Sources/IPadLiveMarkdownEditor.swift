@@ -9,7 +9,7 @@ final class LiveMarkdownUITextView: UITextView {
     var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
     var isScribbleWriting = false
 
-    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) -> NSRange {
+    func replaceTextPreservingUndo(_ newText: String) {
         let current = text ?? ""
         let oldNS = current as NSString
         let newNS = newText as NSString
@@ -17,34 +17,45 @@ final class LiveMarkdownUITextView: UITextView {
         let newLen = newNS.length
         if oldLen == 0 {
             text = newText
-        } else {
-            var prefix = 0
-            let minLen = min(oldLen, newLen)
-            while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-                prefix += 1
-            }
-            var suffix = 0
-            while suffix < (minLen - prefix) &&
-                oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-                suffix += 1
-            }
-            let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-            let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-            if let start = position(from: beginningOfDocument, offset: replaceRange.location),
-               let end = position(from: start, offset: replaceRange.length),
-               let uiRange = textRange(from: start, to: end) {
-                // Preserves native UITextView UndoManager stack instead of clearing it via `.text = ...`
-                replace(uiRange, withText: replacement)
-            } else {
-                text = newText
-            }
+            return
         }
+        var prefix = 0
+        let minLen = min(oldLen, newLen)
+        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < (minLen - prefix) &&
+            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
+            suffix += 1
+        }
+        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
+        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
+        if let start = position(from: beginningOfDocument, offset: replaceRange.location),
+           let end = position(from: start, offset: replaceRange.length),
+           let uiRange = textRange(from: start, to: end) {
+            replace(uiRange, withText: replacement)
+        } else {
+            text = newText
+        }
+    }
+
+    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) -> NSRange {
+        replaceTextPreservingUndo(newText)
         let maxLen = ((text ?? "") as NSString).length
         let clampedLoc = min(max(0, selection.location), maxLen)
         let clampedLen = min(max(0, selection.length), maxLen - clampedLoc)
         let finalRange = NSRange(location: clampedLoc, length: clampedLen)
         selectedRange = finalRange
         return finalRange
+    }
+
+    func applyNoteSwitchText(_ newText: String) -> NSRange {
+        text = newText
+        undoManager?.removeAllActions()
+        let zero = NSRange(location: 0, length: 0)
+        selectedRange = zero
+        return zero
     }
 
     func handleCheckboxTap(at point: CGPoint) -> Bool {
@@ -63,30 +74,7 @@ final class LiveMarkdownUITextView: UITextView {
               let toggled = LeafspanLiveMarkdownEngine.togglingCheckbox(in: text, atUTF16Index: charIndex) else {
             return false
         }
-        let oldNS = text as NSString
-        let newNS = toggled.text as NSString
-        let oldLen = oldNS.length
-        let newLen = newNS.length
-        var prefix = 0
-        let minLen = min(oldLen, newLen)
-        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < (minLen - prefix) &&
-            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-            suffix += 1
-        }
-        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-        if let start = position(from: beginningOfDocument, offset: replaceRange.location),
-           let end = position(from: start, offset: replaceRange.length),
-           let uiRange = textRange(from: start, to: end) {
-            // Preserves native UITextView UndoManager stack instead of clearing it via `.text = ...`
-            replace(uiRange, withText: replacement)
-        } else {
-            text = toggled.text
-        }
+        replaceTextPreservingUndo(toggled.text)
         onCheckboxToggled?(toggled)
         return true
     }
@@ -110,6 +98,8 @@ struct IPadLiveMarkdownEditor: View {
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
+    @State private var lastSplicedTextHash: Int = 0
+    @State private var lastSplicedTextLength: Int = -1
     @State private var editingBlockIDs: Set<String> = []
     @State private var editingTable: LeafspanLiveMarkdownTable?
 
@@ -117,12 +107,35 @@ struct IPadLiveMarkdownEditor: View {
         LeafspanLiveMarkdownEngine.extractFrontmatter(in: text)
     }
 
+    private func mightContainRichBlock(_ value: String) -> Bool {
+        value.contains("![") || value.contains("$$") || value.contains("```") || value.contains("~~~") || value.contains("|")
+    }
+
     private func refreshRichBlocks() {
-        guard text.contains("![") || text.contains("$$") || text.contains("```") || text.contains("~~~") || text.contains("|") else {
+        guard mightContainRichBlock(text) else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             return
         }
         cachedRichBlocks = LeafspanLiveMarkdownEngine.parse(text).richBlocks
+    }
+
+    private func spliceSegment(_ range: NSRange, with replacement: String) {
+        let ns = text as NSString
+        guard range.location >= 0, NSMaxRange(range) <= ns.length else { return }
+        let updated = ns.replacingCharacters(in: range, with: replacement)
+        guard updated != text else { return }
+        let delta = (replacement as NSString).length - range.length
+        cachedRichBlocks = LeafspanLiveMarkdownEngine.shiftingRichBlocks(
+            cachedRichBlocks,
+            after: NSMaxRange(range),
+            by: delta
+        )
+        lastSplicedTextHash = updated.hashValue
+        lastSplicedTextLength = (updated as NSString).length
+        text = updated
+        if mightContainRichBlock(replacement) {
+            refreshRichBlocks()
+        }
     }
 
     private var segments: [LeafspanLiveDocumentSegment] {
@@ -148,7 +161,8 @@ struct IPadLiveMarkdownEditor: View {
                     fontSize: fontSize,
                     lineSpacing: lineSpacing,
                     useSerifFont: useSerifFont,
-                    onOpenLink: onOpenLink
+                    onOpenLink: onOpenLink,
+                    currentNoteURL: currentNoteURL
                 )
             } else {
                 ScrollViewReader { scrollProxy in
@@ -165,9 +179,7 @@ struct IPadLiveMarkdownEditor: View {
                                     text: Binding(
                                         get: { slice },
                                         set: { newSlice in
-                                            let ns = text as NSString
-                                            guard range.location >= 0, NSMaxRange(range) <= ns.length else { return }
-                                            text = ns.replacingCharacters(in: range, with: newSlice)
+                                            spliceSegment(range, with: newSlice)
                                         }
                                     ),
                                     selectionBox: $selectionBox,
@@ -180,7 +192,8 @@ struct IPadLiveMarkdownEditor: View {
                                     onOpenLink: onOpenLink,
                                     isScrollEnabled: false,
                                     segmentOffset: range.location,
-                                    fullDocumentText: text
+                                    fullDocumentText: text,
+                                    currentNoteURL: currentNoteURL
                                 )
                             case .rich(let block):
                                 let ns = text as NSString
@@ -294,8 +307,13 @@ struct IPadLiveMarkdownEditor: View {
             refreshRichBlocks()
             applyPendingHeadingScrollIfNeeded()
         }
-        .onChange(of: text) { _, _ in
-            refreshRichBlocks()
+        .onChange(of: text) { _, newValue in
+            let len = (newValue as NSString).length
+            if newValue.hashValue == lastSplicedTextHash && len == lastSplicedTextLength {
+                lastSplicedTextLength = -1
+            } else {
+                refreshRichBlocks()
+            }
         }
         .onChange(of: currentNoteURL) { _, _ in
             editingBlockIDs.removeAll()
@@ -381,6 +399,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var isScrollEnabled: Bool = true
     var segmentOffset: Int = 0
     var fullDocumentText: String? = nil
+    var currentNoteURL: URL? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -427,6 +446,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         textView.text = text
+        context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.restyle(textView)
         return textView
     }
@@ -435,24 +455,33 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         context.coordinator.parent = self
         textView.tintColor = UIColor(theme.accent)
 
-        if textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text {
-            let maxLen = (text as NSString).length
-            let chosen: NSRange
-            if selectionBox != nil {
-                let globalDoc = fullDocumentText ?? text
-                let globalRange = IPadMarkdownSnippetHelper.nsRange(in: globalDoc, selectionBox: selectionBox)
-                let localLoc = globalRange.location - segmentOffset
-                if localLoc >= 0 && localLoc <= maxLen {
-                    let safeLen = min(max(0, globalRange.length), maxLen - localLoc)
-                    chosen = NSRange(location: localLoc, length: safeLen)
+        let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
+        if noteChanged {
+            context.coordinator.lastNoteURL = currentNoteURL
+        }
+        if textView.markedTextRange == nil && !textView.isScribbleWriting && (noteChanged || textView.text != text) {
+            context.coordinator.isProgrammaticUpdate = true
+            let finalRange: NSRange
+            if noteChanged {
+                finalRange = textView.applyNoteSwitchText(text)
+            } else {
+                let maxLen = (text as NSString).length
+                let chosen: NSRange
+                if selectionBox != nil {
+                    let globalDoc = fullDocumentText ?? text
+                    let globalRange = IPadMarkdownSnippetHelper.nsRange(in: globalDoc, selectionBox: selectionBox)
+                    let localLoc = globalRange.location - segmentOffset
+                    if localLoc >= 0 && localLoc <= maxLen {
+                        let safeLen = min(max(0, globalRange.length), maxLen - localLoc)
+                        chosen = NSRange(location: localLoc, length: safeLen)
+                    } else {
+                        chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
+                    }
                 } else {
                     chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
                 }
-            } else {
-                chosen = NSRange(location: min(textView.selectedRange.location, maxLen), length: 0)
+                finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
             }
-            context.coordinator.isProgrammaticUpdate = true
-            let finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
             let globalFinal = NSRange(location: finalRange.location + segmentOffset, length: finalRange.length)
@@ -489,6 +518,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
         var parent: IPadLiveMarkdownUITextViewRepresentable
+        var lastNoteURL: URL?
         var isProgrammaticUpdate = false
         private var isRestyling = false
         private var lastThemeSignature: String = ""
@@ -565,29 +595,7 @@ private struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let current = tv.text ?? ""
             if let continued = MarkdownSmartEditing.continueLineOnReturn(in: current, selection: range) {
                 isProgrammaticUpdate = true
-                let oldNS = current as NSString
-                let newNS = continued.text as NSString
-                let oldLen = oldNS.length
-                let newLen = newNS.length
-                var prefix = 0
-                let minLen = min(oldLen, newLen)
-                while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-                    prefix += 1
-                }
-                var suffix = 0
-                while suffix < (minLen - prefix) &&
-                    oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-                    suffix += 1
-                }
-                let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-                let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-                if let start = tv.position(from: tv.beginningOfDocument, offset: replaceRange.location),
-                   let end = tv.position(from: start, offset: replaceRange.length),
-                   let uiRange = tv.textRange(from: start, to: end) {
-                    tv.replace(uiRange, withText: replacement)
-                } else {
-                    tv.text = continued.text
-                }
+                tv.replaceTextPreservingUndo(continued.text)
                 let maxLen = ((tv.text ?? "") as NSString).length
                 let safeLoc = min(continued.selection.location, maxLen)
                 let nextRange = NSRange(location: safeLoc, length: 0)

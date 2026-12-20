@@ -75,18 +75,7 @@ struct LiveMarkdownTextEditor: View {
     }
 
     private func shiftRichBlocks(_ blocks: [LeafspanLiveRichBlock], after editEnd: Int, by delta: Int) -> [LeafspanLiveRichBlock] {
-        guard delta != 0 else { return blocks }
-        return blocks.map { block in
-            guard block.range.location >= editEnd else { return block }
-            let shiftedRange = NSRange(location: max(0, block.range.location + delta), length: block.range.length)
-            let shiftedKind: LeafspanLiveRichBlockKind
-            if case .table(let table) = block.kind {
-                shiftedKind = .table(LeafspanLiveMarkdownTable(range: shiftedRange, headers: table.headers, alignments: table.alignments, rows: table.rows))
-            } else {
-                shiftedKind = block.kind
-            }
-            return LeafspanLiveRichBlock(id: block.id, range: shiftedRange, kind: shiftedKind)
-        }
+        LeafspanLiveMarkdownEngine.shiftingRichBlocks(blocks, after: editEnd, by: delta)
     }
 
     private func spliceSegment(_ range: NSRange, with replacement: String) {
@@ -103,8 +92,8 @@ struct LiveMarkdownTextEditor: View {
         lastSplicedTextHash = updated.hashValue
         lastSplicedTextLength = (updated as NSString).length
         text = updated
-        if updated.hasPrefix("---") {
-            let nextFM = LeafspanLiveMarkdownEngine.extractFrontmatter(in: updated)
+        if updated.hasPrefix("---") || cachedFrontmatter != nil {
+            let nextFM = updated.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updated) : nil
             if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
         }
         if mightContainRichBlock(replacement) || replacement.contains("]:") {
@@ -155,6 +144,7 @@ struct LiveMarkdownTextEditor: View {
                     text: $text, requestedFocusRange: $requestedFocusRange,
                     requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
+                    currentNoteURL: currentNoteURL,
                     onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView, onResolveDroppedFileURLs: onResolveDroppedFileURLs
                 )
             } else {
@@ -266,7 +256,7 @@ struct LiveMarkdownTextEditor: View {
                         ),
                         theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                         externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
-                        hasFollowingRichBlock: hasFollowingRichBlock,
+                        hasFollowingRichBlock: hasFollowingRichBlock, currentNoteURL: currentNoteURL,
                         onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                     )
                 case .rich(let block):
@@ -321,6 +311,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     let externalReferenceDefinitions: [String: String]
     var pendingFocus: LiveMarkdownSegmentFocus? = nil
     var hasFollowingRichBlock: Bool = false
+    var currentNoteURL: URL? = nil
     let onOpenLink: ((URL) -> Bool)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
     var onFocusDidBegin: (() -> Void)? = nil
@@ -353,11 +344,13 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.restyleIfNeeded(textView, isFocusedOverride: focused)
+            coordinator?.revalidateTrailingBlankHeightIfNeeded(textView)
             if focused { coordinator?.parent.onFocusDidBegin?() }
         }
 
         textView.string = text
         context.coordinator.textView = textView
+        context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.applyInitialStyling(textView)
         if let pendingFocus {
             context.coordinator.applyPendingFocusIfNeeded(pendingFocus, in: textView)
@@ -371,11 +364,20 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         textView.isChineseLocale = isChinese
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
 
-        if !textView.hasMarkedText() && textView.string != text {
-            let savedSelection = textView.selectedRange()
+        let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
+        if noteChanged {
+            context.coordinator.lastNoteURL = currentNoteURL
+        }
+        if !textView.hasMarkedText() && (noteChanged || textView.string != text) {
             context.coordinator.isProgrammaticUpdate = true
-            textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
+            if noteChanged {
+                textView.applyNoteSwitchText(text)
+            } else {
+                let savedSelection = textView.selectedRange()
+                textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
+            }
             context.coordinator.isProgrammaticUpdate = false
+            context.coordinator.lastMeasuredTextLength = -1
             context.coordinator.restyle(textView)
             textView.invalidateIntrinsicContentSize()
         } else if !textView.hasMarkedText() {
@@ -419,6 +421,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: LiveMarkdownInlineNSTextViewRepresentable
         weak var textView: LiveMarkdownNSTextView?
+        var lastNoteURL: URL?
         var isProgrammaticUpdate = false
         var lastMeasuredWidth: CGFloat = -1
         var lastMeasuredTextHash: Int = 0
@@ -511,11 +514,11 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             }
         }
 
-        private func revalidateTrailingBlankHeightIfNeeded(_ tv: LiveMarkdownNSTextView) {
+        func revalidateTrailingBlankHeightIfNeeded(_ tv: LiveMarkdownNSTextView) {
             guard parent.hasFollowingRichBlock else { return }
             let caretInTrailingBlank = tv.isCaretInTrailingSeparatorBlankLines
             if caretInTrailingBlank != lastMeasuredCaretInTrailingBlank {
-                lastMeasuredCaretInTrailingBlank = caretInTrailingBlank
+                lastMeasuredTextLength = -1
                 tv.invalidateIntrinsicContentSize()
             }
         }
@@ -628,6 +631,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     let fontSize: CGFloat
     let lineSpacing: CGFloat
     let isChinese: Bool
+    var currentNoteURL: URL? = nil
     let onOpenLink: ((URL) -> Bool)?
     let onConfigureTextView: ((NSTextView, NSScrollView) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
@@ -674,6 +678,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         scrollView.documentView = textView
 
         context.coordinator.textView = textView
+        context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.applyInitialStyling(textView)
         onConfigureTextView?(textView, scrollView)
         return scrollView
@@ -686,10 +691,18 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.isChineseLocale = isChinese
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
 
-        if !textView.hasMarkedText() && textView.string != text {
-            let savedSelection = textView.selectedRange()
+        let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
+        if noteChanged {
+            context.coordinator.lastNoteURL = currentNoteURL
+        }
+        if !textView.hasMarkedText() && (noteChanged || textView.string != text) {
             context.coordinator.isProgrammaticUpdate = true
-            textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
+            if noteChanged {
+                textView.applyNoteSwitchText(text)
+            } else {
+                let savedSelection = textView.selectedRange()
+                textView.applyExternalTextPreservingUndo(text, selection: savedSelection)
+            }
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
         } else if !textView.hasMarkedText() {
@@ -715,6 +728,7 @@ private struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: LiveMarkdownNSTextViewRepresentable
         weak var textView: LiveMarkdownNSTextView?
+        var lastNoteURL: URL?
         var isProgrammaticUpdate = false
         private var lastThemeSignature: String = ""
         private var lastStyledTextHash: Int = 0

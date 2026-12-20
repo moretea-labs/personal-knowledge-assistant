@@ -641,6 +641,12 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
     }
 
+    func applyNoteSwitchText(_ newText: String) {
+        string = newText
+        undoManager?.removeAllActions()
+        setSelectedRange(NSRange(location: 0, length: 0))
+    }
+
     private func applyProgrammaticEdit(_ result: MarkdownEditResult) {
         let oldNS = string as NSString
         let newNS = result.text as NSString

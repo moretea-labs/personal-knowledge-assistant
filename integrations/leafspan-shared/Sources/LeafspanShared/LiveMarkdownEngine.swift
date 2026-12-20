@@ -848,5 +848,33 @@ public extension LeafspanLiveMarkdownEngine {
         }
         return next
     }
+
+    /// Shifts UTF-16 ranges of rich blocks positioned at or after `editEnd` by `delta`
+    /// so segmented editors keep block ranges synchronized without a stale intermediate frame.
+    static func shiftingRichBlocks(
+        _ blocks: [LeafspanLiveRichBlock],
+        after editEnd: Int,
+        by delta: Int
+    ) -> [LeafspanLiveRichBlock] {
+        guard delta != 0 else { return blocks }
+        return blocks.map { block in
+            guard block.range.location >= editEnd else { return block }
+            let shiftedRange = NSRange(location: max(0, block.range.location + delta), length: block.range.length)
+            let shiftedKind: LeafspanLiveRichBlockKind
+            if case .table(let table) = block.kind {
+                shiftedKind = .table(
+                    LeafspanLiveMarkdownTable(
+                        range: shiftedRange,
+                        headers: table.headers,
+                        alignments: table.alignments,
+                        rows: table.rows
+                    )
+                )
+            } else {
+                shiftedKind = block.kind
+            }
+            return LeafspanLiveRichBlock(id: block.id, range: shiftedRange, kind: shiftedKind)
+        }
+    }
 }
 
