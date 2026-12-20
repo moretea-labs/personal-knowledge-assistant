@@ -140,6 +140,23 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         }
     }
 
+    static func taskCheckboxRect(
+        glyphRect: CGRect,
+        firstLineRect: CGRect,
+        origin: CGPoint,
+        textLineHeight: CGFloat? = nil
+    ) -> CGRect {
+        let side: CGFloat = 15.0
+        let visibleHeight = textLineHeight.map { min(firstLineRect.height, max(side, $0)) } ?? firstLineRect.height
+        let centerY = origin.y + firstLineRect.minY + visibleHeight / 2
+        return CGRect(
+            x: origin.x + glyphRect.minX + max(0, (glyphRect.width - side) / 2),
+            y: centerY - side / 2,
+            width: side,
+            height: side
+        )
+    }
+
     private func drawTaskCheckboxes(
         in charRange: NSRange,
         storage: NSTextStorage,
@@ -154,16 +171,26 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                   let container = self.textContainer(forGlyphAt: glyphRange.location, effectiveRange: nil) else {
                 return
             }
-            var rect = self.boundingRect(forGlyphRange: glyphRange, in: container)
-            rect.origin.x += origin.x
-            rect.origin.y += origin.y
-
-            let side: CGFloat = 15.0
-            let boxRect = CGRect(
-                x: rect.minX + max(0, (rect.width - side) / 2),
-                y: rect.midY - side / 2,
-                width: side,
-                height: side
+            let glyphRect = self.boundingRect(forGlyphRange: glyphRange, in: container)
+            let firstLineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            let ns = storage.string as NSString
+            var sampleIndex = min(NSMaxRange(attrRange), max(0, storage.length - 1))
+            while sampleIndex + 1 < storage.length {
+                let ch = ns.character(at: sampleIndex)
+                if ch == 32 || ch == 9 {
+                    sampleIndex += 1
+                } else {
+                    break
+                }
+            }
+            let textLineHeight = sampleIndex < storage.length
+                ? (storage.attribute(.font, at: sampleIndex, effectiveRange: nil) as? UIFont)?.lineHeight
+                : nil
+            let boxRect = Self.taskCheckboxRect(
+                glyphRect: glyphRect,
+                firstLineRect: firstLineRect,
+                origin: origin,
+                textLineHeight: textLineHeight
             )
             let rounded = UIBezierPath(roundedRect: boxRect, cornerRadius: 4.0)
 

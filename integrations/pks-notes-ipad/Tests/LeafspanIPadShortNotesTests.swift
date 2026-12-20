@@ -315,5 +315,16 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(dot.midY, 8 + 10 + 11, accuracy: 0.01)
         XCTAssertEqual(dot.midX, 16 + 11, accuracy: 0.01)
         XCTAssertEqual(dot.width, 6, accuracy: 0.01)
+
+        // Task checkbox aligns vertically with body text line height, excluding trailing lineSpacing + paragraphSpacing
+        let checkbox = IPadLiveMarkdownLayoutManager.taskCheckboxRect(
+            glyphRect: CGRect(x: 8, y: 10, width: 21, height: 37),
+            firstLineRect: CGRect(x: 0, y: 10, width: 320, height: 37),
+            origin: CGPoint(x: 16, y: 8),
+            textLineHeight: 22
+        )
+        XCTAssertEqual(checkbox.midY, 8 + 10 + 11, accuracy: 0.01)
+        XCTAssertEqual(checkbox.width, 15, accuracy: 0.01)
+        XCTAssertEqual(checkbox.height, 15, accuracy: 0.01)
     }
 }
