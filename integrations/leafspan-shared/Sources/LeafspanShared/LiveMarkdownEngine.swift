@@ -58,7 +58,7 @@ public enum LeafspanLiveMarkdownEngine {
         while cursor < totalLength {
             let fullLineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
             let content = strippingLineEnding(ns.substring(with: fullLineRange))
-            let lineRange = NSRange(location: fullLineRange.location, length: (content as NSString).length)
+            let lineRange = NSRange(location: fullLineRange.location, length: content.utf16.count)
 
             if fullLineRange.location < frontmatterEnd {
                 state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .frontmatter, syntaxPrefixRange: nil, inlineSpans: []))
@@ -121,6 +121,8 @@ public enum LeafspanLiveMarkdownEngine {
         var inMathBlock = false
         var mathBlockOrigin = 0
         var mathBlockBody: [String] = []
+        var didScanClosingMathDelimiter = false
+        var lastClosingMathDelimiterStart: Int? = nil
     }
 
     private static func handleCodeFenceStep(
@@ -173,10 +175,18 @@ public enum LeafspanLiveMarkdownEngine {
         fullLineRange: NSRange,
         state: inout ParseState
     ) -> Bool {
+        if !state.inMathBlock && !content.contains("$$") {
+            return false
+        }
         let trimmed = content.trimmingCharacters(in: .whitespaces)
         if trimmed == "$$" {
             if !state.inMathBlock {
-                if hasClosingMathDelimiter(in: ns, startingAt: NSMaxRange(fullLineRange)) {
+                let nextStart = NSMaxRange(fullLineRange)
+                if !state.didScanClosingMathDelimiter {
+                    state.didScanClosingMathDelimiter = true
+                    state.lastClosingMathDelimiterStart = lastClosingMathDelimiterStart(in: ns, startingAt: nextStart)
+                }
+                if let lastStart = state.lastClosingMathDelimiterStart, nextStart <= lastStart {
                     state.inMathBlock = true
                     state.mathBlockOrigin = lineRange.location
                     state.mathBlockBody.removeAll(keepingCapacity: true)
@@ -279,117 +289,78 @@ public enum LeafspanLiveMarkdownEngine {
     }
 
     private static func classifyLine(_ content: String, lineOrigin: Int) -> LineClassification {
-        let leadingSpaces = content.prefix { $0 == " " || $0 == "\t" }
-        let indentUTF16 = (String(leadingSpaces) as NSString).length
-        let trimmed = String(content.dropFirst(leadingSpaces.count))
-
-        // Horizontal rule: ---, ***, ___ (3+ matching chars, optional spaces)
-        if isHorizontalRule(trimmed) {
-            return LineClassification(
-                kind: .horizontalRule,
-                syntaxPrefixRange: NSRange(location: lineOrigin, length: (content as NSString).length),
-                inlineStartOffset: (content as NSString).length
-            )
+        let contentLen = content.utf16.count
+        var indentUTF16 = 0
+        var idx = content.startIndex
+        while idx < content.endIndex {
+            let ch = content[idx]
+            if ch == " " || ch == "\t" {
+                indentUTF16 += 1
+                idx = content.index(after: idx)
+            } else {
+                break
+            }
+        }
+        let trimmed = (idx == content.startIndex) ? content : String(content[idx...])
+        guard let firstChar = trimmed.first else {
+            return LineClassification(kind: .paragraph, syntaxPrefixRange: nil, inlineStartOffset: 0)
         }
 
-        // ATX Heading: # .. ###### followed by space
-        if indentUTF16 <= 3 {
+        if (firstChar == "-" || firstChar == "*" || firstChar == "_"), isHorizontalRule(trimmed) {
+            return LineClassification(kind: .horizontalRule, syntaxPrefixRange: NSRange(location: lineOrigin, length: contentLen), inlineStartOffset: contentLen)
+        }
+        if indentUTF16 <= 3, firstChar == "#" {
             let hashes = trimmed.prefix { $0 == "#" }
-            if (1...6).contains(hashes.count), trimmed.dropFirst(hashes.count).first == " " {
-                let prefixLen = indentUTF16 + hashes.count + 1
-                return LineClassification(
-                    kind: .heading(level: hashes.count),
-                    syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: hashes.count + 1),
-                    inlineStartOffset: prefixLen
-                )
+            if (1...6).contains(hashes.count), let sep = trimmed.dropFirst(hashes.count).first, sep == " " || sep == "\t" {
+                return LineClassification(kind: .heading(level: hashes.count), syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: hashes.count + 1), inlineStartOffset: indentUTF16 + hashes.count + 1)
             }
         }
+        if firstChar == "-" || firstChar == "*" || firstChar == "+" || (firstChar.isASCII && firstChar.isNumber),
+           let listHit = classifyListLine(trimmed, contentLen: contentLen, lineOrigin: lineOrigin, indentUTF16: indentUTF16) {
+            return listHit
+        }
+        if firstChar == ">" {
+            let prefixLen = blockquotePrefixUTF16Length(in: trimmed)
+            let nsTrimmed = trimmed as NSString
+            if prefixLen < nsTrimmed.length, let callout = parseCalloutKind(from: nsTrimmed.substring(from: prefixLen)) {
+                return LineClassification(kind: .calloutHeader(kind: callout.kind), syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen), inlineStartOffset: indentUTF16 + prefixLen + callout.tagUTF16Length)
+            }
+            return LineClassification(kind: .blockquote, syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen), inlineStartOffset: indentUTF16 + prefixLen)
+        }
+        if indentUTF16 <= 3, firstChar == "[" {
+            let fullRange = NSRange(location: 0, length: contentLen)
+            if trimmed.hasPrefix("[^"), let fnMatch = Self.footnoteDefinitionRegex?.firstMatch(in: content, range: fullRange) {
+                return LineClassification(kind: .footnoteDefinition, syntaxPrefixRange: NSRange(location: lineOrigin + fnMatch.range.location, length: fnMatch.range.length), inlineStartOffset: NSMaxRange(fnMatch.range))
+            }
+            if trimmed.contains("]:"), Self.referenceDefinitionRegex?.firstMatch(in: content, range: fullRange) != nil {
+                return LineClassification(kind: .referenceDefinition, syntaxPrefixRange: NSRange(location: lineOrigin, length: contentLen), inlineStartOffset: contentLen)
+            }
+        }
+        return LineClassification(kind: .paragraph, syntaxPrefixRange: nil, inlineStartOffset: 0)
+    }
 
-        // Task list: - [ ] , * [x] , + [X] (also matches empty task `- [ ]`)
-        if trimmed.count >= 5, let marker = trimmed.first, marker == "-" || marker == "*" || marker == "+" {
-            let afterMarker = trimmed.dropFirst()
-            let isUnchecked = afterMarker == " [ ]" || afterMarker.hasPrefix(" [ ] ")
-            let isChecked = afterMarker == " [x]" || afterMarker == " [X]" || afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ")
+    private static func classifyListLine(_ trimmed: String, contentLen: Int, lineOrigin: Int, indentUTF16: Int) -> LineClassification? {
+        if let marker = trimmed.first, marker == "-" || marker == "*" || marker == "+",
+           let sep = trimmed.dropFirst().first, sep == " " || sep == "\t" {
+            let afterSep = trimmed.dropFirst(2)
+            let isUnchecked = afterSep == "[ ]" || afterSep.hasPrefix("[ ] ") || afterSep.hasPrefix("[ ]\t")
+            let isChecked = afterSep == "[x]" || afterSep == "[X]" || afterSep.hasPrefix("[x] ") || afterSep.hasPrefix("[X] ") || afterSep.hasPrefix("[x]\t") || afterSep.hasPrefix("[X]\t")
             if isUnchecked || isChecked {
-                let checkboxRange = NSRange(location: lineOrigin + indentUTF16 + 2, length: 3) // `[ ]` or `[x]`
-                let prefixRange = NSRange(location: lineOrigin + indentUTF16, length: 2) // `- `
-                let inlineStart = min((content as NSString).length, indentUTF16 + 6)
-                return LineClassification(
-                    kind: .taskItem(checked: isChecked, checkboxRange: checkboxRange),
-                    syntaxPrefixRange: prefixRange,
-                    inlineStartOffset: inlineStart
-                )
+                let checkboxRange = NSRange(location: lineOrigin + indentUTF16 + 2, length: 3)
+                return LineClassification(kind: .taskItem(checked: isChecked, checkboxRange: checkboxRange), syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: 2), inlineStartOffset: min(contentLen, indentUTF16 + 6))
             }
+            return LineClassification(kind: .bulletList, syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: 2), inlineStartOffset: indentUTF16 + 2)
         }
-
-        // Bullet list: - , * , +
-        if trimmed.count >= 2, let marker = trimmed.first, marker == "-" || marker == "*" || marker == "+" {
-            if trimmed.dropFirst().first == " " {
-                return LineClassification(
-                    kind: .bulletList,
-                    syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: 2),
-                    inlineStartOffset: indentUTF16 + 2
-                )
-            }
-        }
-
-        // Ordered list: 1. , 12) (ASCII digits only for CommonMark + UTF-16 safety)
         let digits = trimmed.prefix { $0.isASCII && $0.isNumber }
         if !digits.isEmpty, digits.count <= 9 {
             let afterDigits = trimmed.dropFirst(digits.count)
-            if let punct = afterDigits.first, punct == "." || punct == ")", afterDigits.dropFirst().first == " " {
+            if let punct = afterDigits.first, punct == "." || punct == ")",
+               let sep = afterDigits.dropFirst().first, sep == " " || sep == "\t" {
                 let len = digits.count + 2
-                return LineClassification(
-                    kind: .orderedList,
-                    syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: len),
-                    inlineStartOffset: indentUTF16 + len
-                )
+                return LineClassification(kind: .orderedList, syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: len), inlineStartOffset: indentUTF16 + len)
             }
         }
-
-        // Blockquote or GFM Callout: > [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION]
-        if trimmed.hasPrefix(">") {
-            let prefixLen = blockquotePrefixUTF16Length(in: trimmed)
-            let nsTrimmed = trimmed as NSString
-            if prefixLen < nsTrimmed.length,
-               let callout = parseCalloutKind(from: nsTrimmed.substring(from: prefixLen)) {
-                return LineClassification(
-                    kind: .calloutHeader(kind: callout.kind),
-                    syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen),
-                    inlineStartOffset: indentUTF16 + prefixLen + callout.tagUTF16Length
-                )
-            }
-            return LineClassification(
-                kind: .blockquote,
-                syntaxPrefixRange: NSRange(location: lineOrigin + indentUTF16, length: prefixLen),
-                inlineStartOffset: indentUTF16 + prefixLen
-            )
-        }
-
-        // Footnote definition: [^id]: explanation text
-        if indentUTF16 <= 3,
-           let fnMatch = Self.footnoteDefinitionRegex?.firstMatch(in: content, range: NSRange(location: 0, length: (content as NSString).length)) {
-            let prefixRange = NSRange(location: lineOrigin + fnMatch.range.location, length: fnMatch.range.length)
-            return LineClassification(
-                kind: .footnoteDefinition,
-                syntaxPrefixRange: prefixRange,
-                inlineStartOffset: NSMaxRange(fnMatch.range)
-            )
-        }
-
-        // Reference link definition: [id]: https:example.com
-        if indentUTF16 <= 3,
-           let defRegex = Self.referenceDefinitionRegex,
-           defRegex.firstMatch(in: content, range: NSRange(location: 0, length: (content as NSString).length)) != nil {
-            let fullLen = (content as NSString).length
-            return LineClassification(
-                kind: .referenceDefinition,
-                syntaxPrefixRange: NSRange(location: lineOrigin, length: fullLen),
-                inlineStartOffset: fullLen
-            )
-        }
-
-        return LineClassification(kind: .paragraph, syntaxPrefixRange: nil, inlineStartOffset: 0)
+        return nil
     }
 
     private static func blockquotePrefixUTF16Length(in trimmed: String) -> Int {
@@ -469,17 +440,18 @@ public enum LeafspanLiveMarkdownEngine {
         return CodeFenceInfo(char: first, count: fence.count, language: langToken, infoIsEmpty: rest.isEmpty)
     }
 
-    private static func hasClosingMathDelimiter(in ns: NSString, startingAt start: Int) -> Bool {
+    private static func lastClosingMathDelimiterStart(in ns: NSString, startingAt start: Int) -> Int? {
         var cursor = start
+        var lastFound: Int?
         while cursor < ns.length {
             let lr = ns.lineRange(for: NSRange(location: cursor, length: 0))
             let raw = strippingLineEnding(ns.substring(with: lr))
             if raw.trimmingCharacters(in: .whitespaces) == "$$" {
-                return true
+                lastFound = lr.location
             }
             cursor = NSMaxRange(lr)
         }
-        return false
+        return lastFound
     }
 
     private struct PipeTableMatch {
@@ -662,10 +634,14 @@ public enum LeafspanLiveMarkdownEngine {
     }
 
     private static func isHorizontalRule(_ trimmed: String) -> Bool {
-        let noSpaces = trimmed.filter { $0 != " " && $0 != "\t" }
-        guard noSpaces.count >= 3, let first = noSpaces.first else { return false }
-        guard first == "-" || first == "*" || first == "_" else { return false }
-        return noSpaces.allSatisfy { $0 == first }
+        guard let first = trimmed.first, first == "-" || first == "*" || first == "_" else { return false }
+        var count = 0
+        for ch in trimmed {
+            if ch == " " || ch == "\t" { continue }
+            guard ch == first else { return false }
+            count += 1
+        }
+        return count >= 3
     }
 
     /// Extracts document-wide Markdown reference link definitions (`[id]: url`)

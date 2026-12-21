@@ -51,6 +51,57 @@ public enum MarkdownSmartEditing {
         )
     }
 
+    /// Smart `Backspace` at the end of an empty list, task, ordered list, or blockquote
+    /// prefix (`- `, `+ `, `* `, `1. `, `1) `, `- [ ] `, `> `).
+    /// - When indented, outdents the empty item by one level.
+    /// - At top level, removes the entire prefix cleanly in one keystroke (and renumbers
+    ///   contiguous sibling ordered items if an ordered item was removed).
+    public static func handleBackspaceAtEmptyPrefix(
+        in text: String,
+        selection: NSRange,
+        indentUnit: String = "  "
+    ) -> MarkdownEditResult? {
+        guard selection.length == 0 else { return nil }
+        let ns = text as NSString
+        let location = min(max(0, selection.location), ns.length)
+        let lineRange = ns.lineRange(for: NSRange(location: location, length: 0))
+        let rawLine = ns.substring(with: lineRange)
+        let lineContent = strippingTrailingLineEnding(rawLine)
+        let contentEnd = lineRange.location + (lineContent as NSString).length
+        guard location == contentEnd else { return nil }
+
+        guard let marker = parseContinuableLine(lineContent) else { return nil }
+        let bodyAfterPrefix = (lineContent as NSString).substring(from: marker.prefixUTF16Length)
+        guard bodyAfterPrefix.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+
+        let indent = leadingWhitespace(of: lineContent)
+        if !indent.isEmpty {
+            let reducedIndent: String
+            if indent.hasSuffix("\t") {
+                reducedIndent = String(indent.dropLast())
+            } else if indent.hasSuffix(indentUnit) {
+                reducedIndent = String(indent.dropLast(indentUnit.count))
+            } else {
+                reducedIndent = String(indent.dropLast())
+            }
+            let rest = String(lineContent.dropFirst(indent.count))
+            let newLine = reducedIndent + rest
+            let replaceRange = NSRange(location: lineRange.location, length: (lineContent as NSString).length)
+            let updated = ns.replacingCharacters(in: replaceRange, with: newLine)
+            return MarkdownEditResult(
+                text: updated,
+                selection: NSRange(location: lineRange.location + (newLine as NSString).length, length: 0)
+            )
+        }
+
+        let replaceRange = NSRange(location: lineRange.location, length: (lineContent as NSString).length)
+        let updated = ns.replacingCharacters(in: replaceRange, with: "")
+        return MarkdownEditResult(
+            text: updated,
+            selection: NSRange(location: lineRange.location, length: 0)
+        )
+    }
+
     /// Indent (`Tab`) or outdent (`Shift+Tab`) Markdown list/task lines in the
     /// active selection. Returns `nil` when none of the covered lines is a list.
     public static func indentListLines(
@@ -279,7 +330,7 @@ public enum MarkdownSmartEditing {
         guard digitCount > 0, digitCount <= 9 else { return nil }
         let afterDigits = rest.dropFirst(digitCount)
         guard let delim = afterDigits.first, (delim == "." || delim == ")"),
-              afterDigits.dropFirst().hasPrefix(" "),
+              let sep = afterDigits.dropFirst().first, (sep == " " || sep == "\t"),
               let num = Int(rest.prefix(digitCount)) else {
             return nil
         }
@@ -290,25 +341,28 @@ public enum MarkdownSmartEditing {
         let indent = leadingWhitespace(of: line)
         let rest = String(line.dropFirst(indent.count))
 
-        // Task list: - [ ] , * [x] , + [X]
-        if rest.count >= 6 {
-            let marker = rest.first!
-            if marker == "-" || marker == "*" || marker == "+" {
-                let afterMarker = rest.dropFirst()
-                if afterMarker.hasPrefix(" [ ] ") || afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ") {
-                    let prefix = "\(indent)\(marker) [ ] "
+        // Task list: - [ ] , * [x] , + [X] (including empty `- [ ]` without trailing space, or tab separator)
+        if rest.count >= 5, let marker = rest.first, marker == "-" || marker == "*" || marker == "+" {
+            let afterMarker = rest.dropFirst()
+            if let sep = afterMarker.first, sep == " " || sep == "\t" {
+                let afterSep = afterMarker.dropFirst()
+                let hasSpaceAfterBox = afterSep.hasPrefix("[ ] ") || afterSep.hasPrefix("[x] ") || afterSep.hasPrefix("[X] ")
+                    || afterSep.hasPrefix("[ ]\t") || afterSep.hasPrefix("[x]\t") || afterSep.hasPrefix("[X]\t")
+                let isExactEmptyBox = afterSep == "[ ]" || afterSep == "[x]" || afterSep == "[X]"
+                if hasSpaceAfterBox || isExactEmptyBox {
+                    let prefixLen = (indent as NSString).length + (hasSpaceAfterBox ? 6 : 5)
                     return ContinuableMarker(
-                        prefixUTF16Length: (indent as NSString).length + 6,
-                        nextPrefix: prefix,
+                        prefixUTF16Length: prefixLen,
+                        nextPrefix: "\(indent)\(marker) [ ] ",
                         orderedMeta: nil
                     )
                 }
             }
         }
 
-        // Unordered list: - , * , +
-        if rest.hasPrefix("- ") || rest.hasPrefix("* ") || rest.hasPrefix("+ ") {
-            let marker = rest.first!
+        // Unordered list: - , * , + (space or tab separator)
+        if rest.count >= 2, let marker = rest.first, marker == "-" || marker == "*" || marker == "+",
+           let sep = rest.dropFirst().first, sep == " " || sep == "\t" {
             return ContinuableMarker(
                 prefixUTF16Length: (indent as NSString).length + 2,
                 nextPrefix: "\(indent)\(marker) ",
@@ -369,6 +423,12 @@ public enum MarkdownSmartEditing {
             return nil
         }
         let afterMarker = rest.dropFirst()
+        if afterMarker == " [ ]" {
+            return "\(indent)\(marker) [x]"
+        }
+        if afterMarker == " [x]" || afterMarker == " [X]" {
+            return "\(indent)\(marker) [ ]"
+        }
         if afterMarker.hasPrefix(" [ ] ") {
             return "\(indent)\(marker) [x] " + afterMarker.dropFirst(5)
         }

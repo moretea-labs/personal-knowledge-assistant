@@ -21,26 +21,72 @@ enum LiveMarkdownInlineParser {
     private static let italicRegex = try? NSRegularExpression(pattern: #"(?<!\*)\*(?!\*)(?=\S)([^*\n]+?)(?<=\S)\*"#)
     private static let underscoreItalicRegex = try? NSRegularExpression(pattern: #"(?<![_\p{L}\p{N}])_(?!_)(?=\S)([^_\n]+?)(?<=\S)(?<!_)_(?![_\p{L}\p{N}])"#)
 
+    private struct TriggerMask: OptionSet {
+        let rawValue: UInt16
+        static let backslash  = TriggerMask(rawValue: 1 << 0)
+        static let backtick   = TriggerMask(rawValue: 1 << 1)
+        static let bang       = TriggerMask(rawValue: 1 << 2)
+        static let bracket    = TriggerMask(rawValue: 1 << 3)
+        static let lessThan   = TriggerMask(rawValue: 1 << 4)
+        static let dollar     = TriggerMask(rawValue: 1 << 5)
+        static let star       = TriggerMask(rawValue: 1 << 6)
+        static let underscore = TriggerMask(rawValue: 1 << 7)
+        static let tilde      = TriggerMask(rawValue: 1 << 8)
+        static let equals     = TriggerMask(rawValue: 1 << 9)
+    }
+
+    private static func syntaxTriggerMask(in content: String) -> TriggerMask {
+        var mask: TriggerMask = []
+        for byte in content.utf8 {
+            switch byte {
+            case 92: mask.insert(.backslash)
+            case 96: mask.insert(.backtick)
+            case 33: mask.insert(.bang)
+            case 91: mask.insert(.bracket)
+            case 60: mask.insert(.lessThan)
+            case 36: mask.insert(.dollar)
+            case 42: mask.insert(.star)
+            case 95: mask.insert(.underscore)
+            case 126: mask.insert(.tilde)
+            case 61: mask.insert(.equals)
+            default: break
+            }
+        }
+        return mask
+    }
+
     static func parse(
         in content: String,
         lineOrigin: Int,
         prefixLength: Int,
         referenceDefinitions: [String: String] = [:]
     ) -> [LeafspanLiveMarkdownInlineSpan] {
+        let mask = syntaxTriggerMask(in: content)
+        guard !mask.isEmpty else { return [] }
         let ns = content as NSString
         guard ns.length > prefixLength else { return [] }
         let searchRange = NSRange(location: prefixLength, length: ns.length - prefixLength)
-        let escaped = escapedUTF16Indices(in: ns, startOffset: prefixLength)
+        let escaped = mask.contains(.backslash) ? escapedUTF16Indices(in: ns, startOffset: prefixLength) : IndexSet()
         var occupied = IndexSet()
         var codeAndEmbedSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var linkSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var mathSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var emphasisSpans: [LeafspanLiveMarkdownInlineSpan] = []
-        collectInlineCodeAndEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &codeAndEmbedSpans)
-        collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &linkSpans)
-        collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, escaped: escaped, occupied: &occupied, into: &linkSpans)
-        collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &mathSpans)
-        collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, escaped: escaped, occupied: &occupied, into: &emphasisSpans)
+        if mask.contains(.backtick) || mask.contains(.bang) {
+            collectInlineCodeAndEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, mask: mask, escaped: escaped, occupied: &occupied, into: &codeAndEmbedSpans)
+        }
+        if mask.contains(.bracket) {
+            collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &linkSpans)
+        }
+        if mask.contains(.bracket) || mask.contains(.lessThan) {
+            collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, mask: mask, escaped: escaped, occupied: &occupied, into: &linkSpans)
+        }
+        if mask.contains(.dollar) {
+            collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &mathSpans)
+        }
+        if !mask.intersection([.star, .underscore, .tilde, .equals]).isEmpty {
+            collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, mask: mask, escaped: escaped, occupied: &occupied, into: &emphasisSpans)
+        }
         return emphasisSpans + linkSpans + mathSpans + codeAndEmbedSpans
     }
 
@@ -63,10 +109,12 @@ enum LiveMarkdownInlineParser {
         ns: NSString,
         searchRange: NSRange,
         lineOrigin: Int,
+        mask: TriggerMask,
         escaped: IndexSet,
         occupied: inout IndexSet,
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
+        if mask.contains(.backtick) {
         var idx = searchRange.location
         let end = NSMaxRange(searchRange)
         while idx < end {
@@ -111,7 +159,8 @@ enum LiveMarkdownInlineParser {
             }
             idx += 1
         }
-        if let embedRegex = Self.leafnoteEmbedRegex {
+        }
+        if mask.contains(.bang) && mask.contains(.bracket), let embedRegex = Self.leafnoteEmbedRegex {
             for m in embedRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let pathRange = m.range(at: 1)
@@ -137,7 +186,7 @@ enum LiveMarkdownInlineParser {
                 ))
             }
         }
-        if let imageRegex = Self.markdownImageRegex {
+        if mask.contains(.bang) && mask.contains(.bracket), let imageRegex = Self.markdownImageRegex {
             for m in imageRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let alt = m.range(at: 1)
@@ -164,11 +213,12 @@ enum LiveMarkdownInlineParser {
         searchRange: NSRange,
         lineOrigin: Int,
         referenceDefinitions: [String: String],
+        mask: TriggerMask,
         escaped: IndexSet,
         occupied: inout IndexSet,
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
-        if let linkRegex = Self.markdownLinkRegex {
+        if mask.contains(.bracket), let linkRegex = Self.markdownLinkRegex {
             for m in linkRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let label = m.range(at: 1)
@@ -185,7 +235,7 @@ enum LiveMarkdownInlineParser {
                 ))
             }
         }
-        if !referenceDefinitions.isEmpty, let refLinkRegex = Self.markdownReferenceLinkRegex {
+        if mask.contains(.bracket), !referenceDefinitions.isEmpty, let refLinkRegex = Self.markdownReferenceLinkRegex {
             for m in refLinkRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let label = m.range(at: 1)
@@ -205,7 +255,7 @@ enum LiveMarkdownInlineParser {
                 ))
             }
         }
-        if !referenceDefinitions.isEmpty, let shortcutRegex = Self.markdownShortcutRefLinkRegex {
+        if mask.contains(.bracket), !referenceDefinitions.isEmpty, let shortcutRegex = Self.markdownShortcutRefLinkRegex {
             for m in shortcutRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let label = m.range(at: 1)
@@ -223,7 +273,7 @@ enum LiveMarkdownInlineParser {
                 ))
             }
         }
-        if let autolinkRegex = Self.autolinkRegex {
+        if mask.contains(.lessThan), let autolinkRegex = Self.autolinkRegex {
             for m in autolinkRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let urlRange = m.range(at: 1)
@@ -239,7 +289,7 @@ enum LiveMarkdownInlineParser {
                 ))
             }
         }
-        if let wikiRegex = Self.wikiLinkRegex {
+        if mask.contains(.bracket), let wikiRegex = Self.wikiLinkRegex {
             for m in wikiRegex.matches(in: content, range: searchRange) {
                 let full = m.range
                 let targetRange = m.range(at: 1)
@@ -314,20 +364,21 @@ enum LiveMarkdownInlineParser {
         searchRange: NSRange,
         lineOrigin: Int,
         length: Int,
+        mask: TriggerMask,
         escaped: IndexSet,
         occupied: inout IndexSet,
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
-        let rules: [(NSRegularExpression?, Int, (NSRange, NSRange, NSRange) -> LeafspanLiveMarkdownInlineSpan)] = [
-            (Self.boldItalicRegex, 2, { .boldItalic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.boldRegex, 1, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.underscoreBoldRegex, 1, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.strikeRegex, 1, { .strikethrough(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.highlightRegex, 1, { .highlight(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.italicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
-            (Self.underscoreItalicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) })
+        let rules: [(Bool, NSRegularExpression?, Int, (NSRange, NSRange, NSRange) -> LeafspanLiveMarkdownInlineSpan)] = [
+            (mask.contains(.star) || mask.contains(.underscore), Self.boldItalicRegex, 2, { .boldItalic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (mask.contains(.star), Self.boldRegex, 1, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (mask.contains(.underscore), Self.underscoreBoldRegex, 1, { .bold(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (mask.contains(.tilde), Self.strikeRegex, 1, { .strikethrough(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (mask.contains(.equals), Self.highlightRegex, 1, { .highlight(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (mask.contains(.star), Self.italicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) }),
+            (mask.contains(.underscore), Self.underscoreItalicRegex, 1, { .italic(contentRange: $0, leadingSyntax: $1, trailingSyntax: $2) })
         ]
-        for (regex, group, builder) in rules {
+        for (enabled, regex, group, builder) in rules where enabled {
             guard let regex else { continue }
             for m in regex.matches(in: content, range: searchRange) {
                 let full = m.range

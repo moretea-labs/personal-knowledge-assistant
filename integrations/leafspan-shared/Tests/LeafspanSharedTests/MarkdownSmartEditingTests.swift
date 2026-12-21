@@ -135,4 +135,45 @@ struct MarkdownSmartEditingTests {
         )
         #expect(nonURL.text == "Visit plain text today")
     }
+
+    @Test("Plus and minus bullets and empty tasks continue, exit, and backspace cleanly")
+    func plusAndMinusListAndBackspaceBehavior() {
+        let plusContinue = MarkdownSmartEditing.continueLineOnReturn(
+            in: "+ First",
+            selection: NSRange(location: 7, length: 0)
+        )
+        #expect(plusContinue?.text == "+ First\n+ ")
+
+        let plusTaskToggle = MarkdownSmartEditing.toggleTaskCompletion(
+            in: "+ [ ] Task",
+            selection: NSRange(location: 2, length: 0)
+        )
+        #expect(plusTaskToggle?.text == "+ [x] Task")
+
+        let emptyTaskExit = MarkdownSmartEditing.continueLineOnReturn(
+            in: "+ [ ]",
+            selection: NSRange(location: 5, length: 0)
+        )
+        #expect(emptyTaskExit?.text == "")
+
+        let backspaceTop = MarkdownSmartEditing.handleBackspaceAtEmptyPrefix(
+            in: "+ ",
+            selection: NSRange(location: 2, length: 0)
+        )
+        #expect(backspaceTop?.text == "")
+        #expect(backspaceTop?.selection == NSRange(location: 0, length: 0))
+
+        let backspaceNested = MarkdownSmartEditing.handleBackspaceAtEmptyPrefix(
+            in: "  - ",
+            selection: NSRange(location: 4, length: 0)
+        )
+        #expect(backspaceNested?.text == "- ")
+        #expect(backspaceNested?.selection == NSRange(location: 2, length: 0))
+
+        let backspaceNonEmpty = MarkdownSmartEditing.handleBackspaceAtEmptyPrefix(
+            in: "- hello",
+            selection: NSRange(location: 7, length: 0)
+        )
+        #expect(backspaceNonEmpty == nil)
+    }
 }

@@ -10,6 +10,8 @@ public enum LeafspanPerfCategory: String, Sendable, CaseIterable {
     case pdfRender = "pdf_render"
     case pdfPersist = "pdf_persist"
     case searchQuery = "search_query"
+    case markdownLoad = "markdown_load"
+    case markdownRender = "markdown_render"
 }
 
 public struct LeafspanPerfMeasurement<Value>: Sendable where Value: Sendable {

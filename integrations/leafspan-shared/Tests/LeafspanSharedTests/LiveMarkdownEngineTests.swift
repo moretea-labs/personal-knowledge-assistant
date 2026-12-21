@@ -723,4 +723,49 @@ struct LiveMarkdownEngineTests {
         )
         #expect(matched == ["new-math"])
     }
+
+    @Test("Handles many unclosed math delimiters in linear time without emitting stray math blocks")
+    func handlesManyUnclosedMathDelimitersInLinearTime() {
+        var lines: [String] = []
+        lines.reserveCapacity(4_000)
+        for i in 0..<200 {
+            lines.append("$$")
+            lines.append("Line \(i) prose with **bold** text.")
+        }
+        // Append one valid closed block? No — keep all unclosed except the very last line is prose.
+        let md = lines.joined(separator: "\n")
+        let (doc, elapsedMs) = LeafspanPerfSignpost.measure(.workspaceScan) {
+            LeafspanLiveMarkdownEngine.parse(md)
+        }
+        // 200 standalone `$$` lines pair into 100 math blocks without O(n^2) scanning.
+        #expect(doc.richBlocks.count == 100)
+        #expect(elapsedMs < 250.0)
+
+        // Single trailing unclosed delimiter followed by 1,000 prose lines stays fast and emits 0 math blocks.
+        var singleUnclosed = ["$$"]
+        for i in 0..<1_000 { singleUnclosed.append("Plain paragraph \(i)") }
+        let singleDoc = LeafspanLiveMarkdownEngine.parse(singleUnclosed.joined(separator: "\n"))
+        #expect(singleDoc.richBlocks.isEmpty)
+    }
+
+    @Test("Parses 2000 plain-prose Chinese and English lines quickly via inline trigger bitmask")
+    func parsesLargePlainProseDocumentQuickly() {
+        var lines: [String] = []
+        lines.reserveCapacity(2_000)
+        for i in 0..<2_000 {
+            lines.append("第 \(i) 段：这是一段没有任何行内语法标记的普通笔记正文，用于验证快速路径跳过正则匹配。")
+        }
+        let md = lines.joined(separator: "\n")
+        let (doc, elapsedMs) = LeafspanPerfSignpost.measure(.workspaceScan) {
+            LeafspanLiveMarkdownEngine.parse(md)
+        }
+        #expect(doc.lines.count == 2_000)
+        #expect(doc.lines.allSatisfy { $0.inlineSpans.isEmpty })
+        #expect(elapsedMs < 200.0)
+        print(LeafspanPerfSignpost.formatMetricLine(
+            metric: "shared_live_md_2000_plain_lines",
+            milliseconds: elapsedMs,
+            budgetMilliseconds: 200.0
+        ))
+    }
 }

@@ -43,4 +43,23 @@ final class MarkdownMathPreprocessorTests: XCTestCase {
         XCTAssertTrue(out.contains("$100"))
         XCTAssertTrue(out.contains("*E = mc²*"))
     }
+
+    func testUnclosedMathAndCachedRegexPerformance() {
+        var lines: [String] = []
+        for i in 0..<500 {
+            lines.append("Formula \(i): $\\frac{a}{b} + \\sqrt{x}$ and price $19.99")
+        }
+        lines.append("$$")
+        for i in 0..<200 {
+            lines.append("Trailing prose \(i)")
+        }
+        let md = lines.joined(separator: "\n")
+        let (out, elapsedMs) = LeafspanPerfSignpost.measure(.workspaceScan) {
+            LeafspanMarkdownMathPreprocessor.transformForPreview(md)
+        }
+        XCTAssertTrue(out.contains("*(a)/(b) + √(x)*"))
+        XCTAssertTrue(out.contains("$19.99"))
+        XCTAssertFalse(out.contains("```leafspan-math"))
+        XCTAssertLessThan(elapsedMs, 500.0)
+    }
 }

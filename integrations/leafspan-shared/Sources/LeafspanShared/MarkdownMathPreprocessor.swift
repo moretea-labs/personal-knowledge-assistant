@@ -6,14 +6,21 @@ import Foundation
 /// 2. Converts inline `$...$` LaTeX math into crisp Unicode typographic math (skipping
 ///    code fences, inline code spans, escaped `\$`, and currency like `$100`).
 public enum LeafspanMarkdownMathPreprocessor {
+    private static let currencyRegex = try? NSRegularExpression(pattern: #"^\d[\d,.]*(?:\s*(?:to|-|–|~)\s*\d[\d,.]*)?$"#)
+    private static let fracRegex = try? NSRegularExpression(pattern: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#)
+    private static let sqrtRegex = try? NSRegularExpression(pattern: #"\\sqrt\{([^{}]+)\}"#)
+
     public static func transformForPreview(_ markdown: String) -> String {
         guard markdown.contains("$") else { return markdown }
 
         let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var output: [String] = []
+        output.reserveCapacity(lines.count)
         var inCodeFence = false
         var fenceChar: Character = "`"
         var fenceLen = 0
+        var lastMathFenceLine: Int? = nil
+        var didScanMathFence = false
         var i = 0
 
         while i < lines.count {
@@ -63,23 +70,34 @@ public enum LeafspanMarkdownMathPreprocessor {
             // ...
             // $$
             if trimmed == "$$" {
-                var j = i + 1
-                var mathLines: [String] = []
-                var foundClose = false
-                while j < lines.count {
-                    if lines[j].trimmingCharacters(in: .whitespaces) == "$$" {
-                        foundClose = true
-                        break
+                if !didScanMathFence {
+                    didScanMathFence = true
+                    for k in stride(from: lines.count - 1, through: i + 1, by: -1) {
+                        if lines[k].trimmingCharacters(in: .whitespaces) == "$$" {
+                            lastMathFenceLine = k
+                            break
+                        }
                     }
-                    mathLines.append(lines[j])
-                    j += 1
                 }
-                if foundClose {
-                    output.append("```leafspan-math")
-                    output.append(contentsOf: mathLines)
-                    output.append("```")
-                    i = j + 1
-                    continue
+                if let last = lastMathFenceLine, i < last {
+                    var j = i + 1
+                    var mathLines: [String] = []
+                    var foundClose = false
+                    while j <= last {
+                        if lines[j].trimmingCharacters(in: .whitespaces) == "$$" {
+                            foundClose = true
+                            break
+                        }
+                        mathLines.append(lines[j])
+                        j += 1
+                    }
+                    if foundClose {
+                        output.append("```leafspan-math")
+                        output.append(contentsOf: mathLines)
+                        output.append("```")
+                        i = j + 1
+                        continue
+                    }
                 }
             }
 
@@ -165,8 +183,11 @@ public enum LeafspanMarkdownMathPreprocessor {
         let trimmed = expr.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
         // Reject pure currency amounts like "100", "5.99", "1,200"
-        if trimmed.range(of: #"^\d[\d,.]*(?:\s*(?:to|-|–|~)\s*\d[\d,.]*)?$"#, options: .regularExpression) != nil {
-            return false
+        if let currencyRegex {
+            let range = NSRange(location: 0, length: (trimmed as NSString).length)
+            if currencyRegex.firstMatch(in: trimmed, range: range) != nil {
+                return false
+            }
         }
         let hasMathCue = trimmed.contains("\\")
             || trimmed.contains("^")
@@ -182,44 +203,46 @@ public enum LeafspanMarkdownMathPreprocessor {
         return hasMathCue
     }
 
+    private static let latexCommands: [(String, String)] = [
+        ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
+        ("\\epsilon", "ε"), ("\\varepsilon", "ε"), ("\\zeta", "ζ"), ("\\eta", "η"),
+        ("\\theta", "θ"), ("\\lambda", "λ"), ("\\mu", "μ"), ("\\nu", "ν"),
+        ("\\xi", "ξ"), ("\\pi", "π"), ("\\rho", "ρ"), ("\\sigma", "σ"),
+        ("\\tau", "τ"), ("\\phi", "φ"), ("\\varphi", "φ"), ("\\chi", "χ"),
+        ("\\psi", "ψ"), ("\\omega", "ω"),
+        ("\\Gamma", "Γ"), ("\\Delta", "Δ"), ("\\Theta", "Θ"), ("\\Lambda", "Λ"),
+        ("\\Pi", "Π"), ("\\Sigma", "Σ"), ("\\Phi", "Φ"), ("\\Psi", "Ψ"), ("\\Omega", "Ω"),
+        ("\\infty", "∞"), ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"),
+        ("\\partial", "∂"), ("\\nabla", "∇"), ("\\forall", "∀"), ("\\exists", "∃"),
+        ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
+        ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"),
+        ("\\leq", "≤"), ("\\le", "≤"), ("\\geq", "≥"), ("\\ge", "≥"),
+        ("\\neq", "≠"), ("\\ne", "≠"), ("\\approx", "≈"), ("\\equiv", "≡"),
+        ("\\sim", "∼"), ("\\propto", "∝"), ("\\pm", "±"), ("\\mp", "∓"),
+        ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"), ("\\circ", "∘"),
+        ("\\to", "→"), ("\\rightarrow", "→"), ("\\leftarrow", "←"),
+        ("\\Rightarrow", "⇒"), ("\\Leftarrow", "⇐"), ("\\leftrightarrow", "↔"),
+        ("\\Leftrightarrow", "⇔"), ("\\mapsto", "↦"),
+        ("\\dots", "…"), ("\\ldots", "…"), ("\\cdots", "⋯"),
+        ("\\sqrt", "√"), ("\\angle", "∠"), ("\\degree", "°"),
+        ("\\left", ""), ("\\right", ""), ("\\,", " "), ("\\;", " "), ("\\quad", "  ")
+    ]
+
     public static func renderInlineUnicodeMath(_ expr: String) -> String {
         var s = expr
 
-        if let fracRegex = try? NSRegularExpression(pattern: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#) {
-            let range = NSRange(location: 0, length: (s as NSString).length)
-            s = fracRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "($1)/($2)")
-        }
-        if let sqrtRegex = try? NSRegularExpression(pattern: #"\\sqrt\{([^{}]+)\}"#) {
-            let range = NSRange(location: 0, length: (s as NSString).length)
-            s = sqrtRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "√($1)")
-        }
-
-        let commands: [(String, String)] = [
-            ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
-            ("\\epsilon", "ε"), ("\\varepsilon", "ε"), ("\\zeta", "ζ"), ("\\eta", "η"),
-            ("\\theta", "θ"), ("\\lambda", "λ"), ("\\mu", "μ"), ("\\nu", "ν"),
-            ("\\xi", "ξ"), ("\\pi", "π"), ("\\rho", "ρ"), ("\\sigma", "σ"),
-            ("\\tau", "τ"), ("\\phi", "φ"), ("\\varphi", "φ"), ("\\chi", "χ"),
-            ("\\psi", "ψ"), ("\\omega", "ω"),
-            ("\\Gamma", "Γ"), ("\\Delta", "Δ"), ("\\Theta", "Θ"), ("\\Lambda", "Λ"),
-            ("\\Pi", "Π"), ("\\Sigma", "Σ"), ("\\Phi", "Φ"), ("\\Psi", "Ψ"), ("\\Omega", "Ω"),
-            ("\\infty", "∞"), ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"),
-            ("\\partial", "∂"), ("\\nabla", "∇"), ("\\forall", "∀"), ("\\exists", "∃"),
-            ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
-            ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"),
-            ("\\leq", "≤"), ("\\le", "≤"), ("\\geq", "≥"), ("\\ge", "≥"),
-            ("\\neq", "≠"), ("\\ne", "≠"), ("\\approx", "≈"), ("\\equiv", "≡"),
-            ("\\sim", "∼"), ("\\propto", "∝"), ("\\pm", "±"), ("\\mp", "∓"),
-            ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"), ("\\circ", "∘"),
-            ("\\to", "→"), ("\\rightarrow", "→"), ("\\leftarrow", "←"),
-            ("\\Rightarrow", "⇒"), ("\\Leftarrow", "⇐"), ("\\leftrightarrow", "↔"),
-            ("\\Leftrightarrow", "⇔"), ("\\mapsto", "↦"),
-            ("\\dots", "…"), ("\\ldots", "…"), ("\\cdots", "⋯"),
-            ("\\sqrt", "√"), ("\\angle", "∠"), ("\\degree", "°"),
-            ("\\left", ""), ("\\right", ""), ("\\,", " "), ("\\;", " "), ("\\quad", "  ")
-        ]
-        for (cmd, sym) in commands {
-            s = s.replacingOccurrences(of: cmd, with: sym)
+        if s.contains("\\") {
+            if let fracRegex {
+                let range = NSRange(location: 0, length: (s as NSString).length)
+                s = fracRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "($1)/($2)")
+            }
+            if let sqrtRegex {
+                let range = NSRange(location: 0, length: (s as NSString).length)
+                s = sqrtRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "√($1)")
+            }
+            for (cmd, sym) in latexCommands {
+                s = s.replacingOccurrences(of: cmd, with: sym)
+            }
         }
 
         let supMap: [Character: Character] = [

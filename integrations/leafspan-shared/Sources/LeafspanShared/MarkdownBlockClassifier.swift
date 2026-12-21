@@ -34,7 +34,7 @@ public enum LeafspanMarkdownBlockClassifier {
         nodes suppliedNodes: [LeafspanMindMapNode]? = nil
     ) -> [Bool] {
         guard !Task.isCancelled else { return [] }
-        let lines = markdown.components(separatedBy: "\n")
+        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let parsedNodes = suppliedNodes.map {
             $0.map { StructuralNode(id: $0.id, depth: $0.depth) }
         } ?? structuralNodes(in: lines, baseIndent: baseIndent)
@@ -94,17 +94,18 @@ public enum LeafspanMarkdownBlockClassifier {
 
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let strippedLeading = line.drop(while: { $0 == " " || $0 == "\t" || $0 == "\r" })
 
             if let fence = activeFence {
                 if closesFence(line, matching: fence) { activeFence = nil }
                 continue
             }
-            if trimmed.isEmpty {
+            if strippedLeading.isEmpty {
                 if !listIndentStack.isEmpty { blankLineSinceListItem = true }
                 continue
             }
-            if blankLineSinceListItem, listMarker(in: trimmed) == nil {
+            let firstChar = strippedLeading.first!
+            if blankLineSinceListItem, listMarker(in: strippedLeading) == nil {
                 let blockIndent = leadingIndentColumns(in: line)
                 while let parent = listIndentStack.last,
                       blockIndent < parent.contentIndent {
@@ -119,7 +120,8 @@ public enum LeafspanMarkdownBlockClassifier {
                 in: listIndentStack,
                 baseIndent: baseIndent
             )
-            if let opening = openingFence(in: line, baseIndent: fenceBaseIndent) {
+            if (firstChar == "`" || firstChar == "~"),
+               let opening = openingFence(in: line, baseIndent: fenceBaseIndent) {
                 while let parent = listIndentStack.last,
                       indent < parent.contentIndent {
                     listIndentStack.removeLast()
@@ -130,7 +132,7 @@ public enum LeafspanMarkdownBlockClassifier {
             if isIndentedCodeLine(line, containerIndent: fenceBaseIndent) {
                 continue
             }
-            if let heading = atxHeading(in: line) {
+            if firstChar == "#", let heading = atxHeading(in: line) {
                 headingDepth = heading.level
                 listIndentStack.removeAll(keepingCapacity: true)
                 if !heading.title.isEmpty {
@@ -138,10 +140,11 @@ public enum LeafspanMarkdownBlockClassifier {
                 }
                 continue
             }
-            if let marker = listMarker(in: trimmed) {
+            if firstChar == "-" || firstChar == "*" || firstChar == "+" || (firstChar >= "0" && firstChar <= "9"),
+               let marker = listMarker(in: strippedLeading) {
                 guard !listItemStartsWithIndentedCode(line) else { continue }
-                let title = String(trimmed.dropFirst(marker.markdownPrefix.count))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = strippedLeading.dropFirst(marker.markdownPrefix.count)
+                    .drop(while: { $0 == " " || $0 == "\t" })
                 if !title.isEmpty {
                     while let parent = listIndentStack.last,
                           indent < parent.contentIndent {
@@ -162,10 +165,11 @@ public enum LeafspanMarkdownBlockClassifier {
         in line: String,
         baseIndent: Int
     ) -> MarkdownFence? {
+        guard line.contains("`") || line.contains("~") else { return nil }
         let indent = leadingIndentColumns(in: line)
         guard indent >= baseIndent, indent - baseIndent <= 3 else { return nil }
         let content = droppingIndentationColumns(from: line, count: baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.drop(while: { $0 == " " || $0 == "\t" })
         guard let marker = trimmed.first, marker == "`" || marker == "~" else {
             return nil
         }
@@ -181,33 +185,37 @@ public enum LeafspanMarkdownBlockClassifier {
         _ line: String,
         matching fence: MarkdownFence
     ) -> Bool {
+        guard line.contains(fence.marker) else { return false }
         let indent = leadingIndentColumns(in: line)
         guard indent >= fence.baseIndent,
               indent - fence.baseIndent <= 3 else {
             return false
         }
         let content = droppingIndentationColumns(from: line, count: fence.baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.drop(while: { $0 == " " || $0 == "\t" })
         guard trimmed.first == fence.marker else { return false }
         let length = trimmed.prefix(while: { $0 == fence.marker }).count
         guard length >= fence.length else { return false }
         return trimmed.dropFirst(length).allSatisfy(\.isWhitespace)
     }
 
-    private static func listMarker(in line: String) -> ListMarker? {
+    private static func listMarker(in line: Substring) -> ListMarker? {
         let content = line.drop(while: { $0 == " " || $0 == "\t" })
         guard let first = content.first else { return nil }
 
-        let bulletSeparator = content.dropFirst().first
-        if ["-", "*", "+"].contains(first),
-           bulletSeparator == " " || bulletSeparator == "\t" {
-            return .bullet(first)
+        if first == "-" || first == "*" || first == "+" {
+            let bulletSeparator = content.dropFirst().first
+            if bulletSeparator == " " || bulletSeparator == "\t" {
+                return .bullet(first)
+            }
+            return nil
         }
 
+        guard first >= "0" && first <= "9" else { return nil }
         let digits = content.prefix { $0 >= "0" && $0 <= "9" }
         let orderedSeparator = content.dropFirst(digits.count + 1).first
         guard (1...9).contains(digits.count),
-              let number = Int(String(digits)),
+              let number = Int(digits),
               let delimiter = content.dropFirst(digits.count).first,
               delimiter == "." || delimiter == ")",
               orderedSeparator == " " || orderedSeparator == "\t"
@@ -221,17 +229,19 @@ public enum LeafspanMarkdownBlockClassifier {
     private static func listItemStartsWithIndentedCode(_ line: String) -> Bool {
         let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
         let content = line.dropFirst(leading.count)
-        guard listMarker(in: String(content)) != nil else { return false }
+        guard let first = content.first,
+              first == "-" || first == "*" || first == "+" || (first >= "0" && first <= "9"),
+              listMarker(in: content) != nil else { return false }
 
         let markerWidth = content.prefix(while: { !$0.isWhitespace }).count
-        let markerEnd = indentationColumns(in: String(leading)) + markerWidth
+        let markerEnd = indentationColumns(in: leading) + markerWidth
         let padding = content.dropFirst(markerWidth)
             .prefix(while: { $0 == " " || $0 == "\t" })
         let itemContent = content.dropFirst(markerWidth + padding.count)
         guard itemContent.contains(where: { !$0.isNewline }) else { return false }
 
         let paddingEnd = indentationColumns(
-            in: String(padding),
+            in: padding,
             startingAt: markerEnd
         )
         return paddingEnd - markerEnd > 4
@@ -248,7 +258,7 @@ public enum LeafspanMarkdownBlockClassifier {
             stack.removeAll(keepingCapacity: true)
             return
         }
-        guard listMarker(in: line) != nil else { return }
+        guard listMarker(in: line[...]) != nil else { return }
 
         let indent = leadingIndentColumns(in: line)
         while let parent = stack.last, indent < parent.contentIndent {
@@ -276,7 +286,7 @@ public enum LeafspanMarkdownBlockClassifier {
     }
 
     private static func indentationColumns(
-        in whitespace: String,
+        in whitespace: Substring,
         startingAt initial: Int = 0
     ) -> Int {
         var column = initial
@@ -315,14 +325,14 @@ public enum LeafspanMarkdownBlockClassifier {
 
     private static func leadingIndentColumns(in line: String) -> Int {
         indentationColumns(
-            in: String(line.prefix(while: { $0 == " " || $0 == "\t" }))
+            in: line.prefix(while: { $0 == " " || $0 == "\t" })
         )
     }
 
     private static func listContinuationIndent(in line: String) -> Int? {
         let leading = line.prefix(while: { $0 == " " || $0 == "\t" })
-        let baseIndent = indentationColumns(in: String(leading))
-        guard listMarker(in: line) != nil else { return nil }
+        let baseIndent = indentationColumns(in: leading)
+        guard listMarker(in: line[...]) != nil else { return nil }
 
         let content = line.dropFirst(leading.count)
         let markerWidth = content.prefix(while: { !$0.isWhitespace }).count
@@ -331,14 +341,16 @@ public enum LeafspanMarkdownBlockClassifier {
             .prefix(while: { $0 == " " || $0 == "\t" })
         return max(
             markerEnd + 1,
-            indentationColumns(in: String(padding), startingAt: markerEnd)
+            indentationColumns(in: padding, startingAt: markerEnd)
         )
     }
 
     private static func atxHeading(
         in line: String
     ) -> (level: Int, title: String)? {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let leadingSkipped = line.drop(while: { $0 == " " || $0 == "\t" || $0 == "\r" })
+        guard leadingSkipped.first == "#" else { return nil }
+        let trimmed = leadingSkipped.trimmingCharacters(in: .whitespacesAndNewlines)
         let level = trimmed.prefix(while: { $0 == "#" }).count
         guard (1...6).contains(level) else { return nil }
         let content = trimmed.dropFirst(level)
