@@ -52,6 +52,7 @@ struct LiveMarkdownTextEditor: View {
     @State private var cachedFrontmatter: LeafspanLiveFrontmatterSummary?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
     @State private var cachedSegments: [MacLiveDocumentSegment] = []
+    @State private var cachedSegmentsVersion: UInt64 = 0
     @State private var cachedSegmentsDocumentIdentity: String = ""
     @State private var cachedReferenceDefinitions: [String: String] = [:]
     @State private var lastSplicedTextHash: Int = 0
@@ -87,7 +88,10 @@ struct LiveMarkdownTextEditor: View {
         richBlockRefreshTask = nil
         if cachedFrontmatter != result.frontmatter { cachedFrontmatter = result.frontmatter }
         cachedRichBlocks = result.richBlocks
-        cachedSegments = result.segments
+        if cachedSegments != result.segments {
+            cachedSegments = result.segments
+            cachedSegmentsVersion &+= 1
+        }
         cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         if cachedReferenceDefinitions != result.referenceDefinitions { cachedReferenceDefinitions = result.referenceDefinitions }
         editingBlockIDs = result.editingBlockIDs
@@ -102,7 +106,10 @@ struct LiveMarkdownTextEditor: View {
 
         guard Self.mightContainRichBlock(current) else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
-            if !cachedSegments.isEmpty { cachedSegments = [] }
+            if !cachedSegments.isEmpty {
+                cachedSegments = []
+                cachedSegmentsVersion &+= 1
+            }
             cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
             if !cachedReferenceDefinitions.isEmpty { cachedReferenceDefinitions = [:] }
             if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
@@ -111,7 +118,10 @@ struct LiveMarkdownTextEditor: View {
         let parsedBlocks = LeafspanLiveMarkdownEngine.parse(current).richBlocks
         if parsedBlocks != cachedRichBlocks { editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: cachedRichBlocks, updatedBlocks: parsedBlocks); cachedRichBlocks = parsedBlocks }
         let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: current, richBlocks: parsedBlocks)
-        if nextSegments != cachedSegments { cachedSegments = nextSegments }
+        if nextSegments != cachedSegments {
+            cachedSegments = nextSegments
+            cachedSegmentsVersion &+= 1
+        }
         cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
         if nextRefs != cachedReferenceDefinitions { cachedReferenceDefinitions = nextRefs }
@@ -183,7 +193,10 @@ struct LiveMarkdownTextEditor: View {
             editingBlockIDs: editingBlockIDs
         ) else { return }
         cachedRichBlocks = result.richBlocks
-        cachedSegments = result.segments
+        if cachedSegments != result.segments {
+            cachedSegments = result.segments
+            cachedSegmentsVersion &+= 1
+        }
         cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         if editingBlockIDs != result.editingBlockIDs {
             editingBlockIDs = result.editingBlockIDs
@@ -388,6 +401,11 @@ struct LiveMarkdownTextEditor: View {
                 }
             }
             .onChange(of: cachedSegmentsDocumentIdentity) { _, _ in
+                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
+                    applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
+                }
+            }
+            .onChange(of: cachedSegmentsVersion) { _, _ in
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
                     applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
                 }

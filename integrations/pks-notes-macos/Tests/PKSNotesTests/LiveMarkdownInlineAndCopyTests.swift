@@ -1722,4 +1722,38 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertNotNil(resolved)
         XCTAssertEqual(resolved?.localOffset, 4)
     }
+
+    func testResolveSegmentedJumpTargetRetriesAfterSameIdentitySegmentsRefresh() {
+        let noteURL = URL(fileURLWithPath: "/tmp/note-refresh.md")
+        let targetOffset = 32
+        let req = LiveMarkdownJumpRequest(
+            utf16Offset: targetOffset,
+            length: 4,
+            claimFocus: false,
+            noteURL: noteURL,
+            documentIdentity: noteURL.path,
+            sequence: 11
+        )
+        // Before refresh on the same documentIdentity, empty segments return nil so sequence stays unconsumed.
+        XCTAssertNil(
+            LiveMarkdownTextEditor.resolveSegmentedJumpTarget(
+                req,
+                segments: [],
+                segmentsDocumentIdentity: noteURL.path,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        let fullText = "Short header\n\nParagraph with a target word further down in the document."
+        let fullSegments = [MacLiveDocumentSegment.text(id: "text-0", range: NSRange(location: 0, length: fullText.utf16.count), content: fullText)]
+        // Once cachedSegments refreshes on the same identity, the pending request resolves cleanly.
+        let afterRefresh = LiveMarkdownTextEditor.resolveSegmentedJumpTarget(
+            req,
+            segments: fullSegments,
+            segmentsDocumentIdentity: noteURL.path,
+            currentNoteURL: noteURL,
+            currentDocumentIdentity: noteURL.path
+        )
+        XCTAssertEqual(afterRefresh?.localOffset, targetOffset)
+    }
 }
