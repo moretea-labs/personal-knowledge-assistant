@@ -482,6 +482,10 @@ final class ClassicSourceFocusController {
             NotificationCenter.default.removeObserver(selectionObserver)
             self.selectionObserver = nil
         }
+        if lastHasMarkedText {
+            lastHasMarkedText = false
+            onMarkedTextChanged?(false)
+        }
         textView = nil
     }
 

@@ -64,6 +64,8 @@ struct SecondaryNotePaneView: View {
     @State private var lastHandledFindSequence: UInt64 = 0
     @State private var liveJumpRequest: LiveMarkdownJumpRequest? = nil
     @State private var liveFindSequence: UInt64 = 0
+    @State private var classicFocusController = ClassicSourceFocusController()
+    @State private var classicHasMarkedText = false
     @StateObject private var headingLocationStore = MarkdownHeadingLocationStore()
     @StateObject private var editorPositionTracker = MarkdownEditorPositionTracker()
     @StateObject private var editorFocusObserver = SecondaryEditorFocusObserver()
@@ -71,6 +73,10 @@ struct SecondaryNotePaneView: View {
 
     private var editorEngineMode: LeafspanMarkdownEditorEngineMode {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw)
+    }
+
+    private var effectiveDocumentIdentity: String {
+        session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
     }
 
     private var scrollHeadings: [MarkdownOutlineHeading] {
@@ -315,27 +321,76 @@ struct SecondaryNotePaneView: View {
                         onFocusDidBegin: { onActivate?() }
                     )
                 } else {
+                    let bodySize = theme.typography.bodySize + fontAdjustment
                     TextEditor(text: draftBinding)
                         .font(.system(
-                            size: theme.typography.bodySize + fontAdjustment,
+                            size: bodySize,
                             design: theme.typography.design
                         ))
                         .lineSpacing(CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9))
                         .foregroundColor(theme.ink)
                         .tint(theme.linkColor)
                         .scrollContentBackground(.hidden)
+                        .overlay(alignment: .topLeading) {
+                            if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+                                for: session.draft,
+                                hasMarkedText: classicHasMarkedText,
+                                showsPlaceholder: true,
+                                isChineseLocale: language.resolved == .simplifiedChinese
+                            ) {
+                                HStack(spacing: 0) {
+                                    if placeholder.isHeadingStub {
+                                        Text("# ").hidden()
+                                    }
+                                    Text(placeholder.text)
+                                }
+                                .font(.system(size: bodySize, design: theme.typography.design))
+                                .foregroundColor(theme.ink.opacity(0.36))
+                                .padding(.leading, 5)
+                                .allowsHitTesting(false)
+                            }
+                        }
                         .background {
                             EditorTextViewProbe { textView, scrollView in
+                                classicFocusController.onMarkedTextChanged = { hasMarked in
+                                    if classicHasMarkedText != hasMarked {
+                                        classicHasMarkedText = hasMarked
+                                    }
+                                }
+                                classicFocusController.attach(textView)
+                                classicFocusController.updateDocumentIdentity(effectiveDocumentIdentity)
                                 NotesGeometry.configureMarkdownEditorTextView(textView)
                                 LeafspanScrollChrome.apply(to: scrollView)
-                                let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
                                 editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
-                                editorPositionTracker.attach(to: textView, identity: identity)
+                                editorPositionTracker.attach(to: textView, identity: effectiveDocumentIdentity)
                                 editorFocusObserver.attach(to: textView) {
                                     onActivate?()
                                 }
+                                _ = classicFocusController.applyJumpRequestIfNeeded(
+                                    liveJumpRequest,
+                                    currentNoteURL: session.fileURL,
+                                    currentDocumentIdentity: effectiveDocumentIdentity
+                                )
                             }
                             .frame(width: 0, height: 0)
+                        }
+                        .onChange(of: liveJumpRequest) { _, req in
+                            _ = classicFocusController.applyJumpRequestIfNeeded(
+                                req,
+                                currentNoteURL: session.fileURL,
+                                currentDocumentIdentity: effectiveDocumentIdentity
+                            )
+                        }
+                        .onChange(of: effectiveDocumentIdentity) { _, identity in
+                            classicFocusController.updateDocumentIdentity(identity)
+                            _ = classicFocusController.applyJumpRequestIfNeeded(
+                                liveJumpRequest,
+                                currentNoteURL: session.fileURL,
+                                currentDocumentIdentity: identity
+                            )
+                        }
+                        .onDisappear {
+                            classicFocusController.invalidate()
                         }
                 }
             }
@@ -409,17 +464,12 @@ struct SecondaryNotePaneView: View {
         } else {
             return
         }
-        if editorEngineMode == .livePreview {
-            let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
-            liveJumpRequest = LiveMarkdownJumpRequest(
-                utf16Offset: targetOffset,
-                noteURL: session.fileURL?.standardizedFileURL,
-                documentIdentity: identity,
-                sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
-            )
-        } else {
-            editorPositionTracker.reveal(utf16Offset: targetOffset)
-        }
+        liveJumpRequest = LiveMarkdownJumpRequest(
+            utf16Offset: targetOffset,
+            noteURL: session.fileURL?.standardizedFileURL,
+            documentIdentity: effectiveDocumentIdentity,
+            sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
+        )
     }
 
     private func utf16Offset(forLineIndex targetLine: Int, in text: String) -> Int {

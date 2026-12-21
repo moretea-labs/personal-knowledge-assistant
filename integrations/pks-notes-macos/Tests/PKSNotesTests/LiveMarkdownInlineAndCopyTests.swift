@@ -2093,4 +2093,82 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(controller.lastHandledJumpSequence, 1)
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 6, length: 8))
     }
+
+    @MainActor
+    func testEditorTextViewProbeReResolvesAfterDetachAndReattachToSameWindow() {
+        let controller = ClassicSourceFocusController()
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 260))
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.string = "Hello Leafspan Reattach Parity"
+        scrollView.documentView = textView
+        let probe = EditorTextViewProbe.ProbeNSView(frame: .zero)
+        let draftIdentity = "draft:classic-probe-reattach"
+        var pendingReq = LiveMarkdownJumpRequest(
+            utf16Offset: 0,
+            length: 5,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: draftIdentity,
+            sequence: 1
+        )
+        var resolveCount = 0
+        probe.onResolve = { tv, _ in
+            resolveCount += 1
+            controller.attach(tv)
+            _ = controller.applyJumpRequestIfNeeded(
+                pendingReq,
+                currentNoteURL: nil,
+                currentDocumentIdentity: draftIdentity
+            )
+        }
+        host.addSubview(scrollView)
+        host.addSubview(probe)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 260),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(host)
+        XCTAssertEqual(resolveCount, 2)
+        XCTAssertEqual(controller.lastHandledJumpSequence, 1)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 5))
+
+        // Detach from window and update pending request, then re-attach to the exact same NSWindow.
+        host.removeFromSuperview()
+        pendingReq = LiveMarkdownJumpRequest(
+            utf16Offset: 15,
+            length: 8,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: draftIdentity,
+            sequence: 2
+        )
+        window.contentView?.addSubview(host)
+        XCTAssertEqual(resolveCount, 3)
+        XCTAssertEqual(controller.lastHandledJumpSequence, 2)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 15, length: 8))
+    }
+
+    @MainActor
+    func testClassicSourceFocusControllerInvalidateClearsMarkedTextState() {
+        let controller = ClassicSourceFocusController()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        textView.isEditable = true
+        textView.isSelectable = true
+        var states: [Bool] = []
+        controller.onMarkedTextChanged = { states.append($0) }
+        controller.attach(textView)
+        XCTAssertEqual(states, [false])
+
+        textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        NotificationCenter.default.post(name: NSTextView.didChangeSelectionNotification, object: textView)
+        XCTAssertEqual(states, [false, true])
+
+        controller.invalidate()
+        XCTAssertEqual(states, [false, true, false])
+    }
 }
