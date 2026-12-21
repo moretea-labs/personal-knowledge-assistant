@@ -8546,7 +8546,7 @@ struct NotesWindow: View {
         guard presentationIsCurrent else { pendingMarkdownReveal = nil; return }
         let nodeLine = request.keepsMindMapVisible ? mindMapSelectionLine : nil
         if isLivePreviewEngine {
-            let jump = request.liveJumpRequest(in: model.draft, selectedNote: selectedNote, selectedNodeLine: nodeLine, nextSequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1)
+            let jump = request.liveJumpRequest(in: model.draft, selectedNote: selectedNote, selectedNodeLine: nodeLine, documentIdentity: model.documentIdentity, nextSequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1)
             pendingMarkdownReveal = nil
             guard let jump else { return }
             editorFocused = true; liveEditorJumpRequest = jump; return

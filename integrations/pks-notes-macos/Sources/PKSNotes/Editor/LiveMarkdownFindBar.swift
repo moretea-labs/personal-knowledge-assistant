@@ -64,6 +64,7 @@ struct SearchMatchJumpModifier: ViewModifier {
                     length: matchRange.length,
                     claimFocus: true,
                     noteURL: stdSelected,
+                    documentIdentity: model.documentIdentity,
                     sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
                 )
             } else {

@@ -436,6 +436,7 @@ struct MarkdownEditorRevealRequest: Equatable {
         in source: String,
         selectedNote: URL?,
         selectedNodeLine: Int?,
+        documentIdentity: String? = nil,
         nextSequence: UInt64
     ) -> LiveMarkdownJumpRequest? {
         guard let range = selectionRange(
@@ -443,10 +444,13 @@ struct MarkdownEditorRevealRequest: Equatable {
             selectedNote: selectedNote,
             selectedNodeLine: selectedNodeLine
         ) else { return nil }
+        let standardizedNote = selectedNote?.standardizedFileURL
         return LiveMarkdownJumpRequest(
             utf16Offset: range.location,
             length: range.length,
             claimFocus: true,
+            noteURL: standardizedNote,
+            documentIdentity: documentIdentity ?? standardizedNote?.path,
             sequence: nextSequence
         )
     }

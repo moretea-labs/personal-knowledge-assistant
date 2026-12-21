@@ -280,7 +280,13 @@ struct SecondaryNotePaneView: View {
                             if link.relativeString.hasPrefix("#"),
                                let fragment = WorkspaceFiles.knowledgeFragment(in: link.relativeString),
                                let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
-                                liveJumpRequest = LiveMarkdownJumpRequest(utf16Offset: matched.utf16Offset, sequence: (liveJumpRequest?.sequence ?? 0) &+ 1)
+                                let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
+                                liveJumpRequest = LiveMarkdownJumpRequest(
+                                    utf16Offset: matched.utf16Offset,
+                                    noteURL: session.fileURL?.standardizedFileURL,
+                                    documentIdentity: identity,
+                                    sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
+                                )
                                 return true
                             }
                             guard link.scheme == nil || link.isFileURL,
@@ -303,6 +309,7 @@ struct SecondaryNotePaneView: View {
                         },
                         workspaceRoot: root,
                         currentNoteURL: session.fileURL,
+                        documentIdentity: session.fileURL?.standardizedFileURL.path ?? session.id.uuidString,
                         jumpRequest: liveJumpRequest,
                         findRequestSequence: liveFindSequence,
                         onFocusDidBegin: { onActivate?() }
@@ -403,7 +410,13 @@ struct SecondaryNotePaneView: View {
             return
         }
         if editorEngineMode == .livePreview {
-            liveJumpRequest = LiveMarkdownJumpRequest(utf16Offset: targetOffset, sequence: (liveJumpRequest?.sequence ?? 0) &+ 1)
+            let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
+            liveJumpRequest = LiveMarkdownJumpRequest(
+                utf16Offset: targetOffset,
+                noteURL: session.fileURL?.standardizedFileURL,
+                documentIdentity: identity,
+                sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
+            )
         } else {
             editorPositionTracker.reveal(utf16Offset: targetOffset)
         }

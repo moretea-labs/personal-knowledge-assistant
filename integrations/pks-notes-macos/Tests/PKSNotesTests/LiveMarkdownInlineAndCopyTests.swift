@@ -1504,4 +1504,26 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             )
         )
     }
+
+    func testMarkdownEditorRevealRequestPropagatesNoteURLAndDocumentIdentity() {
+        let noteURL = URL(fileURLWithPath: "/tmp/reveal-target.md")
+        let request = MarkdownEditorRevealRequest(
+            note: noteURL,
+            target: .range(NSRange(location: 2, length: 5)),
+            keepsMindMapVisible: false
+        )
+        let jump = request.liveJumpRequest(
+            in: "# Title\nBody text",
+            selectedNote: noteURL,
+            selectedNodeLine: nil,
+            documentIdentity: noteURL.standardizedFileURL.path,
+            nextSequence: 7
+        )
+        XCTAssertNotNil(jump)
+        XCTAssertEqual(jump?.noteURL, noteURL.standardizedFileURL)
+        XCTAssertEqual(jump?.documentIdentity, noteURL.standardizedFileURL.path)
+        XCTAssertTrue(jump?.matchesTarget(noteURL: noteURL, documentIdentity: noteURL.standardizedFileURL.path) == true)
+        XCTAssertFalse(jump?.matchesTarget(noteURL: nil, documentIdentity: "draft:new-anonymous") == true)
+        XCTAssertFalse(jump?.matchesTarget(noteURL: URL(fileURLWithPath: "/tmp/other.md"), documentIdentity: "/tmp/other.md") == true)
+    }
 }
