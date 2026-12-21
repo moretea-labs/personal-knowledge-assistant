@@ -768,4 +768,64 @@ struct LiveMarkdownEngineTests {
             budgetMilliseconds: 200.0
         ))
     }
+
+    @Test("Rejects backtick fence info strings containing backticks and isolates math delimiters inside code fences")
+    func rejectsBacktickInfoStringsAndIsolatesCodeFenceMathDelimiters() {
+        let md = """
+        ```inline``` starts a paragraph with [ref-after]
+
+        # Heading After Inline Backticks
+        - [ ] Task still parsed
+
+        $$
+        unclosed math before code fence
+
+        ```swift
+        $$
+        ```
+
+        [ref-after]: https://leafspan.app/after
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+
+        // Inline triple-backticks at line start must remain a paragraph with inline code,
+        // not swallow the heading, task item, or reference link definition below it.
+        #expect(doc.lines[0].kind == .paragraph)
+        #expect(doc.lines[0].inlineSpans.contains { span in
+            if case .inlineCode = span { return true }
+            return false
+        })
+        #expect(doc.lines[0].inlineSpans.contains { span in
+            if case .link(_, let url, _, _) = span { return url == "https://leafspan.app/after" }
+            return false
+        })
+        #expect(doc.lines.contains { $0.kind == .heading(level: 1) })
+        #expect(doc.lines.contains {
+            if case .taskItem(checked: false, _) = $0.kind { return true }
+            return false
+        })
+
+        // Unclosed `$$` must not pair with a `$$` line inside a fenced code block.
+        #expect(doc.richBlocks.isEmpty)
+        #expect(doc.lines.contains { $0.kind == .codeFence(isOpening: true) })
+        #expect(doc.lines.contains { $0.kind == .codeFence(isOpening: false) })
+
+        // Even when the code fence itself is a `tex` math fence containing `$$`,
+        // the preceding unclosed `$$` must not swallow the fence.
+        let unclosedBeforeTex = """
+        $$
+        unclosed math
+
+        ```tex
+        $$
+        ```
+        """
+        let texDoc = LeafspanLiveMarkdownEngine.parse(unclosedBeforeTex)
+        #expect(texDoc.richBlocks.count == 1)
+        #expect(texDoc.richBlocks.first?.kind == .math(source: "$$"))
+
+        // Multi-inline `$$a$$ + $$b$$` on one line must not emit a bogus math block containing `$$`.
+        let multiInline = LeafspanLiveMarkdownEngine.parse("$$a$$ + $$b$$")
+        #expect(multiInline.richBlocks.isEmpty)
+    }
 }

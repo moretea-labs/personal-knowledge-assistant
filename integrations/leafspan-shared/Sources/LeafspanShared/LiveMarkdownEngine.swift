@@ -211,7 +211,7 @@ public enum LeafspanLiveMarkdownEngine {
 
         if trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$"), trimmed.count > 4 {
             let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
-            if !inner.isEmpty {
+            if !inner.isEmpty, !inner.contains("$$") {
                 state.lines.append(LeafspanLiveMarkdownLine(lineRange: lineRange, fullLineRange: fullLineRange, kind: .mathBlockBody, syntaxPrefixRange: nil, inlineSpans: []))
                 state.richBlocks.append(LeafspanLiveRichBlock(id: "math-\(lineRange.location)-\(lineRange.length)", range: lineRange, kind: .math(source: inner)))
                 return true
@@ -436,6 +436,9 @@ public enum LeafspanLiveMarkdownEngine {
         let fence = trimmed.prefix { $0 == first }
         guard fence.count >= 3 else { return nil }
         let rest = trimmed.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
+        // CommonMark §4.5: backtick code-fence info strings cannot contain backticks
+        // (e.g. ```inline``` at line start is an inline code span, not an opening fence).
+        if first == "`", rest.contains("`") { return nil }
         let langToken = rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
         return CodeFenceInfo(char: first, count: fence.count, language: langToken, infoIsEmpty: rest.isEmpty)
     }
@@ -443,10 +446,21 @@ public enum LeafspanLiveMarkdownEngine {
     private static func lastClosingMathDelimiterStart(in ns: NSString, startingAt start: Int) -> Int? {
         var cursor = start
         var lastFound: Int?
+        var inCodeFence = false
+        var activeFenceChar: Character = "`"
+        var activeFenceCount = 3
         while cursor < ns.length {
             let lr = ns.lineRange(for: NSRange(location: cursor, length: 0))
             let raw = strippingLineEnding(ns.substring(with: lr))
-            if raw.trimmingCharacters(in: .whitespaces) == "$$" {
+            if let fence = parseCodeFence(raw) {
+                if !inCodeFence {
+                    inCodeFence = true
+                    activeFenceChar = fence.char
+                    activeFenceCount = fence.count
+                } else if fence.char == activeFenceChar, fence.count >= activeFenceCount, fence.infoIsEmpty {
+                    inCodeFence = false
+                }
+            } else if !inCodeFence, raw.trimmingCharacters(in: .whitespaces) == "$$" {
                 lastFound = lr.location
             }
             cursor = NSMaxRange(lr)
@@ -671,7 +685,7 @@ public enum LeafspanLiveMarkdownEngine {
                     inCodeFence = true
                     activeFenceChar = fence.char
                     activeFenceCount = fence.count
-                } else if fence.char == activeFenceChar, fence.count >= activeFenceCount, fence.language.isEmpty {
+                } else if fence.char == activeFenceChar, fence.count >= activeFenceCount, fence.infoIsEmpty {
                     inCodeFence = false
                 }
                 continue
