@@ -348,4 +348,78 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         )
         XCTAssertEqual(baselineCheckbox.midY, 8 + 10 + 16.2 - 5.4, accuracy: 0.01)
     }
+
+    func testSegmentedDisplayStateSyncsImmediatelyOnExternalEditsAndPreservesFastPath() throws {
+        let initial = "Intro\n\n$$\nx = 1\n$$\n\nSee [[Des"
+        let initialBlocks = LeafspanLiveMarkdownEngine.parse(initial).richBlocks
+        let initialSegments = LeafspanLiveDocumentSegment.split(text: initial, richBlocks: initialBlocks)
+        XCTAssertEqual(initialBlocks.count, 1)
+        XCTAssertEqual(initialSegments.count, 3)
+
+        // Matching hash & length preserves the cached segments without re-parsing.
+        let fastPath = IPadLiveMarkdownEditor.resolveSegmentedDisplayState(
+            for: initial,
+            isCompact: false,
+            cachedRichBlocks: initialBlocks,
+            cachedSegments: initialSegments,
+            syncedTextHash: initial.hashValue,
+            syncedTextLength: (initial as NSString).length
+        )
+        XCTAssertEqual(fastPath.richBlocks, initialBlocks)
+        XCTAssertEqual(fastPath.segments, initialSegments)
+
+        // External edit (e.g. wiki-link insertion or toolbar snippet) updates segment slice and range immediately.
+        let afterWikiInsert = "Intro\n\n$$\nx = 1\n$$\n\nSee [[Design Architecture]]"
+        let syncedWiki = IPadLiveMarkdownEditor.resolveSegmentedDisplayState(
+            for: afterWikiInsert,
+            isCompact: false,
+            cachedRichBlocks: initialBlocks,
+            cachedSegments: initialSegments,
+            syncedTextHash: initial.hashValue,
+            syncedTextLength: (initial as NSString).length
+        )
+        XCTAssertEqual(syncedWiki.richBlocks.count, 1)
+        XCTAssertEqual(syncedWiki.segments.count, 3)
+        guard case .text(_, let tailRange, let tailSlice) = syncedWiki.segments.last else {
+            return XCTFail("Expected trailing text segment")
+        }
+        XCTAssertEqual(tailSlice, "\n\nSee [[Design Architecture]]")
+        let insertedCaret = (afterWikiInsert as NSString).length
+        XCTAssertNotNil(
+            IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+                requestedFocus: NSRange(location: insertedCaret, length: 0),
+                currentRequestedFocus: NSRange(location: insertedCaret, length: 0),
+                scheduledNoteURL: URL(fileURLWithPath: "/tmp/Note.md"),
+                currentNoteURL: URL(fileURLWithPath: "/tmp/Note.md"),
+                textUTF16Length: (tailSlice as NSString).length,
+                segmentOffset: tailRange.location,
+                isScrollEnabled: false
+            )
+        )
+
+        // External edit removing the last rich block (e.g. Undo) collapses out of segmented mode immediately.
+        let plainOnly = "Intro\n\nSee [[Design Architecture]]"
+        let collapsed = IPadLiveMarkdownEditor.resolveSegmentedDisplayState(
+            for: plainOnly,
+            isCompact: false,
+            cachedRichBlocks: syncedWiki.richBlocks,
+            cachedSegments: syncedWiki.segments,
+            syncedTextHash: afterWikiInsert.hashValue,
+            syncedTextLength: (afterWikiInsert as NSString).length
+        )
+        XCTAssertTrue(collapsed.richBlocks.isEmpty)
+        XCTAssertTrue(collapsed.segments.isEmpty)
+
+        // Compact width keeps single-editor path without eager re-parse.
+        let compact = IPadLiveMarkdownEditor.resolveSegmentedDisplayState(
+            for: afterWikiInsert,
+            isCompact: true,
+            cachedRichBlocks: initialBlocks,
+            cachedSegments: initialSegments,
+            syncedTextHash: initial.hashValue,
+            syncedTextLength: (initial as NSString).length
+        )
+        XCTAssertEqual(compact.richBlocks, initialBlocks)
+        XCTAssertEqual(compact.segments, initialSegments)
+    }
 }

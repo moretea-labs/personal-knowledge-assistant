@@ -78,15 +78,51 @@ struct IPadLiveMarkdownEditor: View {
         )
     }
 
+    struct SegmentedStructureState: Equatable {
+        let richBlocks: [LeafspanLiveRichBlock]
+        let segments: [LeafspanLiveDocumentSegment]
+    }
+
+    static func resolveSegmentedDisplayState(
+        for text: String,
+        isCompact: Bool,
+        cachedRichBlocks: [LeafspanLiveRichBlock],
+        cachedSegments: [LeafspanLiveDocumentSegment],
+        syncedTextHash: Int,
+        syncedTextLength: Int
+    ) -> SegmentedStructureState {
+        guard !isCompact, !cachedRichBlocks.isEmpty else {
+            return SegmentedStructureState(richBlocks: cachedRichBlocks, segments: cachedSegments)
+        }
+        let len = (text as NSString).length
+        if text.hashValue == syncedTextHash && len == syncedTextLength {
+            let resolvedSegments = cachedSegments.isEmpty
+                ? LeafspanLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
+                : cachedSegments
+            return SegmentedStructureState(richBlocks: cachedRichBlocks, segments: resolvedSegments)
+        }
+        let parsedBlocks = mightContainRichBlock(text)
+            ? LeafspanLiveMarkdownEngine.parse(text).richBlocks
+            : []
+        let nextSegments = parsedBlocks.isEmpty
+            ? []
+            : LeafspanLiveDocumentSegment.split(text: text, richBlocks: parsedBlocks)
+        return SegmentedStructureState(richBlocks: parsedBlocks, segments: nextSegments)
+    }
+
     private func refreshDocumentStructure(source: String? = nil) {
         let current = source ?? text
         let nextFM = current.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: current) : nil
         if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
+        let currentHash = current.hashValue
+        let currentLength = (current as NSString).length
         guard Self.mightContainRichBlock(current) else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             if !cachedSegments.isEmpty { cachedSegments = [] }
             if !cachedReferenceDefinitions.isEmpty { cachedReferenceDefinitions = [:] }
             if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
+            lastSplicedTextHash = currentHash
+            lastSplicedTextLength = currentLength
             return
         }
         let parsed = LeafspanLiveMarkdownEngine.parse(current).richBlocks
@@ -98,6 +134,8 @@ struct IPadLiveMarkdownEditor: View {
         if nextSegments != cachedSegments { cachedSegments = nextSegments }
         let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
         if nextRefs != cachedReferenceDefinitions { cachedReferenceDefinitions = nextRefs }
+        lastSplicedTextHash = currentHash
+        lastSplicedTextLength = currentLength
     }
 
     private func spliceSegment(_ range: NSRange, with replacement: String) {
@@ -128,14 +166,20 @@ struct IPadLiveMarkdownEditor: View {
     }
 
     var body: some View {
-        let activeSegments: [LeafspanLiveDocumentSegment] = cachedRichBlocks.isEmpty
-            ? []
-            : (cachedSegments.isEmpty ? LeafspanLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks) : cachedSegments)
+        let displayState = Self.resolveSegmentedDisplayState(
+            for: text,
+            isCompact: horizontalSizeClass == .compact,
+            cachedRichBlocks: cachedRichBlocks,
+            cachedSegments: cachedSegments,
+            syncedTextHash: lastSplicedTextHash,
+            syncedTextLength: lastSplicedTextLength
+        )
+        let activeSegments = displayState.segments
         VStack(alignment: .leading, spacing: 0) {
             if let frontmatter = cachedFrontmatter {
                 IPadLiveMarkdownTagCapsuleBar(frontmatter: frontmatter, theme: theme, onTap: onOpenTags)
             }
-            if horizontalSizeClass == .compact || cachedRichBlocks.isEmpty {
+            if horizontalSizeClass == .compact || displayState.richBlocks.isEmpty {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
@@ -177,7 +221,6 @@ struct IPadLiveMarkdownEditor: View {
                                         var remainingEditing = editingBlockIDs
                                         remainingEditing.remove(block.id)
                                         let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedSource)
-                                        let textChanged = updatedText != currentText
                                         let updatedBlocks = Self.mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
                                         let nextEditingIDs: Set<String> = updatedBlocks.isEmpty ? [] : LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(remainingEditing, previousBlocks: previousBlocks, editedBlock: block, updatedBlocks: updatedBlocks, replacementUTF16Length: (updatedSource as NSString).length)
                                         let nextFM = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
@@ -188,8 +231,8 @@ struct IPadLiveMarkdownEditor: View {
                                         cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
                                         if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
                                         editingBlockIDs = nextEditingIDs
-                                        lastSplicedTextHash = textChanged ? updatedText.hashValue : 0
-                                        lastSplicedTextLength = textChanged ? (updatedText as NSString).length : -1
+                                        lastSplicedTextHash = updatedText.hashValue
+                                        lastSplicedTextLength = (updatedText as NSString).length
                                         text = updatedText
                                     },
                                     onEditTable: { editingTable = $0 }
@@ -254,7 +297,6 @@ struct IPadLiveMarkdownEditor: View {
                         let currentText = text
                         let prevBlocks = cachedRichBlocks
                         let updatedText = updated.replacing(in: currentText)
-                        let textChanged = updatedText != currentText
                         let updatedBlocks = Self.mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
                         let nextEditingIDs: Set<String>
                         if updatedBlocks.isEmpty {
@@ -273,8 +315,8 @@ struct IPadLiveMarkdownEditor: View {
                         cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
                         if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
                         editingBlockIDs = nextEditingIDs
-                        lastSplicedTextHash = textChanged ? updatedText.hashValue : 0
-                        lastSplicedTextLength = textChanged ? (updatedText as NSString).length : -1
+                        lastSplicedTextHash = updatedText.hashValue
+                        lastSplicedTextLength = (updatedText as NSString).length
                         text = updatedText
                         editingTable = nil
                     },
@@ -295,12 +337,22 @@ struct IPadLiveMarkdownEditor: View {
         .onChange(of: text) { _, newValue in
             let len = (newValue as NSString).length
             if newValue.hashValue == lastSplicedTextHash && len == lastSplicedTextLength {
-                lastSplicedTextLength = -1
-            } else if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(newValue) {
+                return
+            }
+            if horizontalSizeClass != .compact && !cachedRichBlocks.isEmpty {
+                structureRefreshToken = 0
+                refreshDocumentStructure(source: newValue)
+            } else if Self.mightContainRichBlock(newValue) {
                 structureRefreshToken &+= 1
             } else {
                 let nextFM = newValue.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: newValue) : nil
                 if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
+            }
+        }
+        .onChange(of: horizontalSizeClass) { _, newSizeClass in
+            if newSizeClass != .compact {
+                structureRefreshToken = 0
+                refreshDocumentStructure()
             }
         }
         .onChange(of: currentNoteURL) { _, _ in
