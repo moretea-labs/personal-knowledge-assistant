@@ -433,6 +433,7 @@ struct LiveMarkdownTagCapsuleBar: View {
 final class ClassicSourceFocusController {
     weak var textView: NSTextView?
     private(set) var lastHandledJumpSequence: UInt64 = 0
+    private(set) var lastHandledFindSequence: UInt64 = 0
     private(set) var focusGeneration: UInt64 = 0
     private(set) var activeDocumentIdentity: String = ""
     private var selectionObserver: NSObjectProtocol?
@@ -537,6 +538,39 @@ final class ClassicSourceFocusController {
         guard isAttachedToWindow else { return false }
         guard scheduledGeneration == currentGeneration else { return false }
         return scheduledDocumentIdentity == currentDocumentIdentity
+    }
+
+    @discardableResult
+    func applyFindRequestIfNeeded(
+        sequence: UInt64,
+        currentDocumentIdentity: String,
+        fallbackTextView: NSTextView? = nil
+    ) -> Bool {
+        guard sequence != 0, sequence != lastHandledFindSequence else { return false }
+        updateDocumentIdentity(currentDocumentIdentity)
+        let target = textView ?? fallbackTextView
+        guard let target, target.window != nil else { return false }
+        lastHandledFindSequence = sequence
+        focusGeneration &+= 1
+        let scheduledGeneration = focusGeneration
+        let scheduledIdentity = activeDocumentIdentity
+        Task { @MainActor [weak self, weak target] in
+            await Task.yield()
+            guard let self, let target,
+                  Self.shouldApplyDeferredFind(
+                      scheduledGeneration: scheduledGeneration,
+                      currentGeneration: self.focusGeneration,
+                      scheduledDocumentIdentity: scheduledIdentity,
+                      currentDocumentIdentity: self.activeDocumentIdentity,
+                      isAttachedToWindow: target.window != nil
+                  ) else { return }
+            target.usesFindBar = true
+            target.window?.makeFirstResponder(target)
+            let action = NSMenuItem()
+            action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+            target.performFindPanelAction(action)
+        }
+        return true
     }
 
     @discardableResult
@@ -715,6 +749,10 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                             currentNoteURL: currentNoteURL,
                             currentDocumentIdentity: effectiveDocumentIdentity
                         )
+                        _ = classicFocusController.applyFindRequestIfNeeded(
+                            sequence: findRequestSequence,
+                            currentDocumentIdentity: effectiveDocumentIdentity
+                        )
                     }
                     .frame(width: 0, height: 0)
                 }
@@ -722,6 +760,12 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                     _ = classicFocusController.applyJumpRequestIfNeeded(
                         req,
                         currentNoteURL: currentNoteURL,
+                        currentDocumentIdentity: effectiveDocumentIdentity
+                    )
+                }
+                .onChange(of: findRequestSequence) { _, seq in
+                    _ = classicFocusController.applyFindRequestIfNeeded(
+                        sequence: seq,
                         currentDocumentIdentity: effectiveDocumentIdentity
                     )
                 }

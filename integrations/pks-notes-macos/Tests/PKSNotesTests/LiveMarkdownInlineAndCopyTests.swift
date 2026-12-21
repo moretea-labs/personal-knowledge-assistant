@@ -2244,4 +2244,36 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testClassicSourceApplyFindRequestDefersUntilWindowAttachedAndConsumesOnce() {
+        let controller = ClassicSourceFocusController()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        controller.attach(textView)
+
+        // Zero sequence is a no-op.
+        XCTAssertFalse(controller.applyFindRequestIfNeeded(sequence: 0, currentDocumentIdentity: "note-a"))
+        XCTAssertEqual(controller.lastHandledFindSequence, 0)
+
+        // Detached textView does not consume the sequence so probe attach can retry.
+        XCTAssertFalse(controller.applyFindRequestIfNeeded(sequence: 1, currentDocumentIdentity: "note-a"))
+        XCTAssertEqual(controller.lastHandledFindSequence, 0)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 160),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = textView
+
+        XCTAssertTrue(controller.applyFindRequestIfNeeded(sequence: 1, currentDocumentIdentity: "note-a"))
+        XCTAssertEqual(controller.lastHandledFindSequence, 1)
+        // Re-evaluating the same sequence must not re-fire.
+        XCTAssertFalse(controller.applyFindRequestIfNeeded(sequence: 1, currentDocumentIdentity: "note-a"))
+        // Sequence survives invalidate() so returning from Read mode does not re-open Find.
+        controller.invalidate()
+        XCTAssertEqual(controller.lastHandledFindSequence, 1)
+        XCTAssertFalse(controller.applyFindRequestIfNeeded(sequence: 1, currentDocumentIdentity: "note-a"))
+    }
 }

@@ -1968,19 +1968,9 @@ struct NotesWindow: View {
               model.externalBody == nil else { return }
         if showingMindMap { showingMindMap = false }
         if mode == .read { setReadingMode(.edit) }
-        if isLivePreviewEngine { liveEditorFindSequence &+= 1; return }
-        Task { @MainActor in
+        liveEditorFindSequence &+= 1
+        if !isLivePreviewEngine {
             editorFocused = true
-            // A mode change may mount TextEditor on the next render pass.
-            await Task.yield()
-            let window = NSApp.keyWindow ?? NSApp.mainWindow
-            if let textView = markdownTextView(in: window?.contentView) {
-                textView.usesFindBar = true
-                window?.makeFirstResponder(textView)
-                let action = NSMenuItem()
-                action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-                textView.performFindPanelAction(action)
-            }
         }
     }
 
