@@ -1677,4 +1677,49 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             )
         )
     }
+
+    func testResolveSegmentedJumpTargetDoesNotConsumeOnEmptyOrStaleSegments() {
+        let noteURL = URL(fileURLWithPath: "/tmp/note-b.md")
+        let req = LiveMarkdownJumpRequest(
+            utf16Offset: 4,
+            length: 2,
+            claimFocus: false,
+            noteURL: noteURL,
+            documentIdentity: noteURL.path,
+            sequence: 7
+        )
+        let text = "Hello world"
+        let segments = [MacLiveDocumentSegment.text(id: "text-0", range: NSRange(location: 0, length: text.utf16.count), content: text)]
+
+        // Empty segments must return nil so lastHandledJumpSequence is not prematurely advanced.
+        XCTAssertNil(
+            LiveMarkdownTextEditor.resolveSegmentedJumpTarget(
+                req,
+                segments: [],
+                segmentsDocumentIdentity: noteURL.path,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        // Stale segments from a previous documentIdentity must return nil.
+        XCTAssertNil(
+            LiveMarkdownTextEditor.resolveSegmentedJumpTarget(
+                req,
+                segments: segments,
+                segmentsDocumentIdentity: "/tmp/note-a.md",
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        // Matching identity and non-empty segments resolve the target.
+        let resolved = LiveMarkdownTextEditor.resolveSegmentedJumpTarget(
+            req,
+            segments: segments,
+            segmentsDocumentIdentity: noteURL.path,
+            currentNoteURL: noteURL,
+            currentDocumentIdentity: noteURL.path
+        )
+        XCTAssertNotNil(resolved)
+        XCTAssertEqual(resolved?.localOffset, 4)
+    }
 }
