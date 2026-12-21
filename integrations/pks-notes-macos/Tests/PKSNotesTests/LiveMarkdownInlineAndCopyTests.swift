@@ -1976,4 +1976,71 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             )
         )
     }
+
+    @MainActor
+    func testClassicSourceFocusControllerClaimsFocusReclaimsAndRespectsInvalidation() {
+        let controller = ClassicSourceFocusController()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let searchField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        let detachedTV = NSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        detachedTV.isEditable = true
+        detachedTV.isSelectable = true
+        detachedTV.string = "# "
+        window.contentView?.addSubview(searchField)
+        window.makeFirstResponder(searchField)
+
+        let draftIdentity = "draft:classic-new-note-1"
+        let req1 = LiveMarkdownJumpRequest(
+            utf16Offset: 2,
+            length: 0,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: draftIdentity,
+            sequence: 1
+        )
+        // Detached textView must not consume the sequence so probe attach can apply it.
+        controller.attach(detachedTV)
+        XCTAssertFalse(controller.applyJumpRequestIfNeeded(req1, currentNoteURL: nil, currentDocumentIdentity: draftIdentity))
+        XCTAssertEqual(controller.lastHandledJumpSequence, 0)
+
+        // Mismatched document identity must be rejected even when attached.
+        window.contentView?.addSubview(detachedTV)
+        XCTAssertFalse(controller.applyJumpRequestIfNeeded(req1, currentNoteURL: nil, currentDocumentIdentity: "draft:other"))
+        XCTAssertEqual(controller.lastHandledJumpSequence, 0)
+
+        // Matching identity on attached textView claims focus, places caret at end, and reclaims if stolen on same turn.
+        XCTAssertTrue(controller.applyJumpRequestIfNeeded(req1, currentNoteURL: nil, currentDocumentIdentity: draftIdentity))
+        XCTAssertEqual(controller.lastHandledJumpSequence, 1)
+        XCTAssertEqual(detachedTV.selectedRange(), NSRange(location: 2, length: 0))
+
+        window.makeFirstResponder(searchField)
+        let reclaimExp = expectation(description: "classic deferred reclaim restores primary editor focus")
+        DispatchQueue.main.async { reclaimExp.fulfill() }
+        wait(for: [reclaimExp], timeout: 1.0)
+        XCTAssertTrue(window.firstResponder === detachedTV)
+        XCTAssertEqual(detachedTV.selectedRange(), NSRange(location: 2, length: 0))
+
+        // Invalidated / switched document identity must NOT steal focus back on deferred turn.
+        let req2 = LiveMarkdownJumpRequest(
+            utf16Offset: 0,
+            length: 0,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: draftIdentity,
+            sequence: 2
+        )
+        XCTAssertTrue(controller.applyJumpRequestIfNeeded(req2, currentNoteURL: nil, currentDocumentIdentity: draftIdentity))
+        window.makeFirstResponder(searchField)
+        controller.updateDocumentIdentity("draft:switched-note-2")
+
+        let skipExp = expectation(description: "stale classic reclaim does not steal focus after identity switch")
+        DispatchQueue.main.async { skipExp.fulfill() }
+        wait(for: [skipExp], timeout: 1.0)
+        XCTAssertTrue(window.firstResponder !== detachedTV)
+    }
 }

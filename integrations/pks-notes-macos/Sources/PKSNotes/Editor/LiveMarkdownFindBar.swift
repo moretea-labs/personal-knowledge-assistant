@@ -441,9 +441,140 @@ struct LiveMarkdownTagCapsuleBar: View {
     }
 }
 
+@MainActor
+final class ClassicSourceFocusController {
+    weak var textView: NSTextView?
+    private(set) var lastHandledJumpSequence: UInt64 = 0
+    private(set) var focusGeneration: UInt64 = 0
+    private(set) var activeDocumentIdentity: String = ""
+    private var selectionObserver: NSObjectProtocol?
+    private var lastHasMarkedText = false
+    var onMarkedTextChanged: ((Bool) -> Void)?
+
+    deinit {
+        if let selectionObserver {
+            NotificationCenter.default.removeObserver(selectionObserver)
+        }
+    }
+
+    func attach(_ textView: NSTextView) {
+        guard self.textView !== textView else { return }
+        if let selectionObserver {
+            NotificationCenter.default.removeObserver(selectionObserver)
+            self.selectionObserver = nil
+        }
+        self.textView = textView
+        lastHasMarkedText = textView.hasMarkedText()
+        onMarkedTextChanged?(lastHasMarkedText)
+        selectionObserver = NotificationCenter.default.addObserver(
+            forName: NSTextView.didChangeSelectionNotification,
+            object: textView,
+            queue: .main
+        ) { [weak self, weak textView] _ in
+            MainActor.assumeIsolated {
+                guard let self, let textView else { return }
+                let marked = textView.hasMarkedText()
+                if marked != self.lastHasMarkedText {
+                    self.lastHasMarkedText = marked
+                    self.onMarkedTextChanged?(marked)
+                }
+            }
+        }
+    }
+
+    func updateDocumentIdentity(_ identity: String) {
+        guard activeDocumentIdentity != identity else { return }
+        activeDocumentIdentity = identity
+        focusGeneration &+= 1
+    }
+
+    func invalidate() {
+        focusGeneration &+= 1
+        if let selectionObserver {
+            NotificationCenter.default.removeObserver(selectionObserver)
+            self.selectionObserver = nil
+        }
+        textView = nil
+    }
+
+    nonisolated static func shouldApplyDeferredReclaim(
+        scheduledGeneration: UInt64,
+        currentGeneration: UInt64,
+        scheduledSequence: UInt64,
+        currentSequence: UInt64,
+        scheduledDocumentIdentity: String,
+        currentDocumentIdentity: String,
+        isAttachedToWindow: Bool
+    ) -> Bool {
+        guard isAttachedToWindow else { return false }
+        guard scheduledGeneration == currentGeneration else { return false }
+        guard scheduledSequence == currentSequence else { return false }
+        return scheduledDocumentIdentity == currentDocumentIdentity
+    }
+
+    @discardableResult
+    func applyJumpRequestIfNeeded(
+        _ req: LiveMarkdownJumpRequest?,
+        currentNoteURL: URL?,
+        currentDocumentIdentity: String
+    ) -> Bool {
+        updateDocumentIdentity(currentDocumentIdentity)
+        guard let textView,
+              textView.window != nil,
+              let req,
+              LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                  req,
+                  isPlainTextMode: true,
+                  lastHandledSequence: lastHandledJumpSequence,
+                  currentNoteURL: currentNoteURL,
+                  currentDocumentIdentity: currentDocumentIdentity
+              ) else {
+            return false
+        }
+        lastHandledJumpSequence = req.sequence
+        focusGeneration &+= 1
+        let scheduledGeneration = focusGeneration
+        let scheduledSequence = req.sequence
+        let maxLen = (textView.string as NSString).length
+        let safeLoc = min(max(0, req.utf16Offset), maxLen)
+        let safeLen = min(max(0, req.length), maxLen - safeLoc)
+        let clamped = NSRange(location: safeLoc, length: safeLen)
+        if req.claimFocus {
+            textView.window?.makeFirstResponder(textView)
+        }
+        textView.setSelectedRange(clamped)
+        textView.scrollRangeToVisible(clamped)
+        if req.claimFocus {
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView,
+                      Self.shouldApplyDeferredReclaim(
+                          scheduledGeneration: scheduledGeneration,
+                          currentGeneration: self.focusGeneration,
+                          scheduledSequence: scheduledSequence,
+                          currentSequence: self.lastHandledJumpSequence,
+                          scheduledDocumentIdentity: currentDocumentIdentity,
+                          currentDocumentIdentity: self.activeDocumentIdentity,
+                          isAttachedToWindow: textView.window != nil
+                      ),
+                      textView.window?.firstResponder !== textView else { return }
+                textView.window?.makeFirstResponder(textView)
+                let currentLen = (textView.string as NSString).length
+                let loc = min(clamped.location, currentLen)
+                let len = min(clamped.length, currentLen - loc)
+                let updatedRange = NSRange(location: loc, length: len)
+                textView.setSelectedRange(updatedRange)
+                textView.scrollRangeToVisible(updatedRange)
+            }
+        }
+        return true
+    }
+}
+
 struct LeafspanAdaptiveMarkdownEditor: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+    @AppStorage(AppLanguage.defaultsKey)
+    private var languageRaw = AppLanguage.system.rawValue
 
     @Binding var text: String
     @FocusState.Binding var editorFocused: Bool
@@ -460,8 +591,15 @@ struct LeafspanAdaptiveMarkdownEditor: View {
     var findRequestSequence: UInt64 = 0
     var onFocusDidBegin: (() -> Void)? = nil
 
+    @State private var classicFocusController = ClassicSourceFocusController()
+    @State private var classicHasMarkedText = false
+
     private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
     private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
+    private var isChinese: Bool { (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese }
+    private var effectiveDocumentIdentity: String {
+        documentIdentity.isEmpty ? (currentNoteURL?.standardizedFileURL.path ?? "") : documentIdentity
+    }
 
     var body: some View {
         if LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview {
@@ -492,11 +630,60 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 .foregroundColor(theme.ink)
                 .tint(theme.linkColor)
                 .scrollContentBackground(.hidden)
+                .overlay(alignment: .topLeading) {
+                    if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+                        for: text,
+                        hasMarkedText: classicHasMarkedText,
+                        showsPlaceholder: true,
+                        isChineseLocale: isChinese
+                    ) {
+                        HStack(spacing: 0) {
+                            if placeholder.isHeadingStub {
+                                Text("# ").hidden()
+                            }
+                            Text(placeholder.text)
+                        }
+                        .font(.system(size: bodySize, design: theme.typography.design))
+                        .foregroundColor(theme.ink.opacity(0.36))
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                    }
+                }
                 .background {
                     EditorTextViewProbe { textView, scrollView in
+                        classicFocusController.onMarkedTextChanged = { hasMarked in
+                            if classicHasMarkedText != hasMarked {
+                                classicHasMarkedText = hasMarked
+                            }
+                        }
+                        classicFocusController.attach(textView)
+                        classicFocusController.updateDocumentIdentity(effectiveDocumentIdentity)
                         onConfigureTextView(textView, scrollView)
+                        _ = classicFocusController.applyJumpRequestIfNeeded(
+                            jumpRequest,
+                            currentNoteURL: currentNoteURL,
+                            currentDocumentIdentity: effectiveDocumentIdentity
+                        )
                     }
                     .frame(width: 0, height: 0)
+                }
+                .onChange(of: jumpRequest) { _, req in
+                    _ = classicFocusController.applyJumpRequestIfNeeded(
+                        req,
+                        currentNoteURL: currentNoteURL,
+                        currentDocumentIdentity: effectiveDocumentIdentity
+                    )
+                }
+                .onChange(of: effectiveDocumentIdentity) { _, identity in
+                    classicFocusController.updateDocumentIdentity(identity)
+                    _ = classicFocusController.applyJumpRequestIfNeeded(
+                        jumpRequest,
+                        currentNoteURL: currentNoteURL,
+                        currentDocumentIdentity: identity
+                    )
+                }
+                .onDisappear {
+                    classicFocusController.invalidate()
                 }
         }
     }

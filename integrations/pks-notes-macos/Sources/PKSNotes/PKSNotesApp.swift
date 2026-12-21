@@ -1716,28 +1716,14 @@ struct NotesWindow: View {
                   model.anonymousDraftID == expectedDraftID,
                   mode != .read else { return }
             editorFocused = true
-            if isLivePreviewEngine {
-                liveEditorJumpRequest = LiveMarkdownJumpRequest(
-                    utf16Offset: (expectedDraft as NSString).length,
-                    length: 0,
-                    claimFocus: true,
-                    noteURL: expectedNote,
-                    documentIdentity: model.documentIdentity,
-                    sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
-                )
-                return
-            }
-            await Task.yield()
-            guard model.selected?.standardizedFileURL == expectedNote,
-                  model.anonymousDraftID == expectedDraftID,
-                  mode != .read,
-                  let window = NSApp.keyWindow ?? NSApp.mainWindow,
-                  let textView = (secondaryPane == nil ? MarkdownNativeCommand.activeTextView() : nil)
-                      ?? markdownTextView(in: window.contentView) else { return }
-            window.makeFirstResponder(textView)
-            let insertion = NSRange(location: (textView.string as NSString).length, length: 0)
-            textView.setSelectedRange(insertion)
-            textView.scrollRangeToVisible(insertion)
+            liveEditorJumpRequest = LiveMarkdownJumpRequest(
+                utf16Offset: (expectedDraft as NSString).length,
+                length: 0,
+                claimFocus: true,
+                noteURL: expectedNote,
+                documentIdentity: model.documentIdentity,
+                sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
+            )
         }
     }
 
