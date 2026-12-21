@@ -12,10 +12,20 @@ private final class CodeBlockCopyButton: NSButton {
 /// - Rounded fenced code block cards with one-click top-right Copy button
 /// - Preserves native UndoManager & IME (`hasMarkedText()`)
 final class LiveMarkdownNSTextView: NSTextView {
+    struct EmptyDocumentPlaceholder: Equatable, Sendable {
+        let text: String
+        let isHeadingStub: Bool
+    }
+
     var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)?
     var onFocusChanged: ((Bool) -> Void)?
+    var onDidMoveToWindow: (() -> Void)?
     var isChineseLocale: Bool = false
+    var showsEmptyDocumentPlaceholder: Bool = false
+    var placeholderFontSize: CGFloat = 15
+    var placeholderUseSerifFont: Bool = false
+    var placeholderColor: NSColor = .placeholderTextColor
     var activeDecorations: LiveMarkdownDecorationFlags = .all
 
     private var codeCopyButtons: [CodeBlockCopyButton] = []
@@ -30,20 +40,66 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var lastLayoutChineseLocale: Bool = false
     private var codeButtonsDirty: Bool = true
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            onDidMoveToWindow?()
+        }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        if ok { onFocusChanged?(true) }
+        if ok {
+            onFocusChanged?(true)
+            if showsEmptyDocumentPlaceholder && (string as NSString).length <= 2 { needsDisplay = true }
+        }
         return ok
     }
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { onFocusChanged?(false) }
+        if ok {
+            onFocusChanged?(false)
+            if showsEmptyDocumentPlaceholder && (string as NSString).length <= 2 { needsDisplay = true }
+        }
         return ok
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if showsEmptyDocumentPlaceholder && (self.string as NSString).length <= 4 { needsDisplay = true }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        if showsEmptyDocumentPlaceholder && (string as NSString).length <= 4 { needsDisplay = true }
+    }
+
+    nonisolated static func emptyDocumentPlaceholder(
+        for text: String,
+        hasMarkedText: Bool,
+        showsPlaceholder: Bool,
+        isChineseLocale: Bool
+    ) -> EmptyDocumentPlaceholder? {
+        guard showsPlaceholder, !hasMarkedText else { return nil }
+        if text.isEmpty {
+            return EmptyDocumentPlaceholder(
+                text: isChineseLocale ? "输入标题或正文，键入 # 可设标题…" : "Title or start writing…",
+                isHeadingStub: false
+            )
+        }
+        if text == "# " {
+            return EmptyDocumentPlaceholder(
+                text: isChineseLocale ? "输入笔记标题…" : "Note title…",
+                isHeadingStub: true
+            )
+        }
+        return nil
     }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawEmptyDocumentPlaceholderIfNeeded(in: rect)
         guard !activeDecorations.isEmpty,
               let visibleRange = Self.visibleCharacterRange(for: rect, in: self),
               visibleRange.length > 0 else { return }
@@ -488,6 +544,55 @@ final class LiveMarkdownNSTextView: NSTextView {
             color.setFill()
             NSBezierPath(rect: ruleRect).fill()
         }
+    }
+
+    private func drawEmptyDocumentPlaceholderIfNeeded(in rect: NSRect) {
+        guard let placeholder = Self.emptyDocumentPlaceholder(
+            for: string,
+            hasMarkedText: hasMarkedText(),
+            showsPlaceholder: showsEmptyDocumentPlaceholder,
+            isChineseLocale: isChineseLocale
+        ) else { return }
+
+        let origin = textContainerOrigin
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        let font: NSFont
+        let drawPoint: NSPoint
+        if placeholder.isHeadingStub {
+            font = LiveMarkdownFontCache.bodyFont(
+                size: (placeholderFontSize * 1.65).rounded(),
+                serif: placeholderUseSerifFont,
+                bold: true,
+                italic: false
+            )
+            let isFocused = window?.firstResponder === self
+            if isFocused,
+               let layoutManager,
+               let textContainer,
+               layoutManager.numberOfGlyphs > 0 {
+                layoutManager.ensureLayout(for: textContainer)
+                let usedRect = layoutManager.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil)
+                drawPoint = NSPoint(x: origin.x + usedRect.maxX + 1, y: origin.y + usedRect.minY)
+            } else {
+                drawPoint = NSPoint(x: origin.x + padding, y: origin.y + 10)
+            }
+        } else {
+            font = LiveMarkdownFontCache.bodyFont(
+                size: placeholderFontSize,
+                serif: placeholderUseSerifFont,
+                bold: false,
+                italic: false
+            )
+            drawPoint = NSPoint(x: origin.x + padding, y: origin.y)
+        }
+
+        let attrString = NSAttributedString(
+            string: placeholder.text,
+            attributes: [.font: font, .foregroundColor: placeholderColor]
+        )
+        let placeholderRect = NSRect(origin: drawPoint, size: attrString.size())
+        guard placeholderRect.intersects(rect) else { return }
+        attrString.draw(at: drawPoint)
     }
 
     override func mouseDown(with event: NSEvent) {

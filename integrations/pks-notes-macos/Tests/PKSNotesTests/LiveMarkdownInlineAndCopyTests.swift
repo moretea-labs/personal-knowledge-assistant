@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 import LeafspanShared
 @testable import PKSNotes
@@ -821,5 +822,149 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         )
         XCTAssertTrue(richResult.shouldScheduleStructureRefresh)
         XCTAssertEqual(richResult.editingBlockIDs, [mermaidBlock.id])
+    }
+
+    func testEmptyDocumentPlaceholderHandlesHeadingStubEmptyBodyAndIME() {
+        XCTAssertNil(
+            LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+                for: "# ",
+                hasMarkedText: false,
+                showsPlaceholder: false,
+                isChineseLocale: true
+            )
+        )
+        XCTAssertNil(
+            LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+                for: "# ",
+                hasMarkedText: true,
+                showsPlaceholder: true,
+                isChineseLocale: true
+            )
+        )
+
+        let zhHeading = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: "# ",
+            hasMarkedText: false,
+            showsPlaceholder: true,
+            isChineseLocale: true
+        )
+        XCTAssertEqual(
+            zhHeading,
+            LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "输入笔记标题…", isHeadingStub: true)
+        )
+
+        let enHeading = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: "# ",
+            hasMarkedText: false,
+            showsPlaceholder: true,
+            isChineseLocale: false
+        )
+        XCTAssertEqual(
+            enHeading,
+            LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "Note title…", isHeadingStub: true)
+        )
+
+        let zhEmpty = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: "",
+            hasMarkedText: false,
+            showsPlaceholder: true,
+            isChineseLocale: true
+        )
+        XCTAssertEqual(
+            zhEmpty,
+            LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "输入标题或正文，键入 # 可设标题…", isHeadingStub: false)
+        )
+
+        let enEmpty = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: "",
+            hasMarkedText: false,
+            showsPlaceholder: true,
+            isChineseLocale: false
+        )
+        XCTAssertEqual(
+            enEmpty,
+            LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "Title or start writing…", isHeadingStub: false)
+        )
+
+        XCTAssertNil(
+            LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+                for: "# 测试输入",
+                hasMarkedText: false,
+                showsPlaceholder: true,
+                isChineseLocale: true
+            )
+        )
+    }
+
+    @MainActor
+    func testRepresentableClaimsFirstResponderFromSearchFieldWhenWindowAttaches() throws {
+        var text = "# "
+        var requestedFocus: NSRange? = NSRange(location: 2, length: 0)
+        var didBeginFocus = false
+
+        let representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { text }, set: { text = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: true,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: true,
+            currentNoteURL: nil,
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: { didBeginFocus = true }
+        )
+
+        let coordinator = representable.makeCoordinator()
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        let textView = LiveMarkdownNSTextView(frame: scrollView.bounds)
+        textView.delegate = coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.showsEmptyDocumentPlaceholder = true
+        textView.isChineseLocale = true
+        textView.string = text
+        textView.onFocusChanged = { [weak coordinator] focused in
+            coordinator?.restyleIfNeeded(textView, isFocusedOverride: focused)
+            if focused { coordinator?.parent.onFocusDidBegin?() }
+        }
+        textView.onDidMoveToWindow = { [weak coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            coordinator.applyPendingFocusOnWindowAttachIfNeeded(in: textView)
+        }
+        scrollView.documentView = textView
+        coordinator.textView = textView
+        coordinator.lastNoteURL = nil
+        coordinator.applyInitialStyling(textView)
+
+        // Simulate SwiftUI's initial updateNSView before the representable enters a window.
+        coordinator.scheduleFocusRequest(requestedFocus!, claimFocus: true, noteURL: nil, in: textView)
+        XCTAssertNotNil(coordinator.pendingWindowFocus)
+        XCTAssertNil(textView.window)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let container = NSView(frame: window.contentView!.bounds)
+        let searchField = NSTextField(frame: NSRect(x: 12, y: 360, width: 180, height: 24))
+        container.addSubview(searchField)
+        window.contentView = container
+        XCTAssertTrue(window.makeFirstResponder(searchField))
+
+        scrollView.frame = NSRect(x: 200, y: 0, width: 440, height: 420)
+        container.addSubview(scrollView)
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertTrue(window.firstResponder === textView)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 2, length: 0))
+        XCTAssertTrue(didBeginFocus)
+        XCTAssertNil(coordinator.pendingWindowFocus)
+        XCTAssertNil(requestedFocus)
     }
 }

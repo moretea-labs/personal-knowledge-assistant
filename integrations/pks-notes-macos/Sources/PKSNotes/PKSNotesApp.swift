@@ -1704,12 +1704,35 @@ struct NotesWindow: View {
     }
 
     private func focusEditorAtEnd() {
+        searchFieldFocused = false
+        treeFocused = false
+        documentTitleFocused = false
+        let expectedDraft = model.draft
+        let expectedNote = model.selected?.standardizedFileURL
+        let expectedDraftID = model.anonymousDraftID
         Task { @MainActor in
             await Task.yield()
+            guard model.selected?.standardizedFileURL == expectedNote,
+                  model.anonymousDraftID == expectedDraftID,
+                  mode != .read else { return }
             editorFocused = true
+            if isLivePreviewEngine {
+                liveEditorJumpRequest = LiveMarkdownJumpRequest(
+                    utf16Offset: (expectedDraft as NSString).length,
+                    length: 0,
+                    claimFocus: true,
+                    sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
+                )
+                return
+            }
             await Task.yield()
-            guard let textView = MarkdownNativeCommand.activeTextView() else { return }
-            let insertion = NSRange(location: textView.string.utf16.count, length: 0)
+            guard model.selected?.standardizedFileURL == expectedNote,
+                  model.anonymousDraftID == expectedDraftID,
+                  mode != .read,
+                  let window = NSApp.keyWindow ?? NSApp.mainWindow,
+                  let textView = MarkdownNativeCommand.activeTextView() ?? markdownTextView(in: window.contentView) else { return }
+            window.makeFirstResponder(textView)
+            let insertion = NSRange(location: (textView.string as NSString).length, length: 0)
             textView.setSelectedRange(insertion)
             textView.scrollRangeToVisible(insertion)
         }
@@ -2093,16 +2116,7 @@ struct NotesWindow: View {
         pendingEditorFocus = nil
         pendingMindMapOpen = nil
         setReadingMode(.edit)
-        Task { @MainActor in
-            await Task.yield()
-            editorFocused = true
-            await Task.yield()
-            if let textView = MarkdownNativeCommand.activeTextView() {
-                let insertion = NSRange(location: textView.string.utf16.count, length: 0)
-                textView.setSelectedRange(insertion)
-                textView.scrollRangeToVisible(insertion)
-            }
-        }
+        focusEditorAtEnd()
     }
 
     private func beginNewWhiteboard(in folder: URL? = nil) {

@@ -14,6 +14,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     let onOpenLink: ((URL) -> Bool)?
     let onConfigureTextView: ((NSTextView, NSScrollView) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
+    var onFocusDidBegin: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -42,6 +43,8 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.insertionPointColor = NSColor(theme.linkColor)
         textView.isChineseLocale = isChinese
+        textView.showsEmptyDocumentPlaceholder = true
+        applyPlaceholderStyle(to: textView)
 
         textView.registerForDraggedTypes([.fileURL, .string])
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
@@ -51,6 +54,11 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onFocusChanged = { [weak coordinator = context.coordinator] focused in
             coordinator?.restyleIfNeeded(textView, isFocusedOverride: focused)
+            if focused { coordinator?.parent.onFocusDidBegin?() }
+        }
+        textView.onDidMoveToWindow = { [weak coordinator = context.coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            coordinator.applyPendingFocusOnWindowAttachIfNeeded(in: textView)
         }
 
         textView.string = text
@@ -69,8 +77,10 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.insertionPointColor = NSColor(theme.linkColor)
         textView.isChineseLocale = isChinese
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
+        applyPlaceholderStyle(to: textView)
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
+        if noteChanged { context.coordinator.pendingWindowFocus = nil }
         if noteChanged || (!textView.hasMarkedText() && textView.string != text) {
             if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
             context.coordinator.isProgrammaticUpdate = true
@@ -82,30 +92,34 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
 
         if let focusRange = requestedFocusRange {
-            let scheduledNoteURL = currentNoteURL
-            let maxLen = (textView.string as NSString).length
-            let safeLoc = min(max(0, focusRange.location), maxLen)
-            let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
-            let clamped = NSRange(location: safeLoc, length: safeLen)
-            if requestedFocusClaimsFirstResponder { textView.window?.makeFirstResponder(textView) }
-            textView.setSelectedRange(clamped)
-            textView.scrollRangeToVisible(clamped)
-            if safeLen > 0 { textView.showFindIndicator(for: clamped) }
-            context.coordinator.restyleIfNeeded(textView)
-            DispatchQueue.main.async { [weak coordinator = context.coordinator] in
-                guard let coordinator,
-                      coordinator.parent.currentNoteURL == scheduledNoteURL,
-                      coordinator.parent.requestedFocusRange == focusRange else { return }
-                coordinator.parent.requestedFocusRange = nil
-            }
+            context.coordinator.scheduleFocusRequest(
+                focusRange,
+                claimFocus: requestedFocusClaimsFirstResponder,
+                noteURL: currentNoteURL,
+                in: textView
+            )
         }
     }
 
+    private func applyPlaceholderStyle(to textView: LiveMarkdownNSTextView) {
+        textView.placeholderFontSize = fontSize
+        textView.placeholderUseSerifFont = theme.typography.design == .serif
+        textView.placeholderColor = NSColor(theme.ink).withAlphaComponent(0.36)
+    }
+
     final class Coordinator: NSObject, NSTextViewDelegate {
+        struct PendingWindowFocus: Equatable {
+            let range: NSRange
+            let claimFocus: Bool
+            let noteURL: URL?
+            let originalRequest: NSRange
+        }
+
         var parent: LiveMarkdownNSTextViewRepresentable
         weak var textView: LiveMarkdownNSTextView?
         var lastNoteURL: URL?
         var isProgrammaticUpdate = false
+        var pendingWindowFocus: PendingWindowFocus?
         private var lastThemeSignature: String = ""
         private var lastStyledTextHash: Int = 0
         private var lastStyledLength: Int = -1
@@ -116,6 +130,68 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
         init(parent: LiveMarkdownNSTextViewRepresentable) {
             self.parent = parent
+        }
+
+        func scheduleFocusRequest(
+            _ focusRange: NSRange,
+            claimFocus: Bool,
+            noteURL: URL?,
+            in textView: LiveMarkdownNSTextView
+        ) {
+            let maxLen = (textView.string as NSString).length
+            let safeLoc = min(max(0, focusRange.location), maxLen)
+            let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
+            let clamped = NSRange(location: safeLoc, length: safeLen)
+            let pending = PendingWindowFocus(
+                range: clamped,
+                claimFocus: claimFocus,
+                noteURL: noteURL,
+                originalRequest: focusRange
+            )
+            pendingWindowFocus = pending
+            if textView.window != nil {
+                applyFocus(clamped, claimFocus: claimFocus, in: textView)
+            }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView,
+                      self.parent.currentNoteURL == noteURL,
+                      textView.window != nil else { return }
+                if claimFocus, textView.window?.firstResponder !== textView {
+                    self.applyFocus(clamped, claimFocus: true, in: textView)
+                }
+                if self.pendingWindowFocus == pending {
+                    self.pendingWindowFocus = nil
+                }
+                if self.parent.requestedFocusRange == focusRange {
+                    self.parent.requestedFocusRange = nil
+                }
+            }
+        }
+
+        func applyPendingFocusOnWindowAttachIfNeeded(in textView: LiveMarkdownNSTextView) {
+            guard let pending = pendingWindowFocus,
+                  parent.currentNoteURL == pending.noteURL,
+                  textView.window != nil else { return }
+            applyFocus(pending.range, claimFocus: pending.claimFocus, in: textView)
+            pendingWindowFocus = nil
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self,
+                      self.parent.currentNoteURL == pending.noteURL,
+                      self.parent.requestedFocusRange == pending.originalRequest else { return }
+                if let textView, pending.claimFocus, textView.window != nil,
+                   textView.window?.firstResponder !== textView {
+                    self.applyFocus(pending.range, claimFocus: true, in: textView)
+                }
+                self.parent.requestedFocusRange = nil
+            }
+        }
+
+        private func applyFocus(_ clamped: NSRange, claimFocus: Bool, in textView: LiveMarkdownNSTextView) {
+            if claimFocus { textView.window?.makeFirstResponder(textView) }
+            textView.setSelectedRange(clamped)
+            textView.scrollRangeToVisible(clamped)
+            if clamped.length > 0 { textView.showFindIndicator(for: clamped) }
+            restyleIfNeeded(textView)
         }
 
         func applyInitialStyling(_ textView: LiveMarkdownNSTextView) {

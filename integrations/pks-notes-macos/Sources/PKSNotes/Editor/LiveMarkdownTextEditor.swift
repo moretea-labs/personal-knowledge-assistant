@@ -37,6 +37,7 @@ struct LiveMarkdownTextEditor: View {
     @State private var findJumpRequest: LiveMarkdownJumpRequest?
     @State private var findJumpSequence: UInt64 = 0
     @State private var segmentFocusSequence: UInt64 = 0
+    @State private var lastHandledJumpSequence: UInt64 = 0
 
     private var isChinese: Bool {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
@@ -318,13 +319,17 @@ struct LiveMarkdownTextEditor: View {
                     requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                     currentNoteURL: currentNoteURL,
-                    onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView, onResolveDroppedFileURLs: onResolveDroppedFileURLs
+                    onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView,
+                    onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                 )
             } else {
                 segmentedLiveEditor
             }
         }
-        .onAppear { refreshDocumentStructure() }
+        .onAppear {
+            refreshDocumentStructure()
+            applyJumpRequestIfNeeded(jumpRequest)
+        }
         .onDisappear { richBlockRefreshTask?.cancel() }
         .onChange(of: text) { _, newValue in
             if Self.consumeSpliceDedupSentinel(for: newValue, hash: lastSplicedTextHash, length: &lastSplicedTextLength) {
@@ -347,15 +352,12 @@ struct LiveMarkdownTextEditor: View {
             requestedFocusRange = nil
             findJumpRequest = nil
             refreshDocumentStructure()
+            applyJumpRequestIfNeeded(jumpRequest)
             if showingFindBar { updateFindMatches(jumpToFirst: false) }
         }
         .onChange(of: findRequestSequence) { _, seq in guard seq > 0 else { return }; showingFindBar = true; updateFindMatches(jumpToFirst: !findQuery.isEmpty) }
         .onChange(of: findQuery) { _, _ in updateFindMatches(jumpToFirst: true) }
-        .onChange(of: jumpRequest) { _, req in
-            guard let req, cachedRichBlocks.isEmpty else { return }
-            requestedFocusClaimsFirstResponder = req.claimFocus
-            requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
-        }
+        .onChange(of: jumpRequest) { _, req in applyJumpRequestIfNeeded(req) }
         .sheet(
             isPresented: Binding(
                 get: { editingTable != nil },
@@ -470,6 +472,13 @@ struct LiveMarkdownTextEditor: View {
             }
             .id(item.stableID)
         }
+    }
+
+    private func applyJumpRequestIfNeeded(_ req: LiveMarkdownJumpRequest?) {
+        guard let req, cachedRichBlocks.isEmpty, req.sequence != lastHandledJumpSequence else { return }
+        lastHandledJumpSequence = req.sequence
+        requestedFocusClaimsFirstResponder = req.claimFocus
+        requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
     }
 
     private func applySegmentedJump(_ req: LiveMarkdownJumpRequest?, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
