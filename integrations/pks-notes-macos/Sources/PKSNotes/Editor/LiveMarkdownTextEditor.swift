@@ -599,6 +599,10 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ textView: LiveMarkdownNSTextView, coordinator: Coordinator) {
+        coordinator.invalidatePendingFocus()
+    }
+
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: LiveMarkdownNSTextView, context: Context) -> CGSize? {
         let targetWidth = max(200, proposal.width ?? max(nsView.bounds.width, 640))
         let coord = context.coordinator
@@ -655,6 +659,10 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             self.parent = parent
         }
 
+        func invalidatePendingFocus() {
+            noteSwitchGeneration &+= 1
+        }
+
         static func shouldApplyDeferredSegmentFocus(
             scheduledSequence: UInt64,
             currentSequence: UInt64,
@@ -663,9 +671,11 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             scheduledDocumentIdentity: String = "",
             currentDocumentIdentity: String = "",
             scheduledNoteSwitchGeneration: UInt64 = 0,
-            currentNoteSwitchGeneration: UInt64 = 0
+            currentNoteSwitchGeneration: UInt64 = 0,
+            isAttachedToWindow: Bool = true
         ) -> Bool {
-            scheduledSequence == currentSequence
+            isAttachedToWindow
+                && scheduledSequence == currentSequence
                 && scheduledNoteURL == currentNoteURL
                 && scheduledDocumentIdentity == currentDocumentIdentity
                 && scheduledNoteSwitchGeneration == currentNoteSwitchGeneration
@@ -687,7 +697,8 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                           scheduledDocumentIdentity: scheduledDocumentIdentity,
                           currentDocumentIdentity: self.parent.effectiveDocumentIdentity,
                           scheduledNoteSwitchGeneration: scheduledNoteSwitchGeneration,
-                          currentNoteSwitchGeneration: self.noteSwitchGeneration
+                          currentNoteSwitchGeneration: self.noteSwitchGeneration,
+                          isAttachedToWindow: textView.window != nil
                       ) else { return }
                 let maxLen = (textView.string as NSString).length
                 let safeLoc = min(max(0, focus.localOffset), maxLen)

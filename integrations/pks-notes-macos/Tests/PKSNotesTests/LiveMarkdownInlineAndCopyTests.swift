@@ -1581,4 +1581,79 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         guardState.invalidate()
         XCTAssertFalse(guardState.isValid(token: tokenA3, documentIdentity: noteA))
     }
+
+    @MainActor
+    func testDeferredSegmentFocusRejectsDetachedWindowAndDismantleInvalidatesFocusGeneration() {
+        let noteURL = URL(fileURLWithPath: "/tmp/note-a.md")
+        XCTAssertTrue(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 3,
+                scheduledNoteURL: noteURL,
+                currentNoteURL: noteURL,
+                scheduledDocumentIdentity: noteURL.path,
+                currentDocumentIdentity: noteURL.path,
+                scheduledNoteSwitchGeneration: 1,
+                currentNoteSwitchGeneration: 1,
+                isAttachedToWindow: true
+            )
+        )
+        XCTAssertFalse(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 3,
+                scheduledNoteURL: noteURL,
+                currentNoteURL: noteURL,
+                scheduledDocumentIdentity: noteURL.path,
+                currentDocumentIdentity: noteURL.path,
+                scheduledNoteSwitchGeneration: 1,
+                currentNoteSwitchGeneration: 1,
+                isAttachedToWindow: false
+            )
+        )
+
+        var text = "hello"
+        let inlineRep = LiveMarkdownInlineNSTextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            theme: .paper,
+            fontSize: 15,
+            lineSpacing: 1.4,
+            isChinese: false,
+            externalReferenceDefinitions: [:],
+            currentNoteURL: noteURL,
+            documentIdentity: noteURL.path,
+            onOpenLink: nil
+        )
+        let inlineCoord = inlineRep.makeCoordinator()
+        let initialGen = inlineCoord.noteSwitchGeneration
+        LiveMarkdownInlineNSTextViewRepresentable.dismantleNSView(LiveMarkdownNSTextView(), coordinator: inlineCoord)
+        XCTAssertNotEqual(inlineCoord.noteSwitchGeneration, initialGen)
+
+        var focusRange: NSRange? = NSRange(location: 0, length: 2)
+        let rep = LiveMarkdownNSTextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            requestedFocusRange: .init(get: { focusRange }, set: { focusRange = $0 }),
+            theme: .paper,
+            fontSize: 15,
+            lineSpacing: 1.4,
+            isChinese: false,
+            currentNoteURL: noteURL,
+            documentIdentity: noteURL.path,
+            onOpenLink: nil,
+            onConfigureTextView: nil
+        )
+        let coord = rep.makeCoordinator()
+        let tv = LiveMarkdownNSTextView()
+        tv.string = text
+        coord.scheduleFocusRequest(
+            NSRange(location: 0, length: 2),
+            claimFocus: true,
+            noteURL: noteURL,
+            documentIdentity: noteURL.path,
+            in: tv
+        )
+        XCTAssertNotNil(coord.pendingWindowFocus)
+        LiveMarkdownNSTextViewRepresentable.dismantleNSView(NSScrollView(), coordinator: coord)
+        XCTAssertNil(coord.pendingWindowFocus)
+    }
 }

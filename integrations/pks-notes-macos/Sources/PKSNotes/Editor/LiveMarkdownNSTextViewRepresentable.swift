@@ -121,6 +121,10 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+        coordinator.invalidatePendingFocus()
+    }
+
     private func applyPlaceholderStyle(to textView: LiveMarkdownNSTextView) {
         textView.placeholderFontSize = fontSize
         textView.placeholderUseSerifFont = theme.typography.design == .serif
