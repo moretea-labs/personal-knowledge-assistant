@@ -2,6 +2,33 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
+@MainActor
+final class LiveMarkdownScrollJumpGuard {
+    private(set) var generation: UInt64 = 0
+    private(set) var activeDocumentIdentity: String = ""
+
+    func updateDocumentIdentity(_ identity: String) {
+        if activeDocumentIdentity != identity {
+            activeDocumentIdentity = identity
+            generation &+= 1
+        }
+    }
+
+    func issueToken(for identity: String) -> UInt64 {
+        updateDocumentIdentity(identity)
+        generation &+= 1
+        return generation
+    }
+
+    func invalidate() {
+        generation &+= 1
+    }
+
+    func isValid(token: UInt64, documentIdentity: String) -> Bool {
+        token == generation && activeDocumentIdentity == documentIdentity
+    }
+}
+
 struct LiveMarkdownTextEditor: View {
     @Binding var text: String
     let theme: NotesTheme
@@ -40,6 +67,7 @@ struct LiveMarkdownTextEditor: View {
     @State private var segmentFocusSequence: UInt64 = 0
     @State private var lastHandledJumpSequence: UInt64 = 0
     @State private var highlightedJumpBlockID: String?
+    @State private var scrollJumpGuard = LiveMarkdownScrollJumpGuard()
 
     private var isChinese: Bool {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
@@ -246,10 +274,14 @@ struct LiveMarkdownTextEditor: View {
             }
         }
         .onAppear {
+            scrollJumpGuard.updateDocumentIdentity(effectiveDocumentIdentity)
             refreshDocumentStructure()
             applyJumpRequestIfNeeded(jumpRequest)
         }
-        .onDisappear { richBlockRefreshTask?.cancel() }
+        .onDisappear {
+            richBlockRefreshTask?.cancel()
+            scrollJumpGuard.invalidate()
+        }
         .onChange(of: text) { _, newValue in
             if Self.consumeSpliceDedupSentinel(for: newValue, hash: lastSplicedTextHash, length: &lastSplicedTextLength) {
                 // Already synchronized by spliceSegment / table save / rich-block source commit.
@@ -262,6 +294,7 @@ struct LiveMarkdownTextEditor: View {
             if showingFindBar { updateFindMatches(jumpToFirst: false) }
         }
         .onChange(of: effectiveDocumentIdentity) { _, _ in
+            scrollJumpGuard.updateDocumentIdentity(effectiveDocumentIdentity)
             richBlockRefreshTask?.cancel()
             richBlockRefreshTask = nil
             Self.resetSpliceDedupSentinel(hash: &lastSplicedTextHash, length: &lastSplicedTextLength)
@@ -447,8 +480,14 @@ struct LiveMarkdownTextEditor: View {
         } else {
             highlightedJumpBlockID = nil
         }
+        let targetIdentity = effectiveDocumentIdentity
+        let token = scrollJumpGuard.issueToken(for: targetIdentity)
+        let guardRef = scrollJumpGuard
         DispatchQueue.main.async {
-            proxy.scrollTo(target.stableID, anchor: .center)
+            MainActor.assumeIsolated {
+                guard guardRef.isValid(token: token, documentIdentity: targetIdentity) else { return }
+                proxy.scrollTo(target.stableID, anchor: .center)
+            }
         }
         if let localOffset = target.localOffset {
             segmentFocusSequence &+= 1

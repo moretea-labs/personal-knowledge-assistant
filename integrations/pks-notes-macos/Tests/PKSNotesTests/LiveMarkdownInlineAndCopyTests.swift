@@ -1553,4 +1553,32 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertTrue(anonReq.matchesTarget(noteURL: nil, documentIdentity: "draft:anon-1"))
         XCTAssertFalse(anonReq.matchesTarget(noteURL: nil, documentIdentity: "draft:anon-2"))
     }
+
+    @MainActor
+    func testScrollJumpGuardRejectsStaleCrossNoteABASupersededAndDisappearedTokens() {
+        let guardState = LiveMarkdownScrollJumpGuard()
+        let noteA = "/tmp/note-a.md"
+        let noteB = "/tmp/note-b.md"
+
+        let tokenA1 = guardState.issueToken(for: noteA)
+        XCTAssertTrue(guardState.isValid(token: tokenA1, documentIdentity: noteA))
+        XCTAssertFalse(guardState.isValid(token: tokenA1, documentIdentity: noteB))
+
+        // Superseding jump on the same note invalidates the prior token.
+        let tokenA2 = guardState.issueToken(for: noteA)
+        XCTAssertFalse(guardState.isValid(token: tokenA1, documentIdentity: noteA))
+        XCTAssertTrue(guardState.isValid(token: tokenA2, documentIdentity: noteA))
+
+        // Switching to note B and back to note A (ABA) invalidates tokenA2.
+        guardState.updateDocumentIdentity(noteB)
+        XCTAssertFalse(guardState.isValid(token: tokenA2, documentIdentity: noteA))
+        guardState.updateDocumentIdentity(noteA)
+        XCTAssertFalse(guardState.isValid(token: tokenA2, documentIdentity: noteA))
+
+        // Issuing a new token after returning works until invalidated on disappear.
+        let tokenA3 = guardState.issueToken(for: noteA)
+        XCTAssertTrue(guardState.isValid(token: tokenA3, documentIdentity: noteA))
+        guardState.invalidate()
+        XCTAssertFalse(guardState.isValid(token: tokenA3, documentIdentity: noteA))
+    }
 }
