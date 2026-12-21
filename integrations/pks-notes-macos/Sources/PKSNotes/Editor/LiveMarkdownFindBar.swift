@@ -57,27 +57,15 @@ struct SearchMatchJumpModifier: ViewModifier {
                 snippet: hit.snippet,
                 query: model.matchedQuery
             ) else { return }
-            if isLivePreviewEngine {
-                editorFocused = true
-                liveEditorJumpRequest = LiveMarkdownJumpRequest(
-                    utf16Offset: matchRange.location,
-                    length: matchRange.length,
-                    claimFocus: true,
-                    noteURL: stdSelected,
-                    documentIdentity: model.documentIdentity,
-                    sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
-                )
-            } else {
-                pendingMarkdownReveal = MarkdownEditorRevealRequest(
-                    note: stdSelected,
-                    target: .range(matchRange),
-                    keepsMindMapVisible: false
-                )
-                Task { @MainActor in
-                    await Task.yield()
-                    applyPendingReveal()
-                }
-            }
+            editorFocused = true
+            liveEditorJumpRequest = LiveMarkdownJumpRequest(
+                utf16Offset: matchRange.location,
+                length: matchRange.length,
+                claimFocus: true,
+                noteURL: stdSelected,
+                documentIdentity: model.documentIdentity,
+                sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
+            )
         }
     }
 }
@@ -544,6 +532,7 @@ final class ClassicSourceFocusController {
         }
         textView.setSelectedRange(clamped)
         textView.scrollRangeToVisible(clamped)
+        if clamped.length > 0 { textView.showFindIndicator(for: clamped) }
         if req.claimFocus {
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self, let textView,

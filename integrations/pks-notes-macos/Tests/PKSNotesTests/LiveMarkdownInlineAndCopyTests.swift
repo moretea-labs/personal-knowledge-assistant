@@ -2043,4 +2043,54 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         wait(for: [skipExp], timeout: 1.0)
         XCTAssertTrue(window.firstResponder !== detachedTV)
     }
+
+    @MainActor
+    func testEditorTextViewProbeReResolvesOnWindowAttachAndAppliesPendingClassicJump() {
+        let controller = ClassicSourceFocusController()
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 260))
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.string = "Hello Leafspan Classic Source"
+        scrollView.documentView = textView
+        let probe = EditorTextViewProbe.ProbeNSView(frame: .zero)
+        let draftIdentity = "draft:classic-probe-attach"
+        let req = LiveMarkdownJumpRequest(
+            utf16Offset: 6,
+            length: 8,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: draftIdentity,
+            sequence: 1
+        )
+        var resolveCount = 0
+        probe.onResolve = { tv, _ in
+            resolveCount += 1
+            controller.attach(tv)
+            _ = controller.applyJumpRequestIfNeeded(
+                req,
+                currentNoteURL: nil,
+                currentDocumentIdentity: draftIdentity
+            )
+        }
+        host.addSubview(scrollView)
+        host.addSubview(probe)
+
+        // Before window attach, probe resolves once on superview attach but jump is not consumed.
+        XCTAssertEqual(resolveCount, 1)
+        XCTAssertEqual(controller.lastHandledJumpSequence, 0)
+
+        // After moving into a window, probe must re-resolve and apply the pending non-empty jump.
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 260),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(host)
+        XCTAssertEqual(resolveCount, 2)
+        XCTAssertEqual(controller.lastHandledJumpSequence, 1)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 6, length: 8))
+    }
 }

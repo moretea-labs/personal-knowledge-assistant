@@ -448,6 +448,7 @@ struct EditorTextViewProbe: NSViewRepresentable {
         var onResolve: ((NSTextView, NSScrollView) -> Void)?
         private weak var resolvedTextView: NSTextView?
         private weak var resolvedScrollView: NSScrollView?
+        private weak var resolvedWindow: NSWindow?
         private var scheduledDeferredResolve = false
 
         override func viewDidMoveToWindow() {
@@ -480,9 +481,12 @@ struct EditorTextViewProbe: NSViewRepresentable {
         func resolveIfNeeded() {
             guard let textView = findLocalEditableTextView(),
                   let scrollView = textView.enclosingScrollView else { return }
-            guard textView !== resolvedTextView || scrollView !== resolvedScrollView else { return }
+            let attachedWindow = textView.window
+            let needsWindowAttachResolve = attachedWindow != nil && attachedWindow !== resolvedWindow
+            guard textView !== resolvedTextView || scrollView !== resolvedScrollView || needsWindowAttachResolve else { return }
             resolvedTextView = textView
             resolvedScrollView = scrollView
+            resolvedWindow = attachedWindow
             onResolve?(textView, scrollView)
         }
 

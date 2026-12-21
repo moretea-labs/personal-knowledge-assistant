@@ -8533,20 +8533,10 @@ struct NotesWindow: View {
             : !showingMindMap && mode == .edit
         guard presentationIsCurrent else { pendingMarkdownReveal = nil; return }
         let nodeLine = request.keepsMindMapVisible ? mindMapSelectionLine : nil
-        if isLivePreviewEngine {
-            let jump = request.liveJumpRequest(in: model.draft, selectedNote: selectedNote, selectedNodeLine: nodeLine, documentIdentity: model.documentIdentity, nextSequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1)
-            pendingMarkdownReveal = nil
-            guard let jump else { return }
-            editorFocused = true; liveEditorJumpRequest = jump; return
-        }
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow,
-              let textView = markdownTextView(in: window.contentView),
-              textView.window === window, textView.string == model.draft else { return }
-        guard let range = request.selectionRange(in: textView.string, selectedNote: selectedNote, selectedNodeLine: nodeLine) else {
-            pendingMarkdownReveal = nil; return
-        }
-        pendingMarkdownReveal = nil; editorFocused = true
-        window.makeFirstResponder(textView); textView.setSelectedRange(range); textView.scrollRangeToVisible(range); if range.length > 0 { textView.showFindIndicator(for: range) }
+        let jump = request.liveJumpRequest(in: model.draft, selectedNote: selectedNote, selectedNodeLine: nodeLine, documentIdentity: model.documentIdentity, nextSequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1)
+        pendingMarkdownReveal = nil
+        guard let jump else { return }
+        editorFocused = true; liveEditorJumpRequest = jump
     }
 
 
