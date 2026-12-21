@@ -2663,6 +2663,44 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertGreaterThan(model.matchJumpSequence, 0)
     }
 
+    @MainActor
+    func testOpenResultMatchesPendingNoteWithNonStandardizedFileURL() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sub = folder.appendingPathComponent("sub", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+
+        let noteA = folder.appendingPathComponent("A.md")
+        let noteB = folder.appendingPathComponent("B.md")
+        let nonStandardNoteB = sub.appendingPathComponent("..").appendingPathComponent("B.md")
+        try "# Note A\nStart".write(to: noteA, atomically: true, encoding: .utf8)
+        try "# Note B\n\n目标命中文本".write(to: noteB, atomically: true, encoding: .utf8)
+
+        let model = NotesModel()
+        model.openWorkspace(folder)
+        model.openNote(noteA)
+        await waitForNote(model, noteA)
+
+        let hit = SearchHit(
+            documentId: "doc-b-unstd",
+            chunkId: "chunk-b-unstd",
+            title: "B",
+            uri: nonStandardNoteB.path,
+            sourceType: "local",
+            snippet: "目标命中文本",
+            score: 1,
+            headingPath: nil
+        )
+        model.openResult(hit, query: "目标命中")
+        await waitForNote(model, noteB)
+
+        XCTAssertEqual(model.selected?.standardizedFileURL, noteB.standardizedFileURL)
+        XCTAssertEqual(model.activeMatch?.documentId, "doc-b-unstd")
+        XCTAssertEqual(model.matchedQuery, "目标命中")
+        XCTAssertGreaterThan(model.matchJumpSequence, 0)
+    }
+
 }
 
 

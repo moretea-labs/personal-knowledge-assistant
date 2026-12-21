@@ -808,7 +808,7 @@ final class NotesModel: ObservableObject {
     /// Search results from an explicitly granted library source join the normal
     /// Workspace/document route. Files outside every granted source retain the
     /// existing session-only preview behavior.
-    private func openLibrarySearchResult(_ file: URL, source hit: SearchHit) {
+    private func openLibrarySearchResult(_ file: URL, source hit: SearchHit, query resolvedQuery: String) {
         cancelPendingLibraryWorkspaceOpen()
         let token = UUID()
         libraryWorkspaceOpenToken = token
@@ -819,7 +819,7 @@ final class NotesModel: ObservableObject {
 
             guard let match else {
                 self.finishLibraryWorkspaceOpen(token)
-                self.openTransientFile(file, source: hit)
+                self.openTransientFile(file, source: hit, query: resolvedQuery)
                 return
             }
 
@@ -833,7 +833,7 @@ final class NotesModel: ObservableObject {
 
             guard WorkspaceFiles.opensInsideLeafspan(file) else {
                 self.finishLibraryWorkspaceOpen(token)
-                self.openTransientFile(file, source: hit)
+                self.openTransientFile(file, source: hit, query: resolvedQuery)
                 return
             }
 
@@ -846,12 +846,7 @@ final class NotesModel: ObservableObject {
             self.finishLibraryWorkspaceOpen(token)
             guard self.openRegisteredVault(vault) else { return }
 
-            self.openFile(file)
-            if ["md", "markdown"].contains(file.pathExtension.lowercased()),
-               self.requestedNote == file {
-                self.pendingMatch = hit
-                self.pendingMatchQuery = self.query
-            }
+            self.openWorkspaceSearchResult(file, hit: hit, query: resolvedQuery)
         }
     }
 
@@ -2104,12 +2099,16 @@ final class NotesModel: ObservableObject {
     /// Open a supported file outside the active Workspace as a session-only,
     /// read-only overlay. It never becomes a tree item, Recent entry, Quick Open
     /// result, or relaunch target; the underlying Workspace document stays intact.
-    func openTransientFile(_ url: URL, source: SearchHit? = nil) {
+    func openTransientFile(_ url: URL, source: SearchHit? = nil, query overrideQuery: String? = nil) {
         cancelPendingLibraryWorkspaceOpen()
         let file = url.standardizedFileURL
-        if transientExternalURL?.standardizedFileURL == file { return }
+        let resolvedQuery = (overrideQuery ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
+        if transientExternalURL?.standardizedFileURL == file {
+            if let source { previewSource = source; activateSearchMatch(source, query: resolvedQuery) }
+            return
+        }
         if let root, WorkspaceFiles.contains(file, in: root) {
-            openFile(file)
+            if let source { openWorkspaceSearchResult(file, hit: source, query: resolvedQuery) } else { openFile(file) }
             return
         }
         guard WorkspaceFiles.opensInsideLeafspan(file) else {
@@ -2147,12 +2146,7 @@ final class NotesModel: ObservableObject {
                         scope?.stopAccessingSecurityScopedResource()
                         return
                     }
-                    self.presentTransientExternalFile(
-                        file,
-                        body: WorkspaceFiles.editorText(loaded.content),
-                        source: source,
-                        securityScope: scope
-                    )
+                    self.presentTransientExternalFile(file, body: WorkspaceFiles.editorText(loaded.content), source: source, matchedQuery: resolvedQuery, securityScope: scope)
                 } catch {
                     scope?.stopAccessingSecurityScopedResource()
                     self.message = AppLanguage.current.resolved == .simplifiedChinese
@@ -2160,22 +2154,12 @@ final class NotesModel: ObservableObject {
                         : "Could not open this temporary Markdown file."
                 }
             } else {
-                self.presentTransientExternalFile(
-                    file,
-                    body: "",
-                    source: source,
-                    securityScope: scope
-                )
+                self.presentTransientExternalFile(file, body: "", source: source, matchedQuery: resolvedQuery, securityScope: scope)
             }
         }
     }
 
-    private func presentTransientExternalFile(
-        _ file: URL,
-        body: String,
-        source: SearchHit?,
-        securityScope: URL?
-    ) {
+    private func presentTransientExternalFile(_ file: URL, body: String, source: SearchHit?, matchedQuery resolvedQuery: String, securityScope: URL?) {
         guard !Task.isCancelled else {
             securityScope?.stopAccessingSecurityScopedResource()
             return
@@ -2188,13 +2172,7 @@ final class NotesModel: ObservableObject {
         externalTitle = file.lastPathComponent
         externalBody = body
         previewSource = source
-        activeMatch = source
-        if source != nil {
-            matchedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            matchJumpSequence &+= 1
-        } else {
-            matchedQuery = ""
-        }
+        if let source { activateSearchMatch(source, query: resolvedQuery) } else { activeMatch = nil; matchedQuery = "" }
         message = nil
     }
 
@@ -2523,11 +2501,11 @@ final class NotesModel: ObservableObject {
         externalBody = nil
         externalTitle = nil
         previewSource = nil
-        activeMatch = pendingMatch
-        if pendingMatch != nil {
-            let resolvedQuery = pendingMatchQuery ?? query
-            matchedQuery = resolvedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            matchJumpSequence &+= 1
+        if let pendingMatch {
+            activateSearchMatch(pendingMatch, query: pendingMatchQuery ?? query)
+        } else {
+            activeMatch = nil
+            if !matchedQuery.isEmpty { matchedQuery = "" }
         }
         cancelNoteLoad()
         if let root {
@@ -4112,23 +4090,9 @@ final class NotesModel: ObservableObject {
         let resolvedQuery = (overrideQuery ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         if let file = hit.localFileURL {
             if let root, WorkspaceFiles.contains(file, in: root) {
-                if ["md", "markdown"].contains(file.pathExtension.lowercased()) {
-                    if selected?.standardizedFileURL != file.standardizedFileURL || requestedNote != nil {
-                        openFile(file)
-                        if requestedNote == file {
-                            pendingMatch = hit
-                            pendingMatchQuery = resolvedQuery
-                        }
-                    } else {
-                        activeMatch = hit
-                        matchedQuery = resolvedQuery
-                        matchJumpSequence &+= 1
-                    }
-                } else {
-                    openFile(file)
-                }
+                openWorkspaceSearchResult(file, hit: hit, query: resolvedQuery)
             } else {
-                openLibrarySearchResult(file, source: hit)
+                openLibrarySearchResult(file, source: hit, query: resolvedQuery)
             }
             return
         }
@@ -4141,5 +4105,29 @@ final class NotesModel: ObservableObject {
         message = AppLanguage.current.resolved == .simplifiedChinese
             ? "该搜索结果没有可离线访问的本地文件"
             : "This search result has no local file available offline."
+    }
+
+    private func openWorkspaceSearchResult(_ file: URL, hit: SearchHit, query resolvedQuery: String) {
+        guard ["md", "markdown"].contains(file.pathExtension.lowercased()) else {
+            openFile(file)
+            return
+        }
+        let target = file.standardizedFileURL
+        if selected?.standardizedFileURL != target || requestedNote != nil {
+            openFile(file)
+            if requestedNote?.standardizedFileURL == target {
+                pendingMatch = hit
+                pendingMatchQuery = resolvedQuery
+                return
+            }
+            guard selected?.standardizedFileURL == target && requestedNote == nil else { return }
+        }
+        activateSearchMatch(hit, query: resolvedQuery)
+    }
+
+    private func activateSearchMatch(_ hit: SearchHit, query rawQuery: String) {
+        activeMatch = hit
+        matchedQuery = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        matchJumpSequence &+= 1
     }
 }

@@ -198,18 +198,23 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
         private func scrollRangeComfortablyIntoView(_ range: NSRange, in textView: LiveMarkdownNSTextView) {
             guard let lm = textView.layoutManager,
-                  let tc = textView.textContainer else {
+                  textView.textContainer != nil else {
                 textView.scrollRangeToVisible(range)
                 return
             }
-            lm.ensureLayout(for: tc)
             let maxLen = (textView.string as NSString).length
-            let totalGlyphs = lm.numberOfGlyphs
-            guard maxLen > 0, totalGlyphs > 0 else {
+            guard maxLen > 0 else {
                 textView.scrollRangeToVisible(range)
                 return
             }
             let safeCharIndex = min(max(0, range.location), maxLen - 1)
+            let layoutEnd = min(maxLen, max(safeCharIndex + 1, NSMaxRange(range)))
+            lm.ensureLayout(forCharacterRange: NSRange(location: 0, length: layoutEnd))
+            let totalGlyphs = lm.numberOfGlyphs
+            guard totalGlyphs > 0 else {
+                textView.scrollRangeToVisible(range)
+                return
+            }
             let glyphIndex = min(lm.glyphIndexForCharacter(at: safeCharIndex), totalGlyphs - 1)
             var rect = lm.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil)
             rect.origin = NSPoint(
@@ -224,7 +229,8 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 let visibleTop = clipBounds.minY + 32
                 let visibleBottom = clipBounds.maxY - 48
                 if rectInDoc.minY < visibleTop || rectInDoc.maxY > visibleBottom {
-                    let maxY = max(0, docView.bounds.height - clipBounds.height)
+                    let effectiveDocHeight = max(docView.bounds.height, rectInDoc.maxY + 48)
+                    let maxY = max(0, effectiveDocHeight - clipBounds.height)
                     let targetY = rectInDoc.midY - (clipBounds.height * 0.35)
                     sv.contentView.scroll(to: NSPoint(x: clipBounds.origin.x, y: min(max(0, targetY), maxY)))
                     sv.reflectScrolledClipView(sv.contentView)

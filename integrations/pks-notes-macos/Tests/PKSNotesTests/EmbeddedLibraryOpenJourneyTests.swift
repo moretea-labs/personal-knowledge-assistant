@@ -215,6 +215,84 @@ final class EmbeddedLibraryOpenJourneyTests: XCTestCase {
         XCTAssertEqual(model.externalBody, content)
     }
 
+    func testLibraryMarkdownResultForwardsOverrideQueryAndTriggersJump() async throws {
+        let nested = library.appendingPathComponent("Guides", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let target = nested.appendingPathComponent("SearchTarget.md")
+        try "# Search Target\n\nCross-vault 临时笔记 body match.".write(to: target, atomically: true, encoding: .utf8)
+
+        _ = try await libraryRegistry.add(folder: library, excludingWorkspace: workspace)
+        model.query = ""
+
+        let hit = SearchHit(
+            documentId: "lib-override-doc",
+            chunkId: "lib-override-chunk",
+            title: "SearchTarget",
+            uri: target.path,
+            sourceType: "local",
+            snippet: "Cross-vault 临时笔记 body match.",
+            score: 0.95,
+            headingPath: nil
+        )
+        model.openResult(hit, query: "临时笔记")
+        try await waitForMarkdown(target, in: library)
+
+        XCTAssertEqual(model.activeMatch?.documentId, "lib-override-doc")
+        XCTAssertEqual(model.matchedQuery, "临时笔记")
+        XCTAssertGreaterThan(model.matchJumpSequence, 0)
+    }
+
+    func testTransientExternalMarkdownResultForwardsOverrideQueryAndRejumpsWhenAlreadyOpen() async throws {
+        let external = base.appendingPathComponent("OutsideSearch.md")
+        let content = "# Outside Search\n\nFirst hit 临时笔记 and second hit 关键片段."
+        try content.write(to: external, atomically: true, encoding: .utf8)
+        model.query = ""
+
+        let firstHit = SearchHit(
+            documentId: "outside-doc-1",
+            chunkId: "outside-chunk-1",
+            title: "OutsideSearch",
+            uri: external.path,
+            sourceType: "local",
+            snippet: "First hit 临时笔记",
+            score: 0.9,
+            headingPath: nil
+        )
+        model.openResult(firstHit, query: "临时笔记")
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.transientExternalURL != external && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(model.transientExternalURL, external)
+        XCTAssertEqual(model.activeMatch?.documentId, "outside-doc-1")
+        XCTAssertEqual(model.matchedQuery, "临时笔记")
+        let firstJump = model.matchJumpSequence
+        XCTAssertGreaterThan(firstJump, 0)
+
+        let secondHit = SearchHit(
+            documentId: "outside-doc-1",
+            chunkId: "outside-chunk-2",
+            title: "OutsideSearch",
+            uri: external.path,
+            sourceType: "local",
+            snippet: "second hit 关键片段",
+            score: 0.85,
+            headingPath: nil
+        )
+        model.openResult(secondHit, query: "关键片段")
+
+        let rejumpDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while model.matchJumpSequence == firstJump && ContinuousClock.now < rejumpDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(model.activeMatch?.chunkId, "outside-chunk-2")
+        XCTAssertEqual(model.matchedQuery, "关键片段")
+        XCTAssertGreaterThan(model.matchJumpSequence, firstJump)
+    }
+
     private func waitForMarkdown(_ file: URL, in expectedRoot: URL) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while (model.root != canonical(expectedRoot) || model.selected != file || model.loadingNote)
