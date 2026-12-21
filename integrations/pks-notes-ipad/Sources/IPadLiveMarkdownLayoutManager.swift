@@ -172,24 +172,33 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         )
     }
 
-    private func firstContentSample(
+    func firstContentSample(
         after attrRange: NSRange,
         in storage: NSTextStorage,
         ns: NSString
     ) -> (index: Int, font: UIFont?, baselineOffsetInLine: CGFloat?) {
         guard storage.length > 0 else { return (0, nil, nil) }
         var sampleIndex = min(NSMaxRange(attrRange), max(0, storage.length - 1))
-        while sampleIndex + 1 < storage.length {
+        var resolvedFont: UIFont?
+        while sampleIndex < storage.length {
             let ch = ns.character(at: sampleIndex)
-            if ch == 32 || ch == 9 {
-                sampleIndex += 1
-            } else {
+            if ch == 10 || ch == 13 {
                 break
             }
+            if ch == 32 || ch == 9 {
+                sampleIndex += 1
+                continue
+            }
+            if let font = storage.attribute(.font, at: sampleIndex, effectiveRange: nil) as? UIFont,
+               font.pointSize >= 1.0 {
+                resolvedFont = font
+                break
+            }
+            sampleIndex += 1
         }
-        let font = sampleIndex < storage.length
-            ? (storage.attribute(.font, at: sampleIndex, effectiveRange: nil) as? UIFont)
-            : nil
+        guard let font = resolvedFont else {
+            return (sampleIndex, nil, nil)
+        }
         let glyphIndex = glyphIndexForCharacter(at: sampleIndex)
         let baselineOffset = (glyphIndex != NSNotFound && glyphIndex < numberOfGlyphs)
             ? location(forGlyphAt: glyphIndex).y

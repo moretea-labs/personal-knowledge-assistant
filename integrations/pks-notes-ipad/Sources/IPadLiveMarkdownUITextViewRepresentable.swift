@@ -381,10 +381,12 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         func restyleIfNeeded(_ textView: LiveMarkdownUITextView) {
+            guard !isRestyling else { return }
             let currentText = textView.text ?? ""
             let textLen = (currentText as NSString).length
             let isFocused = textView.isFirstResponder
             let savedSelection = textView.selectedRange
+            let savedOffset = textView.contentOffset
             let sig = themeSignature()
             guard textLen == lastStyledLength, sig == lastThemeSignature else {
                 restyle(textView, focusedOverride: isFocused)
@@ -400,27 +402,44 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 return
             }
             if textHash == lastStyledTextHash,
-               let doc = cachedDocument,
-               IPadLiveMarkdownStyler.applySelectionChangeStyling(
-                to: textView.textStorage,
-                document: doc,
-                oldSelection: lastStyledSelection,
-                oldIsFocused: lastStyledFocused,
-                newSelection: savedSelection,
-                newIsFocused: isFocused,
-                theme: makeLiveTheme()
-               ) {
-                lastStyledFocused = isFocused
-                lastStyledActiveBounds = activeBounds
-                lastStyledSelection = savedSelection
-                if NSMaxRange(savedSelection) <= textView.textStorage.length,
-                   textView.selectedRange != savedSelection {
-                    textView.selectedRange = savedSelection
+               let doc = cachedDocument {
+                let handled: Bool
+                isRestyling = true
+                do {
+                    defer { isRestyling = false }
+                    handled = IPadLiveMarkdownStyler.applySelectionChangeStyling(
+                        to: textView.textStorage,
+                        document: doc,
+                        oldSelection: lastStyledSelection,
+                        oldIsFocused: lastStyledFocused,
+                        newSelection: savedSelection,
+                        newIsFocused: isFocused,
+                        theme: makeLiveTheme()
+                    )
+                    if handled {
+                        lastStyledFocused = isFocused
+                        lastStyledActiveBounds = activeBounds
+                        lastStyledSelection = savedSelection
+                        if NSMaxRange(savedSelection) <= textView.textStorage.length,
+                           textView.selectedRange != savedSelection {
+                            textView.selectedRange = savedSelection
+                        }
+                        applyTypingAttributes(to: textView, savedSelection: savedSelection)
+                        syncOffsetOrIntrinsicHeight(for: textView, savedOffset: savedOffset)
+                    }
                 }
-                applyTypingAttributes(to: textView, savedSelection: savedSelection)
-                return
+                if handled { return }
             }
             restyle(textView, focusedOverride: isFocused)
+        }
+
+        private func syncOffsetOrIntrinsicHeight(for textView: LiveMarkdownUITextView, savedOffset: CGPoint) {
+            if parent.isScrollEnabled {
+                if textView.contentOffset != savedOffset { textView.setContentOffset(savedOffset, animated: false) }
+            } else if textView.bounds.width > 10 {
+                let h = ceil(textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)).height)
+                if abs(h - lastFittedHeight) > 0.5 { lastFittedHeight = h; textView.invalidateIntrinsicContentSize() }
+            }
         }
 
         private func applyTypingAttributes(to textView: LiveMarkdownUITextView, savedSelection: NSRange) {
@@ -474,12 +493,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 textView.selectedRange = savedSelection
             }
             applyTypingAttributes(to: textView, savedSelection: savedSelection)
-            if parent.isScrollEnabled {
-                if textView.contentOffset != savedOffset { textView.setContentOffset(savedOffset, animated: false) }
-            } else if textView.bounds.width > 10 {
-                let h = ceil(textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)).height)
-                if abs(h - lastFittedHeight) > 0.5 { lastFittedHeight = h; textView.invalidateIntrinsicContentSize() }
-            }
+            syncOffsetOrIntrinsicHeight(for: textView, savedOffset: savedOffset)
         }
 
         private func themeSignature() -> String {

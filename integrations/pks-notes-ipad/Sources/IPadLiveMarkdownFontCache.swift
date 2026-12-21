@@ -29,10 +29,16 @@ enum IPadLiveMarkdownFontCache {
         let italic: Bool
     }
 
+    private enum SystemFontVariant: Hashable {
+        case system
+        case monospaced
+        case monospacedDigit
+    }
+
     private struct SystemFontKey: Hashable {
         let sizeTenths: Int
         let weightRaw: CGFloat
-        let monospaced: Bool
+        let variant: SystemFontVariant
     }
 
     private static let fontCacheLock = NSLock()
@@ -40,7 +46,7 @@ enum IPadLiveMarkdownFontCache {
     private static var systemFontCache: [SystemFontKey: UIFont] = [:]
 
     static func cachedSystemFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, monospaced: false)
+        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .system)
         fontCacheLock.lock()
         if let existing = systemFontCache[key] {
             fontCacheLock.unlock()
@@ -56,7 +62,7 @@ enum IPadLiveMarkdownFontCache {
     }
 
     static func cachedMonospacedFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, monospaced: true)
+        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .monospaced)
         fontCacheLock.lock()
         if let existing = systemFontCache[key] {
             fontCacheLock.unlock()
@@ -64,6 +70,22 @@ enum IPadLiveMarkdownFontCache {
         }
         fontCacheLock.unlock()
         let font = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        fontCacheLock.lock()
+        if systemFontCache.count >= 64 { systemFontCache.removeAll(keepingCapacity: true) }
+        systemFontCache[key] = font
+        fontCacheLock.unlock()
+        return font
+    }
+
+    static func cachedMonospacedDigitFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
+        let key = SystemFontKey(sizeTenths: Int((size * 10).rounded()), weightRaw: weight.rawValue, variant: .monospacedDigit)
+        fontCacheLock.lock()
+        if let existing = systemFontCache[key] {
+            fontCacheLock.unlock()
+            return existing
+        }
+        fontCacheLock.unlock()
+        let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
         fontCacheLock.lock()
         if systemFontCache.count >= 64 { systemFontCache.removeAll(keepingCapacity: true) }
         systemFontCache[key] = font

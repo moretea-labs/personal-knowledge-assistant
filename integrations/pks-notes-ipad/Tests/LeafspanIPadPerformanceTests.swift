@@ -358,5 +358,111 @@ final class LeafspanIPadPerformanceTests: XCTestCase {
         let sys1 = IPadLiveMarkdownFontCache.cachedSystemFont(size: 12, weight: .semibold)
         let sys2 = IPadLiveMarkdownFontCache.cachedSystemFont(size: 12, weight: .semibold)
         XCTAssertTrue(sys1 === sys2)
+        let digit1 = IPadLiveMarkdownFontCache.cachedMonospacedDigitFont(size: 16, weight: .semibold)
+        let digit2 = IPadLiveMarkdownFontCache.cachedMonospacedDigitFont(size: 16, weight: .semibold)
+        XCTAssertTrue(digit1 === digit2)
+        XCTAssertFalse(digit1 === IPadLiveMarkdownFontCache.cachedSystemFont(size: 16, weight: .semibold))
+        XCTAssertFalse(digit1 === IPadLiveMarkdownFontCache.cachedMonospacedFont(size: 16, weight: .semibold))
+    }
+
+    func testLiveMarkdownOpeningCodeFenceOutOfBoundsReturnsFalse() {
+        let storage = NSTextStorage(string: "short")
+        let staleDoc = LeafspanLiveMarkdownEngine.parse("```swift\nlet value = 42\n```")
+        let theme = IPadLiveMarkdownTheme(
+            bodyFontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            inkColor: .label,
+            mutedInkColor: .secondaryLabel,
+            syntaxRevealColor: .tertiaryLabel,
+            accentColor: .systemBlue,
+            linkColor: .systemBlue,
+            codeBackgroundColor: .secondarySystemBackground,
+            codeTextColor: .label,
+            highlightBackgroundColor: .systemYellow
+        )
+        let handled = IPadLiveMarkdownStyler.applySelectionChangeStyling(
+            to: storage,
+            document: staleDoc,
+            oldSelection: NSRange(location: 0, length: 0),
+            oldIsFocused: true,
+            newSelection: NSRange(location: 2, length: 0),
+            newIsFocused: true,
+            theme: theme
+        )
+        XCTAssertFalse(handled, "Out-of-bounds opening codeFence must fall back to full restyle instead of throwing NSRangeException")
+    }
+
+    func testLiveMarkdownFirstContentSampleFiltersHiddenFontAndStopsAtNewline() throws {
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        textView.text = "- [ ] **bold**\n- [ ] \nNext"
+        let theme = IPadLiveMarkdownTheme(
+            bodyFontSize: 17,
+            lineSpacing: 6,
+            useSerifFont: false,
+            inkColor: .label,
+            mutedInkColor: .secondaryLabel,
+            syntaxRevealColor: .tertiaryLabel,
+            accentColor: .systemBlue,
+            linkColor: .systemBlue,
+            codeBackgroundColor: .secondarySystemBackground,
+            codeTextColor: .label,
+            highlightBackgroundColor: .systemYellow
+        )
+        _ = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: textView.textStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+        let lm = try XCTUnwrap(textView.layoutManager as? IPadLiveMarkdownLayoutManager)
+        let ns = textView.textStorage.string as NSString
+
+        let boldSample = lm.firstContentSample(after: NSRange(location: 0, length: 6), in: textView.textStorage, ns: ns)
+        XCTAssertEqual(boldSample.index, ns.range(of: "bold").location, "Sample must skip hidden ** markers")
+        XCTAssertGreaterThanOrEqual(boldSample.font?.pointSize ?? 0, 1.0)
+
+        let emptyTaskRange = ns.range(of: "- [ ] \n")
+        let emptySample = lm.firstContentSample(
+            after: NSRange(location: emptyTaskRange.location, length: 5),
+            in: textView.textStorage,
+            ns: ns
+        )
+        XCTAssertNil(emptySample.font, "Sample must stop at newline instead of sampling next line")
+    }
+
+    func testLiveMarkdownRestyleIfNeededFastPathPreservesOffsetAndGuardsReentrancy() {
+        var text = "# Heading\n\n" + (1...30).map { "Line \($0) with **bold** text." }.joined(separator: "\n")
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+        let rep = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: IPadActiveTheme.from(preset: IPadThemePreset.allCases[0]),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true
+        )
+        let coordinator = rep.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        textView.text = text
+        textView.selectedRange = NSRange(location: 0, length: 0)
+        coordinator.restyle(textView, focusedOverride: true)
+
+        let targetOffset = CGPoint(x: 0, y: 120)
+        textView.setContentOffset(targetOffset, animated: false)
+        let line10Loc = (text as NSString).range(of: "Line 10").location
+        textView.selectedRange = NSRange(location: line10Loc, length: 0)
+
+        coordinator.restyleIfNeeded(textView)
+        XCTAssertEqual(textView.contentOffset.y, targetOffset.y, accuracy: 0.5, "Fast-path restyleIfNeeded must preserve contentOffset")
     }
 }

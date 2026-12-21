@@ -109,6 +109,7 @@ enum IPadLiveMarkdownStyler {
             let langBefore = activeCodeLanguage
             if case .codeFence(let isOpening) = line.kind {
                 if isOpening {
+                    guard line.lineRange.location >= 0, NSMaxRange(line.lineRange) <= totalLen else { return false }
                     activeCodeLanguage = IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: nsText.substring(with: line.lineRange))
                 } else {
                     activeCodeLanguage = nil
@@ -266,7 +267,7 @@ enum IPadLiveMarkdownStyler {
         if isActive {
             storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
         } else if isOrdered {
-            let numFont = UIFont.monospacedDigitSystemFont(ofSize: theme.bodyFontSize, weight: .semibold)
+            let numFont = IPadLiveMarkdownFontCache.cachedMonospacedDigitFont(size: theme.bodyFontSize, weight: .semibold)
             storage.addAttributes([
                 .font: numFont,
                 .foregroundColor: theme.accentColor
