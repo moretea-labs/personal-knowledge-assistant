@@ -184,6 +184,24 @@ struct LiveMarkdownTextEditor: View {
         navigateToCurrentFindMatch()
     }
 
+    nonisolated static func makeFindJumpRequest(
+        match: NSRange,
+        sequence: UInt64,
+        noteURL: URL?,
+        documentIdentity: String
+    ) -> LiveMarkdownJumpRequest {
+        let standardizedNote = noteURL?.standardizedFileURL
+        let resolvedIdentity = documentIdentity.isEmpty ? standardizedNote?.path : documentIdentity
+        return LiveMarkdownJumpRequest(
+            utf16Offset: match.location,
+            length: match.length,
+            claimFocus: false,
+            noteURL: standardizedNote,
+            documentIdentity: resolvedIdentity,
+            sequence: sequence
+        )
+    }
+
     private func navigateToCurrentFindMatch() {
         guard findMatches.indices.contains(findMatchIndex) else { return }
         let match = findMatches[findMatchIndex]
@@ -192,7 +210,12 @@ struct LiveMarkdownTextEditor: View {
             requestedFocusRange = match
         } else {
             findJumpSequence &+= 1
-            findJumpRequest = LiveMarkdownJumpRequest(utf16Offset: match.location, length: match.length, claimFocus: false, sequence: findJumpSequence)
+            findJumpRequest = Self.makeFindJumpRequest(
+                match: match,
+                sequence: findJumpSequence,
+                noteURL: currentNoteURL,
+                documentIdentity: effectiveDocumentIdentity
+            )
         }
     }
 
@@ -414,7 +437,9 @@ struct LiveMarkdownTextEditor: View {
     }
 
     private func applySegmentedJump(_ req: LiveMarkdownJumpRequest?, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
-        guard let req, let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else { return }
+        guard let req,
+              req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity),
+              let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else { return }
         if target.localOffset == nil,
            let matchedSegment = segments.enumerated().first(where: { MacLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset) == target.stableID })?.element,
            case .rich(let block) = matchedSegment {

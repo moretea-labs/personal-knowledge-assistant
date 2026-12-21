@@ -1526,4 +1526,31 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertFalse(jump?.matchesTarget(noteURL: nil, documentIdentity: "draft:new-anonymous") == true)
         XCTAssertFalse(jump?.matchesTarget(noteURL: URL(fileURLWithPath: "/tmp/other.md"), documentIdentity: "/tmp/other.md") == true)
     }
+
+    func testFindJumpRequestPropagatesNoteURLAndDocumentIdentity() {
+        let noteURL = URL(fileURLWithPath: "/tmp/find-target.md")
+        let req = LiveMarkdownTextEditor.makeFindJumpRequest(
+            match: NSRange(location: 4, length: 6),
+            sequence: 9,
+            noteURL: noteURL,
+            documentIdentity: noteURL.standardizedFileURL.path
+        )
+        XCTAssertEqual(req.noteURL, noteURL.standardizedFileURL)
+        XCTAssertEqual(req.documentIdentity, noteURL.standardizedFileURL.path)
+        XCTAssertFalse(req.claimFocus)
+        XCTAssertTrue(req.matchesTarget(noteURL: noteURL, documentIdentity: noteURL.standardizedFileURL.path))
+        XCTAssertFalse(req.matchesTarget(noteURL: URL(fileURLWithPath: "/tmp/other.md"), documentIdentity: "/tmp/other.md"))
+        XCTAssertFalse(req.matchesTarget(noteURL: nil, documentIdentity: "draft:anon"))
+
+        let anonReq = LiveMarkdownTextEditor.makeFindJumpRequest(
+            match: NSRange(location: 0, length: 3),
+            sequence: 10,
+            noteURL: nil,
+            documentIdentity: "draft:anon-1"
+        )
+        XCTAssertNil(anonReq.noteURL)
+        XCTAssertEqual(anonReq.documentIdentity, "draft:anon-1")
+        XCTAssertTrue(anonReq.matchesTarget(noteURL: nil, documentIdentity: "draft:anon-1"))
+        XCTAssertFalse(anonReq.matchesTarget(noteURL: nil, documentIdentity: "draft:anon-2"))
+    }
 }
