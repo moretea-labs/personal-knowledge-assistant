@@ -70,6 +70,30 @@ enum IPadLiveMarkdownCodeSyntaxStyler {
         return NSRange(location: lineLocation + idx, length: end - idx)
     }
 
+    private struct LineTokenHints {
+        var hasDigit = false
+        var hasAlphaOrUnderscore = false
+        var hasQuote = false
+        var hasCommentChar = false
+        var isEmpty: Bool { !(hasDigit || hasAlphaOrUnderscore || hasQuote || hasCommentChar) }
+    }
+
+    private static func scanLineHints(in line: String) -> LineTokenHints {
+        var hints = LineTokenHints()
+        for byte in line.utf8 {
+            if byte >= 48 && byte <= 57 { hints.hasDigit = true }
+            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hints.hasAlphaOrUnderscore = true }
+            else if byte == 34 || byte == 39 { hints.hasQuote = true }
+            else if byte == 47 || byte == 35 || byte == 37 { hints.hasCommentChar = true }
+        }
+        return hints
+    }
+
+    private static func commentRegex(for language: String) -> NSRegularExpression? {
+        if language == "mermaid" { return mermaidCommentRegex }
+        return hashCommentLanguages.contains(language) ? hashCommentRegex : slashCommentRegex
+    }
+
     static func applyCodeSyntaxHighlighting(
         in storage: NSTextStorage,
         nsText: NSString,
@@ -79,69 +103,45 @@ enum IPadLiveMarkdownCodeSyntaxStyler {
     ) {
         guard lineRange.length > 0, lineRange.length <= 2_000 else { return }
         let lineString = nsText.substring(with: lineRange)
-        var hasDigit = false
-        var hasAlphaOrUnderscore = false
-        var hasQuote = false
-        var hasCommentChar = false
-        for byte in lineString.utf8 {
-            if byte >= 48 && byte <= 57 { hasDigit = true }
-            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hasAlphaOrUnderscore = true }
-            else if byte == 34 || byte == 39 { hasQuote = true }
-            else if byte == 47 || byte == 35 || byte == 37 { hasCommentChar = true }
-        }
-        guard hasDigit || hasAlphaOrUnderscore || hasQuote || hasCommentChar else { return }
+        let hints = scanLineHints(in: lineString)
+        guard !hints.isEmpty else { return }
         let localFull = NSRange(location: 0, length: (lineString as NSString).length)
+        if hints.hasDigit { applyRegex(numberRegex, color: liveCodeNumberColor, in: lineString, localFull: localFull, offset: lineRange.location, storage: storage) }
+        if hints.hasAlphaOrUnderscore { applyKeywords(in: lineString, localFull: localFull, offset: lineRange.location, color: theme.accentColor, storage: storage) }
+        let stringRanges = hints.hasQuote ? applyStrings(in: lineString, localFull: localFull, offset: lineRange.location, storage: storage) : []
+        if hints.hasCommentChar { applyComments(regex: commentRegex(for: language), in: lineString, localFull: localFull, offset: lineRange.location, excluding: stringRanges, color: theme.mutedInkColor, storage: storage) }
+    }
 
-        if hasDigit, let numberRegex {
-            for match in numberRegex.matches(in: lineString, range: localFull) {
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: liveCodeNumberColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
+    private static func applyRegex(_ regex: NSRegularExpression?, color: UIColor, in line: String, localFull: NSRange, offset: Int, storage: NSTextStorage) {
+        guard let regex else { return }
+        for match in regex.matches(in: line, range: localFull) {
+            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
         }
-        if hasAlphaOrUnderscore, let wordRegex {
-            let localNS = lineString as NSString
-            for match in wordRegex.matches(in: lineString, range: localFull) where codeKeywords.contains(localNS.substring(with: match.range)) {
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: theme.accentColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
+    }
+
+    private static func applyKeywords(in line: String, localFull: NSRange, offset: Int, color: UIColor, storage: NSTextStorage) {
+        guard let wordRegex else { return }
+        let localNS = line as NSString
+        for match in wordRegex.matches(in: line, range: localFull) where codeKeywords.contains(localNS.substring(with: match.range)) {
+            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
         }
-        var stringRanges: [NSRange] = []
-        if hasQuote, let stringRegex {
-            for match in stringRegex.matches(in: lineString, range: localFull) {
-                stringRanges.append(match.range)
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: liveCodeStringColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
+    }
+
+    private static func applyStrings(in line: String, localFull: NSRange, offset: Int, storage: NSTextStorage) -> [NSRange] {
+        guard let stringRegex else { return [] }
+        var ranges: [NSRange] = []
+        for match in stringRegex.matches(in: line, range: localFull) {
+            ranges.append(match.range)
+            storage.addAttribute(.foregroundColor, value: liveCodeStringColor, range: NSRange(location: offset + match.range.location, length: match.range.length))
         }
-        let commentRegex: NSRegularExpression?
-        if language == "mermaid" {
-            commentRegex = mermaidCommentRegex
-        } else if hashCommentLanguages.contains(language) {
-            commentRegex = hashCommentRegex
-        } else {
-            commentRegex = slashCommentRegex
-        }
-        if hasCommentChar, let commentRegex {
-            for match in commentRegex.matches(in: lineString, range: localFull) {
-                let startsInsideString = stringRanges.contains {
-                    match.range.location >= $0.location && match.range.location < NSMaxRange($0)
-                }
-                guard !startsInsideString else { continue }
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: theme.mutedInkColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
+        return ranges
+    }
+
+    private static func applyComments(regex: NSRegularExpression?, in line: String, localFull: NSRange, offset: Int, excluding stringRanges: [NSRange], color: UIColor, storage: NSTextStorage) {
+        guard let regex else { return }
+        for match in regex.matches(in: line, range: localFull) {
+            guard !stringRanges.contains(where: { match.range.location >= $0.location && match.range.location < NSMaxRange($0) }) else { continue }
+            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
         }
     }
 }

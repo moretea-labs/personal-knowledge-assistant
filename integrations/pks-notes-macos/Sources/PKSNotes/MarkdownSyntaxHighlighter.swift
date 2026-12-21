@@ -141,6 +141,35 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
             return cached.attributed
         }
 
+        let hints = scanSyntaxHints(in: code)
+        let ns = code as NSString
+        var collector = TokenSpanCollector(totalLength: ns.length)
+
+        if hints.hasBlockComment {
+            collector.claimMatches(regex: blockCommentRegex, in: code, color: palette.comment, italic: true)
+        }
+        if hints.hasQuote {
+            claimStrings(in: code, ns: ns, isJSON: language == "json" || language == "jsonc", palette: palette, collector: &collector)
+        }
+        if hints.hasSlash || hints.hasHash || hints.hasDash {
+            claimLineComments(in: code, language: language, hasSlash: hints.hasSlash, hasHash: hints.hasHash, hasDash: hints.hasDash, palette: palette, collector: &collector)
+        }
+        if hints.hasAt {
+            collector.claimMatches(regex: attributeRegex, in: code, color: palette.keyword)
+        }
+        if hints.hasDigit {
+            collector.claimMatches(regex: numberRegex, in: code, color: palette.number)
+        }
+        if hints.hasAlphaOrUnderscore {
+            claimIdentifiers(in: code, ns: ns, palette: palette, collector: &collector)
+        }
+
+        let result = applySpans(collector.spans, ns: ns, to: code, plainColor: palette.plain)
+        highlightCache.setObject(HighlightCacheBox(result), forKey: cacheKey, cost: max(1, code.utf8.count * 4))
+        return result
+    }
+
+    private struct SyntaxHints {
         var hasBlockComment = false
         var hasQuote = false
         var hasSlash = false
@@ -149,50 +178,23 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
         var hasAt = false
         var hasDigit = false
         var hasAlphaOrUnderscore = false
+    }
+
+    private static func scanSyntaxHints(in code: String) -> SyntaxHints {
+        var hints = SyntaxHints()
         var prevByte: UInt8 = 0
         for byte in code.utf8 {
-            if byte == 42 && prevByte == 47 { hasBlockComment = true }
-            else if byte == 34 || byte == 39 || byte == 96 { hasQuote = true }
-            else if byte == 47 && prevByte == 47 { hasSlash = true }
-            else if byte == 35 { hasHash = true }
-            else if byte == 45 && prevByte == 45 { hasDash = true }
-            else if byte == 64 { hasAt = true }
-            else if byte >= 48 && byte <= 57 { hasDigit = true }
-            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hasAlphaOrUnderscore = true }
+            if byte == 42 && prevByte == 47 { hints.hasBlockComment = true }
+            else if byte == 34 || byte == 39 || byte == 96 { hints.hasQuote = true }
+            else if byte == 47 && prevByte == 47 { hints.hasSlash = true }
+            else if byte == 35 { hints.hasHash = true }
+            else if byte == 45 && prevByte == 45 { hints.hasDash = true }
+            else if byte == 64 { hints.hasAt = true }
+            else if byte >= 48 && byte <= 57 { hints.hasDigit = true }
+            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hints.hasAlphaOrUnderscore = true }
             prevByte = byte
         }
-
-        let ns = code as NSString
-        var collector = TokenSpanCollector(totalLength: ns.length)
-
-        // 1. Block comments /* ... */
-        if hasBlockComment {
-            collector.claimMatches(regex: blockCommentRegex, in: code, color: palette.comment, italic: true)
-        }
-        // 2. Strings ("...", '...', `...`)
-        if hasQuote {
-            claimStrings(in: code, ns: ns, isJSON: language == "json" || language == "jsonc", palette: palette, collector: &collector)
-        }
-        // 3. Single-line comments (//, #, --)
-        if hasSlash || hasHash || hasDash {
-            claimLineComments(in: code, language: language, hasSlash: hasSlash, hasHash: hasHash, hasDash: hasDash, palette: palette, collector: &collector)
-        }
-        // 4. Attributes / Decorators (@MainActor, @State, @Override)
-        if hasAt {
-            collector.claimMatches(regex: attributeRegex, in: code, color: palette.keyword)
-        }
-        // 5. Numbers (hex, float, int)
-        if hasDigit {
-            collector.claimMatches(regex: numberRegex, in: code, color: palette.number)
-        }
-        // 6. Identifiers -> keywords, function calls, UpperCamelCase types
-        if hasAlphaOrUnderscore {
-            claimIdentifiers(in: code, ns: ns, palette: palette, collector: &collector)
-        }
-
-        let result = applySpans(collector.spans, ns: ns, to: code, plainColor: palette.plain)
-        highlightCache.setObject(HighlightCacheBox(result), forKey: cacheKey, cost: max(1, code.utf8.count * 4))
-        return result
+        return hints
     }
 
     private static func claimStrings(

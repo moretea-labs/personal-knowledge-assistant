@@ -81,6 +81,38 @@ public enum LeafspanMarkdownBlockClassifier {
         return flags
     }
 
+    private static func popListIndentStack(
+        for indent: Int,
+        stack: inout [(contentIndent: Int, depth: Int)]
+    ) {
+        while let parent = stack.last, indent < parent.contentIndent {
+            stack.removeLast()
+        }
+    }
+
+    private static func isPotentialListStart(_ char: Character) -> Bool {
+        char == "-" || char == "*" || char == "+" || (char >= "0" && char <= "9")
+    }
+
+    private static func appendListNodeIfValid(
+        index: Int,
+        line: String,
+        strippedLeading: Substring,
+        indent: Int,
+        headingDepth: Int,
+        listIndentStack: inout [(contentIndent: Int, depth: Int)],
+        into result: inout [StructuralNode]
+    ) {
+        guard let marker = listMarker(in: strippedLeading), !listItemStartsWithIndentedCode(line) else { return }
+        let title = strippedLeading.dropFirst(marker.markdownPrefix.count).drop(while: { $0 == " " || $0 == "\t" })
+        guard !title.isEmpty else { return }
+        popListIndentStack(for: indent, stack: &listIndentStack)
+        let depth = listIndentStack.last.map { $0.depth + 1 } ?? headingDepth
+        result.append(.init(id: index, depth: depth))
+        let contentIndent = listContinuationIndent(in: line) ?? (indent + 2)
+        listIndentStack.append((contentIndent: contentIndent, depth: depth))
+    }
+
     private static func structuralNodes(
         in lines: [String],
         baseIndent: Int
@@ -95,7 +127,6 @@ public enum LeafspanMarkdownBlockClassifier {
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
             let strippedLeading = line.drop(while: { $0 == " " || $0 == "\t" || $0 == "\r" })
-
             if let fence = activeFence {
                 if closesFence(line, matching: fence) { activeFence = nil }
                 continue
@@ -105,59 +136,29 @@ public enum LeafspanMarkdownBlockClassifier {
                 continue
             }
             let firstChar = strippedLeading.first!
+            let indent = leadingIndentColumns(in: line)
             if blankLineSinceListItem, listMarker(in: strippedLeading) == nil {
-                let blockIndent = leadingIndentColumns(in: line)
-                while let parent = listIndentStack.last,
-                      blockIndent < parent.contentIndent {
-                    listIndentStack.removeLast()
-                }
+                popListIndentStack(for: indent, stack: &listIndentStack)
             }
             blankLineSinceListItem = false
-
-            let indent = leadingIndentColumns(in: line)
-            let fenceBaseIndent = listContainerIndent(
-                for: line,
-                in: listIndentStack,
-                baseIndent: baseIndent
-            )
+            let fenceBaseIndent = listContainerIndent(for: line, in: listIndentStack, baseIndent: baseIndent)
             if (firstChar == "`" || firstChar == "~"),
                let opening = openingFence(in: line, baseIndent: fenceBaseIndent) {
-                while let parent = listIndentStack.last,
-                      indent < parent.contentIndent {
-                    listIndentStack.removeLast()
-                }
+                popListIndentStack(for: indent, stack: &listIndentStack)
                 activeFence = opening
                 continue
             }
-            if isIndentedCodeLine(line, containerIndent: fenceBaseIndent) {
-                continue
-            }
+            if isIndentedCodeLine(line, containerIndent: fenceBaseIndent) { continue }
             if firstChar == "#", let heading = atxHeading(in: line) {
                 headingDepth = heading.level
                 listIndentStack.removeAll(keepingCapacity: true)
-                if !heading.title.isEmpty {
-                    result.append(.init(id: index, depth: heading.level - 1))
-                }
+                if !heading.title.isEmpty { result.append(.init(id: index, depth: heading.level - 1)) }
                 continue
             }
-            if firstChar == "-" || firstChar == "*" || firstChar == "+" || (firstChar >= "0" && firstChar <= "9"),
-               let marker = listMarker(in: strippedLeading) {
-                guard !listItemStartsWithIndentedCode(line) else { continue }
-                let title = strippedLeading.dropFirst(marker.markdownPrefix.count)
-                    .drop(while: { $0 == " " || $0 == "\t" })
-                if !title.isEmpty {
-                    while let parent = listIndentStack.last,
-                          indent < parent.contentIndent {
-                        listIndentStack.removeLast()
-                    }
-                    let depth = listIndentStack.last.map { $0.depth + 1 } ?? headingDepth
-                    result.append(.init(id: index, depth: depth))
-                    let contentIndent = listContinuationIndent(in: line) ?? (indent + 2)
-                    listIndentStack.append((contentIndent: contentIndent, depth: depth))
-                }
+            if isPotentialListStart(firstChar) {
+                appendListNodeIfValid(index: index, line: line, strippedLeading: strippedLeading, indent: indent, headingDepth: headingDepth, listIndentStack: &listIndentStack, into: &result)
             }
         }
-
         return result
     }
 

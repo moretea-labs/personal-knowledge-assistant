@@ -890,6 +890,42 @@ enum MacLiveMarkdownStyler {
         hiddenFont: NSFont,
         monoFont: NSFont
     ) {
+        MacLiveMarkdownInlineStyler.applyInlineSpan(
+            span,
+            to: storage,
+            isActiveLine: isActiveLine,
+            baseFontSize: baseFontSize,
+            preserveBold: preserveBold,
+            theme: theme,
+            hiddenFont: hiddenFont,
+            monoFont: monoFont
+        )
+    }
+
+    private static func parseFenceLanguage(from rawLine: String) -> String {
+        MacLiveMarkdownInlineStyler.parseFenceLanguage(from: rawLine)
+    }
+
+    private static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
+        MacLiveMarkdownInlineStyler.fenceLanguageRange(in: rawLine, lineLocation: lineLocation)
+    }
+
+    private static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
+        LiveMarkdownFontCache.bodyFont(size: size, serif: serif, bold: bold, italic: italic)
+    }
+}
+
+enum MacLiveMarkdownInlineStyler {
+    static func applyInlineSpan(
+        _ span: LeafspanLiveMarkdownInlineSpan,
+        to storage: NSTextStorage,
+        isActiveLine: Bool,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        hiddenFont: NSFont,
+        monoFont: NSFont
+    ) {
         let spanMonoFont = baseFontSize > theme.bodyFontSize
             ? NSFont.monospacedSystemFont(ofSize: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
             : monoFont
@@ -909,7 +945,7 @@ enum MacLiveMarkdownStyler {
             applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
+            storage.addAttribute(.font, value: LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .strikethrough(let content, let lead, let trail):
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
@@ -960,7 +996,7 @@ enum MacLiveMarkdownStyler {
         }
     }
 
-    private static func parseFenceLanguage(from rawLine: String) -> String {
+    static func parseFenceLanguage(from rawLine: String) -> String {
         let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         let stripped = trimmed.drop(while: { $0 == "`" || $0 == "~" })
         return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -969,7 +1005,7 @@ enum MacLiveMarkdownStyler {
             .map { String($0).lowercased() } ?? ""
     }
 
-    private static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
+    static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
         let ns = rawLine as NSString
         var idx = 0
         while idx < ns.length {
@@ -1002,11 +1038,7 @@ enum MacLiveMarkdownStyler {
             updates.append((subrange, bold, italic))
         }
         for (subrange, bold, italic) in updates {
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
+            storage.addAttribute(.font, value: LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
         }
-    }
-
-    private static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> NSFont {
-        LiveMarkdownFontCache.bodyFont(size: size, serif: serif, bold: bold, italic: italic)
     }
 }
