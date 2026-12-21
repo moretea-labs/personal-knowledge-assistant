@@ -243,6 +243,7 @@ final class NotesModel: ObservableObject {
     @Published private(set) var requestedNote: URL?
     private var loadIdentity: UUID?
     private var pendingMatch: SearchHit?
+    private var pendingMatchQuery: String?
     private var noteCache: [String: CachedNote] = [:]
     private var noteCacheOrder: [String] = []
     private var filePrefetchTask: Task<Void, Never>?
@@ -849,6 +850,7 @@ final class NotesModel: ObservableObject {
             if ["md", "markdown"].contains(file.pathExtension.lowercased()),
                self.requestedNote == file {
                 self.pendingMatch = hit
+                self.pendingMatchQuery = self.query
             }
         }
     }
@@ -2394,6 +2396,7 @@ final class NotesModel: ObservableObject {
         }
         loadIdentity = nil
         pendingMatch = nil
+        pendingMatchQuery = nil
         if loadingNote {
             loadingNote = false
         }
@@ -2522,7 +2525,8 @@ final class NotesModel: ObservableObject {
         previewSource = nil
         activeMatch = pendingMatch
         if pendingMatch != nil {
-            matchedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedQuery = pendingMatchQuery ?? query
+            matchedQuery = resolvedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
             matchJumpSequence &+= 1
         }
         cancelNoteLoad()
@@ -4103,17 +4107,21 @@ final class NotesModel: ObservableObject {
         }
     }
 
-    func openResult(_ hit: SearchHit) {
+    func openResult(_ hit: SearchHit, query overrideQuery: String? = nil) {
         cancelPendingLibraryWorkspaceOpen()
+        let resolvedQuery = (overrideQuery ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
         if let file = hit.localFileURL {
             if let root, WorkspaceFiles.contains(file, in: root) {
                 if ["md", "markdown"].contains(file.pathExtension.lowercased()) {
-                    if selected != file || requestedNote != nil {
+                    if selected?.standardizedFileURL != file.standardizedFileURL || requestedNote != nil {
                         openFile(file)
-                        if requestedNote == file { pendingMatch = hit }
+                        if requestedNote == file {
+                            pendingMatch = hit
+                            pendingMatchQuery = resolvedQuery
+                        }
                     } else {
                         activeMatch = hit
-                        matchedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                        matchedQuery = resolvedQuery
                         matchJumpSequence &+= 1
                     }
                 } else {

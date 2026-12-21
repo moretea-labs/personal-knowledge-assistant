@@ -176,4 +176,38 @@ struct MarkdownSmartEditingTests {
         )
         #expect(backspaceNonEmpty == nil)
     }
+
+    @Test("Block code classifier and list editing preserve CRLF line boundaries")
+    func blockCodeLineFlagsAndListCommandsHandleCRLF() {
+        let source = "first\r\n\r\nlast\r\n"
+        let flags = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source)
+        #expect(flags.count == 4)
+        #expect(flags == [false, false, false, false])
+
+        let selection = NSRange(location: 0, length: (source as NSString).length)
+        let formatted = MarkdownEditing.apply(.bullet, to: source, selection: selection)
+        #expect(formatted.text == "- first\r\n\r\n- last\r\n")
+        let restored = MarkdownEditing.apply(.bullet, to: formatted.text, selection: formatted.selection)
+        #expect(restored.text == source)
+    }
+
+    @Test("Heading parser and section splitter preserve CRLF line boundaries and UTF-16 offsets")
+    func headingsAndSectionsHandleCRLF() {
+        let source = "# Title\r\n\r\n```swift\r\n# NotHeading\r\n```\r\n\r\n## Next\r\nBody\r\n"
+        let headings = LeafspanMarkdownParser.headings(in: source)
+        #expect(headings.count == 2)
+        #expect(headings[0].level == 1)
+        #expect(headings[0].title == "Title")
+        #expect(headings[0].utf16Offset == 0)
+        #expect(headings[1].level == 2)
+        #expect(headings[1].title == "Next")
+        let expectedOffset = (source as NSString).range(of: "## Next").location
+        #expect(headings[1].utf16Offset == expectedOffset)
+
+        let sections = LeafspanMarkdownSection.sections(in: source)
+        #expect(sections.count == 2)
+        #expect(sections[0].heading == "Title")
+        #expect(sections[1].heading == "Next")
+        #expect(sections.map(\.markdown).joined(separator: "\n") == source)
+    }
 }

@@ -108,14 +108,16 @@ public struct LeafspanMarkdownSection: Identifiable, Sendable {
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> [LeafspanMarkdownSection] {
         guard !isCancelled() else { return [] }
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = source.utf8
+            .split(separator: 0x0A, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
         let codeLines = suppliedCodeLines?.count == lines.count
             ? suppliedCodeLines!
             : LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source)
         guard !isCancelled(), codeLines.count == lines.count else { return [] }
 
         var result: [LeafspanMarkdownSection] = []
-        var currentLines: [Substring] = []
+        var currentLines: [String] = []
         var currentHeading: String?
 
         func flush() {

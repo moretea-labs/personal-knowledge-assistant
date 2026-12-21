@@ -403,6 +403,7 @@ final class PDFCitationDropTarget {
 struct MarkdownEditorRevealRequest: Equatable {
     enum Target: Equatable {
         case line(Int)
+        case range(NSRange)
         case end
     }
 
@@ -421,6 +422,11 @@ struct MarkdownEditorRevealRequest: Equatable {
         case .line(let line):
             let targetLine = keepsMindMapVisible ? selectedNodeLine ?? line : line
             return MarkdownOutline.lineRange(in: source, lineIndex: targetLine)
+        case .range(let requested):
+            let maxLen = (source as NSString).length
+            let loc = min(max(0, requested.location), maxLen)
+            let len = min(max(0, requested.length), maxLen - loc)
+            return NSRange(location: loc, length: len)
         case .end:
             return NSRange(location: (source as NSString).length, length: 0)
         }
@@ -443,6 +449,163 @@ struct MarkdownEditorRevealRequest: Equatable {
             claimFocus: true,
             sequence: nextSequence
         )
+    }
+}
+
+/// Resolves the exact UTF-16 range of a search hit inside a Markdown document so
+/// opening a search result scrolls to and highlights the matched text.
+enum MarkdownSearchMatchLocator {
+    static func matchRange(
+        in source: String,
+        headingPath: String?,
+        snippet: String?,
+        query: String
+    ) -> NSRange? {
+        guard !source.isEmpty else { return nil }
+        let nsSource = source as NSString
+        let fullScope = NSRange(location: 0, length: nsSource.length)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snippetAnchor = cleanedSnippetAnchor(from: snippet)
+        let headingScope = headingUTF16Scope(for: headingPath, in: source, totalLength: nsSource.length)
+
+        if let headingScope {
+            if let hitRange = resolveWithinScope(
+                headingScope,
+                in: nsSource,
+                snippetAnchor: snippetAnchor,
+                term: term
+            ) {
+                return hitRange
+            }
+        }
+
+        return resolveWithinScope(
+            fullScope,
+            in: nsSource,
+            snippetAnchor: snippetAnchor,
+            term: term
+        )
+    }
+
+    private static func resolveWithinScope(
+        _ scope: NSRange,
+        in nsSource: NSString,
+        snippetAnchor: String,
+        term: String
+    ) -> NSRange? {
+        if !snippetAnchor.isEmpty,
+           let snippetRange = findFirst(snippetAnchor, in: nsSource, scope: scope) {
+            if !term.isEmpty {
+                if let exactInSnippet = findFirst(term, in: nsSource, scope: snippetRange) {
+                    return exactInSnippet
+                }
+                if let tokenInSnippet = firstMatchingToken(in: term, source: nsSource, scope: snippetRange) {
+                    return tokenInSnippet
+                }
+            }
+            return compactHighlightRange(for: snippetRange, in: nsSource)
+        }
+
+        if !term.isEmpty {
+            if let exact = findFirst(term, in: nsSource, scope: scope) {
+                return exact
+            }
+            if let token = firstMatchingToken(in: term, source: nsSource, scope: scope) {
+                return token
+            }
+        }
+        return nil
+    }
+
+    private static func firstMatchingToken(
+        in term: String,
+        source: NSString,
+        scope: NSRange
+    ) -> NSRange? {
+        let tokens = term
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+        guard tokens.count > 1 else { return nil }
+        for token in tokens {
+            if let found = findFirst(token, in: source, scope: scope) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func findFirst(
+        _ needle: String,
+        in nsSource: NSString,
+        scope: NSRange
+    ) -> NSRange? {
+        guard !needle.isEmpty, scope.length > 0 else { return nil }
+        let found = nsSource.range(
+            of: needle,
+            options: [.caseInsensitive, .diacriticInsensitive],
+            range: scope
+        )
+        guard found.location != NSNotFound, found.length > 0 else { return nil }
+        return found
+    }
+
+    private static func cleanedSnippetAnchor(from snippet: String?) -> String {
+        guard let raw = snippet else { return "" }
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix("…") || cleaned.hasPrefix("...") {
+            if cleaned.hasPrefix("…") {
+                cleaned.removeFirst()
+            } else {
+                cleaned.removeFirst(3)
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        while cleaned.hasSuffix("…") || cleaned.hasSuffix("...") {
+            if cleaned.hasSuffix("…") {
+                cleaned.removeLast()
+            } else {
+                cleaned.removeLast(3)
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return cleaned
+    }
+
+    private static func compactHighlightRange(for snippetRange: NSRange, in nsSource: NSString) -> NSRange {
+        let text = nsSource.substring(with: snippetRange)
+        let firstLine = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
+        let trimmedLine = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedLine.isEmpty,
+           let lineRange = findFirst(trimmedLine, in: nsSource, scope: snippetRange) {
+            return NSRange(location: lineRange.location, length: min(lineRange.length, 60))
+        }
+        return NSRange(location: snippetRange.location, length: min(snippetRange.length, 60))
+    }
+
+    private static func headingUTF16Scope(
+        for headingPath: String?,
+        in source: String,
+        totalLength: Int
+    ) -> NSRange? {
+        guard let headingPath, !headingPath.isEmpty else { return nil }
+        let target = headingPath.components(separatedBy: " > ").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !target.isEmpty else { return nil }
+        let headings = LeafspanMarkdownParser.headings(in: source)
+        guard !headings.isEmpty else { return nil }
+
+        let matchedIndex = headings.firstIndex {
+            $0.title.localizedCaseInsensitiveCompare(target) == .orderedSame
+        } ?? headings.firstIndex {
+            $0.title.localizedCaseInsensitiveContains(target)
+        }
+        guard let matchedIndex else { return nil }
+        let start = min(max(0, headings[matchedIndex].utf16Offset), totalLength)
+        let end = (matchedIndex + 1 < headings.count)
+            ? min(max(start, headings[matchedIndex + 1].utf16Offset), totalLength)
+            : totalLength
+        guard end > start else { return nil }
+        return NSRange(location: start, length: end - start)
     }
 }
 

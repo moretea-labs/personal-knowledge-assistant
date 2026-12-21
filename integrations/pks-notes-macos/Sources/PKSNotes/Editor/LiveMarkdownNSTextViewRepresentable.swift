@@ -150,17 +150,19 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             )
             pendingWindowFocus = pending
             if textView.window != nil {
-                applyFocus(clamped, claimFocus: claimFocus, in: textView)
+                if claimFocus { textView.window?.makeFirstResponder(textView) }
+                textView.setSelectedRange(clamped)
             }
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self, let textView,
                       self.parent.currentNoteURL == noteURL,
                       textView.window != nil else { return }
-                if claimFocus, textView.window?.firstResponder !== textView {
-                    self.applyFocus(clamped, claimFocus: true, in: textView)
-                }
-                if self.pendingWindowFocus == pending {
+                let isCurrentPending = (self.pendingWindowFocus == pending)
+                if isCurrentPending {
+                    self.applyFocus(clamped, claimFocus: claimFocus, in: textView)
                     self.pendingWindowFocus = nil
+                } else if claimFocus, textView.window?.firstResponder !== textView {
+                    self.applyFocus(clamped, claimFocus: true, in: textView)
                 }
                 if self.parent.requestedFocusRange == focusRange {
                     self.parent.requestedFocusRange = nil
@@ -189,9 +191,47 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         private func applyFocus(_ clamped: NSRange, claimFocus: Bool, in textView: LiveMarkdownNSTextView) {
             if claimFocus { textView.window?.makeFirstResponder(textView) }
             textView.setSelectedRange(clamped)
-            textView.scrollRangeToVisible(clamped)
-            if clamped.length > 0 { textView.showFindIndicator(for: clamped) }
             restyleIfNeeded(textView)
+            scrollRangeComfortablyIntoView(clamped, in: textView)
+            if clamped.length > 0 { textView.showFindIndicator(for: clamped) }
+        }
+
+        private func scrollRangeComfortablyIntoView(_ range: NSRange, in textView: LiveMarkdownNSTextView) {
+            guard let lm = textView.layoutManager,
+                  let tc = textView.textContainer else {
+                textView.scrollRangeToVisible(range)
+                return
+            }
+            lm.ensureLayout(for: tc)
+            let maxLen = (textView.string as NSString).length
+            let totalGlyphs = lm.numberOfGlyphs
+            guard maxLen > 0, totalGlyphs > 0 else {
+                textView.scrollRangeToVisible(range)
+                return
+            }
+            let safeCharIndex = min(max(0, range.location), maxLen - 1)
+            let glyphIndex = min(lm.glyphIndexForCharacter(at: safeCharIndex), totalGlyphs - 1)
+            var rect = lm.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+            rect.origin = NSPoint(
+                x: rect.origin.x + textView.textContainerOrigin.x,
+                y: rect.origin.y + textView.textContainerOrigin.y
+            )
+            rect.size.height = max(rect.size.height, 28)
+            if range.length > 0, let sv = textView.enclosingScrollView, let docView = sv.documentView {
+                let rectInDoc = textView.convert(rect, to: docView)
+                let clipBounds = sv.contentView.bounds
+                // Only adjust scroll when the match is outside the comfortable middle band.
+                let visibleTop = clipBounds.minY + 32
+                let visibleBottom = clipBounds.maxY - 48
+                if rectInDoc.minY < visibleTop || rectInDoc.maxY > visibleBottom {
+                    let maxY = max(0, docView.bounds.height - clipBounds.height)
+                    let targetY = rectInDoc.midY - (clipBounds.height * 0.35)
+                    sv.contentView.scroll(to: NSPoint(x: clipBounds.origin.x, y: min(max(0, targetY), maxY)))
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+            } else {
+                textView.scrollRangeToVisible(range)
+            }
         }
 
         func applyInitialStyling(_ textView: LiveMarkdownNSTextView) {

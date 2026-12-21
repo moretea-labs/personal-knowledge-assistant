@@ -2626,6 +2626,43 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), "# Section\nOriginal")
     }
 
+    @MainActor
+    func testOpenResultWithOverrideQueryPropagatesMatchedQueryAcrossAsyncNoteOpen() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: folder) }
+
+        let noteA = folder.appendingPathComponent("A.md")
+        let noteB = folder.appendingPathComponent("B.md")
+        try "# Note A\nStart".write(to: noteA, atomically: true, encoding: .utf8)
+        try "# Note B\n\n包含一段临时笔记内容。".write(to: noteB, atomically: true, encoding: .utf8)
+
+        let model = NotesModel()
+        model.openWorkspace(folder)
+        model.openNote(noteA)
+        await waitForNote(model, noteA)
+        model.query = ""
+
+        let hit = SearchHit(
+            documentId: "doc-b",
+            chunkId: "chunk-b",
+            title: "B",
+            uri: noteB.path,
+            sourceType: "local",
+            snippet: "包含一段临时笔记内容。",
+            score: 1,
+            headingPath: nil
+        )
+        model.openResult(hit, query: "临时笔记")
+        await waitForNote(model, noteB)
+
+        XCTAssertEqual(model.selected, noteB)
+        XCTAssertEqual(model.activeMatch?.documentId, "doc-b")
+        XCTAssertEqual(model.matchedQuery, "临时笔记")
+        XCTAssertGreaterThan(model.matchJumpSequence, 0)
+    }
+
 }
 
 

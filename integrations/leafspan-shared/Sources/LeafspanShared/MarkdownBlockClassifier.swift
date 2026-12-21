@@ -34,7 +34,9 @@ public enum LeafspanMarkdownBlockClassifier {
         nodes suppliedNodes: [LeafspanMindMapNode]? = nil
     ) -> [Bool] {
         guard !Task.isCancelled else { return [] }
-        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = markdown.utf8
+            .split(separator: 0x0A, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
         let parsedNodes = suppliedNodes.map {
             $0.map { StructuralNode(id: $0.id, depth: $0.depth) }
         } ?? structuralNodes(in: lines, baseIndent: baseIndent)

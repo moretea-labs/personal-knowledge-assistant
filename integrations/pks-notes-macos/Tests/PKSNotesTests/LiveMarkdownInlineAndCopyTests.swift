@@ -967,4 +967,150 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertNil(coordinator.pendingWindowFocus)
         XCTAssertNil(requestedFocus)
     }
+
+    func testSearchMatchLocatorResolvesChineseBodyMatchAndDisambiguatesLongDocument() throws {
+        let shortDoc = "# 会议记录\n\n这是一条临时笔记，用于记录今天的待办事项。"
+        let shortRange = try XCTUnwrap(
+            MarkdownSearchMatchLocator.matchRange(
+                in: shortDoc,
+                headingPath: nil,
+                snippet: "这是一条临时笔记，用于记录",
+                query: "临时笔记"
+            )
+        )
+        XCTAssertEqual((shortDoc as NSString).substring(with: shortRange), "临时笔记")
+
+        let filler = String(repeating: "普通正文内容占位段落。\n", count: 80)
+        let longDoc = """
+        # 概览
+        这里也有一个临时笔记，但不是本次命中的段落。
+        \(filler)
+        ## 归档计划
+        目标段落包含关键字：这里是一条临时笔记，需要高亮定位。
+        """
+        let longRange = try XCTUnwrap(
+            MarkdownSearchMatchLocator.matchRange(
+                in: longDoc,
+                headingPath: "概览 > 归档计划",
+                snippet: "…目标段落包含关键字：这里是一条临时笔记，需要高亮定位。…",
+                query: "临时笔记"
+            )
+        )
+        let expected = (longDoc as NSString).range(of: "这里是一条临时笔记").location
+        let expectedTermLoc = (longDoc as NSString).range(
+            of: "临时笔记",
+            range: NSRange(location: expected, length: ("这里是一条临时笔记" as NSString).length)
+        ).location
+        XCTAssertEqual(longRange.location, expectedTermLoc)
+        XCTAssertEqual((longDoc as NSString).substring(with: longRange), "临时笔记")
+    }
+
+    func testSearchMatchLocatorHandlesSnippetFallbackAndStaleMissingHit() throws {
+        let doc = "# Note\n\nAlpha beta gamma\nSecond line with emoji 😀 and token"
+        let snippetOnlyRange = try XCTUnwrap(
+            MarkdownSearchMatchLocator.matchRange(
+                in: doc,
+                headingPath: nil,
+                snippet: "…Second line with emoji 😀 and token…",
+                query: ""
+            )
+        )
+        XCTAssertEqual((doc as NSString).substring(with: snippetOnlyRange), "Second line with emoji 😀 and token")
+
+        let staleRange = MarkdownSearchMatchLocator.matchRange(
+            in: doc,
+            headingPath: "Missing Heading",
+            snippet: "nonexistent excerpt",
+            query: "absent_keyword"
+        )
+        XCTAssertNil(staleRange)
+
+        let note = URL(fileURLWithPath: "/tmp/SearchHit.md")
+        let reveal = MarkdownEditorRevealRequest(
+            note: note,
+            target: .range(snippetOnlyRange),
+            keepsMindMapVisible: false
+        )
+        XCTAssertEqual(
+            reveal.selectionRange(in: doc, selectedNote: note, selectedNodeLine: nil),
+            snippetOnlyRange
+        )
+        let liveJump = try XCTUnwrap(
+            reveal.liveJumpRequest(in: doc, selectedNote: note, selectedNodeLine: nil, nextSequence: 7)
+        )
+        XCTAssertEqual(liveJump.utf16Offset, snippetOnlyRange.location)
+        XCTAssertEqual(liveJump.length, snippetOnlyRange.length)
+        XCTAssertTrue(liveJump.claimFocus)
+    }
+
+    @MainActor
+    func testRepresentableSelectsAndScrollsLongDocumentToSearchMatchRange() async throws {
+        let padding = String(repeating: "普通正文内容段落占行。\n", count: 90)
+        let text = "# 标题\n\n\(padding)\n这里是目标临时笔记所在位置。\n"
+        let matchRange = try XCTUnwrap(
+            MarkdownSearchMatchLocator.matchRange(
+                in: text,
+                headingPath: nil,
+                snippet: "这里是目标临时笔记所在位置",
+                query: "临时笔记"
+            )
+        )
+        var requestedFocus: NSRange? = matchRange
+        var boundText = text
+
+        let representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: true,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: true,
+            currentNoteURL: URL(fileURLWithPath: "/tmp/LongSearch.md"),
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+
+        let coordinator = representable.makeCoordinator()
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 220))
+        scrollView.hasVerticalScroller = true
+        let textView = LiveMarkdownNSTextView(frame: scrollView.bounds)
+        textView.delegate = coordinator
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude)
+        textView.string = text
+        scrollView.documentView = textView
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(scrollView)
+        window.layoutIfNeeded()
+        coordinator.textView = textView
+        coordinator.lastNoteURL = representable.currentNoteURL
+        coordinator.applyInitialStyling(textView)
+
+        coordinator.scheduleFocusRequest(
+            matchRange,
+            claimFocus: true,
+            noteURL: representable.currentNoteURL,
+            in: textView
+        )
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertTrue(window.firstResponder === textView)
+        XCTAssertEqual(textView.selectedRange(), matchRange)
+        XCTAssertGreaterThan(scrollView.contentView.bounds.minY, 0)
+        XCTAssertNil(requestedFocus)
+    }
 }

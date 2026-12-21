@@ -1235,7 +1235,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                 // Reuse the sole note-navigation authority, including dirty-draft
                 // confirmation and exact Markdown match handling.
                 delegate.showMainWindow()
-                model.openResult(hit)
+                model.openResult(hit, query: results.query)
             } else if let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
                       let model = delegate.notesModel,
                       GlobalSearchItem.isLeafspanWorkspaceDocument(item, in: model.root) {

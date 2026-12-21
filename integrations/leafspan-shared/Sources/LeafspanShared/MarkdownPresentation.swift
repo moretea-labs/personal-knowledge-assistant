@@ -53,7 +53,9 @@ public enum LeafspanMarkdownParser {
     ) -> [LeafspanMarkdownHeading] {
         guard !Task.isCancelled else { return [] }
 
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = source.utf8
+            .split(separator: 0x0A, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
         let codeLines: [Bool]
         if let suppliedCodeLines, suppliedCodeLines.count == lines.count {
             codeLines = suppliedCodeLines

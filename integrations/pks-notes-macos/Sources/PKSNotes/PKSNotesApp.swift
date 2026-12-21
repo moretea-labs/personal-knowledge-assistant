@@ -1115,9 +1115,8 @@ struct NotesWindow: View {
             guard let removal else { return }
             applyWindowPathRemoval(removal)
         }
-        .onChange(of: model.selected) { oldNote, note in
-            selectedNoteChanged(from: oldNote, to: note)
-        }
+        .onChange(of: model.selected) { oldNote, note in selectedNoteChanged(from: oldNote, to: note) }
+        .modifier(SearchMatchJumpModifier(model: model, isLivePreviewEngine: isLivePreviewEngine, showingMindMap: showingMindMap, editorFocused: $editorFocused, liveEditorJumpRequest: $liveEditorJumpRequest, pendingMarkdownReveal: $pendingMarkdownReveal, applyPendingReveal: applyPendingMarkdownReveal))
         .onChange(of: model.anonymousDraftID) { oldID, newID in
             guard let activeID = activeAnonymousMindMapID,
                   oldID == activeID,
@@ -8554,7 +8553,7 @@ struct NotesWindow: View {
             pendingMarkdownReveal = nil; return
         }
         pendingMarkdownReveal = nil; editorFocused = true
-        window.makeFirstResponder(textView); textView.setSelectedRange(range); textView.scrollRangeToVisible(range)
+        window.makeFirstResponder(textView); textView.setSelectedRange(range); textView.scrollRangeToVisible(range); if range.length > 0 { textView.showFindIndicator(for: range) }
     }
 
 

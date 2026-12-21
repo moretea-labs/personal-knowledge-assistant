@@ -18,9 +18,9 @@ public final class AppReviewPromptPolicy {
         }
 
         public static let production = Configuration(
-            requiredPositiveMilestones: 5,
-            minimumEngagementAge: 5 * 24 * 60 * 60,
-            minimumAttemptInterval: 30 * 24 * 60 * 60
+            requiredPositiveMilestones: 3,
+            minimumEngagementAge: 3 * 24 * 60 * 60,
+            minimumAttemptInterval: 365 * 24 * 60 * 60
         )
     }
 

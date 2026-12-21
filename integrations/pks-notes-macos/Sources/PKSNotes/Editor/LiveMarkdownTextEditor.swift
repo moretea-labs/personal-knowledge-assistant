@@ -38,123 +38,14 @@ struct LiveMarkdownTextEditor: View {
     @State private var findJumpSequence: UInt64 = 0
     @State private var segmentFocusSequence: UInt64 = 0
     @State private var lastHandledJumpSequence: UInt64 = 0
+    @State private var highlightedJumpBlockID: String?
 
     private var isChinese: Bool {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
     }
 
-    private nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
+    nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
         value.contains("![") || value.contains("$$") || value.contains("```") || value.contains("~~~") || value.contains("|")
-    }
-
-    struct StructureSyncResult: Equatable, Sendable {
-        let updatedText: String
-        let frontmatter: LeafspanLiveFrontmatterSummary?
-        let richBlocks: [LeafspanLiveRichBlock]
-        let segments: [MacLiveDocumentSegment]
-        let referenceDefinitions: [String: String]
-        let editingBlockIDs: Set<String>
-        let lastSplicedTextHash: Int
-        let lastSplicedTextLength: Int
-    }
-
-    nonisolated static func resetSpliceDedupSentinel(hash: inout Int, length: inout Int) {
-        hash = 0
-        length = -1
-    }
-
-    nonisolated static func consumeSpliceDedupSentinel(for newValue: String, hash: Int, length: inout Int) -> Bool {
-        let len = (newValue as NSString).length
-        if newValue.hashValue == hash && len == length {
-            length = -1
-            return true
-        }
-        return false
-    }
-
-    nonisolated static func computeTableSaveSync(
-        in currentText: String,
-        table: LeafspanLiveMarkdownTable,
-        updatedTable: LeafspanLiveMarkdownTable,
-        previousBlocks: [LeafspanLiveRichBlock],
-        editingBlockIDs: Set<String>
-    ) -> StructureSyncResult {
-        let updatedText = updatedTable.replacing(in: currentText)
-        let updatedBlocks = mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
-        let nextEditingIDs: Set<String>
-        if updatedBlocks.isEmpty {
-            nextEditingIDs = []
-        } else if let editedBlock = previousBlocks.first(where: { $0.range == table.range }) {
-            let replacementLen = (updatedText as NSString).length - (currentText as NSString).length + table.range.length
-            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                editingBlockIDs,
-                previousBlocks: previousBlocks,
-                editedBlock: editedBlock,
-                updatedBlocks: updatedBlocks,
-                replacementUTF16Length: replacementLen
-            )
-        } else {
-            nextEditingIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
-                editingBlockIDs,
-                previousBlocks: previousBlocks,
-                updatedBlocks: updatedBlocks
-            )
-        }
-        let frontmatter = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
-        let segments = updatedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
-        let refs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
-        let textChanged = updatedText != currentText
-        return StructureSyncResult(
-            updatedText: updatedText,
-            frontmatter: frontmatter,
-            richBlocks: updatedBlocks,
-            segments: segments,
-            referenceDefinitions: refs,
-            editingBlockIDs: nextEditingIDs,
-            lastSplicedTextHash: textChanged ? updatedText.hashValue : 0,
-            lastSplicedTextLength: textChanged ? (updatedText as NSString).length : -1
-        )
-    }
-
-    nonisolated static func computeRichBlockSourceUpdateSync(
-        in currentText: String,
-        block: LeafspanLiveRichBlock,
-        updatedBlockSource: String,
-        previousBlocks: [LeafspanLiveRichBlock],
-        editingBlockIDs: Set<String>
-    ) -> StructureSyncResult? {
-        let currentNS = currentText as NSString
-        guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return nil }
-        var remaining = editingBlockIDs
-        remaining.remove(block.id)
-        let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedBlockSource)
-        let updatedBlocks = mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
-        let nextEditingIDs: Set<String>
-        if updatedBlocks.isEmpty {
-            nextEditingIDs = []
-        } else {
-            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                remaining,
-                previousBlocks: previousBlocks,
-                editedBlock: block,
-                updatedBlocks: updatedBlocks,
-                replacementUTF16Length: (updatedBlockSource as NSString).length
-            )
-        }
-        let frontmatter = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
-        let segments = updatedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
-        let refs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
-        let textChanged = updatedText != currentText
-        return StructureSyncResult(
-            updatedText: updatedText,
-            frontmatter: frontmatter,
-            richBlocks: updatedBlocks,
-            segments: segments,
-            referenceDefinitions: refs,
-            editingBlockIDs: nextEditingIDs,
-            lastSplicedTextHash: textChanged ? updatedText.hashValue : 0,
-            lastSplicedTextLength: textChanged ? (updatedText as NSString).length : -1
-        )
     }
 
     private func applyStructureSyncResult(_ result: StructureSyncResult) {
@@ -348,8 +239,14 @@ struct LiveMarkdownTextEditor: View {
             Self.resetSpliceDedupSentinel(hash: &lastSplicedTextHash, length: &lastSplicedTextLength)
             editingBlockIDs.removeAll()
             editingTable = nil
-            pendingSegmentFocus = nil
-            requestedFocusRange = nil
+            let preservedJumpForCurrentNote = jumpRequest != nil
+                && jumpRequest?.sequence == lastHandledJumpSequence
+                && jumpRequest?.noteURL?.standardizedFileURL == currentNoteURL?.standardizedFileURL
+            if !preservedJumpForCurrentNote {
+                pendingSegmentFocus = nil
+                requestedFocusRange = nil
+                highlightedJumpBlockID = nil
+            }
             findJumpRequest = nil
             refreshDocumentStructure()
             applyJumpRequestIfNeeded(jumpRequest)
@@ -410,7 +307,20 @@ struct LiveMarkdownTextEditor: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 32)
             }
-            .onChange(of: jumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
+            .onAppear {
+                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
+                    applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
+                }
+            }
+            .onChange(of: currentNoteURL) { _, _ in
+                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
+                    applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
+                }
+            }
+            .onChange(of: jumpRequest) { _, req in
+                guard let req, req.sequence != lastHandledJumpSequence else { return }
+                applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
+            }
             .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
         }
     }
@@ -450,7 +360,7 @@ struct LiveMarkdownTextEditor: View {
                     let isBlockFindHighlighted = activeFindMatch.map { $0.location >= block.range.location && $0.location < NSMaxRange(block.range) } ?? false
                     MacLiveInlineRichBlockCard(
                         block: block, rawSource: rawSlice, isEditingSource: editingBlockIDs.contains(block.id),
-                        isFindHighlighted: isBlockFindHighlighted, theme: theme, isChinese: isChinese,
+                        isFindHighlighted: isBlockFindHighlighted || highlightedJumpBlockID == block.id, theme: theme, isChinese: isChinese,
                         workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
                         onToggleEditSource: {
                             if editingBlockIDs.contains(block.id) { editingBlockIDs.remove(block.id) } else { editingBlockIDs.insert(block.id) }
@@ -476,14 +386,35 @@ struct LiveMarkdownTextEditor: View {
 
     private func applyJumpRequestIfNeeded(_ req: LiveMarkdownJumpRequest?) {
         guard let req, cachedRichBlocks.isEmpty, req.sequence != lastHandledJumpSequence else { return }
+        if let targetURL = req.noteURL, targetURL.standardizedFileURL != currentNoteURL?.standardizedFileURL {
+            return
+        }
         lastHandledJumpSequence = req.sequence
+        highlightedJumpBlockID = nil
         requestedFocusClaimsFirstResponder = req.claimFocus
         requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
     }
 
+    private func applyJumpRequestToSegmented(_ req: LiveMarkdownJumpRequest, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
+        if let targetURL = req.noteURL, targetURL.standardizedFileURL != currentNoteURL?.standardizedFileURL {
+            return
+        }
+        lastHandledJumpSequence = req.sequence
+        applySegmentedJump(req, in: segments, proxy: proxy)
+    }
+
     private func applySegmentedJump(_ req: LiveMarkdownJumpRequest?, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
         guard let req, let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else { return }
-        proxy.scrollTo(target.stableID, anchor: .top)
+        if target.localOffset == nil,
+           let matchedSegment = segments.enumerated().first(where: { MacLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset) == target.stableID })?.element,
+           case .rich(let block) = matchedSegment {
+            highlightedJumpBlockID = block.id
+        } else {
+            highlightedJumpBlockID = nil
+        }
+        DispatchQueue.main.async {
+            proxy.scrollTo(target.stableID, anchor: .center)
+        }
         if let localOffset = target.localOffset {
             segmentFocusSequence &+= 1
             pendingSegmentFocus = LiveMarkdownSegmentFocus(
