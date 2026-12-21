@@ -8148,6 +8148,7 @@ struct NotesWindow: View {
                     },
                     workspaceRoot: model.root,
                     currentNoteURL: model.selected,
+                    documentIdentity: model.documentIdentity,
                     jumpRequest: liveEditorJumpRequest,
                     findRequestSequence: liveEditorFindSequence,
                     onFocusDidBegin: { activePane = .primary }

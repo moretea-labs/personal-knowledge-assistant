@@ -1113,4 +1113,153 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertGreaterThan(scrollView.contentView.bounds.minY, 0)
         XCTAssertNil(requestedFocus)
     }
+
+    @MainActor
+    func testAnonymousDraftSwitchCancelsStaleFocusAndIsolatesDocumentIdentity() async throws {
+        var requestedFocus: NSRange? = NSRange(location: 2, length: 0)
+        var boundText = "# Draft 1"
+
+        let draft1Representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: true,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: true,
+            currentNoteURL: nil,
+            documentIdentity: "draft:first",
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+        let coordinator = draft1Representable.makeCoordinator()
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        textView.string = "# Draft 1"
+        coordinator.textView = textView
+        coordinator.lastNoteURL = nil
+        coordinator.lastDocumentIdentity = "draft:first"
+
+        // Schedule focus for draft:first while detached from window.
+        coordinator.scheduleFocusRequest(
+            NSRange(location: 2, length: 0),
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: "draft:first",
+            in: textView
+        )
+        XCTAssertEqual(coordinator.pendingWindowFocus?.documentIdentity, "draft:first")
+
+        // Switch to a second anonymous draft (currentNoteURL stays nil, only documentIdentity changes).
+        let draft2Representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: true,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: true,
+            currentNoteURL: nil,
+            documentIdentity: "draft:second",
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+        coordinator.parent = draft2Representable
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let searchField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        window.contentView?.addSubview(searchField)
+        window.contentView?.addSubview(textView)
+        window.makeFirstResponder(searchField)
+
+        // Stale pending focus from draft:first must NOT steal focus after switching to draft:second.
+        coordinator.applyPendingFocusOnWindowAttachIfNeeded(in: textView)
+        XCTAssertFalse(window.firstResponder === textView)
+
+        // Deferred inline segment focus must also reject anonymous-draft identity mismatches when URL is nil.
+        XCTAssertFalse(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 7,
+                currentSequence: 7,
+                scheduledNoteURL: nil,
+                currentNoteURL: nil,
+                scheduledDocumentIdentity: "draft:first",
+                currentDocumentIdentity: "draft:second"
+            )
+        )
+        XCTAssertTrue(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 7,
+                currentSequence: 7,
+                scheduledNoteURL: nil,
+                currentNoteURL: nil,
+                scheduledDocumentIdentity: "draft:second",
+                currentDocumentIdentity: "draft:second"
+            )
+        )
+    }
+
+    @MainActor
+    func testNewAnonymousDraftStealsFocusFromSearchFieldOnWindowAttach() async throws {
+        var requestedFocus: NSRange? = NSRange(location: 2, length: 0)
+        var boundText = "# "
+
+        let representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: true,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: true,
+            currentNoteURL: nil,
+            documentIdentity: "draft:new-note",
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+        let coordinator = representable.makeCoordinator()
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.string = "# "
+        textView.showsEmptyDocumentPlaceholder = true
+        coordinator.textView = textView
+        coordinator.lastDocumentIdentity = "draft:new-note"
+
+        coordinator.scheduleFocusRequest(
+            NSRange(location: 2, length: 0),
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: "draft:new-note",
+            in: textView
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let searchField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        window.contentView?.addSubview(searchField)
+        window.contentView?.addSubview(textView)
+        window.makeFirstResponder(searchField)
+
+        coordinator.applyPendingFocusOnWindowAttachIfNeeded(in: textView)
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertTrue(window.firstResponder === textView)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 2, length: 0))
+        XCTAssertNil(requestedFocus)
+    }
 }

@@ -11,7 +11,12 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     let lineSpacing: CGFloat
     let isChinese: Bool
     var currentNoteURL: URL? = nil
+    var documentIdentity: String = ""
     let onOpenLink: ((URL) -> Bool)?
+
+    var effectiveDocumentIdentity: String {
+        documentIdentity.isEmpty ? (currentNoteURL?.standardizedFileURL.path ?? "") : documentIdentity
+    }
     let onConfigureTextView: ((NSTextView, NSScrollView) -> Void)?
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
     var onFocusDidBegin: (() -> Void)? = nil
@@ -66,8 +71,18 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
         context.coordinator.textView = textView
         context.coordinator.lastNoteURL = currentNoteURL
+        context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
         context.coordinator.applyInitialStyling(textView)
         onConfigureTextView?(textView, scrollView)
+        if let focusRange = requestedFocusRange {
+            context.coordinator.scheduleFocusRequest(
+                focusRange,
+                claimFocus: requestedFocusClaimsFirstResponder,
+                noteURL: currentNoteURL,
+                documentIdentity: effectiveDocumentIdentity,
+                in: textView
+            )
+        }
         return scrollView
     }
 
@@ -80,9 +95,13 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         applyPlaceholderStyle(to: textView)
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
+            || context.coordinator.lastDocumentIdentity != effectiveDocumentIdentity
         if noteChanged { context.coordinator.pendingWindowFocus = nil }
         if noteChanged || (!textView.hasMarkedText() && textView.string != text) {
-            if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
+            if noteChanged {
+                context.coordinator.lastNoteURL = currentNoteURL
+                context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
+            }
             context.coordinator.isProgrammaticUpdate = true
             if noteChanged { textView.applyNoteSwitchText(text) } else { textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange()) }
             context.coordinator.isProgrammaticUpdate = false
@@ -96,6 +115,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 focusRange,
                 claimFocus: requestedFocusClaimsFirstResponder,
                 noteURL: currentNoteURL,
+                documentIdentity: effectiveDocumentIdentity,
                 in: textView
             )
         }
@@ -112,12 +132,14 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             let range: NSRange
             let claimFocus: Bool
             let noteURL: URL?
+            let documentIdentity: String
             let originalRequest: NSRange
         }
 
         var parent: LiveMarkdownNSTextViewRepresentable
         weak var textView: LiveMarkdownNSTextView?
         var lastNoteURL: URL?
+        var lastDocumentIdentity: String = ""
         var isProgrammaticUpdate = false
         var pendingWindowFocus: PendingWindowFocus?
         private var lastThemeSignature: String = ""
@@ -136,8 +158,10 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             _ focusRange: NSRange,
             claimFocus: Bool,
             noteURL: URL?,
+            documentIdentity: String? = nil,
             in textView: LiveMarkdownNSTextView
         ) {
+            let resolvedIdentity = documentIdentity ?? noteURL?.standardizedFileURL.path ?? ""
             let maxLen = (textView.string as NSString).length
             let safeLoc = min(max(0, focusRange.location), maxLen)
             let safeLen = min(max(0, focusRange.length), maxLen - safeLoc)
@@ -146,6 +170,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 range: clamped,
                 claimFocus: claimFocus,
                 noteURL: noteURL,
+                documentIdentity: resolvedIdentity,
                 originalRequest: focusRange
             )
             pendingWindowFocus = pending
@@ -156,6 +181,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self, let textView,
                       self.parent.currentNoteURL == noteURL,
+                      self.parent.effectiveDocumentIdentity == resolvedIdentity,
                       textView.window != nil else { return }
                 let isCurrentPending = (self.pendingWindowFocus == pending)
                 if isCurrentPending {
@@ -173,12 +199,14 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         func applyPendingFocusOnWindowAttachIfNeeded(in textView: LiveMarkdownNSTextView) {
             guard let pending = pendingWindowFocus,
                   parent.currentNoteURL == pending.noteURL,
+                  parent.effectiveDocumentIdentity == pending.documentIdentity,
                   textView.window != nil else { return }
             applyFocus(pending.range, claimFocus: pending.claimFocus, in: textView)
             pendingWindowFocus = nil
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self,
                       self.parent.currentNoteURL == pending.noteURL,
+                      self.parent.effectiveDocumentIdentity == pending.documentIdentity,
                       self.parent.requestedFocusRange == pending.originalRequest else { return }
                 if let textView, pending.claimFocus, textView.window != nil,
                    textView.window?.firstResponder !== textView {

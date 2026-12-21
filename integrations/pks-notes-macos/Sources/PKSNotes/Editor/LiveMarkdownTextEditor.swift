@@ -13,6 +13,7 @@ struct LiveMarkdownTextEditor: View {
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
+    var documentIdentity: String = ""
     var jumpRequest: LiveMarkdownJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
     var onFocusDidBegin: (() -> Void)? = nil
@@ -42,6 +43,10 @@ struct LiveMarkdownTextEditor: View {
 
     private var isChinese: Bool {
         (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
+    }
+
+    private var effectiveDocumentIdentity: String {
+        documentIdentity.isEmpty ? (currentNoteURL?.standardizedFileURL.path ?? "") : documentIdentity
     }
 
     nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
@@ -209,7 +214,7 @@ struct LiveMarkdownTextEditor: View {
                     text: $text, requestedFocusRange: $requestedFocusRange,
                     requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
-                    currentNoteURL: currentNoteURL,
+                    currentNoteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity,
                     onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView,
                     onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                 )
@@ -233,7 +238,7 @@ struct LiveMarkdownTextEditor: View {
             }
             if showingFindBar { updateFindMatches(jumpToFirst: false) }
         }
-        .onChange(of: currentNoteURL) { _, _ in
+        .onChange(of: effectiveDocumentIdentity) { _, _ in
             richBlockRefreshTask?.cancel()
             richBlockRefreshTask = nil
             Self.resetSpliceDedupSentinel(hash: &lastSplicedTextHash, length: &lastSplicedTextLength)
@@ -312,7 +317,7 @@ struct LiveMarkdownTextEditor: View {
                     applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
                 }
             }
-            .onChange(of: currentNoteURL) { _, _ in
+            .onChange(of: effectiveDocumentIdentity) { _, _ in
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
                     applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
                 }
@@ -350,6 +355,7 @@ struct LiveMarkdownTextEditor: View {
                         theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                         externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
                         hasFollowingRichBlock: hasFollowingRichBlock, currentNoteURL: currentNoteURL,
+                        documentIdentity: effectiveDocumentIdentity,
                         onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                     )
                 case .rich(let block):
@@ -437,7 +443,12 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     var pendingFocus: LiveMarkdownSegmentFocus? = nil
     var hasFollowingRichBlock: Bool = false
     var currentNoteURL: URL? = nil
+    var documentIdentity: String = ""
     let onOpenLink: ((URL) -> Bool)?
+
+    var effectiveDocumentIdentity: String {
+        documentIdentity.isEmpty ? (currentNoteURL?.standardizedFileURL.path ?? "") : documentIdentity
+    }
     var onResolveDroppedFileURLs: (([URL]) -> String?)? = nil
     var onFocusDidBegin: (() -> Void)? = nil
 
@@ -476,6 +487,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         textView.string = text
         context.coordinator.textView = textView
         context.coordinator.lastNoteURL = currentNoteURL
+        context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
         context.coordinator.applyInitialStyling(textView)
         if let pendingFocus {
             context.coordinator.applyPendingFocusIfNeeded(pendingFocus, in: textView)
@@ -490,8 +502,10 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
+            || context.coordinator.lastDocumentIdentity != effectiveDocumentIdentity
         if noteChanged {
             context.coordinator.lastNoteURL = currentNoteURL
+            context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
             context.coordinator.isProgrammaticUpdate = true
             textView.applyNoteSwitchText(text)
             context.coordinator.isProgrammaticUpdate = false
@@ -549,6 +563,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         var parent: LiveMarkdownInlineNSTextViewRepresentable
         weak var textView: LiveMarkdownNSTextView?
         var lastNoteURL: URL?
+        var lastDocumentIdentity: String = ""
         var isProgrammaticUpdate = false
         var lastMeasuredWidth: CGFloat = -1
         var lastMeasuredTextHash: Int = 0
@@ -574,22 +589,29 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             scheduledSequence: UInt64,
             currentSequence: UInt64,
             scheduledNoteURL: URL?,
-            currentNoteURL: URL?
+            currentNoteURL: URL?,
+            scheduledDocumentIdentity: String = "",
+            currentDocumentIdentity: String = ""
         ) -> Bool {
-            scheduledSequence == currentSequence && scheduledNoteURL == currentNoteURL
+            scheduledSequence == currentSequence
+                && scheduledNoteURL == currentNoteURL
+                && scheduledDocumentIdentity == currentDocumentIdentity
         }
 
         func applyPendingFocusIfNeeded(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {
             guard focus.sequence != lastAppliedJumpSequence else { return }
             lastAppliedJumpSequence = focus.sequence
             let scheduledNoteURL = parent.currentNoteURL
+            let scheduledDocumentIdentity = parent.effectiveDocumentIdentity
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak textView] in
                 guard let self, let textView,
                       Self.shouldApplyDeferredSegmentFocus(
                           scheduledSequence: focus.sequence,
                           currentSequence: self.lastAppliedJumpSequence,
                           scheduledNoteURL: scheduledNoteURL,
-                          currentNoteURL: self.parent.currentNoteURL
+                          currentNoteURL: self.parent.currentNoteURL,
+                          scheduledDocumentIdentity: scheduledDocumentIdentity,
+                          currentDocumentIdentity: self.parent.effectiveDocumentIdentity
                       ) else { return }
                 let maxLen = (textView.string as NSString).length
                 let safeLoc = min(max(0, focus.localOffset), maxLen)

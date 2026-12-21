@@ -433,6 +433,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
     let onConfigureTextView: (NSTextView, NSScrollView) -> Void
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
+    var documentIdentity: String = ""
     var jumpRequest: LiveMarkdownJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
     var onFocusDidBegin: (() -> Void)? = nil
@@ -453,6 +454,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
                 workspaceRoot: workspaceRoot,
                 currentNoteURL: currentNoteURL,
+                documentIdentity: documentIdentity,
                 jumpRequest: jumpRequest,
                 findRequestSequence: findRequestSequence,
                 onFocusDidBegin: onFocusDidBegin
