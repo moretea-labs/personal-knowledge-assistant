@@ -1756,4 +1756,119 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         )
         XCTAssertEqual(afterRefresh?.localOffset, targetOffset)
     }
+
+    func testShouldApplyPlainTextJumpRetriesWhenSwitchingFromSegmentedToPlainTextMode() {
+        let noteURL = URL(fileURLWithPath: "/tmp/note-mode-switch.md")
+        let req = LiveMarkdownJumpRequest(
+            utf16Offset: 18,
+            length: 5,
+            claimFocus: false,
+            noteURL: noteURL,
+            documentIdentity: noteURL.path,
+            sequence: 21
+        )
+        // Still in segmented mode -> must not apply plain-text jump yet.
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: false,
+                lastHandledSequence: 0,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        // Transitioned to plain-text mode on matching identity -> applies.
+        XCTAssertTrue(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: true,
+                lastHandledSequence: 0,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        // Already consumed -> must not re-apply.
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: true,
+                lastHandledSequence: 21,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        // Mismatched documentIdentity -> rejected.
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: true,
+                lastHandledSequence: 0,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: "/tmp/other-note.md"
+            )
+        )
+    }
+
+    @MainActor
+    func testInlineSegmentCoordinatorRecoversPendingFocusOnWindowAttachAndInvalidatesOnDismantle() {
+        let noteURL = URL(fileURLWithPath: "/tmp/inline-window-attach.md")
+        var text = "Hello inline world"
+        let binding = Binding(get: { text }, set: { text = $0 })
+        let representable = LiveMarkdownInlineNSTextViewRepresentable(
+            text: binding,
+            theme: .paper,
+            fontSize: 15,
+            lineSpacing: 4,
+            isChinese: false,
+            externalReferenceDefinitions: [:],
+            currentNoteURL: noteURL,
+            documentIdentity: noteURL.path,
+            onOpenLink: nil
+        )
+        let coord = representable.makeCoordinator()
+        let detachedTV = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        detachedTV.string = text
+        let focus = LiveMarkdownSegmentFocus(
+            stableID: "mac-text-seg-0",
+            localOffset: 6,
+            length: 6,
+            claimFocus: false,
+            sequence: 1
+        )
+        coord.applyPendingFocusIfNeeded(focus, in: detachedTV)
+        XCTAssertEqual(coord.pendingWindowFocus?.focus.sequence, 1)
+
+        // Calling window-attach handler while still detached must preserve pendingWindowFocus.
+        coord.applyPendingFocusOnWindowAttachIfNeeded(in: detachedTV)
+        XCTAssertEqual(coord.pendingWindowFocus?.focus.sequence, 1)
+
+        // Dismantle clears pendingWindowFocus and bumps noteSwitchGeneration.
+        let genBeforeDismantle = coord.noteSwitchGeneration
+        LiveMarkdownInlineNSTextViewRepresentable.dismantleNSView(detachedTV, coordinator: coord)
+        XCTAssertNil(coord.pendingWindowFocus)
+        XCTAssertNotEqual(coord.noteSwitchGeneration, genBeforeDismantle)
+
+        // When attached to a window, applyPendingFocusOnWindowAttachIfNeeded applies selection and clears pending state.
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let attachedTV = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        attachedTV.string = text
+        window.contentView?.addSubview(attachedTV)
+        let focus2 = LiveMarkdownSegmentFocus(
+            stableID: "mac-text-seg-0",
+            localOffset: 6,
+            length: 6,
+            claimFocus: false,
+            sequence: 2
+        )
+        coord.applyPendingFocusIfNeeded(focus2, in: attachedTV)
+        XCTAssertEqual(coord.pendingWindowFocus?.focus.sequence, 2)
+        coord.applyPendingFocusOnWindowAttachIfNeeded(in: attachedTV)
+        XCTAssertNil(coord.pendingWindowFocus)
+        XCTAssertEqual(attachedTV.selectedRange(), NSRange(location: 6, length: 6))
+    }
 }

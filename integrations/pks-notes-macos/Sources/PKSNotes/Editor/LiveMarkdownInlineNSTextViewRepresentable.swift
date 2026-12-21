@@ -52,6 +52,10 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             coordinator?.revalidateTrailingBlankHeightIfNeeded(textView)
             if focused { coordinator?.parent.onFocusDidBegin?() }
         }
+        textView.onDidMoveToWindow = { [weak coordinator = context.coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            coordinator.applyPendingFocusOnWindowAttachIfNeeded(in: textView)
+        }
 
         textView.string = text
         context.coordinator.textView = textView
@@ -75,7 +79,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         if noteChanged {
             context.coordinator.lastNoteURL = currentNoteURL
             context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
-            context.coordinator.noteSwitchGeneration &+= 1
+            context.coordinator.invalidatePendingFocus()
             context.coordinator.isProgrammaticUpdate = true
             textView.applyNoteSwitchText(text)
             context.coordinator.isProgrammaticUpdate = false
@@ -134,11 +138,19 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
+        struct PendingWindowSegmentFocus: Equatable {
+            let focus: LiveMarkdownSegmentFocus
+            let noteURL: URL?
+            let documentIdentity: String
+            let noteSwitchGeneration: UInt64
+        }
+
         var parent: LiveMarkdownInlineNSTextViewRepresentable
         weak var textView: LiveMarkdownNSTextView?
         var lastNoteURL: URL?
         var lastDocumentIdentity: String = ""
         var isProgrammaticUpdate = false
+        var pendingWindowFocus: PendingWindowSegmentFocus?
         var lastMeasuredWidth: CGFloat = -1
         var lastMeasuredTextHash: Int = 0
         var lastMeasuredTextLength: Int = -1
@@ -161,6 +173,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         }
 
         func invalidatePendingFocus() {
+            pendingWindowFocus = nil
             noteSwitchGeneration &+= 1
         }
 
@@ -188,8 +201,15 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             let scheduledNoteURL = parent.currentNoteURL
             let scheduledDocumentIdentity = parent.effectiveDocumentIdentity
             let scheduledNoteSwitchGeneration = noteSwitchGeneration
+            pendingWindowFocus = PendingWindowSegmentFocus(
+                focus: focus,
+                noteURL: scheduledNoteURL,
+                documentIdentity: scheduledDocumentIdentity,
+                noteSwitchGeneration: scheduledNoteSwitchGeneration
+            )
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak textView] in
                 guard let self, let textView,
+                      self.pendingWindowFocus?.focus.sequence == focus.sequence,
                       Self.shouldApplyDeferredSegmentFocus(
                           scheduledSequence: focus.sequence,
                           currentSequence: self.lastAppliedJumpSequence,
@@ -201,34 +221,56 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                           currentNoteSwitchGeneration: self.noteSwitchGeneration,
                           isAttachedToWindow: textView.window != nil
                       ) else { return }
-                let maxLen = (textView.string as NSString).length
-                let safeLoc = min(max(0, focus.localOffset), maxLen)
-                let safeLen = min(max(0, focus.length), maxLen - safeLoc)
-                let targetRange = NSRange(location: safeLoc, length: safeLen)
-                if focus.claimFocus { textView.window?.makeFirstResponder(textView) }
-                textView.setSelectedRange(targetRange)
-                self.restyleIfNeeded(textView)
-                if safeLen > 0 { textView.showFindIndicator(for: targetRange) }
-                guard let lm = textView.layoutManager, let tc = textView.textContainer else {
-                    textView.scrollRangeToVisible(targetRange); return
-                }
-                lm.ensureLayout(for: tc)
-                let totalGlyphs = lm.numberOfGlyphs
-                var rect = (totalGlyphs > 0 && maxLen > 0)
-                    ? lm.lineFragmentUsedRect(forGlyphAt: min(lm.glyphIndexForCharacter(at: min(safeLoc, maxLen - 1)), totalGlyphs - 1), effectiveRange: nil)
-                    : NSRect(x: 0, y: 0, width: max(textView.bounds.width, 120), height: 28)
-                rect.origin = NSPoint(x: rect.origin.x + textView.textContainerOrigin.x, y: rect.origin.y + textView.textContainerOrigin.y)
-                rect.size.height = max(rect.size.height, 36)
-                if let sv = textView.enclosingScrollView, let docView = sv.documentView {
-                    let rectInDoc = textView.convert(rect, to: docView)
-                    let clipBounds = sv.contentView.bounds
-                    let maxY = max(0, docView.bounds.height - clipBounds.height)
-                    let rawY = docView.isFlipped ? (rectInDoc.minY - 28) : (rectInDoc.maxY - clipBounds.height + 28)
-                    sv.contentView.scroll(to: NSPoint(x: clipBounds.origin.x, y: min(max(0, rawY), maxY)))
-                    sv.reflectScrolledClipView(sv.contentView)
-                } else {
-                    textView.scrollToVisible(rect.insetBy(dx: 0, dy: -28))
-                }
+                self.pendingWindowFocus = nil
+                self.performSegmentFocus(focus, in: textView)
+            }
+        }
+
+        func applyPendingFocusOnWindowAttachIfNeeded(in textView: LiveMarkdownNSTextView) {
+            guard let pending = pendingWindowFocus,
+                  Self.shouldApplyDeferredSegmentFocus(
+                      scheduledSequence: pending.focus.sequence,
+                      currentSequence: lastAppliedJumpSequence,
+                      scheduledNoteURL: pending.noteURL,
+                      currentNoteURL: parent.currentNoteURL,
+                      scheduledDocumentIdentity: pending.documentIdentity,
+                      currentDocumentIdentity: parent.effectiveDocumentIdentity,
+                      scheduledNoteSwitchGeneration: pending.noteSwitchGeneration,
+                      currentNoteSwitchGeneration: noteSwitchGeneration,
+                      isAttachedToWindow: textView.window != nil
+                  ) else { return }
+            pendingWindowFocus = nil
+            performSegmentFocus(pending.focus, in: textView)
+        }
+
+        private func performSegmentFocus(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {
+            let maxLen = (textView.string as NSString).length
+            let safeLoc = min(max(0, focus.localOffset), maxLen)
+            let safeLen = min(max(0, focus.length), maxLen - safeLoc)
+            let targetRange = NSRange(location: safeLoc, length: safeLen)
+            if focus.claimFocus { textView.window?.makeFirstResponder(textView) }
+            textView.setSelectedRange(targetRange)
+            restyleIfNeeded(textView)
+            if safeLen > 0 { textView.showFindIndicator(for: targetRange) }
+            guard let lm = textView.layoutManager, let tc = textView.textContainer else {
+                textView.scrollRangeToVisible(targetRange); return
+            }
+            lm.ensureLayout(for: tc)
+            let totalGlyphs = lm.numberOfGlyphs
+            var rect = (totalGlyphs > 0 && maxLen > 0)
+                ? lm.lineFragmentUsedRect(forGlyphAt: min(lm.glyphIndexForCharacter(at: min(safeLoc, maxLen - 1)), totalGlyphs - 1), effectiveRange: nil)
+                : NSRect(x: 0, y: 0, width: max(textView.bounds.width, 120), height: 28)
+            rect.origin = NSPoint(x: rect.origin.x + textView.textContainerOrigin.x, y: rect.origin.y + textView.textContainerOrigin.y)
+            rect.size.height = max(rect.size.height, 36)
+            if let sv = textView.enclosingScrollView, let docView = sv.documentView {
+                let rectInDoc = textView.convert(rect, to: docView)
+                let clipBounds = sv.contentView.bounds
+                let maxY = max(0, docView.bounds.height - clipBounds.height)
+                let rawY = docView.isFlipped ? (rectInDoc.minY - 28) : (rectInDoc.maxY - clipBounds.height + 28)
+                sv.contentView.scroll(to: NSPoint(x: clipBounds.origin.x, y: min(max(0, rawY), maxY)))
+                sv.reflectScrolledClipView(sv.contentView)
+            } else {
+                textView.scrollToVisible(rect.insetBy(dx: 0, dy: -28))
             }
         }
 

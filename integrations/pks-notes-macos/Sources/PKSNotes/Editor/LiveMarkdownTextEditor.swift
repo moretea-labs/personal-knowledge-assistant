@@ -68,6 +68,7 @@ struct LiveMarkdownTextEditor: View {
     @State private var findJumpSequence: UInt64 = 0
     @State private var segmentFocusSequence: UInt64 = 0
     @State private var lastHandledJumpSequence: UInt64 = 0
+    @State private var lastHandledFindJumpSequence: UInt64 = 0
     @State private var highlightedJumpBlockID: String?
     @State private var scrollJumpGuard = LiveMarkdownScrollJumpGuard()
 
@@ -272,7 +273,7 @@ struct LiveMarkdownTextEditor: View {
                     query: $findQuery, matchCount: findMatches.count, currentIndex: findMatchIndex,
                     theme: theme, isChinese: isChinese, focusTrigger: findRequestSequence,
                     onPrevious: { stepFindMatch(delta: -1) }, onNext: { stepFindMatch(delta: 1) },
-                    onDismiss: { showingFindBar = false }
+                    onDismiss: { showingFindBar = false; findJumpRequest = nil }
                 )
             }
             if let frontmatter = cachedFrontmatter {
@@ -338,6 +339,9 @@ struct LiveMarkdownTextEditor: View {
         .onChange(of: findRequestSequence) { _, seq in guard seq > 0 else { return }; showingFindBar = true; updateFindMatches(jumpToFirst: !findQuery.isEmpty) }
         .onChange(of: findQuery) { _, _ in updateFindMatches(jumpToFirst: true) }
         .onChange(of: jumpRequest) { _, req in applyJumpRequestIfNeeded(req) }
+        .onChange(of: cachedRichBlocks.isEmpty) { _, isEmpty in
+            if isEmpty { applyJumpRequestIfNeeded(jumpRequest) }
+        }
         .sheet(
             isPresented: Binding(
                 get: { editingTable != nil },
@@ -391,30 +395,37 @@ struct LiveMarkdownTextEditor: View {
                 .padding(.bottom, 32)
             }
             .onAppear {
+                let targetSegments = cachedSegments.isEmpty ? segments : cachedSegments
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: cachedSegments.isEmpty ? segments : cachedSegments, proxy: proxy)
+                    applyJumpRequestToSegmented(req, in: targetSegments, proxy: proxy)
                 }
+                applyFindJumpRequestToSegmented(findJumpRequest, in: targetSegments, proxy: proxy)
             }
             .onChange(of: effectiveDocumentIdentity) { _, _ in
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
                     applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
                 }
+                applyFindJumpRequestToSegmented(findJumpRequest, in: cachedSegments, proxy: proxy)
             }
             .onChange(of: cachedSegmentsDocumentIdentity) { _, _ in
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
                     applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
                 }
+                applyFindJumpRequestToSegmented(findJumpRequest, in: cachedSegments, proxy: proxy)
             }
             .onChange(of: cachedSegmentsVersion) { _, _ in
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
                     applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
                 }
+                applyFindJumpRequestToSegmented(findJumpRequest, in: cachedSegments, proxy: proxy)
             }
             .onChange(of: jumpRequest) { _, req in
                 guard let req, req.sequence != lastHandledJumpSequence else { return }
                 applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
             }
-            .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: cachedSegments, proxy: proxy) }
+            .onChange(of: findJumpRequest) { _, req in
+                applyFindJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
+            }
             .onDisappear { scrollJumpGuard.invalidate() }
         }
     }
@@ -479,9 +490,26 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
+    nonisolated static func shouldApplyPlainTextJump(
+        _ req: LiveMarkdownJumpRequest?,
+        isPlainTextMode: Bool,
+        lastHandledSequence: UInt64,
+        currentNoteURL: URL?,
+        currentDocumentIdentity: String
+    ) -> Bool {
+        guard let req, isPlainTextMode, req.sequence != lastHandledSequence else { return false }
+        return req.matchesTarget(noteURL: currentNoteURL, documentIdentity: currentDocumentIdentity)
+    }
+
     private func applyJumpRequestIfNeeded(_ req: LiveMarkdownJumpRequest?) {
-        guard let req, cachedRichBlocks.isEmpty, req.sequence != lastHandledJumpSequence else { return }
-        guard req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity) else {
+        guard let req,
+              Self.shouldApplyPlainTextJump(
+                  req,
+                  isPlainTextMode: cachedRichBlocks.isEmpty,
+                  lastHandledSequence: lastHandledJumpSequence,
+                  currentNoteURL: currentNoteURL,
+                  currentDocumentIdentity: effectiveDocumentIdentity
+              ) else {
             return
         }
         lastHandledJumpSequence = req.sequence
@@ -520,6 +548,16 @@ struct LiveMarkdownTextEditor: View {
             return
         }
         lastHandledJumpSequence = req.sequence
+    }
+
+    private func applyFindJumpRequestToSegmented(_ req: LiveMarkdownJumpRequest?, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
+        guard showingFindBar, let req, req.sequence != lastHandledFindJumpSequence else {
+            return
+        }
+        guard applySegmentedJump(req, in: segments, proxy: proxy) else {
+            return
+        }
+        lastHandledFindJumpSequence = req.sequence
     }
 
     @discardableResult
