@@ -142,6 +142,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         var lastDocumentIdentity: String = ""
         var isProgrammaticUpdate = false
         var pendingWindowFocus: PendingWindowFocus?
+        private var focusRequestGeneration: UInt64 = 0
         private var lastThemeSignature: String = ""
         private var lastStyledTextHash: Int = 0
         private var lastStyledLength: Int = -1
@@ -174,12 +175,15 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 originalRequest: focusRange
             )
             pendingWindowFocus = pending
+            focusRequestGeneration &+= 1
+            let generation = focusRequestGeneration
             if textView.window != nil {
                 if claimFocus { textView.window?.makeFirstResponder(textView) }
                 textView.setSelectedRange(clamped)
             }
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self, let textView,
+                      self.focusRequestGeneration == generation,
                       self.parent.currentNoteURL == noteURL,
                       self.parent.effectiveDocumentIdentity == resolvedIdentity,
                       textView.window != nil else { return }

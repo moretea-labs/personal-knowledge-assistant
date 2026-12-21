@@ -1262,4 +1262,93 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 2, length: 0))
         XCTAssertNil(requestedFocus)
     }
+
+    @MainActor
+    func testSupersededFocusRequestDoesNotStealFocusFromNewerNonClaimingRequest() async throws {
+        var requestedFocus: NSRange? = NSRange(location: 5, length: 3)
+        var boundText = "# Hello world"
+
+        let representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: false,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: false,
+            currentNoteURL: nil,
+            documentIdentity: "draft:find-race",
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+        let coordinator = representable.makeCoordinator()
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.string = boundText
+        coordinator.textView = textView
+        coordinator.lastDocumentIdentity = "draft:find-race"
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let findField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        window.contentView?.addSubview(findField)
+        window.contentView?.addSubview(textView)
+
+        // First schedule a focus-claiming request, then immediately supersede it with a non-claiming find jump.
+        coordinator.scheduleFocusRequest(
+            NSRange(location: 2, length: 0),
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: "draft:find-race",
+            in: textView
+        )
+        window.makeFirstResponder(findField)
+        coordinator.scheduleFocusRequest(
+            NSRange(location: 5, length: 3),
+            claimFocus: false,
+            noteURL: nil,
+            documentIdentity: "draft:find-race",
+            in: textView
+        )
+
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertFalse(window.firstResponder === textView)
+        XCTAssertTrue(window.firstResponder === findField || window.firstResponder === findField.currentEditor())
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 3))
+        XCTAssertNil(requestedFocus)
+    }
+
+    func testJumpRequestIdentityMatchingRejectsAnonymousDraftNilURLCollision() {
+        let draft1Jump = LiveMarkdownJumpRequest(
+            utf16Offset: 12,
+            length: 0,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: "draft:first",
+            sequence: 1
+        )
+        XCTAssertTrue(draft1Jump.matchesTarget(noteURL: nil, documentIdentity: "draft:first"))
+        XCTAssertFalse(draft1Jump.matchesTarget(noteURL: nil, documentIdentity: "draft:second"))
+        XCTAssertTrue(draft1Jump.shouldPreserveAcrossIdentityChange(noteURL: nil, documentIdentity: "draft:first"))
+        XCTAssertFalse(draft1Jump.shouldPreserveAcrossIdentityChange(noteURL: nil, documentIdentity: "draft:second"))
+
+        // Legacy unscoped request (both noteURL and documentIdentity nil) must never preserve across draft switches.
+        let unscopedJump = LiveMarkdownJumpRequest(utf16Offset: 4, sequence: 2)
+        XCTAssertTrue(unscopedJump.matchesTarget(noteURL: nil, documentIdentity: "draft:second"))
+        XCTAssertFalse(unscopedJump.shouldPreserveAcrossIdentityChange(noteURL: nil, documentIdentity: "draft:second"))
+
+        let fileA = URL(fileURLWithPath: "/tmp/a.md")
+        let fileB = URL(fileURLWithPath: "/tmp/b.md")
+        let fileAJump = LiveMarkdownJumpRequest(utf16Offset: 8, noteURL: fileA, sequence: 3)
+        XCTAssertTrue(fileAJump.shouldPreserveAcrossIdentityChange(noteURL: fileA, documentIdentity: fileA.path))
+        XCTAssertFalse(fileAJump.shouldPreserveAcrossIdentityChange(noteURL: fileB, documentIdentity: fileB.path))
+    }
 }

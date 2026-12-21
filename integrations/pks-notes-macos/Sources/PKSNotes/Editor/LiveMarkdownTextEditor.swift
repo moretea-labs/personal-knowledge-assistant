@@ -244,9 +244,13 @@ struct LiveMarkdownTextEditor: View {
             Self.resetSpliceDedupSentinel(hash: &lastSplicedTextHash, length: &lastSplicedTextLength)
             editingBlockIDs.removeAll()
             editingTable = nil
-            let preservedJumpForCurrentNote = jumpRequest != nil
-                && jumpRequest?.sequence == lastHandledJumpSequence
-                && jumpRequest?.noteURL?.standardizedFileURL == currentNoteURL?.standardizedFileURL
+            let preservedJumpForCurrentNote = jumpRequest.map {
+                $0.sequence == lastHandledJumpSequence
+                    && $0.shouldPreserveAcrossIdentityChange(
+                        noteURL: currentNoteURL,
+                        documentIdentity: effectiveDocumentIdentity
+                    )
+            } ?? false
             if !preservedJumpForCurrentNote {
                 pendingSegmentFocus = nil
                 requestedFocusRange = nil
@@ -392,7 +396,7 @@ struct LiveMarkdownTextEditor: View {
 
     private func applyJumpRequestIfNeeded(_ req: LiveMarkdownJumpRequest?) {
         guard let req, cachedRichBlocks.isEmpty, req.sequence != lastHandledJumpSequence else { return }
-        if let targetURL = req.noteURL, targetURL.standardizedFileURL != currentNoteURL?.standardizedFileURL {
+        guard req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity) else {
             return
         }
         lastHandledJumpSequence = req.sequence
@@ -402,7 +406,7 @@ struct LiveMarkdownTextEditor: View {
     }
 
     private func applyJumpRequestToSegmented(_ req: LiveMarkdownJumpRequest, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
-        if let targetURL = req.noteURL, targetURL.standardizedFileURL != currentNoteURL?.standardizedFileURL {
+        guard req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity) else {
             return
         }
         lastHandledJumpSequence = req.sequence

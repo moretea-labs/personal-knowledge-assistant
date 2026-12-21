@@ -7,7 +7,28 @@ struct LiveMarkdownJumpRequest: Equatable {
     var length: Int = 0
     var claimFocus: Bool = true
     var noteURL: URL? = nil
+    var documentIdentity: String? = nil
     let sequence: UInt64
+
+    func matchesTarget(noteURL currentNoteURL: URL?, documentIdentity currentDocumentIdentity: String) -> Bool {
+        if let targetIdentity = documentIdentity, !targetIdentity.isEmpty {
+            return targetIdentity == currentDocumentIdentity
+        }
+        if let targetURL = noteURL {
+            return targetURL.standardizedFileURL == currentNoteURL?.standardizedFileURL
+        }
+        return true
+    }
+
+    func shouldPreserveAcrossIdentityChange(noteURL currentNoteURL: URL?, documentIdentity currentDocumentIdentity: String) -> Bool {
+        if let targetIdentity = documentIdentity, !targetIdentity.isEmpty {
+            return targetIdentity == currentDocumentIdentity
+        }
+        if let targetURL = noteURL {
+            return targetURL.standardizedFileURL == currentNoteURL?.standardizedFileURL
+        }
+        return false
+    }
 }
 
 struct SearchMatchJumpModifier: ViewModifier {

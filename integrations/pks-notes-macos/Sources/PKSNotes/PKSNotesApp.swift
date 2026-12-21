@@ -1720,6 +1720,8 @@ struct NotesWindow: View {
                     utf16Offset: (expectedDraft as NSString).length,
                     length: 0,
                     claimFocus: true,
+                    noteURL: expectedNote,
+                    documentIdentity: model.documentIdentity,
                     sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
                 )
                 return
