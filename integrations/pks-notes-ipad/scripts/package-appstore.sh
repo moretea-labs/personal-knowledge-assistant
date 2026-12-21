@@ -67,20 +67,32 @@ echo "    UILaunchScreen.UIColorName    = ${LAUNCH_BG}"
 
 [[ "${NON_EXEMPT}" == "false" ]] || { echo "ERROR: ITSAppUsesNonExemptEncryption must be false" >&2; exit 1; }
 [[ "${LAUNCH_BG}" == "LaunchBackground" ]] || { echo "ERROR: UILaunchScreen.UIColorName must be LaunchBackground" >&2; exit 1; }
-[[ -f "${APP_BUNDLE}/PrivacyInfo.xcprivacy" ]] || { echo "ERROR: Missing PrivacyInfo.xcprivacy in bundle" >&2; exit 1; }
-[[ -f "${APP_BUNDLE}/LeafspanShared_LeafspanShared.bundle/RichRender/mermaid.min.js" ]] || { echo "ERROR: Missing mermaid.min.js in RichRender bundle" >&2; exit 1; }
-[[ -f "${APP_BUNDLE}/LeafspanShared_LeafspanShared.bundle/RichRender/katex.min.css" ]] || { echo "ERROR: Missing katex.min.css in RichRender bundle" >&2; exit 1; }
+[[ -s "${APP_BUNDLE}/PrivacyInfo.xcprivacy" ]] || { echo "ERROR: Missing or empty PrivacyInfo.xcprivacy in bundle" >&2; exit 1; }
+for asset in mermaid.min.js katex.min.js katex.min.css; do
+  [[ -s "${APP_BUNDLE}/LeafspanShared_LeafspanShared.bundle/RichRender/${asset}" ]] || { echo "ERROR: Missing or empty ${asset} in RichRender bundle" >&2; exit 1; }
+done
+for locale in en zh-Hans; do
+  for strings_file in Localizable.strings InfoPlist.strings; do
+    [[ -s "${APP_BUNDLE}/${locale}.lproj/${strings_file}" ]] || { echo "ERROR: Missing or empty ${locale}.lproj/${strings_file} in app bundle" >&2; exit 1; }
+  done
+done
 
-WIDGET_PLIST="${APP_BUNDLE}/PlugIns/LeafspanWidget.appex/Info.plist"
-if [[ -f "${WIDGET_PLIST}" ]]; then
+WIDGET_BUNDLE="${APP_BUNDLE}/PlugIns/LeafspanWidget.appex"
+WIDGET_PLIST="${WIDGET_BUNDLE}/Info.plist"
+if [[ -s "${WIDGET_PLIST}" ]]; then
   WIDGET_SHORT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${WIDGET_PLIST}")
   WIDGET_BUILD_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${WIDGET_PLIST}")
   echo "    Widget ShortVersionString     = ${WIDGET_SHORT_VER}"
   echo "    Widget BuildVersion           = ${WIDGET_BUILD_VER}"
   [[ "${WIDGET_SHORT_VER}" == "${SHORT_VER}" ]] || { echo "ERROR: Widget CFBundleShortVersionString (${WIDGET_SHORT_VER}) != app (${SHORT_VER})" >&2; exit 1; }
   [[ "${WIDGET_BUILD_VER}" == "${BUILD_VER}" ]] || { echo "ERROR: Widget CFBundleVersion (${WIDGET_BUILD_VER}) != app (${BUILD_VER})" >&2; exit 1; }
+  for locale in en zh-Hans; do
+    for strings_file in Localizable.strings InfoPlist.strings; do
+      [[ -s "${WIDGET_BUNDLE}/${locale}.lproj/${strings_file}" ]] || { echo "ERROR: Missing or empty ${locale}.lproj/${strings_file} in widget bundle" >&2; exit 1; }
+    done
+  done
 else
-  echo "ERROR: Missing embedded widget extension Info.plist at ${WIDGET_PLIST}" >&2
+  echo "ERROR: Missing or empty embedded widget extension Info.plist at ${WIDGET_PLIST}" >&2
   exit 1
 fi
 
