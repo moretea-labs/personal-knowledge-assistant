@@ -2193,4 +2193,55 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         NotificationCenter.default.post(name: NSText.didChangeNotification, object: textView)
         XCTAssertEqual(states, [false, true, false])
     }
+
+    @MainActor
+    func testClassicSourcePlaceholderOverlayMatchesNotesGeometryAndDeferredFindGuard() {
+        let overlay = ClassicSourceEmptyPlaceholderOverlay(
+            text: "",
+            hasMarkedText: false,
+            isChineseLocale: false,
+            bodySize: 15,
+            design: .default,
+            ink: .primary
+        )
+        XCTAssertEqual(overlay.leadingPadding, NotesGeometry.markdownLineFragmentPadding)
+        XCTAssertEqual(overlay.topPadding, NotesGeometry.markdownSectionVerticalInset)
+
+        XCTAssertTrue(
+            ClassicSourceFocusController.shouldApplyDeferredFind(
+                scheduledGeneration: 2,
+                currentGeneration: 2,
+                scheduledDocumentIdentity: "note-a",
+                currentDocumentIdentity: "note-a",
+                isAttachedToWindow: true
+            )
+        )
+        XCTAssertFalse(
+            ClassicSourceFocusController.shouldApplyDeferredFind(
+                scheduledGeneration: 2,
+                currentGeneration: 2,
+                scheduledDocumentIdentity: "note-a",
+                currentDocumentIdentity: "note-a",
+                isAttachedToWindow: false
+            )
+        )
+        XCTAssertFalse(
+            ClassicSourceFocusController.shouldApplyDeferredFind(
+                scheduledGeneration: 2,
+                currentGeneration: 3,
+                scheduledDocumentIdentity: "note-a",
+                currentDocumentIdentity: "note-a",
+                isAttachedToWindow: true
+            )
+        )
+        XCTAssertFalse(
+            ClassicSourceFocusController.shouldApplyDeferredFind(
+                scheduledGeneration: 2,
+                currentGeneration: 2,
+                scheduledDocumentIdentity: "note-a",
+                currentDocumentIdentity: "note-b",
+                isAttachedToWindow: true
+            )
+        )
+    }
 }

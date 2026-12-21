@@ -527,6 +527,18 @@ final class ClassicSourceFocusController {
         return scheduledDocumentIdentity == currentDocumentIdentity
     }
 
+    nonisolated static func shouldApplyDeferredFind(
+        scheduledGeneration: UInt64,
+        currentGeneration: UInt64,
+        scheduledDocumentIdentity: String,
+        currentDocumentIdentity: String,
+        isAttachedToWindow: Bool
+    ) -> Bool {
+        guard isAttachedToWindow else { return false }
+        guard scheduledGeneration == currentGeneration else { return false }
+        return scheduledDocumentIdentity == currentDocumentIdentity
+    }
+
     @discardableResult
     func applyJumpRequestIfNeeded(
         _ req: LiveMarkdownJumpRequest?,
@@ -593,6 +605,8 @@ struct ClassicSourceEmptyPlaceholderOverlay: View {
     let bodySize: CGFloat
     let design: Font.Design
     let ink: Color
+    var leadingPadding: CGFloat = NotesGeometry.markdownLineFragmentPadding
+    var topPadding: CGFloat = NotesGeometry.markdownSectionVerticalInset
 
     var body: some View {
         if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
@@ -609,7 +623,8 @@ struct ClassicSourceEmptyPlaceholderOverlay: View {
             }
             .font(.system(size: bodySize, design: design))
             .foregroundColor(ink.opacity(0.36))
-            .padding(.leading, 5)
+            .padding(.leading, leadingPadding)
+            .padding(.top, topPadding)
             .allowsHitTesting(false)
         }
     }

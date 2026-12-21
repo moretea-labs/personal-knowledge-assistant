@@ -436,15 +436,25 @@ struct SecondaryNotePaneView: View {
             liveFindSequence &+= 1
             return
         }
+        let scheduledIdentity = effectiveDocumentIdentity
+        classicFocusController.updateDocumentIdentity(scheduledIdentity)
+        let scheduledGeneration = classicFocusController.focusGeneration
         Task { @MainActor in
             await Task.yield()
-            if let textView = editorFocusObserver.textView {
-                textView.usesFindBar = true
-                textView.window?.makeFirstResponder(textView)
-                let action = NSMenuItem()
-                action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-                textView.performFindPanelAction(action)
-            }
+            let textView = classicFocusController.textView ?? editorFocusObserver.textView
+            guard let textView,
+                  ClassicSourceFocusController.shouldApplyDeferredFind(
+                      scheduledGeneration: scheduledGeneration,
+                      currentGeneration: classicFocusController.focusGeneration,
+                      scheduledDocumentIdentity: scheduledIdentity,
+                      currentDocumentIdentity: classicFocusController.activeDocumentIdentity,
+                      isAttachedToWindow: textView.window != nil
+                  ) else { return }
+            textView.usesFindBar = true
+            textView.window?.makeFirstResponder(textView)
+            let action = NSMenuItem()
+            action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
+            textView.performFindPanelAction(action)
         }
     }
 
