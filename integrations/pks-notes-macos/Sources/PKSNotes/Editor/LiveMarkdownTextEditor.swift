@@ -52,6 +52,7 @@ struct LiveMarkdownTextEditor: View {
     @State private var cachedFrontmatter: LeafspanLiveFrontmatterSummary?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
     @State private var cachedSegments: [MacLiveDocumentSegment] = []
+    @State private var cachedSegmentsDocumentIdentity: String = ""
     @State private var cachedReferenceDefinitions: [String: String] = [:]
     @State private var lastSplicedTextHash: Int = 0
     @State private var lastSplicedTextLength: Int = -1
@@ -87,6 +88,7 @@ struct LiveMarkdownTextEditor: View {
         if cachedFrontmatter != result.frontmatter { cachedFrontmatter = result.frontmatter }
         cachedRichBlocks = result.richBlocks
         cachedSegments = result.segments
+        cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         if cachedReferenceDefinitions != result.referenceDefinitions { cachedReferenceDefinitions = result.referenceDefinitions }
         editingBlockIDs = result.editingBlockIDs
         lastSplicedTextHash = result.lastSplicedTextHash
@@ -101,6 +103,7 @@ struct LiveMarkdownTextEditor: View {
         guard Self.mightContainRichBlock(current) else {
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             if !cachedSegments.isEmpty { cachedSegments = [] }
+            cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
             if !cachedReferenceDefinitions.isEmpty { cachedReferenceDefinitions = [:] }
             if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
             return
@@ -109,6 +112,7 @@ struct LiveMarkdownTextEditor: View {
         if parsedBlocks != cachedRichBlocks { editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: cachedRichBlocks, updatedBlocks: parsedBlocks); cachedRichBlocks = parsedBlocks }
         let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: current, richBlocks: parsedBlocks)
         if nextSegments != cachedSegments { cachedSegments = nextSegments }
+        cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
         if nextRefs != cachedReferenceDefinitions { cachedReferenceDefinitions = nextRefs }
     }
@@ -374,19 +378,24 @@ struct LiveMarkdownTextEditor: View {
             }
             .onAppear {
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
+                    applyJumpRequestToSegmented(req, in: cachedSegments.isEmpty ? segments : cachedSegments, proxy: proxy)
                 }
             }
             .onChange(of: effectiveDocumentIdentity) { _, _ in
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
+                    applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
+                }
+            }
+            .onChange(of: cachedSegmentsDocumentIdentity) { _, _ in
+                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
+                    applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
                 }
             }
             .onChange(of: jumpRequest) { _, req in
                 guard let req, req.sequence != lastHandledJumpSequence else { return }
-                applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
+                applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
             }
-            .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
+            .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: cachedSegments, proxy: proxy) }
             .onDisappear { scrollJumpGuard.invalidate() }
         }
     }
@@ -462,8 +471,18 @@ struct LiveMarkdownTextEditor: View {
         requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
     }
 
+    nonisolated static func shouldApplySegmentedJump(
+        segmentsDocumentIdentity: String,
+        currentDocumentIdentity: String
+    ) -> Bool {
+        segmentsDocumentIdentity == currentDocumentIdentity
+    }
+
     private func applyJumpRequestToSegmented(_ req: LiveMarkdownJumpRequest, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
-        guard req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity) else {
+        guard Self.shouldApplySegmentedJump(
+            segmentsDocumentIdentity: cachedSegmentsDocumentIdentity,
+            currentDocumentIdentity: effectiveDocumentIdentity
+        ), req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity) else {
             return
         }
         lastHandledJumpSequence = req.sequence
@@ -472,6 +491,10 @@ struct LiveMarkdownTextEditor: View {
 
     private func applySegmentedJump(_ req: LiveMarkdownJumpRequest?, in segments: [MacLiveDocumentSegment], proxy: ScrollViewProxy) {
         guard let req,
+              Self.shouldApplySegmentedJump(
+                  segmentsDocumentIdentity: cachedSegmentsDocumentIdentity,
+                  currentDocumentIdentity: effectiveDocumentIdentity
+              ),
               req.matchesTarget(noteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity),
               let target = MacLiveDocumentSegment.targetSegment(forUTF16Offset: req.utf16Offset, in: segments) else { return }
         if target.localOffset == nil,

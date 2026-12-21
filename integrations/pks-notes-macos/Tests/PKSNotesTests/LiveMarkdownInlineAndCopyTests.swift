@@ -1656,4 +1656,25 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         LiveMarkdownNSTextViewRepresentable.dismantleNSView(NSScrollView(), coordinator: coord)
         XCTAssertNil(coord.pendingWindowFocus)
     }
+
+    func testSegmentedJumpRejectsStaleSegmentsFromPreviousDocumentIdentity() {
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplySegmentedJump(
+                segmentsDocumentIdentity: "/tmp/note-a.md",
+                currentDocumentIdentity: "/tmp/note-b.md"
+            )
+        )
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplySegmentedJump(
+                segmentsDocumentIdentity: "",
+                currentDocumentIdentity: "draft:new-note-1"
+            )
+        )
+        XCTAssertTrue(
+            LiveMarkdownTextEditor.shouldApplySegmentedJump(
+                segmentsDocumentIdentity: "/tmp/note-b.md",
+                currentDocumentIdentity: "/tmp/note-b.md"
+            )
+        )
+    }
 }
