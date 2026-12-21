@@ -436,6 +436,7 @@ final class ClassicSourceFocusController {
     private(set) var focusGeneration: UInt64 = 0
     private(set) var activeDocumentIdentity: String = ""
     private var selectionObserver: NSObjectProtocol?
+    private var textObserver: NSObjectProtocol?
     private var lastHasMarkedText = false
     var onMarkedTextChanged: ((Bool) -> Void)?
 
@@ -443,29 +444,54 @@ final class ClassicSourceFocusController {
         if let selectionObserver {
             NotificationCenter.default.removeObserver(selectionObserver)
         }
+        if let textObserver {
+            NotificationCenter.default.removeObserver(textObserver)
+        }
     }
 
-    func attach(_ textView: NSTextView) {
-        guard self.textView !== textView else { return }
+    private func removeObservers() {
         if let selectionObserver {
             NotificationCenter.default.removeObserver(selectionObserver)
             self.selectionObserver = nil
         }
+        if let textObserver {
+            NotificationCenter.default.removeObserver(textObserver)
+            self.textObserver = nil
+        }
+    }
+
+    func syncMarkedTextState(forceNotify: Bool = false) {
+        let marked = textView?.hasMarkedText() ?? false
+        if forceNotify || marked != lastHasMarkedText {
+            lastHasMarkedText = marked
+            onMarkedTextChanged?(marked)
+        }
+    }
+
+    func attach(_ textView: NSTextView) {
+        guard self.textView !== textView else {
+            syncMarkedTextState()
+            return
+        }
+        removeObservers()
         self.textView = textView
-        lastHasMarkedText = textView.hasMarkedText()
-        onMarkedTextChanged?(lastHasMarkedText)
+        syncMarkedTextState(forceNotify: true)
         selectionObserver = NotificationCenter.default.addObserver(
             forName: NSTextView.didChangeSelectionNotification,
             object: textView,
             queue: .main
-        ) { [weak self, weak textView] _ in
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let textView else { return }
-                let marked = textView.hasMarkedText()
-                if marked != self.lastHasMarkedText {
-                    self.lastHasMarkedText = marked
-                    self.onMarkedTextChanged?(marked)
-                }
+                self?.syncMarkedTextState()
+            }
+        }
+        textObserver = NotificationCenter.default.addObserver(
+            forName: NSText.didChangeNotification,
+            object: textView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncMarkedTextState()
             }
         }
     }
@@ -478,10 +504,7 @@ final class ClassicSourceFocusController {
 
     func invalidate() {
         focusGeneration &+= 1
-        if let selectionObserver {
-            NotificationCenter.default.removeObserver(selectionObserver)
-            self.selectionObserver = nil
-        }
+        removeObservers()
         if lastHasMarkedText {
             lastHasMarkedText = false
             onMarkedTextChanged?(false)
@@ -563,6 +586,35 @@ final class ClassicSourceFocusController {
     }
 }
 
+struct ClassicSourceEmptyPlaceholderOverlay: View {
+    let text: String
+    let hasMarkedText: Bool
+    let isChineseLocale: Bool
+    let bodySize: CGFloat
+    let design: Font.Design
+    let ink: Color
+
+    var body: some View {
+        if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: text,
+            hasMarkedText: hasMarkedText,
+            showsPlaceholder: true,
+            isChineseLocale: isChineseLocale
+        ) {
+            HStack(spacing: 0) {
+                if placeholder.isHeadingStub {
+                    Text("# ").hidden()
+                }
+                Text(placeholder.text)
+            }
+            .font(.system(size: bodySize, design: design))
+            .foregroundColor(ink.opacity(0.36))
+            .padding(.leading, 5)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 struct LeafspanAdaptiveMarkdownEditor: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -624,23 +676,14 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 .tint(theme.linkColor)
                 .scrollContentBackground(.hidden)
                 .overlay(alignment: .topLeading) {
-                    if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
-                        for: text,
+                    ClassicSourceEmptyPlaceholderOverlay(
+                        text: text,
                         hasMarkedText: classicHasMarkedText,
-                        showsPlaceholder: true,
-                        isChineseLocale: isChinese
-                    ) {
-                        HStack(spacing: 0) {
-                            if placeholder.isHeadingStub {
-                                Text("# ").hidden()
-                            }
-                            Text(placeholder.text)
-                        }
-                        .font(.system(size: bodySize, design: theme.typography.design))
-                        .foregroundColor(theme.ink.opacity(0.36))
-                        .padding(.leading, 5)
-                        .allowsHitTesting(false)
-                    }
+                        isChineseLocale: isChinese,
+                        bodySize: bodySize,
+                        design: theme.typography.design,
+                        ink: theme.ink
+                    )
                 }
                 .background {
                     EditorTextViewProbe { textView, scrollView in

@@ -332,23 +332,14 @@ struct SecondaryNotePaneView: View {
                         .tint(theme.linkColor)
                         .scrollContentBackground(.hidden)
                         .overlay(alignment: .topLeading) {
-                            if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
-                                for: session.draft,
+                            ClassicSourceEmptyPlaceholderOverlay(
+                                text: session.draft,
                                 hasMarkedText: classicHasMarkedText,
-                                showsPlaceholder: true,
-                                isChineseLocale: language.resolved == .simplifiedChinese
-                            ) {
-                                HStack(spacing: 0) {
-                                    if placeholder.isHeadingStub {
-                                        Text("# ").hidden()
-                                    }
-                                    Text(placeholder.text)
-                                }
-                                .font(.system(size: bodySize, design: theme.typography.design))
-                                .foregroundColor(theme.ink.opacity(0.36))
-                                .padding(.leading, 5)
-                                .allowsHitTesting(false)
-                            }
+                                isChineseLocale: language.resolved == .simplifiedChinese,
+                                bodySize: bodySize,
+                                design: theme.typography.design,
+                                ink: theme.ink
+                            )
                         }
                         .background {
                             EditorTextViewProbe { textView, scrollView in
@@ -407,7 +398,12 @@ struct SecondaryNotePaneView: View {
                             activity: editorPositionTracker.outlineActivity,
                             ink: theme.ink,
                             onSelect: { heading in
-                                editorPositionTracker.reveal(utf16Offset: heading.utf16Offset)
+                                liveJumpRequest = LiveMarkdownJumpRequest(
+                                    utf16Offset: heading.utf16Offset,
+                                    noteURL: session.fileURL?.standardizedFileURL,
+                                    documentIdentity: effectiveDocumentIdentity,
+                                    sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
+                                )
                             }
                         )
                         .transition(.opacity)

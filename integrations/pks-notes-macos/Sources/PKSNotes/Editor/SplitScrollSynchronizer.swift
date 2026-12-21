@@ -472,7 +472,7 @@ struct EditorTextViewProbe: NSViewRepresentable {
         }
 
         private func scheduleDeferredResolveIfNeeded() {
-            guard resolvedTextView == nil, !scheduledDeferredResolve, window != nil else { return }
+            guard (resolvedTextView == nil || resolvedWindow == nil), !scheduledDeferredResolve, window != nil else { return }
             scheduledDeferredResolve = true
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

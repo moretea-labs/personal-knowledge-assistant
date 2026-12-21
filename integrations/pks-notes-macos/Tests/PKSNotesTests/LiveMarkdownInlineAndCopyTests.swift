@@ -2171,4 +2171,26 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         controller.invalidate()
         XCTAssertEqual(states, [false, true, false])
     }
+
+    @MainActor
+    func testClassicSourceFocusControllerSyncsMarkedTextOnSameViewReattachAndTextChange() {
+        let controller = ClassicSourceFocusController()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 180))
+        textView.isEditable = true
+        textView.isSelectable = true
+        var states: [Bool] = []
+        controller.onMarkedTextChanged = { states.append($0) }
+        controller.attach(textView)
+        XCTAssertEqual(states, [false])
+
+        textView.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        // Re-attaching the exact same NSTextView must still refresh marked-text state.
+        controller.attach(textView)
+        XCTAssertEqual(states, [false, true])
+
+        // Clearing marked text via NSText.didChangeNotification must hide/restore placeholder parity.
+        textView.unmarkText()
+        NotificationCenter.default.post(name: NSText.didChangeNotification, object: textView)
+        XCTAssertEqual(states, [false, true, false])
+    }
 }
