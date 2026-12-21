@@ -1351,4 +1351,157 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertTrue(fileAJump.shouldPreserveAcrossIdentityChange(noteURL: fileA, documentIdentity: fileA.path))
         XCTAssertFalse(fileAJump.shouldPreserveAcrossIdentityChange(noteURL: fileB, documentIdentity: fileB.path))
     }
+
+    @MainActor
+    func testWindowAttachFocusReclaimDoesNotStealFocusWhenSupersededByNewerRequest() async throws {
+        let sameRange = NSRange(location: 2, length: 5)
+        var requestedFocus: NSRange? = sameRange
+        var boundText = "# Hello world"
+
+        let representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: false,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: false,
+            currentNoteURL: nil,
+            documentIdentity: "draft:window-attach-race",
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+        let coordinator = representable.makeCoordinator()
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.string = boundText
+        coordinator.textView = textView
+        coordinator.lastDocumentIdentity = "draft:window-attach-race"
+
+        // Schedule a focus-claiming request while detached from any window.
+        coordinator.scheduleFocusRequest(
+            sameRange,
+            claimFocus: true,
+            noteURL: nil,
+            documentIdentity: "draft:window-attach-race",
+            in: textView
+        )
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let findField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        window.contentView?.addSubview(findField)
+        window.contentView?.addSubview(textView)
+
+        // Window attach queues an async focus reclaim; immediately supersede it with a non-claiming request for the same range.
+        coordinator.applyPendingFocusOnWindowAttachIfNeeded(in: textView)
+        window.makeFirstResponder(findField)
+        coordinator.scheduleFocusRequest(
+            sameRange,
+            claimFocus: false,
+            noteURL: nil,
+            documentIdentity: "draft:window-attach-race",
+            in: textView
+        )
+
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertFalse(window.firstResponder === textView)
+        XCTAssertTrue(window.firstResponder === findField || window.firstResponder === findField.currentEditor())
+        XCTAssertEqual(textView.selectedRange(), sameRange)
+        XCTAssertNil(requestedFocus)
+    }
+
+    @MainActor
+    func testInvalidatePendingFocusBlocksStaleAsyncCallbackAcrossABANoteSwitch() async throws {
+        let noteA = URL(fileURLWithPath: "/tmp/aba-note-a.md")
+        var requestedFocus: NSRange? = NSRange(location: 4, length: 0)
+        var boundText = "# Note A body"
+
+        let representable = LiveMarkdownNSTextViewRepresentable(
+            text: Binding(get: { boundText }, set: { boundText = $0 }),
+            requestedFocusRange: Binding(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            requestedFocusClaimsFirstResponder: true,
+            theme: .leafspan,
+            fontSize: 15,
+            lineSpacing: 5,
+            isChinese: false,
+            currentNoteURL: noteA,
+            documentIdentity: noteA.path,
+            onOpenLink: nil,
+            onConfigureTextView: nil,
+            onResolveDroppedFileURLs: nil,
+            onFocusDidBegin: nil
+        )
+        let coordinator = representable.makeCoordinator()
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 420, height: 180))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.string = boundText
+        coordinator.textView = textView
+        coordinator.lastNoteURL = noteA
+        coordinator.lastDocumentIdentity = noteA.path
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let findField = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        window.contentView?.addSubview(findField)
+        window.contentView?.addSubview(textView)
+
+        coordinator.scheduleFocusRequest(
+            NSRange(location: 4, length: 0),
+            claimFocus: true,
+            noteURL: noteA,
+            documentIdentity: noteA.path,
+            in: textView
+        )
+        // Simulate rapid A -> B -> A switch invalidating pending focus while parent ends back on noteA.
+        coordinator.invalidatePendingFocus()
+        window.makeFirstResponder(findField)
+
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertFalse(window.firstResponder === textView)
+        XCTAssertTrue(window.firstResponder === findField || window.firstResponder === findField.currentEditor())
+        XCTAssertEqual(requestedFocus, NSRange(location: 4, length: 0))
+    }
+
+    func testDeferredSegmentFocusRejectsStaleCallbackAcrossABANoteSwitchGeneration() {
+        let noteA = URL(fileURLWithPath: "/tmp/aba-seg-a.md")
+        XCTAssertTrue(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 3,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteA,
+                scheduledDocumentIdentity: noteA.path,
+                currentDocumentIdentity: noteA.path,
+                scheduledNoteSwitchGeneration: 1,
+                currentNoteSwitchGeneration: 1
+            )
+        )
+        XCTAssertFalse(
+            LiveMarkdownInlineNSTextViewRepresentable.Coordinator.shouldApplyDeferredSegmentFocus(
+                scheduledSequence: 3,
+                currentSequence: 3,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteA,
+                scheduledDocumentIdentity: noteA.path,
+                currentDocumentIdentity: noteA.path,
+                scheduledNoteSwitchGeneration: 1,
+                currentNoteSwitchGeneration: 2
+            )
+        )
+    }
 }

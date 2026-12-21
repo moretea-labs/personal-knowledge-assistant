@@ -6426,6 +6426,8 @@ struct NotesWindow: View {
         if isLivePreviewEngine {
             liveEditorJumpRequest = LiveMarkdownJumpRequest(
                 utf16Offset: location,
+                noteURL: targetNote,
+                documentIdentity: model.documentIdentity,
                 sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
             )
             return

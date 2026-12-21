@@ -510,6 +510,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         if noteChanged {
             context.coordinator.lastNoteURL = currentNoteURL
             context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
+            context.coordinator.noteSwitchGeneration &+= 1
             context.coordinator.isProgrammaticUpdate = true
             textView.applyNoteSwitchText(text)
             context.coordinator.isProgrammaticUpdate = false
@@ -583,6 +584,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         private var lastStyledSelection = NSRange(location: 0, length: 0)
         private var lastStyledIsFocused: Bool = false
         private var cachedDocument: LeafspanLiveMarkdownDocument?
+        var noteSwitchGeneration: UInt64 = 0
         private var lastAppliedJumpSequence: UInt64 = 0
 
         init(parent: LiveMarkdownInlineNSTextViewRepresentable) {
@@ -595,11 +597,14 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             scheduledNoteURL: URL?,
             currentNoteURL: URL?,
             scheduledDocumentIdentity: String = "",
-            currentDocumentIdentity: String = ""
+            currentDocumentIdentity: String = "",
+            scheduledNoteSwitchGeneration: UInt64 = 0,
+            currentNoteSwitchGeneration: UInt64 = 0
         ) -> Bool {
             scheduledSequence == currentSequence
                 && scheduledNoteURL == currentNoteURL
                 && scheduledDocumentIdentity == currentDocumentIdentity
+                && scheduledNoteSwitchGeneration == currentNoteSwitchGeneration
         }
 
         func applyPendingFocusIfNeeded(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {
@@ -607,6 +612,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
             lastAppliedJumpSequence = focus.sequence
             let scheduledNoteURL = parent.currentNoteURL
             let scheduledDocumentIdentity = parent.effectiveDocumentIdentity
+            let scheduledNoteSwitchGeneration = noteSwitchGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak textView] in
                 guard let self, let textView,
                       Self.shouldApplyDeferredSegmentFocus(
@@ -615,7 +621,9 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                           scheduledNoteURL: scheduledNoteURL,
                           currentNoteURL: self.parent.currentNoteURL,
                           scheduledDocumentIdentity: scheduledDocumentIdentity,
-                          currentDocumentIdentity: self.parent.effectiveDocumentIdentity
+                          currentDocumentIdentity: self.parent.effectiveDocumentIdentity,
+                          scheduledNoteSwitchGeneration: scheduledNoteSwitchGeneration,
+                          currentNoteSwitchGeneration: self.noteSwitchGeneration
                       ) else { return }
                 let maxLen = (textView.string as NSString).length
                 let safeLoc = min(max(0, focus.localOffset), maxLen)

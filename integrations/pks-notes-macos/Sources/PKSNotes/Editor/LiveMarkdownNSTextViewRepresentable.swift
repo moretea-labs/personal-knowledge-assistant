@@ -96,7 +96,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
             || context.coordinator.lastDocumentIdentity != effectiveDocumentIdentity
-        if noteChanged { context.coordinator.pendingWindowFocus = nil }
+        if noteChanged { context.coordinator.invalidatePendingFocus() }
         if noteChanged || (!textView.hasMarkedText() && textView.string != text) {
             if noteChanged {
                 context.coordinator.lastNoteURL = currentNoteURL
@@ -155,6 +155,11 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             self.parent = parent
         }
 
+        func invalidatePendingFocus() {
+            pendingWindowFocus = nil
+            focusRequestGeneration &+= 1
+        }
+
         func scheduleFocusRequest(
             _ focusRange: NSRange,
             claimFocus: Bool,
@@ -205,10 +210,12 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                   parent.currentNoteURL == pending.noteURL,
                   parent.effectiveDocumentIdentity == pending.documentIdentity,
                   textView.window != nil else { return }
+            let generation = focusRequestGeneration
             applyFocus(pending.range, claimFocus: pending.claimFocus, in: textView)
             pendingWindowFocus = nil
             DispatchQueue.main.async { [weak self, weak textView] in
                 guard let self,
+                      self.focusRequestGeneration == generation,
                       self.parent.currentNoteURL == pending.noteURL,
                       self.parent.effectiveDocumentIdentity == pending.documentIdentity,
                       self.parent.requestedFocusRange == pending.originalRequest else { return }
