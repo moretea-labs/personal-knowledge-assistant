@@ -1871,4 +1871,109 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertNil(coord.pendingWindowFocus)
         XCTAssertEqual(attachedTV.selectedRange(), NSRange(location: 6, length: 6))
     }
+
+    @MainActor
+    func testInlineSegmentCoordinatorReclaimsFirstResponderAfterWindowAttachUnlessInvalidated() {
+        let noteURL = URL(fileURLWithPath: "/tmp/inline-window-reclaim.md")
+        var text = "Hello reclaim world"
+        let binding = Binding(get: { text }, set: { text = $0 })
+        let representable = LiveMarkdownInlineNSTextViewRepresentable(
+            text: binding,
+            theme: .paper,
+            fontSize: 15,
+            lineSpacing: 4,
+            isChinese: false,
+            externalReferenceDefinitions: [:],
+            currentNoteURL: noteURL,
+            documentIdentity: noteURL.path,
+            onOpenLink: nil
+        )
+        let coord = representable.makeCoordinator()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let attachedTV = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 120))
+        attachedTV.string = text
+        let competingField = NSTextField(frame: NSRect(x: 0, y: 140, width: 200, height: 24))
+        window.contentView?.addSubview(attachedTV)
+        window.contentView?.addSubview(competingField)
+
+        // Scenario 1: claimFocus == true reclaims firstResponder on next main-queue turn if stolen during attach.
+        let focus = LiveMarkdownSegmentFocus(
+            stableID: "mac-text-seg-0",
+            localOffset: 6,
+            length: 0,
+            claimFocus: true,
+            sequence: 1
+        )
+        coord.applyPendingFocusIfNeeded(focus, in: attachedTV)
+        coord.applyPendingFocusOnWindowAttachIfNeeded(in: attachedTV)
+        window.makeFirstResponder(competingField)
+        XCTAssertTrue(window.firstResponder !== attachedTV)
+
+        let reclaimExp = expectation(description: "reclaims first responder on next main turn")
+        DispatchQueue.main.async { reclaimExp.fulfill() }
+        wait(for: [reclaimExp], timeout: 1.0)
+        XCTAssertTrue(window.firstResponder === attachedTV)
+        XCTAssertEqual(attachedTV.selectedRange(), NSRange(location: 6, length: 0))
+
+        // Scenario 2: if invalidated (note switch / dismantle) before next main turn, must NOT steal focus back.
+        let focus2 = LiveMarkdownSegmentFocus(
+            stableID: "mac-text-seg-0",
+            localOffset: 0,
+            length: 0,
+            claimFocus: true,
+            sequence: 2
+        )
+        coord.applyPendingFocusIfNeeded(focus2, in: attachedTV)
+        coord.applyPendingFocusOnWindowAttachIfNeeded(in: attachedTV)
+        window.makeFirstResponder(competingField)
+        coord.invalidatePendingFocus()
+
+        let skipExp = expectation(description: "invalidated reclaim does not steal focus")
+        DispatchQueue.main.async { skipExp.fulfill() }
+        wait(for: [skipExp], timeout: 1.0)
+        XCTAssertTrue(window.firstResponder !== attachedTV)
+    }
+
+    func testFindJumpRequestPlainTextFallbackUsesFindSequenceAndMatchesIdentity() {
+        let noteURL = URL(fileURLWithPath: "/tmp/note-find-mode-switch.md")
+        let req = LiveMarkdownTextEditor.makeFindJumpRequest(
+            match: NSRange(location: 12, length: 4),
+            sequence: 7,
+            noteURL: noteURL,
+            documentIdentity: noteURL.path
+        )
+        XCTAssertFalse(req.claimFocus)
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: false,
+                lastHandledSequence: 0,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        XCTAssertTrue(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: true,
+                lastHandledSequence: 6,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+        XCTAssertFalse(
+            LiveMarkdownTextEditor.shouldApplyPlainTextJump(
+                req,
+                isPlainTextMode: true,
+                lastHandledSequence: 7,
+                currentNoteURL: noteURL,
+                currentDocumentIdentity: noteURL.path
+            )
+        )
+    }
 }

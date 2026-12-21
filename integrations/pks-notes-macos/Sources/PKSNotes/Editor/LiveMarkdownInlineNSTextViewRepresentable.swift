@@ -241,6 +241,24 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
                   ) else { return }
             pendingWindowFocus = nil
             performSegmentFocus(pending.focus, in: textView)
+            if pending.focus.claimFocus {
+                DispatchQueue.main.async { [weak self, weak textView] in
+                    guard let self, let textView,
+                          Self.shouldApplyDeferredSegmentFocus(
+                              scheduledSequence: pending.focus.sequence,
+                              currentSequence: self.lastAppliedJumpSequence,
+                              scheduledNoteURL: pending.noteURL,
+                              currentNoteURL: self.parent.currentNoteURL,
+                              scheduledDocumentIdentity: pending.documentIdentity,
+                              currentDocumentIdentity: self.parent.effectiveDocumentIdentity,
+                              scheduledNoteSwitchGeneration: pending.noteSwitchGeneration,
+                              currentNoteSwitchGeneration: self.noteSwitchGeneration,
+                              isAttachedToWindow: textView.window != nil
+                          ),
+                          textView.window?.firstResponder !== textView else { return }
+                    self.performSegmentFocus(pending.focus, in: textView)
+                }
+            }
         }
 
         private func performSegmentFocus(_ focus: LiveMarkdownSegmentFocus, in textView: LiveMarkdownNSTextView) {

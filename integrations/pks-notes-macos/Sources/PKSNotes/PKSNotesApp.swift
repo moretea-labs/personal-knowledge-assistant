@@ -1706,6 +1706,7 @@ struct NotesWindow: View {
         searchFieldFocused = false
         treeFocused = false
         documentTitleFocused = false
+        activePane = .primary
         let expectedDraft = model.draft
         let expectedNote = model.selected?.standardizedFileURL
         let expectedDraftID = model.anonymousDraftID
@@ -1731,7 +1732,8 @@ struct NotesWindow: View {
                   model.anonymousDraftID == expectedDraftID,
                   mode != .read,
                   let window = NSApp.keyWindow ?? NSApp.mainWindow,
-                  let textView = MarkdownNativeCommand.activeTextView() ?? markdownTextView(in: window.contentView) else { return }
+                  let textView = (secondaryPane == nil ? MarkdownNativeCommand.activeTextView() : nil)
+                      ?? markdownTextView(in: window.contentView) else { return }
             window.makeFirstResponder(textView)
             let insertion = NSRange(location: (textView.string as NSString).length, length: 0)
             textView.setSelectedRange(insertion)

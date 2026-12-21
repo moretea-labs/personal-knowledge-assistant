@@ -340,7 +340,10 @@ struct LiveMarkdownTextEditor: View {
         .onChange(of: findQuery) { _, _ in updateFindMatches(jumpToFirst: true) }
         .onChange(of: jumpRequest) { _, req in applyJumpRequestIfNeeded(req) }
         .onChange(of: cachedRichBlocks.isEmpty) { _, isEmpty in
-            if isEmpty { applyJumpRequestIfNeeded(jumpRequest) }
+            if isEmpty {
+                applyJumpRequestIfNeeded(jumpRequest)
+                applyFindJumpRequestToPlainTextIfNeeded(findJumpRequest)
+            }
         }
         .sheet(
             isPresented: Binding(
@@ -513,6 +516,24 @@ struct LiveMarkdownTextEditor: View {
             return
         }
         lastHandledJumpSequence = req.sequence
+        highlightedJumpBlockID = nil
+        requestedFocusClaimsFirstResponder = req.claimFocus
+        requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
+    }
+
+    private func applyFindJumpRequestToPlainTextIfNeeded(_ req: LiveMarkdownJumpRequest?) {
+        guard showingFindBar,
+              let req,
+              Self.shouldApplyPlainTextJump(
+                  req,
+                  isPlainTextMode: cachedRichBlocks.isEmpty,
+                  lastHandledSequence: lastHandledFindJumpSequence,
+                  currentNoteURL: currentNoteURL,
+                  currentDocumentIdentity: effectiveDocumentIdentity
+              ) else {
+            return
+        }
+        lastHandledFindJumpSequence = req.sequence
         highlightedJumpBlockID = nil
         requestedFocusClaimsFirstResponder = req.claimFocus
         requestedFocusRange = NSRange(location: max(0, req.utf16Offset), length: max(0, req.length))
