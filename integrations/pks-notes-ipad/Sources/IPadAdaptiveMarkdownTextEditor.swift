@@ -24,7 +24,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
         if isLive {
             IPadLiveMarkdownEditor(
                 text: $text, selectionBox: $selectionBox, theme: appearance.theme,
-                fontSize: appearance.readingScale.bodyPointSize, lineSpacing: max(2, (appearance.readingScale.lineSpacing - 1) * 4),
+                fontSize: appearance.readingScale.bodyPointSize, lineSpacing: appearance.readingScale.lineSpacing,
                 useSerifFont: appearance.fontStyle == .serif, onOpenTags: onOpenTags, onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL, wikiLinkCandidates: wikiLinkCandidates,
                 headings: headings, scrollToHeadingID: scrollToHeadingID

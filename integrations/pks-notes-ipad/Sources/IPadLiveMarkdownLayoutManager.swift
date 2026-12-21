@@ -77,8 +77,16 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         ctx.saveGState()
         defer { ctx.restoreGState() }
 
-        drawBulletMarkers(in: charRange, storage: storage, origin: origin, context: ctx)
-        drawTaskCheckboxes(in: charRange, storage: storage, origin: origin, context: ctx)
+        var cachedNS: NSString?
+        let resolveNS: () -> NSString = {
+            if let existing = cachedNS { return existing }
+            let bridged = storage.string as NSString
+            cachedNS = bridged
+            return bridged
+        }
+
+        drawBulletMarkers(in: charRange, storage: storage, origin: origin, context: ctx, nsProvider: resolveNS)
+        drawTaskCheckboxes(in: charRange, storage: storage, origin: origin, context: ctx, nsProvider: resolveNS)
         drawBlockquoteBars(in: charRange, storage: storage, origin: origin, context: ctx)
         drawHorizontalRules(in: charRange, storage: storage, origin: origin, context: ctx)
     }
@@ -144,11 +152,18 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         glyphRect: CGRect,
         firstLineRect: CGRect,
         origin: CGPoint,
-        textLineHeight: CGFloat? = nil
+        textLineHeight: CGFloat? = nil,
+        baselineOffsetInLine: CGFloat? = nil,
+        capHeight: CGFloat? = nil
     ) -> CGRect {
         let side: CGFloat = 15.0
-        let visibleHeight = textLineHeight.map { min(firstLineRect.height, max(side, $0)) } ?? firstLineRect.height
-        let centerY = origin.y + firstLineRect.minY + visibleHeight / 2
+        let centerY: CGFloat
+        if let baselineOffsetInLine, let capHeight, capHeight > 0 {
+            centerY = origin.y + firstLineRect.minY + baselineOffsetInLine - capHeight * 0.45
+        } else {
+            let visibleHeight = textLineHeight.map { min(firstLineRect.height, max(side, $0)) } ?? firstLineRect.height
+            centerY = origin.y + firstLineRect.minY + visibleHeight / 2
+        }
         return CGRect(
             x: origin.x + glyphRect.minX + max(0, (glyphRect.width - side) / 2),
             y: centerY - side / 2,
@@ -157,11 +172,37 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         )
     }
 
+    private func firstContentSample(
+        after attrRange: NSRange,
+        in storage: NSTextStorage,
+        ns: NSString
+    ) -> (index: Int, font: UIFont?, baselineOffsetInLine: CGFloat?) {
+        guard storage.length > 0 else { return (0, nil, nil) }
+        var sampleIndex = min(NSMaxRange(attrRange), max(0, storage.length - 1))
+        while sampleIndex + 1 < storage.length {
+            let ch = ns.character(at: sampleIndex)
+            if ch == 32 || ch == 9 {
+                sampleIndex += 1
+            } else {
+                break
+            }
+        }
+        let font = sampleIndex < storage.length
+            ? (storage.attribute(.font, at: sampleIndex, effectiveRange: nil) as? UIFont)
+            : nil
+        let glyphIndex = glyphIndexForCharacter(at: sampleIndex)
+        let baselineOffset = (glyphIndex != NSNotFound && glyphIndex < numberOfGlyphs)
+            ? location(forGlyphAt: glyphIndex).y
+            : nil
+        return (sampleIndex, font, baselineOffset)
+    }
+
     private func drawTaskCheckboxes(
         in charRange: NSRange,
         storage: NSTextStorage,
         origin: CGPoint,
-        context ctx: CGContext
+        context ctx: CGContext,
+        nsProvider: () -> NSString
     ) {
         storage.enumerateAttribute(.leafspanIPadTaskCheckbox, in: charRange, options: []) { value, attrRange, _ in
             guard let box = value as? IPadLiveMarkdownTaskCheckbox else { return }
@@ -173,24 +214,14 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
             }
             let glyphRect = self.boundingRect(forGlyphRange: glyphRange, in: container)
             let firstLineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
-            let ns = storage.string as NSString
-            var sampleIndex = min(NSMaxRange(attrRange), max(0, storage.length - 1))
-            while sampleIndex + 1 < storage.length {
-                let ch = ns.character(at: sampleIndex)
-                if ch == 32 || ch == 9 {
-                    sampleIndex += 1
-                } else {
-                    break
-                }
-            }
-            let textLineHeight = sampleIndex < storage.length
-                ? (storage.attribute(.font, at: sampleIndex, effectiveRange: nil) as? UIFont)?.lineHeight
-                : nil
+            let sample = self.firstContentSample(after: attrRange, in: storage, ns: nsProvider())
             let boxRect = Self.taskCheckboxRect(
                 glyphRect: glyphRect,
                 firstLineRect: firstLineRect,
                 origin: origin,
-                textLineHeight: textLineHeight
+                textLineHeight: sample.font?.lineHeight,
+                baselineOffsetInLine: sample.baselineOffsetInLine,
+                capHeight: sample.font?.capHeight
             )
             let rounded = UIBezierPath(roundedRect: boxRect, cornerRadius: 4.0)
 
@@ -222,11 +253,18 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         firstLineRect: CGRect,
         origin: CGPoint,
         level: Int,
-        textLineHeight: CGFloat? = nil
+        textLineHeight: CGFloat? = nil,
+        baselineOffsetInLine: CGFloat? = nil,
+        capHeight: CGFloat? = nil
     ) -> CGRect {
         let dotSize: CGFloat = level == 0 ? 6.0 : 5.0
-        let visibleHeight = textLineHeight.map { min(firstLineRect.height, max(dotSize, $0)) } ?? firstLineRect.height
-        let centerY = origin.y + firstLineRect.minY + visibleHeight / 2
+        let centerY: CGFloat
+        if let baselineOffsetInLine, let capHeight, capHeight > 0 {
+            centerY = origin.y + firstLineRect.minY + baselineOffsetInLine - capHeight * 0.45
+        } else {
+            let visibleHeight = textLineHeight.map { min(firstLineRect.height, max(dotSize, $0)) } ?? firstLineRect.height
+            centerY = origin.y + firstLineRect.minY + visibleHeight / 2
+        }
         let dotX = origin.x + 11.0 + CGFloat(max(0, level)) * 18.0
         return CGRect(
             x: dotX - dotSize / 2,
@@ -246,7 +284,8 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
         in charRange: NSRange,
         storage: NSTextStorage,
         origin: CGPoint,
-        context ctx: CGContext
+        context ctx: CGContext,
+        nsProvider: () -> NSString
     ) {
         storage.enumerateAttribute(.leafspanIPadBulletMarker, in: charRange, options: []) { value, attrRange, _ in
             guard let marker = value as? IPadLiveMarkdownBulletMarker else { return }
@@ -255,15 +294,15 @@ final class IPadLiveMarkdownLayoutManager: NSLayoutManager {
                   glyphRange.length > 0 else {
                 return
             }
-            let textLineHeight = attrRange.location < storage.length
-                ? (storage.attribute(.font, at: attrRange.location, effectiveRange: nil) as? UIFont)?.lineHeight
-                : nil
+            let sample = self.firstContentSample(after: attrRange, in: storage, ns: nsProvider())
             let firstLineRect = self.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
             let dotRect = Self.bulletDotRect(
                 firstLineRect: firstLineRect,
                 origin: origin,
                 level: marker.level,
-                textLineHeight: textLineHeight
+                textLineHeight: sample.font?.lineHeight,
+                baselineOffsetInLine: sample.baselineOffsetInLine,
+                capHeight: sample.font?.capHeight
             )
 
             ctx.setFillColor(marker.color.cgColor)

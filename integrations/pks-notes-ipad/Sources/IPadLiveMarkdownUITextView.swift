@@ -12,6 +12,7 @@ final class LiveMarkdownUITextView: UITextView {
     static func makeConfigured() -> LiveMarkdownUITextView {
         let storage = NSTextStorage()
         let layoutManager = IPadLiveMarkdownLayoutManager()
+        layoutManager.allowsNonContiguousLayout = true
         let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layoutManager.addTextContainer(container)
@@ -71,19 +72,54 @@ final class LiveMarkdownUITextView: UITextView {
         return zero
     }
 
+    /// Returns the UTF-16 character index of a rendered task checkbox if `point` lands
+    /// inside its visual hit target (generously padded for touch, without stealing taps on body text).
+    func taskCheckboxHitCharacterIndex(at point: CGPoint) -> Int? {
+        guard markedTextRange == nil, !isScribbleWriting else { return nil }
+        let storage = textStorage
+        guard storage.length > 0 else { return nil }
+        let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+        let containerBand = CGRect(
+            x: 0,
+            y: max(0, point.y - origin.y - 36),
+            width: max(bounds.width, textContainer.size.width),
+            height: 72
+        )
+        let fastGlyphs = layoutManager.glyphRange(forBoundingRectWithoutAdditionalLayout: containerBand, in: textContainer)
+        let glyphBand = fastGlyphs.length > 0
+            ? fastGlyphs
+            : layoutManager.glyphRange(forBoundingRect: containerBand, in: textContainer)
+        guard glyphBand.length > 0 else { return nil }
+        let rawCharRange = layoutManager.characterRange(forGlyphRange: glyphBand, actualGlyphRange: nil)
+        let searchRange = NSIntersectionRange(rawCharRange, NSRange(location: 0, length: storage.length))
+        guard searchRange.length > 0 else { return nil }
+        var hitIndex: Int?
+        storage.enumerateAttribute(
+            .leafspanIPadTaskCheckbox,
+            in: searchRange,
+            options: []
+        ) { value, attrRange, stop in
+            guard value is IPadLiveMarkdownTaskCheckbox else { return }
+            let glyphRange = self.layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound, glyphRange.length > 0 else { return }
+            let glyphRect = self.layoutManager.boundingRect(forGlyphRange: glyphRange, in: self.textContainer)
+            let firstLineRect = self.layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            let boxRect = IPadLiveMarkdownLayoutManager.taskCheckboxRect(
+                glyphRect: glyphRect,
+                firstLineRect: firstLineRect,
+                origin: origin
+            )
+            if boxRect.insetBy(dx: -12, dy: -8).contains(point) {
+                hitIndex = attrRange.location
+                stop.pointee = true
+            }
+        }
+        return hitIndex
+    }
+
     func handleCheckboxTap(at point: CGPoint) -> Bool {
-        guard markedTextRange == nil, !isScribbleWriting else { return false }
-        let containerPoint = CGPoint(
-            x: point.x - textContainerInset.left,
-            y: point.y - textContainerInset.top
-        )
-        var fraction: CGFloat = 0
-        let charIndex = layoutManager.characterIndex(
-            for: containerPoint,
-            in: textContainer,
-            fractionOfDistanceBetweenInsertionPoints: &fraction
-        )
-        guard charIndex < (text as NSString).length,
+        guard let charIndex = taskCheckboxHitCharacterIndex(at: point),
+              charIndex < (text as NSString).length,
               let toggled = LeafspanLiveMarkdownEngine.togglingCheckbox(in: text, atUTF16Index: charIndex) else {
             return false
         }

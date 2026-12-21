@@ -16,27 +16,26 @@ struct IPadLiveMarkdownTheme {
 }
 
 enum IPadLiveMarkdownStyler {
+    @discardableResult
     static func applyLiveStyling(
         to textStorage: NSTextStorage,
         selection: NSRange,
         theme: IPadLiveMarkdownTheme,
         externalReferenceDefinitions: [String: String] = [:],
         isFocused: Bool = true
-    ) {
+    ) -> LeafspanLiveMarkdownDocument? {
         let totalRange = NSRange(location: 0, length: textStorage.length)
-        guard totalRange.length > 0 else { return }
+        guard totalRange.length > 0 else { return nil }
 
         let doc = LeafspanLiveMarkdownEngine.parse(
             textStorage.string,
             externalReferenceDefinitions: externalReferenceDefinitions
         )
-        let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
-        let monoFont = UIFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
-        let hiddenFont = UIFont.systemFont(ofSize: 0.01)
+        let baseFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let monoFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let hiddenFont = IPadLiveMarkdownFontCache.cachedSystemFont(size: 0.01)
 
-        let baseParagraph = NSMutableParagraphStyle()
-        baseParagraph.lineSpacing = theme.lineSpacing
-        baseParagraph.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
+        let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
 
         textStorage.beginEditing()
         defer { textStorage.endEditing() }
@@ -79,6 +78,106 @@ enum IPadLiveMarkdownStyler {
                 )
             }
         }
+        return doc
+    }
+
+    /// Incrementally restyles ONLY the lines whose active syntax-reveal state changed
+    /// when the cursor/selection or focus moved without changing underlying text.
+    /// Returns `true` if handled incrementally, or `false` if a full restyle is required.
+    static func applySelectionChangeStyling(
+        to textStorage: NSTextStorage,
+        document doc: LeafspanLiveMarkdownDocument,
+        oldSelection: NSRange,
+        oldIsFocused: Bool,
+        newSelection: NSRange,
+        newIsFocused: Bool,
+        theme: IPadLiveMarkdownTheme
+    ) -> Bool {
+        let totalLen = textStorage.length
+        guard totalLen > 0 else { return true }
+        if let fm = doc.frontmatter {
+            let wasFmActive = oldIsFocused && LeafspanLiveMarkdownEngine.selectionIntersects(oldSelection, range: fm.range)
+            let isFmActive = newIsFocused && LeafspanLiveMarkdownEngine.selectionIntersects(newSelection, range: fm.range)
+            if wasFmActive != isFmActive { return false }
+        }
+
+        let nsText = textStorage.string as NSString
+        var activeCodeLanguage: String?
+        var changedLines: [(line: LeafspanLiveMarkdownLine, isActive: Bool, codeLanguageBeforeLine: String?)] = []
+
+        for line in doc.lines where line.kind != .frontmatter {
+            let langBefore = activeCodeLanguage
+            if case .codeFence(let isOpening) = line.kind {
+                if isOpening {
+                    activeCodeLanguage = IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: nsText.substring(with: line.lineRange))
+                } else {
+                    activeCodeLanguage = nil
+                }
+            }
+            let wasActive = oldIsFocused && line.isActive(selection: oldSelection)
+            let isActive = newIsFocused && line.isActive(selection: newSelection)
+            if wasActive != isActive {
+                guard NSMaxRange(line.fullLineRange) <= totalLen else { return false }
+                let codeLangForLine: String?
+                if case .codeFence(let isOpening) = line.kind {
+                    codeLangForLine = isOpening ? nil : (langBefore ?? "")
+                } else {
+                    codeLangForLine = langBefore
+                }
+                changedLines.append((line, isActive, codeLangForLine))
+            }
+        }
+
+        guard !changedLines.isEmpty else { return true }
+
+        let baseFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+        let monoFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let hiddenFont = IPadLiveMarkdownFontCache.cachedSystemFont(size: 0.01)
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: theme.inkColor,
+            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
+        ]
+
+        textStorage.beginEditing()
+        defer { textStorage.endEditing() }
+
+        for entry in changedLines {
+            textStorage.setAttributes(baseAttrs, range: entry.line.fullLineRange)
+            var lineCodeLang = entry.codeLanguageBeforeLine
+            applyLineStyle(
+                entry.line,
+                to: textStorage,
+                nsText: nsText,
+                activeCodeLanguage: &lineCodeLang,
+                isActive: entry.isActive,
+                theme: theme,
+                monoFont: monoFont,
+                hiddenFont: hiddenFont
+            )
+            let lineFontSize = fontSize(for: entry.line.kind, theme: theme)
+            let isHeadingLine: Bool = if case .heading = entry.line.kind { true } else { false }
+            for span in entry.line.inlineSpans {
+                applyInlineSpan(
+                    span,
+                    to: textStorage,
+                    isActiveLine: entry.isActive,
+                    baseFontSize: lineFontSize,
+                    preserveBold: isHeadingLine,
+                    theme: theme,
+                    hiddenFont: hiddenFont,
+                    monoFont: monoFont
+                )
+            }
+        }
+        return true
+    }
+
+    private static func makeBaseParagraph(lineSpacing: CGFloat) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = lineSpacing
+        p.paragraphSpacing = max(4, lineSpacing * 0.65)
+        return p
     }
 
     private static func applyFrontmatter(
@@ -149,10 +248,14 @@ enum IPadLiveMarkdownStyler {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = theme.lineSpacing
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-        p.firstLineHeadIndent = 8 + level * 18
         let extraChars = max(0, (line.syntaxPrefixRange?.length ?? 0) - 3)
         let orderedExtra: CGFloat = isOrdered ? CGFloat(extraChars) * 8 : 0
-        p.headIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
+        let contentIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
+        p.firstLineHeadIndent = (!isActive && !isOrdered) ? contentIndent : (8 + level * 18)
+        p.headIndent = contentIndent
+        if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
+            p.minimumLineHeight = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false).lineHeight
+        }
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
 
         guard let prefix = line.syntaxPrefixRange else { return }
@@ -170,6 +273,7 @@ enum IPadLiveMarkdownStyler {
             ], range: prefix)
         } else {
             storage.addAttributes([
+                .font: hiddenFont,
                 .foregroundColor: UIColor.clear,
                 .leafspanIPadBulletMarker: IPadLiveMarkdownBulletMarker(level: levelInt, color: theme.accentColor)
             ], range: prefix)
@@ -191,6 +295,9 @@ enum IPadLiveMarkdownStyler {
         p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
         p.firstLineHeadIndent = 14 * depth
         p.headIndent = 14 * depth
+        if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
+            p.minimumLineHeight = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false).lineHeight
+        }
         storage.addAttributes([
             .paragraphStyle: p,
             .foregroundColor: theme.mutedInkColor,
@@ -214,7 +321,7 @@ enum IPadLiveMarkdownStyler {
     ) {
         let rawLine = nsText.substring(with: line.lineRange)
         let isOpeningFence = (activeCodeLanguage == nil)
-        activeCodeLanguage = isOpeningFence ? parseFenceLanguage(from: rawLine) : nil
+        activeCodeLanguage = isOpeningFence ? IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: rawLine) : nil
 
         if isActive {
             storage.addAttributes([
@@ -222,8 +329,8 @@ enum IPadLiveMarkdownStyler {
                 .foregroundColor: theme.syntaxRevealColor,
                 .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor
             ], range: line.fullLineRange)
-        } else if isOpeningFence, let langRange = fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
-            let badgeFont = UIFont.monospacedSystemFont(ofSize: max(10, theme.bodyFontSize - 4), weight: .semibold)
+        } else if isOpeningFence, let langRange = IPadLiveMarkdownCodeSyntaxStyler.fenceLanguageRange(in: rawLine, lineLocation: line.lineRange.location) {
+            let badgeFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(10, theme.bodyFontSize - 4), weight: .semibold)
             let p = NSMutableParagraphStyle()
             p.firstLineHeadIndent = 10
             p.headIndent = 10
@@ -272,7 +379,7 @@ enum IPadLiveMarkdownStyler {
             .leafspanIPadCodeBlockBackground: theme.codeBackgroundColor,
             .paragraphStyle: p
         ], range: line.fullLineRange)
-        applyCodeSyntaxHighlighting(
+        IPadLiveMarkdownCodeSyntaxStyler.applyCodeSyntaxHighlighting(
             in: storage,
             nsText: nsText,
             lineRange: line.lineRange,
@@ -290,7 +397,7 @@ enum IPadLiveMarkdownStyler {
         p.lineSpacing = max(2, theme.lineSpacing * 0.5)
         p.firstLineHeadIndent = 12
         p.headIndent = 12
-        let mathFont = makeBodyFont(size: theme.bodyFontSize, serif: true, bold: false, italic: true)
+        let mathFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: true, bold: false, italic: true)
         storage.addAttributes([
             .font: mathFont,
             .foregroundColor: theme.accentColor,
@@ -374,7 +481,7 @@ enum IPadLiveMarkdownStyler {
             }
             storage.addAttributes(attrs, range: line.lineRange)
         case .referenceDefinition:
-            let refFont = UIFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2.5), weight: .regular)
+            let refFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(11, theme.bodyFontSize - 2.5), weight: .regular)
             storage.addAttributes([
                 .font: refFont,
                 .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.50)
@@ -395,14 +502,14 @@ enum IPadLiveMarkdownStyler {
         p.paragraphSpacing = max(3, theme.lineSpacing * 0.45)
         p.firstLineHeadIndent = 6
         p.headIndent = 20
-        let fnBodyFont = makeBodyFont(size: max(11.5, theme.bodyFontSize - 1.5), serif: theme.useSerifFont, bold: false, italic: false)
+        let fnBodyFont = IPadLiveMarkdownFontCache.makeBodyFont(size: max(11.5, theme.bodyFontSize - 1.5), serif: theme.useSerifFont, bold: false, italic: false)
         storage.addAttributes([
             .font: fnBodyFont,
             .foregroundColor: theme.mutedInkColor,
             .paragraphStyle: p
         ], range: line.lineRange)
         if let prefix = line.syntaxPrefixRange {
-            let fnTagFont = UIFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2), weight: .semibold)
+            let fnTagFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(11, theme.bodyFontSize - 2), weight: .semibold)
             storage.addAttributes([
                 .font: fnTagFont,
                 .foregroundColor: isActive ? theme.syntaxRevealColor : theme.accentColor
@@ -456,7 +563,7 @@ enum IPadLiveMarkdownStyler {
         p.paragraphSpacing = 4
         p.firstLineHeadIndent = 14
         p.headIndent = 14
-        let headerFont = makeBodyFont(size: theme.bodyFontSize, serif: false, bold: true, italic: false)
+        let headerFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: false, bold: true, italic: false)
         storage.addAttributes([
             .font: headerFont,
             .foregroundColor: tint,
@@ -487,11 +594,14 @@ enum IPadLiveMarkdownStyler {
         case 4: 1.10
         default: 1.03
         }
-        let font = makeBodyFont(size: (theme.bodyFontSize * scale).rounded(), serif: theme.useSerifFont, bold: true, italic: false)
+        let font = IPadLiveMarkdownFontCache.makeBodyFont(size: (theme.bodyFontSize * scale).rounded(), serif: theme.useSerifFont, bold: true, italic: false)
         let p = NSMutableParagraphStyle()
         p.lineSpacing = max(2, theme.lineSpacing * 0.6)
         p.paragraphSpacingBefore = level == 1 ? 10 : 8
         p.paragraphSpacing = 6
+        if !isActive, let prefix = line.syntaxPrefixRange, NSMaxRange(prefix) >= NSMaxRange(line.lineRange) {
+            p.minimumLineHeight = font.lineHeight
+        }
         storage.addAttributes([.font: font, .paragraphStyle: p], range: line.lineRange)
         if let prefix = line.syntaxPrefixRange {
             if isActive {
@@ -585,7 +695,7 @@ enum IPadLiveMarkdownStyler {
         monoFont: UIFont
     ) {
         let spanMonoFont = baseFontSize > theme.bodyFontSize
-            ? UIFont.monospacedSystemFont(ofSize: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
+            ? IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
             : monoFont
         func styleMarker(_ range: NSRange) {
             if isActiveLine {
@@ -597,13 +707,13 @@ enum IPadLiveMarkdownStyler {
 
         switch span {
         case .bold(let content, let lead, let trail):
-            applyFontTrait(.traitBold, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
+            IPadLiveMarkdownFontCache.applyFontTrait(.traitBold, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
             styleMarker(lead); styleMarker(trail)
         case .italic(let content, let lead, let trail):
-            applyFontTrait(.traitItalic, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
+            IPadLiveMarkdownFontCache.applyFontTrait(.traitItalic, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
             styleMarker(lead); styleMarker(trail)
         case .boldItalic(let content, let lead, let trail):
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
+            storage.addAttribute(.font, value: IPadLiveMarkdownFontCache.makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
             styleMarker(lead); styleMarker(trail)
         case .strikethrough(let content, let lead, let trail):
             storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
@@ -644,7 +754,7 @@ enum IPadLiveMarkdownStyler {
             storage.addAttributes(attrs, range: label)
             styleMarker(lead); styleMarker(trail)
         case .footnoteReference(let label, let lead, let trail):
-            let fnFont = UIFont.systemFont(ofSize: max(10, baseFontSize - 4), weight: .semibold)
+            let fnFont = IPadLiveMarkdownFontCache.cachedSystemFont(size: max(10, baseFontSize - 4), weight: .semibold)
             storage.addAttributes([
                 .font: fnFont,
                 .foregroundColor: theme.accentColor,
@@ -652,173 +762,5 @@ enum IPadLiveMarkdownStyler {
             ], range: label)
             styleMarker(lead); styleMarker(trail)
         }
-    }
-
-    private static let codeKeywords: Set<String> = [
-        "func", "let", "var", "struct", "class", "enum", "protocol", "extension",
-        "import", "return", "if", "else", "guard", "switch", "case", "default",
-        "for", "while", "in", "break", "continue", "async", "await", "throws",
-        "throw", "try", "catch", "finally", "private", "public", "protected",
-        "static", "final", "abstract", "override", "synchronized", "extends",
-        "implements", "void", "boolean", "int", "long", "double", "float",
-        "this", "super", "record", "sealed", "self", "nil", "true", "false",
-        "init", "def", "from", "as", "with", "None", "True", "False",
-        "const", "function", "export", "interface", "type", "new", "null",
-        "fn", "pub", "mut", "match", "impl", "package", "go", "defer", "select",
-        "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
-        "flowchart", "graph", "subgraph", "end", "sequenceDiagram", "classDiagram",
-        "stateDiagram", "erDiagram", "gantt", "participant", "actor"
-    ]
-    private static let hashCommentLanguages: Set<String> = [
-        "py", "python", "sh", "bash", "zsh", "yaml", "yml", "toml", "ruby"
-    ]
-    private static let numberRegex = try? NSRegularExpression(pattern: "\\b\\d+(?:\\.\\d+)?\\b")
-    private static let wordRegex = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]*\\b")
-    private static let stringRegex = try? NSRegularExpression(pattern: "\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'")
-    private static let slashCommentRegex = try? NSRegularExpression(pattern: "//[^\\n]*")
-    private static let hashCommentRegex = try? NSRegularExpression(pattern: "#[^\\n]*")
-    private static let mermaidCommentRegex = try? NSRegularExpression(pattern: "%%[^\\n]*")
-
-    private static let liveCodeStringColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.54, green: 0.82, blue: 0.56, alpha: 1)
-            : UIColor(red: 0.16, green: 0.50, blue: 0.25, alpha: 1)
-    }
-    private static let liveCodeNumberColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.88, green: 0.68, blue: 0.42, alpha: 1)
-            : UIColor(red: 0.68, green: 0.38, blue: 0.10, alpha: 1)
-    }
-
-    private static func parseFenceLanguage(from rawLine: String) -> String {
-        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stripped = trimmed.drop(while: { $0 == "`" || $0 == "~" })
-        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(whereSeparator: { $0.isWhitespace })
-            .first
-            .map { String($0).lowercased() } ?? ""
-    }
-
-    private static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
-        let ns = rawLine as NSString
-        var idx = 0
-        while idx < ns.length {
-            let ch = ns.character(at: idx)
-            if ch == 32 || ch == 9 || ch == 96 || ch == 126 { // space, tab, `, ~
-                idx += 1
-            } else {
-                break
-            }
-        }
-        var end = ns.length
-        while end > idx {
-            let ch = ns.character(at: end - 1)
-            if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
-                end -= 1
-            } else {
-                break
-            }
-        }
-        guard end > idx else { return nil }
-        return NSRange(location: lineLocation + idx, length: end - idx)
-    }
-
-    private static func applyCodeSyntaxHighlighting(
-        in storage: NSTextStorage,
-        nsText: NSString,
-        lineRange: NSRange,
-        language: String,
-        theme: IPadLiveMarkdownTheme
-    ) {
-        guard lineRange.length > 0, lineRange.length <= 2_000 else { return }
-        let lineString = nsText.substring(with: lineRange)
-        let localFull = NSRange(location: 0, length: (lineString as NSString).length)
-
-        if let numberRegex {
-            for match in numberRegex.matches(in: lineString, range: localFull) {
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: liveCodeNumberColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
-        }
-        if let wordRegex {
-            let localNS = lineString as NSString
-            for match in wordRegex.matches(in: lineString, range: localFull) where codeKeywords.contains(localNS.substring(with: match.range)) {
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: theme.accentColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
-        }
-        var stringRanges: [NSRange] = []
-        if let stringRegex {
-            for match in stringRegex.matches(in: lineString, range: localFull) {
-                stringRanges.append(match.range)
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: liveCodeStringColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
-        }
-        let commentRegex: NSRegularExpression?
-        if language == "mermaid" {
-            commentRegex = mermaidCommentRegex
-        } else if hashCommentLanguages.contains(language) {
-            commentRegex = hashCommentRegex
-        } else {
-            commentRegex = slashCommentRegex
-        }
-        if let commentRegex {
-            for match in commentRegex.matches(in: lineString, range: localFull) {
-                let startsInsideString = stringRanges.contains {
-                    match.range.location >= $0.location && match.range.location < NSMaxRange($0)
-                }
-                guard !startsInsideString else { continue }
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: theme.mutedInkColor,
-                    range: NSRange(location: lineRange.location + match.range.location, length: match.range.length)
-                )
-            }
-        }
-    }
-
-    private static func applyFontTrait(
-        _ trait: UIFontDescriptor.SymbolicTraits,
-        to content: NSRange,
-        in storage: NSTextStorage,
-        baseFontSize: CGFloat,
-        preserveBold: Bool,
-        theme: IPadLiveMarkdownTheme
-    ) {
-        guard content.location >= 0, content.length > 0, NSMaxRange(content) <= storage.length else { return }
-        var updates: [(NSRange, Bool, Bool)] = []
-        storage.enumerateAttribute(.font, in: content, options: []) { value, subrange, _ in
-            let traits = (value as? UIFont)?.fontDescriptor.symbolicTraits ?? []
-            let bold = preserveBold || trait == .traitBold || traits.contains(.traitBold)
-            let italic = trait == .traitItalic || traits.contains(.traitItalic)
-            updates.append((subrange, bold, italic))
-        }
-        for (subrange, bold, italic) in updates {
-            storage.addAttribute(.font, value: makeBodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
-        }
-    }
-
-    private static func makeBodyFont(size: CGFloat, serif: Bool, bold: Bool, italic: Bool) -> UIFont {
-        var descriptor = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular).fontDescriptor
-        if serif, let serifDesc = descriptor.withDesign(.serif) {
-            descriptor = serifDesc
-        }
-        var symbolic: UIFontDescriptor.SymbolicTraits = []
-        if bold { symbolic.insert(.traitBold) }
-        if italic { symbolic.insert(.traitItalic) }
-        if !symbolic.isEmpty, let styled = descriptor.withSymbolicTraits(symbolic) {
-            descriptor = styled
-        }
-        return UIFont(descriptor: descriptor, size: size)
     }
 }
