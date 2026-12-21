@@ -387,6 +387,7 @@ struct LiveMarkdownTextEditor: View {
                 applyJumpRequestToSegmented(req, in: segments, proxy: proxy)
             }
             .onChange(of: findJumpRequest) { _, req in applySegmentedJump(req, in: segments, proxy: proxy) }
+            .onDisappear { scrollJumpGuard.invalidate() }
         }
     }
 
