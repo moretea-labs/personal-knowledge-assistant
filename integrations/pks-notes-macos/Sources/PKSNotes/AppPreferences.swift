@@ -702,7 +702,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "This image is not available from its cloud provider yet. Check your connection and cloud-drive status, then retry.": "云端提供方尚未提供此图片。请检查网络和云盘状态后重试。",
         "Unsaved changes": "未保存的更改",
         "nodes": "个节点",
-        "Export Starter Template…": "导出当前主题模板 (.json)…",
+        "Export Theme Template…": "导出主题模板…",
         "Infinite Canvas": "无限画布",
         "Infinite": "无限",
         "Landscape": "横向",

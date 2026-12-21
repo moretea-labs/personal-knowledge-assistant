@@ -1054,25 +1054,31 @@ struct MarkdownPreviewPane: View {
                 : []
             let parser = Task.detached(priority: .userInitiated) {
                 guard !Task.isCancelled else { return nil as (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? }
-                // Fenced/indented code recognition is the expensive structural scan used by
-                // preview splitting and outline extraction. Compute it once per revision.
-                let codeLines = MindMapOutline.blockCodeLineFlags(in: input)
-                guard !Task.isCancelled else { return nil }
-                let preparation = MarkdownPreviewParsing.preparation(
-                    input,
-                    match: match,
-                    anchorFragment: anchor?.fragment,
-                    codeLines: codeLines,
-                    previousSections: reusableSections
-                )
-                guard !Task.isCancelled else { return nil }
-                let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)
-                guard !Task.isCancelled else { return nil }
-                let titles = Dictionary(uniqueKeysWithValues: headings.map {
-                    ($0.id, MarkdownScrollOutlineTracking.title(for: $0))
-                })
-                guard !Task.isCancelled else { return nil }
-                return (preparation, headings, titles)
+                let runParse: () -> (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? = {
+                    // Fenced/indented code recognition is the expensive structural scan used by
+                    // preview splitting and outline extraction. Compute it once per revision.
+                    let codeLines = MindMapOutline.blockCodeLineFlags(in: input)
+                    guard !Task.isCancelled else { return nil }
+                    let preparation = MarkdownPreviewParsing.preparation(
+                        input,
+                        match: match,
+                        anchorFragment: anchor?.fragment,
+                        codeLines: codeLines,
+                        previousSections: reusableSections
+                    )
+                    guard !Task.isCancelled else { return nil }
+                    let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)
+                    guard !Task.isCancelled else { return nil }
+                    let titles = Dictionary(uniqueKeysWithValues: headings.map {
+                        ($0.id, MarkdownScrollOutlineTracking.title(for: $0))
+                    })
+                    guard !Task.isCancelled else { return nil }
+                    return (preparation, headings, titles)
+                }
+                if input.utf8.count >= 16_384 {
+                    return LeafspanPerfSignpost.measure(.markdownRender, label: "MacMarkdownPrepare", operation: runParse).value
+                }
+                return runParse()
             }
             defer { parser.cancel() }
             let parsed = await withTaskCancellationHandler {

@@ -1,4 +1,5 @@
 import XCTest
+import WebKit
 import LeafspanShared
 @testable import PKSNotes
 
@@ -85,5 +86,27 @@ final class MarkdownRichBlockTests: XCTestCase {
         XCTAssertEqual(LeafspanRichBlockKind.detect(language: "latex"), .math)
         XCTAssertEqual(LeafspanRichBlockKind.detect(language: "leafspan-math"), .math)
         XCTAssertNil(LeafspanRichBlockKind.detect(language: "swift"))
+    }
+
+    @MainActor
+    func testMacRichWebViewPoolReusesIdleInstances() {
+        let pool = MacRichWebViewPool.shared
+        pool.drain()
+        XCTAssertEqual(pool.idleCount, 0)
+        final class DummyHandler: NSObject, WKScriptMessageHandler {
+            func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
+        }
+        let handler = DummyHandler()
+        let first = pool.acquire(handler: handler, interactionMode: .embedded)
+        let firstWV = first.webView
+        pool.release(first)
+        XCTAssertEqual(pool.idleCount, 1)
+        let second = pool.acquire(handler: handler, interactionMode: .interactive)
+        XCTAssertTrue(second.webView === firstWV)
+        XCTAssertTrue(second.webView.allowsMagnification)
+        XCTAssertFalse(second.webView.passesScrollWheelToNextResponder)
+        pool.release(second)
+        pool.drain()
+        XCTAssertEqual(pool.idleCount, 0)
     }
 }

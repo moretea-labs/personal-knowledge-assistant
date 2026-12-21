@@ -86,9 +86,20 @@ enum LiveMarkdownCodeSyntaxHighlighter {
     ) {
         guard lineRange.length > 0, lineRange.length <= 2_000 else { return }
         let lineString = nsText.substring(with: lineRange)
+        var hasDigit = false
+        var hasAlphaOrUnderscore = false
+        var hasQuote = false
+        var hasCommentChar = false
+        for byte in lineString.utf8 {
+            if byte >= 48 && byte <= 57 { hasDigit = true }
+            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hasAlphaOrUnderscore = true }
+            else if byte == 34 || byte == 39 { hasQuote = true }
+            else if byte == 47 || byte == 35 || byte == 37 { hasCommentChar = true }
+        }
+        guard hasDigit || hasAlphaOrUnderscore || hasQuote || hasCommentChar else { return }
         let localFull = NSRange(location: 0, length: (lineString as NSString).length)
 
-        if let numberRegex {
+        if hasDigit, let numberRegex {
             for match in numberRegex.matches(in: lineString, range: localFull) {
                 storage.addAttribute(
                     .foregroundColor,
@@ -97,7 +108,7 @@ enum LiveMarkdownCodeSyntaxHighlighter {
                 )
             }
         }
-        if let wordRegex {
+        if hasAlphaOrUnderscore, let wordRegex {
             let localNS = lineString as NSString
             for match in wordRegex.matches(in: lineString, range: localFull) where codeKeywords.contains(localNS.substring(with: match.range)) {
                 storage.addAttribute(
@@ -108,7 +119,7 @@ enum LiveMarkdownCodeSyntaxHighlighter {
             }
         }
         var stringRanges: [NSRange] = []
-        if let stringRegex {
+        if hasQuote, let stringRegex {
             for match in stringRegex.matches(in: lineString, range: localFull) {
                 stringRanges.append(match.range)
                 storage.addAttribute(
@@ -126,7 +137,7 @@ enum LiveMarkdownCodeSyntaxHighlighter {
         } else {
             commentRegex = slashCommentRegex
         }
-        if let commentRegex {
+        if hasCommentChar, let commentRegex {
             for match in commentRegex.matches(in: lineString, range: localFull) {
                 let startsInsideString = stringRanges.contains {
                     match.range.location >= $0.location && match.range.location < NSMaxRange($0)

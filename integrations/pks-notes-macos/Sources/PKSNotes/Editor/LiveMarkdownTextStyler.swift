@@ -299,10 +299,49 @@ enum MacLiveMarkdownStyler {
     }
 
     private static func makeBaseParagraph(lineSpacing: CGFloat) -> NSParagraphStyle {
-        let p = NSMutableParagraphStyle()
-        p.lineSpacing = lineSpacing
-        p.paragraphSpacing = max(4, lineSpacing * 0.65)
-        return p
+        cachedParagraph(key: "base:\(lineSpacing)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = lineSpacing
+            p.paragraphSpacing = max(4, lineSpacing * 0.65)
+            return p
+        }
+    }
+
+    private static let styleCacheLock = NSLock()
+    private nonisolated(unsafe) static var paragraphStyleCache: [String: NSParagraphStyle] = [:]
+    private nonisolated(unsafe) static var monoFontCache: [String: NSFont] = [:]
+
+    private static func cachedParagraph(key: String, builder: () -> NSParagraphStyle) -> NSParagraphStyle {
+        styleCacheLock.lock()
+        if let existing = paragraphStyleCache[key] {
+            styleCacheLock.unlock()
+            return existing
+        }
+        styleCacheLock.unlock()
+        let built = builder()
+        styleCacheLock.lock()
+        if paragraphStyleCache.count >= 128 { paragraphStyleCache.removeAll(keepingCapacity: true) }
+        paragraphStyleCache[key] = built
+        styleCacheLock.unlock()
+        return built
+    }
+
+    private static func cachedMonoFont(size: CGFloat, weight: NSFont.Weight, digits: Bool = false) -> NSFont {
+        let key = "\(Int((size * 10).rounded()))|\(weight.rawValue)|\(digits)"
+        styleCacheLock.lock()
+        if let existing = monoFontCache[key] {
+            styleCacheLock.unlock()
+            return existing
+        }
+        styleCacheLock.unlock()
+        let built = digits
+            ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
+            : NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        styleCacheLock.lock()
+        if monoFontCache.count >= 48 { monoFontCache.removeAll(keepingCapacity: true) }
+        monoFontCache[key] = built
+        styleCacheLock.unlock()
+        return built
     }
 
     private static func applyLineAndSpans(
@@ -406,13 +445,16 @@ enum MacLiveMarkdownStyler {
         let levelInt = indentLevel(for: line, in: nsText)
         let level = CGFloat(levelInt)
         let isOrdered: Bool = if case .orderedList = line.kind { true } else { false }
-        let p = NSMutableParagraphStyle()
-        p.lineSpacing = theme.lineSpacing
-        p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-        p.firstLineHeadIndent = 8 + level * 18
         let extraChars = max(0, (line.syntaxPrefixRange?.length ?? 0) - 3)
         let orderedExtra: CGFloat = isOrdered ? CGFloat(extraChars) * 8 : 0
-        p.headIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
+        let p = cachedParagraph(key: "list:\(theme.lineSpacing):\(levelInt):\(isOrdered):\(extraChars)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = theme.lineSpacing
+            p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+            p.firstLineHeadIndent = 8 + level * 18
+            p.headIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
+            return p
+        }
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
 
         guard let prefix = line.syntaxPrefixRange else { return }
@@ -423,7 +465,7 @@ enum MacLiveMarkdownStyler {
         if isActive {
             storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
         } else if isOrdered {
-            let numFont = NSFont.monospacedDigitSystemFont(ofSize: theme.bodyFontSize, weight: .semibold)
+            let numFont = cachedMonoFont(size: theme.bodyFontSize, weight: .semibold, digits: true)
             storage.addAttributes([
                 .font: numFont,
                 .foregroundColor: theme.accentColor
@@ -446,11 +488,14 @@ enum MacLiveMarkdownStyler {
     ) {
         let depthInt = blockquoteDepth(for: line, in: nsText)
         let depth = CGFloat(depthInt)
-        let p = NSMutableParagraphStyle()
-        p.lineSpacing = theme.lineSpacing
-        p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
-        p.firstLineHeadIndent = 14 * depth
-        p.headIndent = 14 * depth
+        let p = cachedParagraph(key: "bq:\(theme.lineSpacing):\(depthInt)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = theme.lineSpacing
+            p.paragraphSpacing = max(4, theme.lineSpacing * 0.65)
+            p.firstLineHeadIndent = 14 * depth
+            p.headIndent = 14 * depth
+            return p
+        }
         storage.addAttributes([
             .paragraphStyle: p,
             .foregroundColor: theme.mutedInkColor,
@@ -522,11 +567,14 @@ enum MacLiveMarkdownStyler {
         theme: LeafspanLiveMarkdownTheme,
         monoFont: NSFont
     ) {
-        let p = NSMutableParagraphStyle()
-        p.lineSpacing = max(2, theme.lineSpacing * 0.45)
-        p.firstLineHeadIndent = 12
-        p.headIndent = 12
-        p.tailIndent = -12
+        let p = cachedParagraph(key: "codeBody:\(theme.lineSpacing)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = max(2, theme.lineSpacing * 0.45)
+            p.firstLineHeadIndent = 12
+            p.headIndent = 12
+            p.tailIndent = -12
+            return p
+        }
         storage.addAttributes([
             .font: monoFont,
             .foregroundColor: theme.codeTextColor,

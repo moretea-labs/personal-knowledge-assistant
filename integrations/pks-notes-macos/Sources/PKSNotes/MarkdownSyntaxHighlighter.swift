@@ -51,6 +51,15 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
         "sql", "lua", "haskell", "hs"
     ]
 
+    private static let blockCommentRegex = try? NSRegularExpression(pattern: #"/\*[\s\S]*?\*/"#)
+    private static let stringRegex = try? NSRegularExpression(pattern: #"(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"#)
+    private static let slashCommentRegex = try? NSRegularExpression(pattern: #"//[^\n]*"#)
+    private static let hashCommentRegex = try? NSRegularExpression(pattern: #"#[^\n]*"#)
+    private static let dashCommentRegex = try? NSRegularExpression(pattern: #"--[^\n]*"#)
+    private static let attributeRegex = try? NSRegularExpression(pattern: #"@[A-Za-z_][A-Za-z0-9_]*"#)
+    private static let numberRegex = try? NSRegularExpression(pattern: #"\b(?:0x[0-9A-Fa-f_]+|\d[\d_]*(?:\.[\d_]+)?)\b"#)
+    private static let identifierRegex = try? NSRegularExpression(pattern: #"\b[A-Za-z_][A-Za-z0-9_]*\b"#)
+
     func highlightCode(_ code: String, language: String?) -> Text {
         let lang = (language ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let attributed = Self.highlightAttributed(code, language: lang, palette: palette)
@@ -79,16 +88,37 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
         }
 
         mutating func claimMatches(
-            pattern: String,
+            regex: NSRegularExpression?,
             in code: String,
             color: Color,
             italic: Bool = false
         ) {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+            guard let regex else { return }
             for match in regex.matches(in: code, range: NSRange(location: 0, length: totalLength)) {
                 claim(match.range, color: color, italic: italic)
             }
         }
+    }
+
+    private final class HighlightCacheBox: NSObject {
+        let attributed: AttributedString
+        init(_ attributed: AttributedString) { self.attributed = attributed }
+    }
+
+    private static let highlightCache: NSCache<NSString, HighlightCacheBox> = {
+        let cache = NSCache<NSString, HighlightCacheBox>()
+        cache.countLimit = 192
+        cache.totalCostLimit = 6 * 1024 * 1024
+        return cache
+    }()
+
+    private static func stableCacheKey(_ code: String, language: String, palette: SyntaxColorPalette) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in code.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return "\(language)|\(code.utf8.count)|\(String(hash, radix: 16))|\(palette.keyword.description)|\(palette.plain.description)"
     }
 
     static func highlightAttributed(
@@ -101,24 +131,68 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
             empty.foregroundColor = palette.plain
             return empty
         }
+        guard code.count <= 16_000 else {
+            var plain = AttributedString(code)
+            plain.foregroundColor = palette.plain
+            return plain
+        }
+        let cacheKey = stableCacheKey(code, language: language, palette: palette) as NSString
+        if let cached = highlightCache.object(forKey: cacheKey) {
+            return cached.attributed
+        }
+
+        var hasBlockComment = false
+        var hasQuote = false
+        var hasSlash = false
+        var hasHash = false
+        var hasDash = false
+        var hasAt = false
+        var hasDigit = false
+        var hasAlphaOrUnderscore = false
+        var prevByte: UInt8 = 0
+        for byte in code.utf8 {
+            if byte == 42 && prevByte == 47 { hasBlockComment = true }
+            else if byte == 34 || byte == 39 || byte == 96 { hasQuote = true }
+            else if byte == 47 && prevByte == 47 { hasSlash = true }
+            else if byte == 35 { hasHash = true }
+            else if byte == 45 && prevByte == 45 { hasDash = true }
+            else if byte == 64 { hasAt = true }
+            else if byte >= 48 && byte <= 57 { hasDigit = true }
+            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hasAlphaOrUnderscore = true }
+            prevByte = byte
+        }
 
         let ns = code as NSString
         var collector = TokenSpanCollector(totalLength: ns.length)
 
         // 1. Block comments /* ... */
-        collector.claimMatches(pattern: #"/\*[\s\S]*?\*/"#, in: code, color: palette.comment, italic: true)
+        if hasBlockComment {
+            collector.claimMatches(regex: blockCommentRegex, in: code, color: palette.comment, italic: true)
+        }
         // 2. Strings ("...", '...', `...`)
-        claimStrings(in: code, ns: ns, isJSON: language == "json" || language == "jsonc", palette: palette, collector: &collector)
+        if hasQuote {
+            claimStrings(in: code, ns: ns, isJSON: language == "json" || language == "jsonc", palette: palette, collector: &collector)
+        }
         // 3. Single-line comments (//, #, --)
-        claimLineComments(in: code, language: language, palette: palette, collector: &collector)
+        if hasSlash || hasHash || hasDash {
+            claimLineComments(in: code, language: language, hasSlash: hasSlash, hasHash: hasHash, hasDash: hasDash, palette: palette, collector: &collector)
+        }
         // 4. Attributes / Decorators (@MainActor, @State, @Override)
-        collector.claimMatches(pattern: #"@[A-Za-z_][A-Za-z0-9_]*"#, in: code, color: palette.keyword)
+        if hasAt {
+            collector.claimMatches(regex: attributeRegex, in: code, color: palette.keyword)
+        }
         // 5. Numbers (hex, float, int)
-        collector.claimMatches(pattern: #"\b(?:0x[0-9A-Fa-f_]+|\d[\d_]*(?:\.[\d_]+)?)\b"#, in: code, color: palette.number)
+        if hasDigit {
+            collector.claimMatches(regex: numberRegex, in: code, color: palette.number)
+        }
         // 6. Identifiers -> keywords, function calls, UpperCamelCase types
-        claimIdentifiers(in: code, ns: ns, palette: palette, collector: &collector)
+        if hasAlphaOrUnderscore {
+            claimIdentifiers(in: code, ns: ns, palette: palette, collector: &collector)
+        }
 
-        return applySpans(collector.spans, to: code, plainColor: palette.plain)
+        let result = applySpans(collector.spans, ns: ns, to: code, plainColor: palette.plain)
+        highlightCache.setObject(HighlightCacheBox(result), forKey: cacheKey, cost: max(1, code.utf8.count * 4))
+        return result
     }
 
     private static func claimStrings(
@@ -128,8 +202,7 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
         palette: SyntaxColorPalette,
         collector: inout TokenSpanCollector
     ) {
-        let pattern = #"(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+        guard let regex = stringRegex else { return }
         for match in regex.matches(in: code, range: NSRange(location: 0, length: collector.totalLength)) {
             if isJSON && isJSONKey(after: match.range, in: ns, totalLength: collector.totalLength) {
                 collector.claim(match.range, color: palette.type)
@@ -152,14 +225,20 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
     private static func claimLineComments(
         in code: String,
         language: String,
+        hasSlash: Bool,
+        hasHash: Bool,
+        hasDash: Bool,
         palette: SyntaxColorPalette,
         collector: inout TokenSpanCollector
     ) {
-        var patterns = [#"//[^\n]*"#]
-        if hashCommentLanguages.contains(language) { patterns.append(#"#[^\n]*"#) }
-        if dashCommentLanguages.contains(language) { patterns.append(#"--[^\n]*"#) }
-        for pattern in patterns {
-            collector.claimMatches(pattern: pattern, in: code, color: palette.comment, italic: true)
+        if hasSlash {
+            collector.claimMatches(regex: slashCommentRegex, in: code, color: palette.comment, italic: true)
+        }
+        if hasHash && hashCommentLanguages.contains(language) {
+            collector.claimMatches(regex: hashCommentRegex, in: code, color: palette.comment, italic: true)
+        }
+        if hasDash && dashCommentLanguages.contains(language) {
+            collector.claimMatches(regex: dashCommentRegex, in: code, color: palette.comment, italic: true)
         }
     }
 
@@ -169,7 +248,7 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
         palette: SyntaxColorPalette,
         collector: inout TokenSpanCollector
     ) {
-        guard let regex = try? NSRegularExpression(pattern: #"\b[A-Za-z_][A-Za-z0-9_]*\b"#) else { return }
+        guard let regex = identifierRegex else { return }
         for match in regex.matches(in: code, range: NSRange(location: 0, length: collector.totalLength)) {
             let idxRange = match.range.location..<(match.range.location + match.range.length)
             if collector.occupied.intersects(integersIn: idxRange) { continue }
@@ -190,17 +269,33 @@ struct LeafspanCodeSyntaxHighlighter: CodeSyntaxHighlighter {
 
     private static func applySpans(
         _ spans: [TokenSpan],
+        ns: NSString,
         to code: String,
         plainColor: Color
     ) -> AttributedString {
-        var result = AttributedString(code)
-        result.foregroundColor = plainColor
-        for span in spans {
-            guard let swiftRange = Range(span.range, in: code),
-                  let attrLower = AttributedString.Index(swiftRange.lowerBound, within: result),
-                  let attrUpper = AttributedString.Index(swiftRange.upperBound, within: result)
-            else { continue }
-            result[attrLower..<attrUpper].foregroundColor = span.color
+        guard !spans.isEmpty else {
+            var result = AttributedString(code)
+            result.foregroundColor = plainColor
+            return result
+        }
+        let sorted = spans.sorted { $0.range.location < $1.range.location }
+        var result = AttributedString()
+        var cursor = 0
+        for span in sorted {
+            if span.range.location > cursor {
+                var plainChunk = AttributedString(ns.substring(with: NSRange(location: cursor, length: span.range.location - cursor)))
+                plainChunk.foregroundColor = plainColor
+                result.append(plainChunk)
+            }
+            var tokenChunk = AttributedString(ns.substring(with: span.range))
+            tokenChunk.foregroundColor = span.color
+            result.append(tokenChunk)
+            cursor = NSMaxRange(span.range)
+        }
+        if cursor < ns.length {
+            var tail = AttributedString(ns.substring(with: NSRange(location: cursor, length: ns.length - cursor)))
+            tail.foregroundColor = plainColor
+            result.append(tail)
         }
         return result
     }

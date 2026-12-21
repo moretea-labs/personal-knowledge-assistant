@@ -33,6 +33,12 @@ struct LocalMarkdownImageProvider: ImageProvider {
         }
     }
 
+    private static let resolvedLeafnoteCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 128
+        return cache
+    }()
+
     static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
         if let direct = WorkspaceFiles.resolve(url, from: note, in: root) {
             return direct
@@ -45,6 +51,13 @@ struct LocalMarkdownImageProvider: ImageProvider {
             return nil
         }
         let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        let cacheKey = "\(canonicalRoot.path)|\(decodedName.lowercased())" as NSString
+        if let cachedPath = resolvedLeafnoteCache.object(forKey: cacheKey) as String? {
+            if FileManager.default.fileExists(atPath: cachedPath) {
+                return URL(fileURLWithPath: cachedPath)
+            }
+            resolvedLeafnoteCache.removeObject(forKey: cacheKey)
+        }
         guard let enumerator = FileManager.default.enumerator(
             at: canonicalRoot,
             includingPropertiesForKeys: [.isDirectoryKey],
@@ -57,7 +70,9 @@ struct LocalMarkdownImageProvider: ImageProvider {
             inspected += 1
             if inspected > 600 { break }
             if candidate.lastPathComponent.caseInsensitiveCompare(decodedName) == .orderedSame {
-                return candidate.standardizedFileURL
+                let resolved = candidate.standardizedFileURL
+                resolvedLeafnoteCache.setObject(resolved.path as NSString, forKey: cacheKey)
+                return resolved
             }
         }
         return nil

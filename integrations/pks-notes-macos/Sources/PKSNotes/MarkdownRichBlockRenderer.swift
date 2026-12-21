@@ -4,280 +4,9 @@ import SwiftUI
 import WebKit
 import LeafspanShared
 
-/// Preprocesses Markdown for Read-mode rendering:
-/// 1. Converts block-level `$$...$$` display math into fenced ```leafspan-math``` blocks
-///    for offline KaTeX rendering (skipping code fences).
-/// 2. Converts inline `$...$` LaTeX math into crisp Unicode typographic math (skipping
-///    code fences, inline code spans, escaped `\$`, and currency like `$100`).
-enum MarkdownMathPreprocessor {
-    static func transformForPreview(_ markdown: String) -> String {
-        guard markdown.contains("$") else { return markdown }
-
-        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var output: [String] = []
-        var inCodeFence = false
-        var fenceChar: Character = "`"
-        var fenceLen = 0
-        var i = 0
-
-        while i < lines.count {
-            let line = lines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            // Track fenced code blocks (``` or ~~~)
-            if let first = trimmed.first, (first == "`" || first == "~") {
-                let count = trimmed.prefix(while: { $0 == first }).count
-                if count >= 3 {
-                    if !inCodeFence {
-                        inCodeFence = true
-                        fenceChar = first
-                        fenceLen = count
-                        output.append(line)
-                        i += 1
-                        continue
-                    } else if first == fenceChar && count >= fenceLen && trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty {
-                        inCodeFence = false
-                        output.append(line)
-                        i += 1
-                        continue
-                    }
-                }
-            }
-
-            if inCodeFence {
-                output.append(line)
-                i += 1
-                continue
-            }
-
-            // Single-line display math: $$ ... $$
-            if trimmed.hasPrefix("$$") && trimmed.hasSuffix("$$") && trimmed.count > 4 {
-                let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
-                if !inner.isEmpty {
-                    output.append("```leafspan-math")
-                    output.append(inner)
-                    output.append("```")
-                    i += 1
-                    continue
-                }
-            }
-
-            // Multi-line display math:
-            // $$
-            // ...
-            // $$
-            if trimmed == "$$" {
-                var j = i + 1
-                var mathLines: [String] = []
-                var foundClose = false
-                while j < lines.count {
-                    if lines[j].trimmingCharacters(in: .whitespaces) == "$$" {
-                        foundClose = true
-                        break
-                    }
-                    mathLines.append(lines[j])
-                    j += 1
-                }
-                if foundClose {
-                    output.append("```leafspan-math")
-                    output.append(contentsOf: mathLines)
-                    output.append("```")
-                    i = j + 1
-                    continue
-                }
-            }
-
-            // Inline `$...$` conversion on regular prose lines
-            output.append(transformInlineMath(in: line))
-            i += 1
-        }
-
-        return output.joined(separator: "\n")
-    }
-
-    static func transformInlineMath(in line: String) -> String {
-        guard line.contains("$") else { return line }
-        let chars = Array(line)
-        let n = chars.count
-        var result = ""
-        result.reserveCapacity(n)
-        var i = 0
-        var inInlineCode = false
-
-        while i < n {
-            let ch = chars[i]
-            if ch == "`" {
-                inInlineCode.toggle()
-                result.append(ch)
-                i += 1
-                continue
-            }
-            if inInlineCode {
-                result.append(ch)
-                i += 1
-                continue
-            }
-            if ch == "\\" && i + 1 < n && chars[i + 1] == "$" {
-                result.append("\\$")
-                i += 2
-                continue
-            }
-            if ch == "$" {
-                // Skip `$$` (already handled or literal)
-                if i + 1 < n && chars[i + 1] == "$" {
-                    result.append("$$")
-                    i += 2
-                    continue
-                }
-                // Opening `$` cannot be followed by whitespace
-                if i + 1 < n && !chars[i + 1].isWhitespace {
-                    // Find matching closing `$` on the same line
-                    var j = i + 1
-                    var foundClose: Int? = nil
-                    while j < n {
-                        if chars[j] == "\\" && j + 1 < n {
-                            j += 2
-                            continue
-                        }
-                        if chars[j] == "`" { break }
-                        if chars[j] == "$" {
-                            if j > i + 1 && !chars[j - 1].isWhitespace {
-                                foundClose = j
-                            }
-                            break
-                        }
-                        j += 1
-                    }
-                    if let close = foundClose {
-                        let expr = String(chars[(i + 1)..<close])
-                        if looksLikeMath(expr) {
-                            let rendered = renderInlineUnicodeMath(expr)
-                            result.append("*\(rendered)*")
-                            i = close + 1
-                            continue
-                        }
-                    }
-                }
-            }
-            result.append(ch)
-            i += 1
-        }
-        return result
-    }
-
-    private static func looksLikeMath(_ expr: String) -> Bool {
-        let trimmed = expr.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return false }
-        // Reject pure currency amounts like "100", "5.99", "1,200"
-        if trimmed.range(of: #"^\d[\d,.]*(?:\s*(?:to|-|–|~)\s*\d[\d,.]*)?$"#, options: .regularExpression) != nil {
-            return false
-        }
-        // Reject prose sentences with many spaces and no math operators/backslashes
-        let hasMathCue = trimmed.contains("\\")
-            || trimmed.contains("^")
-            || trimmed.contains("_")
-            || trimmed.contains("=")
-            || trimmed.contains("+")
-            || trimmed.contains("-")
-            || trimmed.contains("*")
-            || trimmed.contains("/")
-            || trimmed.contains("<")
-            || trimmed.contains(">")
-            || trimmed.count <= 8
-        return hasMathCue
-    }
-
-    static func renderInlineUnicodeMath(_ expr: String) -> String {
-        var s = expr
-
-        // Fractions: \frac{a}{b} -> (a)/(b)
-        if let fracRegex = try? NSRegularExpression(pattern: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#) {
-            let range = NSRange(location: 0, length: (s as NSString).length)
-            s = fracRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "($1)/($2)")
-        }
-        // Square root: \sqrt{x} -> √(x)
-        if let sqrtRegex = try? NSRegularExpression(pattern: #"\\sqrt\{([^{}]+)\}"#) {
-            let range = NSRange(location: 0, length: (s as NSString).length)
-            s = sqrtRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "√($1)")
-        }
-
-        // Common LaTeX commands -> crisp Unicode symbols
-        let commands: [(String, String)] = [
-            ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
-            ("\\epsilon", "ε"), ("\\varepsilon", "ε"), ("\\zeta", "ζ"), ("\\eta", "η"),
-            ("\\theta", "θ"), ("\\lambda", "λ"), ("\\mu", "μ"), ("\\nu", "ν"),
-            ("\\xi", "ξ"), ("\\pi", "π"), ("\\rho", "ρ"), ("\\sigma", "σ"),
-            ("\\tau", "τ"), ("\\phi", "φ"), ("\\varphi", "φ"), ("\\chi", "χ"),
-            ("\\psi", "ψ"), ("\\omega", "ω"),
-            ("\\Gamma", "Γ"), ("\\Delta", "Δ"), ("\\Theta", "Θ"), ("\\Lambda", "Λ"),
-            ("\\Pi", "Π"), ("\\Sigma", "Σ"), ("\\Phi", "Φ"), ("\\Psi", "Ψ"), ("\\Omega", "Ω"),
-            ("\\infty", "∞"), ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"),
-            ("\\partial", "∂"), ("\\nabla", "∇"), ("\\forall", "∀"), ("\\exists", "∃"),
-            ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
-            ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"),
-            ("\\leq", "≤"), ("\\le", "≤"), ("\\geq", "≥"), ("\\ge", "≥"),
-            ("\\neq", "≠"), ("\\ne", "≠"), ("\\approx", "≈"), ("\\equiv", "≡"),
-            ("\\sim", "∼"), ("\\propto", "∝"), ("\\pm", "±"), ("\\mp", "∓"),
-            ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"), ("\\circ", "∘"),
-            ("\\to", "→"), ("\\rightarrow", "→"), ("\\leftarrow", "←"),
-            ("\\Rightarrow", "⇒"), ("\\Leftarrow", "⇐"), ("\\leftrightarrow", "↔"),
-            ("\\Leftrightarrow", "⇔"), ("\\mapsto", "↦"),
-            ("\\dots", "…"), ("\\ldots", "…"), ("\\cdots", "⋯"),
-            ("\\sqrt", "√"), ("\\angle", "∠"), ("\\degree", "°"),
-            ("\\left", ""), ("\\right", ""), ("\\,", " "), ("\\;", " "), ("\\quad", "  ")
-        ]
-        for (cmd, sym) in commands {
-            s = s.replacingOccurrences(of: cmd, with: sym)
-        }
-
-        // Superscripts: ^{...} or ^x
-        let supMap: [Character: Character] = [
-            "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
-            "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
-            "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
-            "n": "ⁿ", "i": "ⁱ", "x": "ˣ", "y": "ʸ", "k": "ᵏ", "t": "ᵗ"
-        ]
-        let subMap: [Character: Character] = [
-            "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
-            "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
-            "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎",
-            "a": "ₐ", "e": "ₑ", "i": "ᵢ", "j": "ⱼ", "k": "ₖ",
-            "m": "ₘ", "n": "ₙ", "o": "ₒ", "p": "ₚ", "r": "ᵣ",
-            "s": "ₛ", "t": "ₜ", "u": "ᵤ", "v": "ᵥ", "x": "ₓ"
-        ]
-
-        func mapScript(_ input: String, marker: Character, table: [Character: Character]) -> String {
-            let chars = Array(input)
-            var out = ""
-            var i = 0
-            while i < chars.count {
-                if chars[i] == marker && i + 1 < chars.count {
-                    if chars[i + 1] == "{" {
-                        if let close = chars[(i + 2)...].firstIndex(of: "}") {
-                            let body = chars[(i + 2)..<close]
-                            if !body.isEmpty && body.allSatisfy({ table[$0] != nil }) {
-                                out.append(contentsOf: body.compactMap { table[$0] })
-                                i = close + 1
-                                continue
-                            }
-                        }
-                    } else if let mapped = table[chars[i + 1]] {
-                        out.append(mapped)
-                        i += 2
-                        continue
-                    }
-                }
-                out.append(chars[i])
-                i += 1
-            }
-            return out
-        }
-
-        s = mapScript(s, marker: "^", table: supMap)
-        s = mapScript(s, marker: "_", table: subMap)
-        return s.trimmingCharacters(in: .whitespaces)
-    }
-}
+/// Delegates directly to `LeafspanShared.LeafspanMarkdownMathPreprocessor` so
+/// macOS and iPadOS share a single math preprocessing implementation.
+typealias MarkdownMathPreprocessor = LeafspanShared.LeafspanMarkdownMathPreprocessor
 
 typealias LeafspanRichBlockKind = LeafspanShared.LeafspanRichBlockKind
 
@@ -320,7 +49,16 @@ struct LeafspanRichWebBlockView: View {
         let accentHex = Self.hexString(from: theme.chromeAccent, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#7AA2F7" : "#2E7DE9")
         let bgHex = Self.hexString(from: theme.codeBackground, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#22252C" : "#F3F5F7")
         let canvasHex = Self.hexString(from: theme.canvas, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#111318" : "#FFFFFF")
-        let renderKey = "\(kind)-\(interactionMode)-\(colorScheme == .dark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(canvasHex)-\(source.hashValue)"
+        let renderKey = Self.stableRenderKey(
+            kind: kind,
+            interactionMode: interactionMode,
+            isDark: colorScheme == .dark,
+            inkHex: inkHex,
+            accentHex: accentHex,
+            bgHex: bgHex,
+            canvasHex: canvasHex,
+            source: source
+        )
         let resolvedHeight = renderedHeight ?? LeafspanRichBlockHeightCache.height(for: renderKey) ?? 110
 
         RichWebBlockRepresentable(
@@ -339,6 +77,24 @@ struct LeafspanRichWebBlockView: View {
         .frame(height: viewportHeight ?? max(kind == .math ? 56 : 110, resolvedHeight))
     }
 
+    private static func stableRenderKey(
+        kind: LeafspanRichBlockKind,
+        interactionMode: LeafspanRichBlockInteractionMode,
+        isDark: Bool,
+        inkHex: String,
+        accentHex: String,
+        bgHex: String,
+        canvasHex: String,
+        source: String
+    ) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in source.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return "\(kind)-\(interactionMode)-\(isDark ? "d" : "l")-\(inkHex)-\(accentHex)-\(bgHex)-\(canvasHex)-\(source.utf8.count)-\(String(hash, radix: 16))"
+    }
+
     private static func hexString(from color: Color, dark: Bool, fallback: String) -> String {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         var hex = fallback
@@ -352,6 +108,74 @@ struct LeafspanRichWebBlockView: View {
             }
         }
         return hex
+    }
+}
+
+/// Weak `WKScriptMessageHandler` proxy preventing retain cycles in pooled `RichBlockWebView`s.
+final class WeakMacRichScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// Bounded `@MainActor` pool reusing warm `RichBlockWebView` instances on macOS.
+@MainActor
+final class MacRichWebViewPool {
+    static let shared = MacRichWebViewPool()
+    static let maxIdleCount = 6
+
+    final class Entry {
+        let webView: RichBlockWebView
+        let proxy: WeakMacRichScriptMessageProxy
+
+        init(webView: RichBlockWebView, proxy: WeakMacRichScriptMessageProxy) {
+            self.webView = webView
+            self.proxy = proxy
+        }
+    }
+
+    private var idleEntries: [Entry] = []
+
+    var idleCount: Int { idleEntries.count }
+
+    func acquire(handler: WKScriptMessageHandler, interactionMode: LeafspanRichBlockInteractionMode) -> Entry {
+        let entry: Entry
+        if let reused = idleEntries.popLast() {
+            entry = reused
+        } else {
+            let proxy = WeakMacRichScriptMessageProxy()
+            let config = WKWebViewConfiguration()
+            config.userContentController.add(proxy, name: "leafspanHeight")
+            config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+            let webView = RichBlockWebView(frame: .zero, configuration: config)
+            webView.setValue(false, forKey: "drawsBackground")
+            entry = Entry(webView: webView, proxy: proxy)
+        }
+        entry.proxy.target = handler
+        entry.webView.passesScrollWheelToNextResponder = interactionMode == .embedded
+        entry.webView.allowsMagnification = interactionMode == .interactive
+        return entry
+    }
+
+    func release(_ entry: Entry) {
+        entry.proxy.target = nil
+        entry.webView.stopLoading()
+        if idleEntries.count < Self.maxIdleCount {
+            idleEntries.append(entry)
+        } else {
+            entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "leafspanHeight")
+        }
+    }
+
+    func drain() {
+        for entry in idleEntries {
+            entry.proxy.target = nil
+            entry.webView.stopLoading()
+            entry.webView.configuration.userContentController.removeScriptMessageHandler(forName: "leafspanHeight")
+        }
+        idleEntries.removeAll()
     }
 }
 
@@ -393,6 +217,7 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
         var lastRenderKey: String = ""
         var onHeight: ((CGFloat) -> Void)?
         weak var controller: LeafspanRichWebBlockController?
+        var poolEntry: MacRichWebViewPool.Entry?
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.name == "leafspanHeight" else { return }
@@ -423,19 +248,15 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.userContentController.add(context.coordinator, name: "leafspanHeight")
-        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-
-        let webView = RichBlockWebView(frame: .zero, configuration: config)
-        webView.setValue(false, forKey: "drawsBackground")
-        webView.passesScrollWheelToNextResponder = interactionMode == .embedded
-        webView.allowsMagnification = interactionMode == .interactive
-
+        let entry = MacRichWebViewPool.shared.acquire(
+            handler: context.coordinator,
+            interactionMode: interactionMode
+        )
+        context.coordinator.poolEntry = entry
         context.coordinator.controller = controller
-        controller?.attach(webView)
-        loadContent(into: webView, coordinator: context.coordinator)
-        return webView
+        controller?.attach(entry.webView)
+        loadContent(into: entry.webView, coordinator: context.coordinator)
+        return entry.webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
@@ -461,7 +282,12 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.controller?.detach(webView)
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "leafspanHeight")
+        if let entry = coordinator.poolEntry {
+            coordinator.poolEntry = nil
+            MacRichWebViewPool.shared.release(entry)
+        } else {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "leafspanHeight")
+        }
     }
 
     private func loadContent(into webView: WKWebView, coordinator: Coordinator) {

@@ -110,7 +110,7 @@ struct NotesAppearanceSettings: View {
                 HStack(spacing: 8) {
                     Button(language.text("Import Theme…")) { importCommunityTheme() }
                         .accessibilityIdentifier("pks-community-theme-import")
-                    Button(language.text("Export Starter Template…")) {
+                    Button(language.text("Export Theme Template…")) {
                         exportCommunityTheme(theme.exportStarterPackage())
                     }
                     .accessibilityIdentifier("pks-community-theme-export-template")
