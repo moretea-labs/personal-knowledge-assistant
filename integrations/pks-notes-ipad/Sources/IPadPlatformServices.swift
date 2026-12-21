@@ -115,13 +115,19 @@ final class IPadDocumentCommandTarget: ObservableObject {
 struct IPadDocumentCommandActions: Equatable {
     let target: IPadDocumentCommandTarget
     let canSave: Bool
+    let isSplitActive: Bool
+    let isLivePreview: Bool
 
     init(
         target: IPadDocumentCommandTarget,
-        canSave: Bool
+        canSave: Bool,
+        isSplitActive: Bool = false,
+        isLivePreview: Bool = false
     ) {
         self.target = target
         self.canSave = canSave
+        self.isSplitActive = isSplitActive
+        self.isLivePreview = isLivePreview
     }
 
     func save() { target.save() }
@@ -130,7 +136,10 @@ struct IPadDocumentCommandActions: Equatable {
     func toggleMindMap() { target.toggleMindMap() }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.target === rhs.target && lhs.canSave == rhs.canSave
+        lhs.target === rhs.target
+            && lhs.canSave == rhs.canSave
+            && lhs.isSplitActive == rhs.isSplitActive
+            && lhs.isLivePreview == rhs.isLivePreview
     }
 }
 

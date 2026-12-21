@@ -29,6 +29,7 @@ struct IPadLibraryHubView: View {
     @State private var quickCapturePresentation: QuickCapturePresentation?
     @State private var tagEditorTarget: LeafspanDocument? = nil
     @State private var showsFeatureGuide = false
+    @State private var pendingPaywallAfterFeatureGuide = false
     @State private var isCompactSearchExpanded = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
     @State private var visibleLimit: Int = 24
@@ -333,10 +334,20 @@ struct IPadLibraryHubView: View {
         .onChange(of: platform.pendingDeepLinkAction) { _, _ in
             consumeLibraryDeepLinkIfPending()
         }
-        .sheet(isPresented: $showsFeatureGuide) {
+        .sheet(
+            isPresented: $showsFeatureGuide,
+            onDismiss: {
+                guard pendingPaywallAfterFeatureGuide else { return }
+                pendingPaywallAfterFeatureGuide = false
+                onShowProPaywall()
+            }
+        ) {
             IPadFeatureGuideView(
                 onCreateStarterGuide: { onCreateStarterGuide(currentFolder?.url) },
-                onShowProPaywall: onShowProPaywall
+                onShowProPaywall: {
+                    pendingPaywallAfterFeatureGuide = true
+                    showsFeatureGuide = false
+                }
             )
             .environmentObject(appearance)
         }

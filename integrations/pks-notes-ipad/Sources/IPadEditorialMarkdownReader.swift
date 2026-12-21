@@ -33,40 +33,48 @@ struct IPadEditorialMarkdownReader: View {
         let source: String
         let items: [FlatItem]
         let stats: IPadReadingStats
+        let hasVisibleContent: Bool
 
         static func build(from markdown: String) -> PreparedContent {
-            let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(markdown)
-            let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
-            var items: [FlatItem] = []
-            items.reserveCapacity(max(16, segments.count * 4))
-            for segment in segments {
-                switch segment {
-                case .markdown(let segmentID, let source):
-                    let parsed = IPadMarkdownBlockParser.parse(source, baseID: String(segmentID))
-                    for block in parsed {
-                        items.append(.block(block))
-                    }
-                case .rich(let block):
-                    items.append(.rich(block))
-                }
-            }
-            // Screen-first: pre-warm inline AttributedStrings for the first 60 blocks (~2-3 screens)
-            // so opening huge Markdown documents responds immediately.
-            for item in items.prefix(60) {
-                if case .block(let b) = item {
-                    switch b.kind {
-                    case .heading(_, let t, _), .paragraph(let t), .blockquote(let t), .callout(_, let t), .listItem(_, let t, _, _, _):
-                        _ = IPadEditorialMarkdownReader.buildInlineAttributed(t)
-                    default:
-                        break
+            let run: () -> PreparedContent = {
+                let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(markdown)
+                let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
+                var items: [FlatItem] = []
+                items.reserveCapacity(max(16, segments.count * 4))
+                for segment in segments {
+                    switch segment {
+                    case .markdown(let segmentID, let source):
+                        let parsed = IPadMarkdownBlockParser.parse(source, baseID: String(segmentID))
+                        for block in parsed {
+                            items.append(.block(block))
+                        }
+                    case .rich(let block):
+                        items.append(.rich(block))
                     }
                 }
+                // Screen-first: pre-warm inline AttributedStrings for the first 60 blocks (~2-3 screens)
+                // so opening huge Markdown documents responds immediately.
+                for item in items.prefix(60) {
+                    if case .block(let b) = item {
+                        switch b.kind {
+                        case .heading(_, let t, _), .paragraph(let t), .blockquote(let t), .callout(_, let t), .listItem(_, let t, _, _, _):
+                            _ = IPadEditorialMarkdownReader.buildInlineAttributed(t)
+                        default:
+                            break
+                        }
+                    }
+                }
+                return PreparedContent(
+                    source: markdown,
+                    items: items,
+                    stats: IPadReadingStats.compute(from: markdown),
+                    hasVisibleContent: !items.isEmpty
+                )
             }
-            return PreparedContent(
-                source: markdown,
-                items: items,
-                stats: IPadReadingStats.compute(from: markdown)
-            )
+            if markdown.utf8.count >= 16_384 {
+                return LeafspanPerfSignpost.measure(.markdownRender, label: "IPadMarkdownPrepare", operation: run).value
+            }
+            return run()
         }
     }
 
@@ -128,7 +136,7 @@ struct IPadEditorialMarkdownReader: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if let ready = activePrepared {
-                        if !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if ready.hasVisibleContent {
                             readingMetaHeader
                                 .padding(.bottom, 6)
                         }
@@ -187,7 +195,7 @@ struct IPadEditorialMarkdownReader: View {
                     PreparedContent.build(from: snapshot)
                 }.value
                 guard !Task.isCancelled else { return }
-                Self.preparedCache.setObject(PreparedBox(built), forKey: key)
+                Self.preparedCache.setObject(PreparedBox(built), forKey: key, cost: max(1, snapshot.utf8.count * 4))
                 prepared = built
             }
             .onChange(of: scrollToHeadingID?.wrappedValue) { _, targetID in

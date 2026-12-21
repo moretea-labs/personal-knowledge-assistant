@@ -394,7 +394,12 @@ struct IPadDocumentHost: View {
                             Button {
                                 commands.toggleSplit()
                             } label: {
-                                Label(String(localized: "Split / Read"), systemImage: "rectangle.split.2x1")
+                                Label(
+                                    commands.isSplitActive
+                                        ? String(localized: "Exit Split View")
+                                        : String(localized: "Split View"),
+                                    systemImage: commands.isSplitActive ? "rectangle" : "rectangle.split.2x1"
+                                )
                             }
                             Divider()
                         }

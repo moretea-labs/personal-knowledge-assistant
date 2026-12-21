@@ -2,6 +2,7 @@ import Foundation
 import LeafspanShared
 import PDFKit
 import UIKit
+import WebKit
 import XCTest
 @testable import Leafspan
 
@@ -148,5 +149,214 @@ final class LeafspanIPadPerformanceTests: XCTestCase {
         ))
         XCTAssertEqual(reopenedPageCount, 10)
         XCTAssertLessThan(elapsedMs, budgetMs, "10-page PDF annotation round-trip exceeded \(budgetMs) ms budget")
+    }
+
+    func testLiveMarkdownNonContiguousLayoutAndIncrementalSelectionRestyle() throws {
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        XCTAssertTrue(textView.layoutManager.allowsNonContiguousLayout, "iPad Live Markdown must enable non-contiguous layout")
+
+        let sample = """
+        # Heading One
+
+        Regular line with **bold** and `code`
+
+        - [ ] Task item one
+        - Bullet item two
+
+        ```swift
+        let count = 42 // comment
+        ```
+        """
+        textView.text = sample
+        let theme = IPadLiveMarkdownTheme(
+            bodyFontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            inkColor: .label,
+            mutedInkColor: .secondaryLabel,
+            syntaxRevealColor: .tertiaryLabel,
+            accentColor: .systemBlue,
+            linkColor: .systemBlue,
+            codeBackgroundColor: .secondarySystemBackground,
+            codeTextColor: .label,
+            highlightBackgroundColor: .systemYellow.withAlphaComponent(0.3)
+        )
+        let doc = try XCTUnwrap(
+            IPadLiveMarkdownStyler.applyLiveStyling(
+                to: textView.textStorage,
+                selection: NSRange(location: 0, length: 0),
+                theme: theme,
+                isFocused: true
+            )
+        )
+        // Heading prefix `# ` should be revealed when cursor is on line 1.
+        XCTAssertEqual(textView.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, theme.syntaxRevealColor)
+
+        // Move cursor to regular bold line via incremental restyle.
+        let boldLineLoc = (sample as NSString).range(of: "Regular line").location
+        let handled = IPadLiveMarkdownStyler.applySelectionChangeStyling(
+            to: textView.textStorage,
+            document: doc,
+            oldSelection: NSRange(location: 0, length: 0),
+            oldIsFocused: true,
+            newSelection: NSRange(location: boldLineLoc, length: 0),
+            newIsFocused: true,
+            theme: theme
+        )
+        XCTAssertTrue(handled)
+        XCTAssertEqual(textView.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, .clear)
+        let boldMarkerLoc = (sample as NSString).range(of: "**bold**").location
+        XCTAssertEqual(textView.textStorage.attribute(.foregroundColor, at: boldMarkerLoc, effectiveRange: nil) as? UIColor, theme.syntaxRevealColor)
+
+        // Moving into opening code fence should still style incrementally without flipping closing fence.
+        let openFenceLoc = (sample as NSString).range(of: "```swift").location
+        let fenceHandled = IPadLiveMarkdownStyler.applySelectionChangeStyling(
+            to: textView.textStorage,
+            document: doc,
+            oldSelection: NSRange(location: boldLineLoc, length: 0),
+            oldIsFocused: true,
+            newSelection: NSRange(location: openFenceLoc, length: 0),
+            newIsFocused: true,
+            theme: theme
+        )
+        XCTAssertTrue(fenceHandled)
+        XCTAssertEqual(textView.textStorage.attribute(.foregroundColor, at: openFenceLoc, effectiveRange: nil) as? UIColor, theme.syntaxRevealColor)
+    }
+
+    func testCodeSyntaxHighlighterPerformanceBudget() {
+        var lines: [String] = []
+        lines.reserveCapacity(300)
+        for i in 0..<100 {
+            lines.append("func compute\(i)(x: Int) -> String { // line \(i)")
+            lines.append("    let value = \(i) + 3.14")
+            lines.append("    return \"result // not a comment \(i)\"")
+            lines.append("}")
+        }
+        let code = lines.joined(separator: "\n")
+        let theme = IPadActiveTheme.from(preset: IPadThemePreset.allCases[0])
+        let (highlighted, elapsedMs) = LeafspanPerfSignpost.measure(.diagramRender) {
+            IPadCodeSyntaxHighlighter.highlight(code, language: "swift", theme: theme)
+        }
+        let budgetMs = 250.0
+        print(LeafspanPerfSignpost.formatMetricLine(
+            metric: "ipad_code_highlight_10kb",
+            milliseconds: elapsedMs,
+            budgetMilliseconds: budgetMs
+        ))
+        XCTAssertEqual(String(highlighted.characters), code)
+        XCTAssertLessThan(elapsedMs, budgetMs)
+    }
+
+    func testRichBlockCacheAndWebViewPoolReuse() {
+        IPadRichBlockCache.evictAll()
+        let key = IPadRichBlockCache.renderKey(
+            kind: .mermaid,
+            source: "graph TD; A-->B;",
+            palette: .light,
+            interactionMode: .embedded
+        )
+        XCTAssertNil(IPadRichBlockCache.height(for: key))
+        IPadRichBlockCache.setHeight(248, for: key)
+        XCTAssertEqual(IPadRichBlockCache.height(for: key), 248)
+        let img = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        IPadRichBlockCache.setSnapshot(img, for: key)
+        XCTAssertNotNil(IPadRichBlockCache.snapshot(for: key))
+        IPadRichBlockCache.evictAll()
+        XCTAssertNil(IPadRichBlockCache.height(for: key))
+        XCTAssertNil(IPadRichBlockCache.snapshot(for: key))
+
+        let pool = IPadRichWebViewPool.shared
+        pool.drain()
+        XCTAssertEqual(pool.idleCount, 0)
+        final class DummyHandler: NSObject, WKScriptMessageHandler {
+            func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {}
+        }
+        let handler = DummyHandler()
+        let first = pool.acquire(handler: handler, interactionMode: .embedded, kind: .mermaid)
+        let firstWV = first.webView
+        pool.release(first)
+        XCTAssertEqual(pool.idleCount, 1)
+        let second = pool.acquire(handler: handler, interactionMode: .embedded, kind: .math)
+        XCTAssertTrue(second.webView === firstWV, "Pool should reuse the idle warm WKWebView instance")
+        pool.release(second)
+        pool.drain()
+        XCTAssertEqual(pool.idleCount, 0)
+    }
+
+    func testLiveMarkdownLayoutManagerEmptyTaskBoundsSafety() {
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.frame = CGRect(x: 0, y: 0, width: 320, height: 180)
+        textView.text = "- [ ] \n- [x] \n- [ ] Valid item"
+        let theme = IPadLiveMarkdownTheme(
+            bodyFontSize: 17,
+            lineSpacing: 6,
+            useSerifFont: false,
+            inkColor: .label,
+            mutedInkColor: .secondaryLabel,
+            syntaxRevealColor: .tertiaryLabel,
+            accentColor: .systemBlue,
+            linkColor: .systemBlue,
+            codeBackgroundColor: .secondarySystemBackground,
+            codeTextColor: .label,
+            highlightBackgroundColor: .systemYellow
+        )
+        _ = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: textView.textStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+        let glyphRange = textView.layoutManager.glyphRange(for: textView.textContainer)
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180))
+        let image = renderer.image { _ in
+            textView.layoutManager.drawBackground(forGlyphRange: glyphRange, at: .zero)
+            textView.layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: .zero)
+        }
+        XCTAssertGreaterThan(image.size.width, 0)
+    }
+
+    func testLiveMarkdownStyleSignatureTracksExternalReferenceDefinitions() {
+        let emptySig = IPadLiveMarkdownUITextViewRepresentable.styleSignature(
+            themeRawValue: "paper",
+            fontSize: 17,
+            lineSpacing: 6,
+            useSerifFont: false,
+            externalReferenceDefinitions: [:]
+        )
+        let refSigA = IPadLiveMarkdownUITextViewRepresentable.styleSignature(
+            themeRawValue: "paper",
+            fontSize: 17,
+            lineSpacing: 6,
+            useSerifFont: false,
+            externalReferenceDefinitions: ["guide": "https://example.com/a", "docs": "https://example.com/docs"]
+        )
+        let refSigReordered = IPadLiveMarkdownUITextViewRepresentable.styleSignature(
+            themeRawValue: "paper",
+            fontSize: 17,
+            lineSpacing: 6,
+            useSerifFont: false,
+            externalReferenceDefinitions: ["docs": "https://example.com/docs", "guide": "https://example.com/a"]
+        )
+        let refSigUpdated = IPadLiveMarkdownUITextViewRepresentable.styleSignature(
+            themeRawValue: "paper",
+            fontSize: 17,
+            lineSpacing: 6,
+            useSerifFont: false,
+            externalReferenceDefinitions: ["guide": "https://example.com/b", "docs": "https://example.com/docs"]
+        )
+        XCTAssertNotEqual(emptySig, refSigA)
+        XCTAssertEqual(refSigA, refSigReordered)
+        XCTAssertNotEqual(refSigA, refSigUpdated)
+
+        let mono1 = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: 13, weight: .semibold)
+        let mono2 = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: 13, weight: .semibold)
+        XCTAssertTrue(mono1 === mono2)
+        let sys1 = IPadLiveMarkdownFontCache.cachedSystemFont(size: 12, weight: .semibold)
+        let sys2 = IPadLiveMarkdownFontCache.cachedSystemFont(size: 12, weight: .semibold)
+        XCTAssertTrue(sys1 === sys2)
     }
 }

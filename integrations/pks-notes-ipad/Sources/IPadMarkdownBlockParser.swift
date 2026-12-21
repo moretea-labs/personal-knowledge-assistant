@@ -20,14 +20,21 @@ struct IPadReadingStats {
 
     static func compute(from markdown: String) -> IPadReadingStats {
         var cjkCount = 0
+        var wordCount = 0
+        var inWord = false
         for scalar in markdown.unicodeScalars {
             let v = scalar.value
             if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) || (0x3040...0x30FF).contains(v) {
                 cjkCount += 1
             }
+            if scalar.properties.isWhitespace {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                wordCount += 1
+            }
         }
-        let words = markdown.split { $0.isWhitespace || $0.isNewline }.count
-        if cjkCount > words {
+        if cjkCount > wordCount {
             return IPadReadingStats(
                 wordOrCharCount: cjkCount,
                 isPrimarilyCJK: true,
@@ -35,9 +42,9 @@ struct IPadReadingStats {
             )
         }
         return IPadReadingStats(
-            wordOrCharCount: words,
+            wordOrCharCount: wordCount,
             isPrimarilyCJK: false,
-            estimatedMinutes: max(1, Int(ceil(Double(words) / 220.0)))
+            estimatedMinutes: max(1, Int(ceil(Double(wordCount) / 220.0)))
         )
     }
 }
@@ -304,18 +311,24 @@ enum IPadMarkdownBlockParser {
             guard !inFence else { continue }
             let leading = lines[idx].prefix { $0 == " " || $0 == "\t" }
             let rest = String(lines[idx].dropFirst(leading.count))
-            if rest.hasPrefix("- [ ] ") || rest.hasPrefix("* [ ] ") {
-                if currentTask == targetIndex {
-                    lines[idx] = String(leading) + "\(rest.prefix(1)) [x] " + String(rest.dropFirst(6))
-                    return lines.joined(separator: "\n")
+            if let marker = rest.first, marker == "-" || marker == "*" || marker == "+" {
+                let afterMarker = rest.dropFirst()
+                if afterMarker == " [ ]" || afterMarker.hasPrefix(" [ ] ") {
+                    if currentTask == targetIndex {
+                        let tail = afterMarker == " [ ]" ? "" : String(afterMarker.dropFirst(5))
+                        lines[idx] = String(leading) + "\(marker) [x]" + (tail.isEmpty && afterMarker == " [ ]" ? "" : " " + tail)
+                        return lines.joined(separator: "\n")
+                    }
+                    currentTask += 1
+                } else if afterMarker == " [x]" || afterMarker == " [X]" || afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ") {
+                    if currentTask == targetIndex {
+                        let isExact = afterMarker == " [x]" || afterMarker == " [X]"
+                        let tail = isExact ? "" : String(afterMarker.dropFirst(5))
+                        lines[idx] = String(leading) + "\(marker) [ ]" + (isExact ? "" : " " + tail)
+                        return lines.joined(separator: "\n")
+                    }
+                    currentTask += 1
                 }
-                currentTask += 1
-            } else if rest.hasPrefix("- [x] ") || rest.hasPrefix("- [X] ") || rest.hasPrefix("* [x] ") || rest.hasPrefix("* [X] ") {
-                if currentTask == targetIndex {
-                    lines[idx] = String(leading) + "\(rest.prefix(1)) [ ] " + String(rest.dropFirst(6))
-                    return lines.joined(separator: "\n")
-                }
-                currentTask += 1
             }
         }
         return nil
@@ -331,23 +344,29 @@ enum IPadMarkdownBlockParser {
         let indentLevel = leadingSpaces.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) } / 2
         let rest = String(line.dropFirst(leadingSpaces.count))
 
-        if rest.hasPrefix("- [ ] ") || rest.hasPrefix("* [ ] ") {
-            let idx = taskCounter; taskCounter += 1
-            return .listItem(marker: "", text: String(rest.dropFirst(6)), indentLevel: indentLevel, taskChecked: false, taskIndex: idx)
-        }
-        if rest.hasPrefix("- [x] ") || rest.hasPrefix("- [X] ") || rest.hasPrefix("* [x] ") || rest.hasPrefix("* [X] ") {
-            let idx = taskCounter; taskCounter += 1
-            return .listItem(marker: "", text: String(rest.dropFirst(6)), indentLevel: indentLevel, taskChecked: true, taskIndex: idx)
-        }
-        if rest.hasPrefix("- ") || rest.hasPrefix("* ") || rest.hasPrefix("+ ") {
-            return .listItem(marker: "•", text: String(rest.dropFirst(2)), indentLevel: indentLevel, taskChecked: nil, taskIndex: nil)
+        if let marker = rest.first, marker == "-" || marker == "*" || marker == "+" {
+            let afterMarker = rest.dropFirst()
+            if afterMarker == " [ ]" || afterMarker.hasPrefix(" [ ] ") {
+                let idx = taskCounter; taskCounter += 1
+                let body = afterMarker == " [ ]" ? "" : String(afterMarker.dropFirst(5))
+                return .listItem(marker: "", text: body, indentLevel: indentLevel, taskChecked: false, taskIndex: idx)
+            }
+            if afterMarker == " [x]" || afterMarker == " [X]" || afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ") {
+                let idx = taskCounter; taskCounter += 1
+                let body = (afterMarker == " [x]" || afterMarker == " [X]") ? "" : String(afterMarker.dropFirst(5))
+                return .listItem(marker: "", text: body, indentLevel: indentLevel, taskChecked: true, taskIndex: idx)
+            }
+            if let sep = afterMarker.first, sep == " " || sep == "\t" {
+                return .listItem(marker: "•", text: String(afterMarker.dropFirst()), indentLevel: indentLevel, taskChecked: nil, taskIndex: nil)
+            }
         }
 
-        let digits = rest.prefix { $0.isNumber }
-        if !digits.isEmpty {
+        let digits = rest.prefix { $0.isASCII && $0.isNumber }
+        if !digits.isEmpty, digits.count <= 9 {
             let afterDigits = rest.dropFirst(digits.count)
-            if afterDigits.hasPrefix(". ") {
-                return .listItem(marker: "\(digits).", text: String(afterDigits.dropFirst(2)), indentLevel: indentLevel, taskChecked: nil, taskIndex: nil)
+            if let punct = afterDigits.first, punct == "." || punct == ")",
+               let sep = afterDigits.dropFirst().first, sep == " " || sep == "\t" {
+                return .listItem(marker: "\(digits)\(punct)", text: String(afterDigits.dropFirst(2)), indentLevel: indentLevel, taskChecked: nil, taskIndex: nil)
             }
         }
         return nil
@@ -408,84 +427,157 @@ enum IPadCodeSyntaxHighlighter {
         "true", "false", "init", "def", "from", "as", "with", "None", "True",
         "False", "const", "function", "export", "interface", "type", "new", "null",
     ]
+    private static let hashLangs: Set<String> = ["py", "python", "sh", "bash", "zsh", "yaml", "yml", "toml", "ruby"]
+    private static let numberRegex = try? NSRegularExpression(pattern: "\\b\\d+(?:\\.\\d+)?\\b")
+    private static let wordRegex = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]*\\b")
+    private static let stringRegex = try? NSRegularExpression(pattern: "\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'")
+    private static let hashCommentRegex = try? NSRegularExpression(pattern: "#[^\\n]*")
+    private static let slashCommentRegex = try? NSRegularExpression(pattern: "//[^\\n]*")
+    private static let stringColor = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.54, green: 0.82, blue: 0.56, alpha: 1) : UIColor(red: 0.16, green: 0.50, blue: 0.25, alpha: 1) })
+    private static let numberColor = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.88, green: 0.68, blue: 0.42, alpha: 1) : UIColor(red: 0.68, green: 0.38, blue: 0.10, alpha: 1) })
 
-    @MainActor
+    private static func stableCacheKey(theme: IPadActiveTheme, language: String, code: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in code.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return "\(theme.rawValue)|\(language.lowercased())|\(code.utf8.count)|\(String(hash, radix: 16))"
+    }
+
     static func highlight(_ code: String, language: String, theme: IPadActiveTheme) -> AttributedString {
-        let cacheKey = "\(theme.rawValue)|\(language.lowercased())|\(code.hashValue)|\(code.count)"
+        let cacheKey = stableCacheKey(theme: theme, language: language, code: code)
         if let cached = IPadRenderMemoCache.code(for: cacheKey) {
             return cached
         }
-        var result = AttributedString(code)
-        result.foregroundColor = theme.ink
-        guard code.count <= 12_000 else { return result }
-        let stringColor = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.54, green: 0.82, blue: 0.56, alpha: 1) : UIColor(red: 0.16, green: 0.50, blue: 0.25, alpha: 1) })
-        let numberColor = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.88, green: 0.68, blue: 0.42, alpha: 1) : UIColor(red: 0.68, green: 0.38, blue: 0.10, alpha: 1) })
+        guard !code.isEmpty, code.count <= 12_000 else {
+            var plain = AttributedString(code)
+            plain.foregroundColor = theme.ink
+            return plain
+        }
         let ns = code as NSString
         let full = NSRange(location: 0, length: ns.length)
+        var occupied = IndexSet()
+        var spans: [(range: NSRange, color: Color)] = []
 
-        apply("\\b\\d+(?:\\.\\d+)?\\b", in: code, full: full, to: &result, color: numberColor)
-        if let wr = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]*\\b") {
-            for m in wr.matches(in: code, range: full) where keywords.contains(ns.substring(with: m.range)) {
-                if let r = Range(m.range, in: code),
-                   let l = AttributedString.Index(r.lowerBound, within: result),
-                   let u = AttributedString.Index(r.upperBound, within: result) {
-                    result[l..<u].foregroundColor = theme.accent
-                }
+        func claim(_ range: NSRange, color: Color) {
+            guard range.location >= 0, range.length > 0, NSMaxRange(range) <= full.length else { return }
+            let intRange = range.location..<NSMaxRange(range)
+            guard !occupied.intersects(integersIn: intRange) else { return }
+            occupied.insert(integersIn: intRange)
+            spans.append((range: range, color: color))
+        }
+
+        // Highest priority first: comments > strings > keywords > numbers
+        let commentRx = hashLangs.contains(language.lowercased()) ? hashCommentRegex : slashCommentRegex
+        if let commentRx {
+            for m in commentRx.matches(in: code, range: full) {
+                claim(m.range, color: theme.mutedInk)
             }
         }
-        apply("\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'", in: code, full: full, to: &result, color: stringColor)
-        let hashLangs: Set<String> = ["py", "python", "sh", "bash", "zsh", "yaml", "yml", "toml", "ruby"]
-        apply(hashLangs.contains(language.lowercased()) ? "#[^\\n]*" : "//[^\\n]*", in: code, full: full, to: &result, color: theme.mutedInk)
-        IPadRenderMemoCache.storeCode(result, for: cacheKey)
+        if let stringRegex {
+            for m in stringRegex.matches(in: code, range: full) {
+                claim(m.range, color: stringColor)
+            }
+        }
+        if let wordRegex {
+            for m in wordRegex.matches(in: code, range: full) where keywords.contains(ns.substring(with: m.range)) {
+                claim(m.range, color: theme.accent)
+            }
+        }
+        if let numberRegex {
+            for m in numberRegex.matches(in: code, range: full) {
+                claim(m.range, color: numberColor)
+            }
+        }
+
+        let result = buildAttributedString(from: code, ns: ns, spans: spans, plainColor: theme.ink)
+        IPadRenderMemoCache.storeCode(result, for: cacheKey, cost: max(1, code.utf8.count * 4))
         return result
     }
 
-    private static func apply(_ pattern: String, in source: String, full: NSRange, to attributed: inout AttributedString, color: Color) {
-        guard let rx = try? NSRegularExpression(pattern: pattern) else { return }
-        for m in rx.matches(in: source, range: full) {
-            if let r = Range(m.range, in: source),
-               let l = AttributedString.Index(r.lowerBound, within: attributed),
-               let u = AttributedString.Index(r.upperBound, within: attributed) {
-                attributed[l..<u].foregroundColor = color
-            }
+    static func buildAttributedString(
+        from source: String,
+        ns: NSString,
+        spans: [(range: NSRange, color: Color)],
+        plainColor: Color
+    ) -> AttributedString {
+        guard !spans.isEmpty else {
+            var plain = AttributedString(source)
+            plain.foregroundColor = plainColor
+            return plain
         }
+        let sorted = spans.sorted { $0.range.location < $1.range.location }
+        var result = AttributedString()
+        var cursor = 0
+        for span in sorted {
+            if span.range.location > cursor {
+                var plainChunk = AttributedString(ns.substring(with: NSRange(location: cursor, length: span.range.location - cursor)))
+                plainChunk.foregroundColor = plainColor
+                result.append(plainChunk)
+            }
+            var coloredChunk = AttributedString(ns.substring(with: span.range))
+            coloredChunk.foregroundColor = span.color
+            result.append(coloredChunk)
+            cursor = NSMaxRange(span.range)
+        }
+        if cursor < ns.length {
+            var tail = AttributedString(ns.substring(with: NSRange(location: cursor, length: ns.length - cursor)))
+            tail.foregroundColor = plainColor
+            result.append(tail)
+        }
+        return result
     }
 }
 
 
-@MainActor
 enum IPadRenderMemoCache {
-    private static let lock = NSLock()
-    private static var inlineStore: [String: AttributedString] = [:]
-    private static var codeStore: [String: AttributedString] = [:]
+    private final class Box: NSObject {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let inlineCache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 512
+        c.totalCostLimit = 4 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak c] _ in
+            c?.removeAllObjects()
+        }
+        return c
+    }()
+
+    private static let codeCache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 192
+        c.totalCostLimit = 6 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak c] _ in
+            c?.removeAllObjects()
+        }
+        return c
+    }()
 
     static func inline(for key: String) -> AttributedString? {
-        lock.lock()
-        defer { lock.unlock() }
-        return inlineStore[key]
+        inlineCache.object(forKey: key as NSString)?.value
     }
 
     static func storeInline(_ value: AttributedString, for key: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        if inlineStore.count >= 512 {
-            inlineStore.removeAll(keepingCapacity: true)
-        }
-        inlineStore[key] = value
+        inlineCache.setObject(Box(value), forKey: key as NSString, cost: max(1, key.utf8.count * 2))
     }
 
     static func code(for key: String) -> AttributedString? {
-        lock.lock()
-        defer { lock.unlock() }
-        return codeStore[key]
+        codeCache.object(forKey: key as NSString)?.value
     }
 
-    static func storeCode(_ value: AttributedString, for key: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        if codeStore.count >= 256 {
-            codeStore.removeAll(keepingCapacity: true)
-        }
-        codeStore[key] = value
+    static func storeCode(_ value: AttributedString, for key: String, cost: Int = 1024) {
+        codeCache.setObject(Box(value), forKey: key as NSString, cost: cost)
     }
 }

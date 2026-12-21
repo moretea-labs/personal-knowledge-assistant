@@ -124,6 +124,7 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
     }()
     private let lock = NSLock()
     private var keysByPath: [String: Set<NSString>] = [:]
+    private var latestByPath: [String: Box] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
 
     private init() {
@@ -144,6 +145,16 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
         return "\(path)#\(mtimeMs)#\(size)" as NSString
     }
 
+    /// Zero-I/O cache lookup keyed solely by normalized path for SwiftUI `init()`.
+    /// Disk freshness is reconciled asynchronously by `.task(id:)`.
+    func cachedFast(for url: URL) -> LeafspanMarkdownDocumentState? {
+        let path = url.standardizedFileURL.path
+        lock.lock()
+        let box = latestByPath[path]
+        lock.unlock()
+        return box?.state
+    }
+
     func cached(for url: URL) -> LeafspanMarkdownDocumentState? {
         cache.object(forKey: cacheKey(for: url))?.state
     }
@@ -151,10 +162,15 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
     func store(_ state: LeafspanMarkdownDocumentState, for url: URL) {
         let path = url.standardizedFileURL.path
         let key = cacheKey(for: url)
+        let box = Box(state)
         let cost = max(1, state.draft.utf8.count)
-        cache.setObject(Box(state), forKey: key, cost: cost)
+        cache.setObject(box, forKey: key, cost: cost)
         lock.lock()
         keysByPath[path, default: []].insert(key)
+        if latestByPath.count >= 16, latestByPath[path] == nil {
+            latestByPath.removeAll(keepingCapacity: true)
+        }
+        latestByPath[path] = box
         lock.unlock()
     }
 
@@ -162,6 +178,7 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
         let path = url.standardizedFileURL.path
         lock.lock()
         let keys = keysByPath.removeValue(forKey: path) ?? []
+        latestByPath.removeValue(forKey: path)
         lock.unlock()
         for key in keys {
             cache.removeObject(forKey: key)
@@ -172,6 +189,7 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
         cache.removeAllObjects()
         lock.lock()
         keysByPath.removeAll()
+        latestByPath.removeAll()
         lock.unlock()
     }
 }

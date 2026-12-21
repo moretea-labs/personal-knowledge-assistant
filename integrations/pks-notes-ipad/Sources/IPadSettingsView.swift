@@ -20,6 +20,8 @@ struct IPadSettingsView: View {
     @State private var showingThemeImporter = false
     @State private var showingProPaywall = false
     @State private var showingFeatureGuide = false
+    @State private var pendingProPaywallAfterGuide = false
+    @State private var exportedTemplateShare: IPadShareRequest?
     @State private var statusBanner: String?
     @State private var errorMessage: String?
 
@@ -88,12 +90,17 @@ struct IPadSettingsView: View {
                     errorMessage = error.localizedDescription
                 }
             }
-            .sheet(isPresented: $showingFeatureGuide) {
+            .sheet(isPresented: $showingFeatureGuide, onDismiss: {
+                if pendingProPaywallAfterGuide {
+                    pendingProPaywallAfterGuide = false
+                    showingProPaywall = true
+                }
+            }) {
                 IPadFeatureGuideView(
                     onCreateStarterGuide: handleCreateStarterGuideFromFeatureGuide,
                     onShowProPaywall: {
+                        pendingProPaywallAfterGuide = true
                         showingFeatureGuide = false
-                        showingProPaywall = true
                     }
                 )
                 .environmentObject(appearance)
@@ -102,6 +109,9 @@ struct IPadSettingsView: View {
                 IPadProPaywallView()
                     .environmentObject(purchases)
                     .environmentObject(appearance)
+            }
+            .sheet(item: $exportedTemplateShare) { request in
+                IPadActivityView(items: request.items)
             }
             .alert(
                 String(localized: "Theme Error"),
@@ -174,24 +184,24 @@ struct IPadSettingsView: View {
             Button {
                 showingThemeImporter = true
             } label: {
-                Label(String(localized: "Import .leafspan-theme…"), systemImage: "square.and.arrow.down")
+                Label(String(localized: "Import Theme…"), systemImage: "square.and.arrow.down")
             }
             .accessibilityIdentifier("leafspan.settings.importTheme")
 
             Button {
                 do {
                     let starterURL = try appearance.exportStarterThemeTempURL()
-                    platform.share(url: starterURL)
+                    exportedTemplateShare = IPadShareRequest(items: [starterURL])
                 } catch {
                     errorMessage = error.localizedDescription
                 }
             } label: {
-                Label(String(localized: "Export Starter Template…"), systemImage: "square.and.arrow.up")
+                Label(String(localized: "Export Theme Template…"), systemImage: "square.and.arrow.up")
             }
             .accessibilityIdentifier("leafspan.settings.exportStarterTheme")
 
             if appearance.installedCommunityThemes.isEmpty {
-                Text(String(localized: "No imported community themes yet. Themes exported from Leafspan on macOS work directly here."))
+                Text(String(localized: "No imported themes yet. Supports .leafspan-theme files exported from macOS."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -306,7 +316,10 @@ struct IPadSettingsView: View {
 
             Button {
                 dismiss()
-                Task { @MainActor in platform.requestWorkspacePicker() }
+                Task { @MainActor [platform] in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    platform.requestWorkspacePicker()
+                }
             } label: {
                 Label(String(localized: "Switch Workspace…"), systemImage: "folder")
             }

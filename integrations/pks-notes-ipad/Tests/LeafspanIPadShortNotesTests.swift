@@ -326,5 +326,26 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(checkbox.midY, 8 + 10 + 11, accuracy: 0.01)
         XCTAssertEqual(checkbox.width, 15, accuracy: 0.01)
         XCTAssertEqual(checkbox.height, 15, accuracy: 0.01)
+
+        // Baseline + capHeight path locks vertical center directly to rendered glyphs regardless of lineSpacing
+        let baselineDot = IPadLiveMarkdownLayoutManager.bulletDotRect(
+            firstLineRect: CGRect(x: 0, y: 10, width: 200, height: 48),
+            origin: CGPoint(x: 16, y: 8),
+            level: 0,
+            textLineHeight: 20.3,
+            baselineOffsetInLine: 16.2,
+            capHeight: 12.0
+        )
+        XCTAssertEqual(baselineDot.midY, 8 + 10 + 16.2 - 5.4, accuracy: 0.01)
+
+        let baselineCheckbox = IPadLiveMarkdownLayoutManager.taskCheckboxRect(
+            glyphRect: CGRect(x: 8, y: 10, width: 21, height: 48),
+            firstLineRect: CGRect(x: 0, y: 10, width: 320, height: 48),
+            origin: CGPoint(x: 16, y: 8),
+            textLineHeight: 20.3,
+            baselineOffsetInLine: 16.2,
+            capHeight: 12.0
+        )
+        XCTAssertEqual(baselineCheckbox.midY, 8 + 10 + 16.2 - 5.4, accuracy: 0.01)
     }
 }

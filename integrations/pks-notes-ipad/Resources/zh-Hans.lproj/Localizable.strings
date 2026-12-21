@@ -154,6 +154,8 @@
 "Jump to note, PDF, or mind map…" = "搜索并跳转到笔记、PDF 或思维导图…";
 "Split" = "分屏";
 "Split / Read" = "分屏 / 阅读";
+"Split View" = "分栏视图";
+"Exit Split View" = "退出分栏视图";
 "All" = "全部";
 "Document Info" = "文档信息";
 "Size" = "大小";
@@ -449,9 +451,9 @@
 "All Settings…" = "全部设置…";
 "Settings" = "设置";
 "Settings…" = "设置…";
-"Import .leafspan-theme…" = "导入 .leafspan-theme 主题…";
-"Export Starter Template…" = "导出主题模板…";
-"No imported community themes yet. Themes exported from Leafspan on macOS work directly here." = "暂未导入社区主题。在 macOS 版 Leafspan 导出的主题可直接在此导入使用。";
+"Import Theme…" = "导入主题…";
+"Export Theme Template…" = "导出主题模板…";
+"No imported themes yet. Supports .leafspan-theme files exported from macOS." = "暂无已导入的主题，支持直接导入 macOS 版导出的 .leafspan-theme 文件。";
 "Apply" = "应用";
 "Applied theme" = "已应用主题";
 "Removed theme" = "已删除主题";

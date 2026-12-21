@@ -48,6 +48,7 @@ struct MarkdownFilePreview: View {
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
     @State private var isCitationDropTargeted = false
+    @State private var returnToLivePreviewOnSplitExit = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
@@ -73,7 +74,7 @@ struct MarkdownFilePreview: View {
         self.onPresentationModeChange = onPresentationModeChange
         self.isActive = isActive
         self.onActivate = onActivate
-        if let cached = IPadMarkdownMemoryCache.shared.cached(for: url) {
+        if let cached = IPadMarkdownMemoryCache.shared.cachedFast(for: url) {
             _document = State(initialValue: cached)
             _loadedURL = State(initialValue: url)
         } else {
@@ -155,7 +156,9 @@ struct MarkdownFilePreview: View {
             do {
                 let targetURL = url
                 let loaded = try await Task.detached(priority: .userInitiated) {
-                    try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
+                    try LeafspanPerfSignpost.measure(.markdownLoad, label: "IPadMarkdownLoad") {
+                        try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
+                    }.value
                 }.value
                 guard !Task.isCancelled else { return }
                 IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
@@ -321,7 +324,7 @@ struct MarkdownFilePreview: View {
                 }
             }
         }
-        .task(id: document.draft) {
+        .task(id: "\(url.standardizedFileURL.path)#\(document.revision)#\(document.draft.utf8.count)") {
             let source = document.draft
             if source.count <= 4_000 {
                 cachedHeadings = LeafspanMarkdownParser.headings(in: source)
@@ -339,9 +342,9 @@ struct MarkdownFilePreview: View {
             scheduleAutosave()
         }
         .onChange(of: editorEngineModeRaw) { _, _ in
-            if isLivePreviewEngine && mode != .mindMap && mode != .edit {
-                setMode(.edit)
-            }
+            guard isLivePreviewEngine else { return }
+            returnToLivePreviewOnSplitExit = false
+            if mode != .mindMap && mode != .edit { setMode(.edit) }
         }
         .modifier(
             IPadMarkdownV14SheetsModifier(
@@ -703,7 +706,9 @@ struct MarkdownFilePreview: View {
         commandTarget.toggleMindMap = toggleMindMapMode
         return IPadDocumentCommandActions(
             target: commandTarget,
-            canSave: document.isDirty && !loadFailed
+            canSave: document.isDirty && !loadFailed,
+            isSplitActive: mode == .split,
+            isLivePreview: isLivePreviewEngine
         )
     }
 
@@ -713,10 +718,9 @@ struct MarkdownFilePreview: View {
 
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
+        if newMode != .split { returnToLivePreviewOnSplitExit = false }
         let resolved: IPadMarkdownMode = (isLivePreviewEngine && newMode != .mindMap) ? .edit : newMode
-        if resolved != .edit && resolved != .split {
-            dismissKeyboard()
-        }
+        if resolved != .edit && resolved != .split { dismissKeyboard() }
         onActivate?()
         expandedRichBlock = nil
         mode = resolved
@@ -732,8 +736,19 @@ struct MarkdownFilePreview: View {
     }
 
     private func toggleSplitMode() {
-        guard !isLivePreviewEngine else { return }
-        setMode(mode == .split ? .read : .split)
+        guard !loadFailed else { return }
+        if isLivePreviewEngine {
+            returnToLivePreviewOnSplitExit = true
+            editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.classicSource.rawValue
+            setMode(.split)
+        } else if mode == .split && returnToLivePreviewOnSplitExit {
+            returnToLivePreviewOnSplitExit = false
+            editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
+            setMode(.edit)
+        } else {
+            returnToLivePreviewOnSplitExit = false
+            setMode(mode == .split ? .read : .split)
+        }
     }
 
     private func toggleMindMapMode() {

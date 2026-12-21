@@ -154,6 +154,8 @@
 "Jump to note, PDF, or mind map…" = "Jump to note, PDF, or mind map…";
 "Split" = "Split";
 "Split / Read" = "Split / Read";
+"Split View" = "Split View";
+"Exit Split View" = "Exit Split View";
 "All" = "All";
 "Document Info" = "Document Info";
 "Size" = "Size";
@@ -449,9 +451,9 @@
 "All Settings…" = "All Settings…";
 "Settings" = "Settings";
 "Settings…" = "Settings…";
-"Import .leafspan-theme…" = "Import .leafspan-theme…";
-"Export Starter Template…" = "Export Starter Template…";
-"No imported community themes yet. Themes exported from Leafspan on macOS work directly here." = "No imported community themes yet. Themes exported from Leafspan on macOS work directly here.";
+"Import Theme…" = "Import Theme…";
+"Export Theme Template…" = "Export Theme Template…";
+"No imported themes yet. Supports .leafspan-theme files exported from macOS." = "No imported themes yet. Supports .leafspan-theme files exported from macOS.";
 "Apply" = "Apply";
 "Applied theme" = "Applied theme";
 "Removed theme" = "Removed theme";

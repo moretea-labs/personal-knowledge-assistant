@@ -640,17 +640,64 @@ private struct IPadLiveWebRichBlockCard: View {
 
     @StateObject private var controller = IPadRichWebBlockController()
     @State private var renderedHeight: CGFloat = 100
+    @State private var readyRenderKey = ""
 
     var body: some View {
-        IPadRichWebBlockView(
+        let key = IPadRichBlockCache.renderKey(
             kind: kind,
             source: source,
             palette: palette,
-            interactionMode: .embedded,
-            renderedHeight: $renderedHeight,
-            controller: controller
+            interactionMode: .embedded
         )
-        .frame(height: max(minHeight, renderedHeight))
+        let resolvedHeight = IPadRichBlockCache.height(for: key) ?? renderedHeight
+        ZStack {
+            if readyRenderKey != key, let snapshot = IPadRichBlockCache.snapshot(for: key) {
+                Image(uiImage: snapshot)
+                    .resizable()
+                    .scaledToFit()
+                    .allowsHitTesting(false)
+            }
+            IPadRichWebBlockView(
+                kind: kind,
+                source: source,
+                palette: palette,
+                interactionMode: .embedded,
+                renderedHeight: $renderedHeight,
+                controller: controller,
+                onRenderReady: {
+                    if readyRenderKey != key {
+                        readyRenderKey = key
+                    }
+                }
+            )
+            .opacity(readyRenderKey == key || IPadRichBlockCache.snapshot(for: key) == nil ? 1 : 0)
+        }
+        .frame(height: max(minHeight, resolvedHeight))
+    }
+}
+
+private enum IPadLiveImageThumbnailCache {
+    static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 32
+        c.totalCostLimit = 32 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak c] _ in
+            c?.removeAllObjects()
+        }
+        return c
+    }()
+
+    static func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    static func store(_ image: UIImage, for key: String) {
+        let cost = max(1, Int(image.size.width * image.scale * image.size.height * image.scale * 4))
+        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 }
 
@@ -724,11 +771,21 @@ private struct IPadLiveImageThumbnailView: View {
                     }
                 }
                 guard let fileURL = candidateURL else { return nil }
-                if let vals = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
-                   vals.ubiquitousItemDownloadingStatus == .notDownloaded {
+                let attrs = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .contentModificationDateKey, .fileSizeKey])
+                if attrs?.ubiquitousItemDownloadingStatus == .notDownloaded {
                     return nil
                 }
-                return UIImage(contentsOfFile: fileURL.path)
+                let mtimeMs = Int64(((attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+                let size = attrs?.fileSize ?? 0
+                let thumbKey = "\(fileURL.path)#\(mtimeMs)#\(size)"
+                if let cached = IPadLiveImageThumbnailCache.image(for: thumbKey) {
+                    return cached
+                }
+                guard let downsampled = IPadCoordinatedFileReader.loadDownsampledImage(from: fileURL, maxPixelSize: 1600) else {
+                    return nil
+                }
+                IPadLiveImageThumbnailCache.store(downsampled, for: thumbKey)
+                return downsampled
             }.value
             guard !Task.isCancelled else { return }
             localImage = decodedImage

@@ -19,6 +19,7 @@ struct IPadRichBlockSurface: View {
     @StateObject private var controller = IPadRichWebBlockController()
     @State private var renderedHeight: CGFloat = 110
     @State private var showingSource = false
+    @State private var readyRenderKey = ""
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -26,20 +27,41 @@ struct IPadRichBlockSurface: View {
                 if showingSource {
                     sourceView
                 } else {
-                    IPadRichWebBlockView(
+                    let key = IPadRichBlockCache.renderKey(
                         kind: block.kind,
                         source: block.source,
                         palette: palette,
-                        interactionMode: .embedded,
-                        renderedHeight: $renderedHeight,
-                        controller: controller
+                        interactionMode: .embedded
                     )
+                    let resolvedHeight = IPadRichBlockCache.height(for: key) ?? renderedHeight
+                    ZStack {
+                        if readyRenderKey != key, let snapshot = IPadRichBlockCache.snapshot(for: key) {
+                            Image(uiImage: snapshot)
+                                .resizable()
+                                .scaledToFit()
+                                .allowsHitTesting(false)
+                        }
+                        IPadRichWebBlockView(
+                            kind: block.kind,
+                            source: block.source,
+                            palette: palette,
+                            interactionMode: .embedded,
+                            renderedHeight: $renderedHeight,
+                            controller: controller,
+                            onRenderReady: {
+                                if readyRenderKey != key {
+                                    readyRenderKey = key
+                                }
+                            }
+                        )
+                        .opacity(readyRenderKey == key || IPadRichBlockCache.snapshot(for: key) == nil ? 1 : 0)
+                    }
                     .frame(
                         minHeight: block.kind == .math ? 56 : 110,
-                        idealHeight: renderedHeight,
+                        idealHeight: resolvedHeight,
                         maxHeight: max(
                             block.kind == .math ? 56 : 110,
-                            renderedHeight
+                            resolvedHeight
                         )
                     )
                     .padding(.top, 18)
@@ -721,6 +743,30 @@ final class IPadRichAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "leafspan-rich"
     static let host = "local"
 
+    private static let assetDataCache: NSCache<NSString, NSData> = {
+        let c = NSCache<NSString, NSData>()
+        c.countLimit = 64
+        c.totalCostLimit = 12 * 1024 * 1024
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak c] _ in
+            c?.removeAllObjects()
+        }
+        return c
+    }()
+
+    private static func cachedAssetData(at fileURL: URL) -> Data? {
+        let key = fileURL.path as NSString
+        if let cached = assetDataCache.object(forKey: key) {
+            return cached as Data
+        }
+        guard let loaded = try? Data(contentsOf: fileURL) else { return nil }
+        assetDataCache.setObject(loaded as NSData, forKey: key, cost: loaded.count)
+        return loaded
+    }
+
     private let lock = NSLock()
     private var currentHTML: Data = Data()
     private var assetsDirectory: URL?
@@ -783,7 +829,7 @@ final class IPadRichAssetSchemeHandler: NSObject, WKURLSchemeHandler {
 
         guard let assetsDir,
               let fileURL = Self.resolveAssetURL(for: path, in: assetsDir),
-              let data = try? Data(contentsOf: fileURL) else {
+              let data = Self.cachedAssetData(at: fileURL) else {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
