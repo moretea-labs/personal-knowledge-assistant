@@ -67,12 +67,35 @@ struct IPadMarkdownBlock: Identifiable {
 }
 
 enum IPadMarkdownBlockParser {
+    private struct CodeFence {
+        let marker: Character
+        let length: Int
+        let info: String
+    }
+
     static func parse(_ source: String, baseID: String) -> [IPadMarkdownBlock] {
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var blocks: [IPadMarkdownBlock] = []
-        var index = 0
         var headingCounter = 0
         var taskCounter = 0
+        return parse(
+            source,
+            baseID: baseID,
+            headingCounter: &headingCounter,
+            taskCounter: &taskCounter
+        )
+    }
+
+    static func parse(
+        _ source: String,
+        baseID: String,
+        headingCounter: inout Int,
+        taskCounter: inout Int
+    ) -> [IPadMarkdownBlock] {
+        let lines = source.utf8.split(separator: 0x0A, omittingEmptySubsequences: false).map {
+            let line = String(decoding: $0, as: UTF8.self)
+            return line.hasSuffix("\r") ? String(line.dropLast()) : line
+        }
+        var blocks: [IPadMarkdownBlock] = []
+        var index = 0
 
         while index < lines.count {
             let line = lines[index]
@@ -109,8 +132,14 @@ enum IPadMarkdownBlockParser {
         headingCounter: inout Int,
         taskCounter: inout Int
     ) -> IPadMarkdownBlock? {
-        if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-            return consumeCodeBlock(lines: lines, index: &index, trimmed: trimmed, baseID: baseID, blockIndex: blockIndex)
+        if let openingFence = openingCodeFence(in: line) {
+            return consumeCodeBlock(
+                lines: lines,
+                index: &index,
+                openingFence: openingFence,
+                baseID: baseID,
+                blockIndex: blockIndex
+            )
         }
         if let embed = parseLeafnoteEmbed(trimmed) {
             index += 1
@@ -120,7 +149,7 @@ enum IPadMarkdownBlockParser {
             index += 1
             return IPadMarkdownBlock(id: "\(baseID)-hr-\(blockIndex)", kind: .thematicBreak)
         }
-        if let heading = LeafspanMarkdownParser.heading(in: trimmed) {
+        if let heading = LeafspanMarkdownParser.heading(in: line) {
             let block = IPadMarkdownBlock(
                 id: "\(baseID)-h-\(blockIndex)",
                 kind: .heading(level: heading.level, text: heading.title, headingIndex: headingCounter)
@@ -145,17 +174,15 @@ enum IPadMarkdownBlockParser {
     private static func consumeCodeBlock(
         lines: [String],
         index: inout Int,
-        trimmed: String,
+        openingFence: CodeFence,
         baseID: String,
         blockIndex: Int
     ) -> IPadMarkdownBlock {
-        let fence = String(trimmed.prefix(3))
-        let language = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
         var codeLines: [String] = []
         index += 1
         while index < lines.count {
             let candidate = lines[index]
-            if candidate.trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
+            if isClosingCodeFence(candidate, matching: openingFence) {
                 index += 1
                 break
             }
@@ -164,8 +191,44 @@ enum IPadMarkdownBlockParser {
         }
         return IPadMarkdownBlock(
             id: "\(baseID)-code-\(blockIndex)",
-            kind: .codeBlock(language: language, code: codeLines.joined(separator: "\n"))
+            kind: .codeBlock(language: openingFence.info, code: codeLines.joined(separator: "\n"))
         )
+    }
+
+    private static func openingCodeFence(in line: String) -> CodeFence? {
+        var leadingSpaces = 0
+        for ch in line {
+            if ch == " " {
+                leadingSpaces += 1
+                if leadingSpaces > 3 { return nil }
+            } else {
+                break
+            }
+        }
+        let rest = line.dropFirst(leadingSpaces)
+        guard let marker = rest.first, marker == "`" || marker == "~" else { return nil }
+        let length = rest.prefix { $0 == marker }.count
+        guard length >= 3 else { return nil }
+        let info = String(rest.dropFirst(length)).trimmingCharacters(in: .whitespaces)
+        if marker == "`" && info.contains("`") { return nil }
+        return CodeFence(marker: marker, length: length, info: info)
+    }
+
+    private static func isClosingCodeFence(_ line: String, matching fence: CodeFence) -> Bool {
+        var leadingSpaces = 0
+        for ch in line {
+            if ch == " " {
+                leadingSpaces += 1
+                if leadingSpaces > 3 { return false }
+            } else {
+                break
+            }
+        }
+        let rest = line.dropFirst(leadingSpaces)
+        guard rest.first == fence.marker else { return false }
+        let count = rest.prefix { $0 == fence.marker }.count
+        guard count >= fence.length else { return false }
+        return rest.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     private static func consumeBlockquoteOrCallout(
@@ -239,13 +302,13 @@ enum IPadMarkdownBlockParser {
     }
 
     private static func isParagraphBoundary(line: String, trimmed: String) -> Bool {
-        if trimmed.isEmpty || trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") || trimmed.hasPrefix(">") {
+        if trimmed.isEmpty || openingCodeFence(in: line) != nil || trimmed.hasPrefix(">") {
             return true
         }
         if trimmed == "---" || trimmed == "***" {
             return true
         }
-        return LeafspanMarkdownParser.heading(in: trimmed) != nil
+        return LeafspanMarkdownParser.heading(in: line) != nil
             || parseLeafnoteEmbed(trimmed) != nil
             || isListLine(line)
     }
@@ -302,21 +365,34 @@ enum IPadMarkdownBlockParser {
     }
 
     static func toggleTaskOccurrence(_ targetIndex: Int, in markdown: String) -> String? {
-        var lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var inFence = false
+        guard targetIndex >= 0 else { return nil }
+        var lines = markdown.utf8.split(separator: 0x0A, omittingEmptySubsequences: false).map {
+            String(decoding: $0, as: UTF8.self)
+        }
+        var activeFence: CodeFence?
         var currentTask = 0
         for idx in lines.indices {
-            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { inFence.toggle(); continue }
-            guard !inFence else { continue }
-            let leading = lines[idx].prefix { $0 == " " || $0 == "\t" }
-            let rest = String(lines[idx].dropFirst(leading.count))
+            let hasCR = lines[idx].hasSuffix("\r")
+            let line = hasCR ? String(lines[idx].dropLast()) : lines[idx]
+            if let fence = activeFence {
+                if isClosingCodeFence(line, matching: fence) {
+                    activeFence = nil
+                }
+                continue
+            }
+            if let opening = openingCodeFence(in: line) {
+                activeFence = opening
+                continue
+            }
+            let leading = line.prefix { $0 == " " || $0 == "\t" }
+            let rest = String(line.dropFirst(leading.count))
             if let marker = rest.first, marker == "-" || marker == "*" || marker == "+" {
                 let afterMarker = rest.dropFirst()
                 if afterMarker == " [ ]" || afterMarker.hasPrefix(" [ ] ") {
                     if currentTask == targetIndex {
-                        let tail = afterMarker == " [ ]" ? "" : String(afterMarker.dropFirst(5))
-                        lines[idx] = String(leading) + "\(marker) [x]" + (tail.isEmpty && afterMarker == " [ ]" ? "" : " " + tail)
+                        let isExact = afterMarker == " [ ]"
+                        let tail = isExact ? "" : String(afterMarker.dropFirst(5))
+                        lines[idx] = String(leading) + "\(marker) [x]" + (isExact ? "" : " " + tail) + (hasCR ? "\r" : "")
                         return lines.joined(separator: "\n")
                     }
                     currentTask += 1
@@ -324,7 +400,7 @@ enum IPadMarkdownBlockParser {
                     if currentTask == targetIndex {
                         let isExact = afterMarker == " [x]" || afterMarker == " [X]"
                         let tail = isExact ? "" : String(afterMarker.dropFirst(5))
-                        lines[idx] = String(leading) + "\(marker) [ ]" + (isExact ? "" : " " + tail)
+                        lines[idx] = String(leading) + "\(marker) [ ]" + (isExact ? "" : " " + tail) + (hasCR ? "\r" : "")
                         return lines.joined(separator: "\n")
                     }
                     currentTask += 1

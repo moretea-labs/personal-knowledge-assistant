@@ -422,4 +422,111 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(compact.richBlocks, initialBlocks)
         XCTAssertEqual(compact.segments, initialSegments)
     }
+
+    func testEditorialReaderPreservesSequentialHeadingAndTaskIndicesAcrossRichBlocks() throws {
+        let markdown = """
+        # Overview
+
+        - [ ] First task before math
+
+        $$
+        E = mc^2
+        $$
+
+        ## After Math Heading
+
+        - [ ] Second task after math
+
+        ```mermaid
+        flowchart LR
+            A --> B
+        ```
+
+        ### Final Section
+
+        - [x] Third task after mermaid
+        """
+
+        let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
+        let headingIndices: [Int] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .heading(_, _, let headingIndex) = block.kind else {
+                return nil
+            }
+            return headingIndex
+        }
+        let expectedHeadings = LeafspanMarkdownParser.headings(in: markdown)
+        XCTAssertEqual(headingIndices, expectedHeadings.map(\.id))
+        XCTAssertEqual(headingIndices, [0, 1, 2])
+
+        let taskIndices: [Int] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .listItem(_, _, _, let checked, let taskIndex) = block.kind,
+                  checked != nil,
+                  let taskIndex else {
+                return nil
+            }
+            return taskIndex
+        }
+        XCTAssertEqual(taskIndices, [0, 1, 2])
+
+        let toggledSecond = try XCTUnwrap(IPadMarkdownBlockParser.toggleTaskOccurrence(1, in: markdown))
+        XCTAssertTrue(toggledSecond.contains("- [ ] First task before math"))
+        XCTAssertTrue(toggledSecond.contains("- [x] Second task after math"))
+        XCTAssertTrue(toggledSecond.contains("- [x] Third task after mermaid"))
+
+        let toggledThird = try XCTUnwrap(IPadMarkdownBlockParser.toggleTaskOccurrence(2, in: toggledSecond))
+        XCTAssertTrue(toggledThird.contains("- [ ] Third task after mermaid"))
+    }
+
+    func testEditorialReaderAndTaskToggleRespectCommonMarkFencesAndCRLF() throws {
+        let markdown = [
+            "# Real Heading",
+            "",
+            "````markdown",
+            "```",
+            "# Fake Heading Inside 4-Backtick Fence",
+            "- [ ] Fake task inside 4-backtick fence",
+            "````",
+            "",
+            "~~~~",
+            "```",
+            "- [ ] Fake task inside tilde fence",
+            "~~~~",
+            "",
+            "## Second Real Heading",
+            "",
+            "- [ ] Real task 0",
+            "- [x] Real task 1",
+        ].joined(separator: "\r\n")
+
+        let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
+        let headings: [(title: String, index: Int)] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .heading(_, let title, let headingIndex) = block.kind else {
+                return nil
+            }
+            return (title, headingIndex)
+        }
+        XCTAssertEqual(headings.map(\.title), ["Real Heading", "Second Real Heading"])
+        XCTAssertEqual(headings.map(\.index), [0, 1])
+        XCTAssertEqual(headings.map(\.index), LeafspanMarkdownParser.headings(in: markdown).map(\.id))
+
+        let taskIndices: [Int] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .listItem(_, _, _, let checked, let taskIndex) = block.kind,
+                  checked != nil,
+                  let taskIndex else {
+                return nil
+            }
+            return taskIndex
+        }
+        XCTAssertEqual(taskIndices, [0, 1])
+
+        let toggled = try XCTUnwrap(IPadMarkdownBlockParser.toggleTaskOccurrence(0, in: markdown))
+        XCTAssertTrue(toggled.contains("- [ ] Fake task inside 4-backtick fence\r\n"))
+        XCTAssertTrue(toggled.contains("- [ ] Fake task inside tilde fence\r\n"))
+        XCTAssertTrue(toggled.contains("- [x] Real task 0\r\n"))
+        XCTAssertTrue(toggled.contains("- [x] Real task 1"))
+    }
 }

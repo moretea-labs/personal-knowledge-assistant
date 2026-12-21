@@ -17,7 +17,7 @@ struct IPadEditorialMarkdownReader: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    private struct PreparedContent {
+    struct PreparedContent {
         enum FlatItem: Identifiable {
             case block(IPadMarkdownBlock)
             case rich(LeafspanMarkdownRichBlock)
@@ -41,10 +41,17 @@ struct IPadEditorialMarkdownReader: View {
                 let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
                 var items: [FlatItem] = []
                 items.reserveCapacity(max(16, segments.count * 4))
+                var headingCounter = 0
+                var taskCounter = 0
                 for segment in segments {
                     switch segment {
                     case .markdown(let segmentID, let source):
-                        let parsed = IPadMarkdownBlockParser.parse(source, baseID: String(segmentID))
+                        let parsed = IPadMarkdownBlockParser.parse(
+                            source,
+                            baseID: String(segmentID),
+                            headingCounter: &headingCounter,
+                            taskCounter: &taskCounter
+                        )
                         for block in parsed {
                             items.append(.block(block))
                         }
@@ -198,14 +205,30 @@ struct IPadEditorialMarkdownReader: View {
                 Self.preparedCache.setObject(PreparedBox(built), forKey: key, cost: max(1, snapshot.utf8.count * 4))
                 prepared = built
             }
-            .onChange(of: scrollToHeadingID?.wrappedValue) { _, targetID in
-                guard let targetID else { return }
-                withAnimation(.easeInOut(duration: 0.28)) {
-                    scrollProxy.scrollTo("heading-anchor-\(targetID)", anchor: .top)
+            .onAppear {
+                Task { @MainActor in
+                    await Task.yield()
+                    applyPendingHeadingScroll(using: scrollProxy)
                 }
-                scrollToHeadingID?.wrappedValue = nil
+            }
+            .onChange(of: scrollToHeadingID?.wrappedValue) { _, _ in
+                applyPendingHeadingScroll(using: scrollProxy)
+            }
+            .onChange(of: prepared?.source) { _, _ in
+                applyPendingHeadingScroll(using: scrollProxy)
             }
         }
+    }
+
+    private func applyPendingHeadingScroll(using scrollProxy: ScrollViewProxy) {
+        guard let targetID = scrollToHeadingID?.wrappedValue,
+              activePrepared != nil else {
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.28)) {
+            scrollProxy.scrollTo("heading-anchor-\(targetID)", anchor: .top)
+        }
+        scrollToHeadingID?.wrappedValue = nil
     }
 
     private var readingMetaHeader: some View {
