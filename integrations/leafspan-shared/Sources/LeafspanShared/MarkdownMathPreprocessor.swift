@@ -13,50 +13,41 @@ public enum LeafspanMarkdownMathPreprocessor {
     public static func transformForPreview(_ markdown: String) -> String {
         guard markdown.contains("$") else { return markdown }
 
-        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(markdown)
         var output: [String] = []
         output.reserveCapacity(lines.count)
-        var inCodeFence = false
-        var fenceChar: Character = "`"
-        var fenceLen = 0
-        var lastMathFenceLine: Int? = nil
+        var activeFence: LeafspanPreviewCodeFence?
+        var lastMathFenceLine: Int?
         var didScanMathFence = false
         var i = 0
 
         while i < lines.count {
             let line = lines[i]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            // Track fenced code blocks (``` or ~~~)
-            if let first = trimmed.first, (first == "`" || first == "~") {
-                let count = trimmed.prefix(while: { $0 == first }).count
-                if count >= 3 {
-                    if !inCodeFence {
-                        inCodeFence = true
-                        fenceChar = first
-                        fenceLen = count
-                        output.append(line)
-                        i += 1
-                        continue
-                    } else if first == fenceChar && count >= fenceLen && trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces).isEmpty {
-                        inCodeFence = false
-                        output.append(line)
-                        i += 1
-                        continue
+            if let fence = LeafspanPreviewCodeFence.parse(line) {
+                if let currentFence = activeFence {
+                    if currentFence.isClosed(by: line) {
+                        activeFence = nil
                     }
+                } else {
+                    activeFence = fence
                 }
-            }
-
-            if inCodeFence {
                 output.append(line)
                 i += 1
                 continue
             }
 
-            // Single-line display math: $$ ... $$
+            if activeFence != nil {
+                output.append(line)
+                i += 1
+                continue
+            }
+
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            // Single-line display math: $$ ... $$ (excluding multi-inline `$$a$$ + $$b$$`)
             if trimmed.hasPrefix("$$") && trimmed.hasSuffix("$$") && trimmed.count > 4 {
                 let inner = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
-                if !inner.isEmpty {
+                if !inner.isEmpty && !inner.contains("$$") {
                     output.append("```leafspan-math")
                     output.append(inner)
                     output.append("```")
@@ -72,32 +63,23 @@ public enum LeafspanMarkdownMathPreprocessor {
             if trimmed == "$$" {
                 if !didScanMathFence {
                     didScanMathFence = true
-                    for k in stride(from: lines.count - 1, through: i + 1, by: -1) {
-                        if lines[k].trimmingCharacters(in: .whitespaces) == "$$" {
-                            lastMathFenceLine = k
-                            break
-                        }
-                    }
+                    lastMathFenceLine = findNonFenceMathDelimiterLine(
+                        in: lines,
+                        range: (i + 1)..<lines.count,
+                        findLast: true
+                    )
                 }
-                if let last = lastMathFenceLine, i < last {
-                    var j = i + 1
-                    var mathLines: [String] = []
-                    var foundClose = false
-                    while j <= last {
-                        if lines[j].trimmingCharacters(in: .whitespaces) == "$$" {
-                            foundClose = true
-                            break
-                        }
-                        mathLines.append(lines[j])
-                        j += 1
-                    }
-                    if foundClose {
-                        output.append("```leafspan-math")
-                        output.append(contentsOf: mathLines)
-                        output.append("```")
-                        i = j + 1
-                        continue
-                    }
+                if let last = lastMathFenceLine, i < last,
+                   let closeIndex = findNonFenceMathDelimiterLine(
+                       in: lines,
+                       range: (i + 1)..<(last + 1),
+                       findLast: false
+                   ) {
+                    output.append("```leafspan-math")
+                    output.append(contentsOf: lines[(i + 1)..<closeIndex])
+                    output.append("```")
+                    i = closeIndex + 1
+                    continue
                 }
             }
 
@@ -107,6 +89,29 @@ public enum LeafspanMarkdownMathPreprocessor {
         }
 
         return output.joined(separator: "\n")
+    }
+
+    private static func findNonFenceMathDelimiterLine(
+        in lines: [String],
+        range: Range<Int>,
+        findLast: Bool
+    ) -> Int? {
+        guard !range.isEmpty else { return nil }
+        var fence: LeafspanPreviewCodeFence?
+        var match: Int?
+        for idx in range {
+            if let parsed = LeafspanPreviewCodeFence.parse(lines[idx]) {
+                if let active = fence {
+                    if active.isClosed(by: lines[idx]) { fence = nil }
+                } else {
+                    fence = parsed
+                }
+            } else if fence == nil, lines[idx].trimmingCharacters(in: .whitespaces) == "$$" {
+                if !findLast { return idx }
+                match = idx
+            }
+        }
+        return match
     }
 
     public static func transformInlineMath(in line: String) -> String {

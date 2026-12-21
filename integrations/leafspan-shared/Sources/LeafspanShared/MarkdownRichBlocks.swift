@@ -24,12 +24,52 @@ public enum LeafspanMarkdownRenderSegment: Equatable, Sendable, Identifiable {
     }
 }
 
+public struct LeafspanPreviewCodeFence: Sendable {
+    public let marker: Character
+    public let length: Int
+    public let language: String
+    public let infoIsEmpty: Bool
+
+    public static func splitLFStrippingCR(_ text: String) -> [String] {
+        text.utf8.split(separator: 0x0A, omittingEmptySubsequences: false).map { slice in
+            let trimmed = slice.last == 0x0D ? slice.dropLast() : slice[...]
+            return String(decoding: trimmed, as: UTF8.self)
+        }
+    }
+
+    public static func parse(_ line: String) -> LeafspanPreviewCodeFence? {
+        var leadingSpaces = 0
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx] == " " {
+            leadingSpaces += 1
+            idx = line.index(after: idx)
+        }
+        guard leadingSpaces <= 3 else { return nil }
+        let trimmed = line[idx...]
+        guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
+        let length = trimmed.prefix { $0 == marker }.count
+        guard length >= 3 else { return nil }
+        let rest = trimmed.dropFirst(length).trimmingCharacters(in: .whitespaces)
+        // CommonMark §4.5: backtick code-fence info strings cannot contain backticks.
+        if marker == "`", rest.contains("`") { return nil }
+        let language = rest.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+        return LeafspanPreviewCodeFence(
+            marker: marker,
+            length: length,
+            language: language,
+            infoIsEmpty: rest.isEmpty
+        )
+    }
+
+    public func isClosed(by line: String) -> Bool {
+        guard let candidate = Self.parse(line) else { return false }
+        return candidate.marker == marker && candidate.length >= length && candidate.infoIsEmpty
+    }
+}
+
 public enum LeafspanMarkdownRichBlockParser {
     public static func segments(in markdown: String) -> [LeafspanMarkdownRenderSegment] {
-        let lines = markdown.split(
-            separator: "\n",
-            omittingEmptySubsequences: false
-        ).map(String.init)
+        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(markdown)
 
         var segments: [LeafspanMarkdownRenderSegment] = []
         var markdownBuffer: [String] = []
@@ -48,87 +88,44 @@ public enum LeafspanMarkdownRichBlockParser {
 
         while index < lines.count {
             let line = lines[index]
-            guard let fence = openingFence(in: line),
-                  let kind = LeafspanRichBlockKind.detect(
-                    language: fence.language
-                  ) else {
+            guard let fence = LeafspanPreviewCodeFence.parse(line) else {
                 markdownBuffer.append(line)
                 index += 1
                 continue
             }
 
-            var body: [String] = []
-            var cursor = index + 1
-            var foundClose = false
-
-            while cursor < lines.count {
-                if isClosingFence(lines[cursor], matching: fence) {
-                    foundClose = true
-                    break
-                }
-                body.append(lines[cursor])
-                cursor += 1
-            }
-
-            guard foundClose else {
-                markdownBuffer.append(line)
-                index += 1
+            let closingIndex = findClosingFenceIndex(in: lines, startingAt: index + 1, matching: fence)
+            guard let kind = LeafspanRichBlockKind.detect(language: fence.language),
+                  let closingIndex else {
+                let endIndex = closingIndex ?? (lines.count - 1)
+                markdownBuffer.append(contentsOf: lines[index...endIndex])
+                index = endIndex + 1
                 continue
             }
 
             flushMarkdown()
-            segments.append(
-                .rich(
-                    .init(
-                        id: nextID,
-                        kind: kind,
-                        source: body.joined(separator: "\n")
-                    )
-                )
-            )
+            let body = lines[(index + 1)..<closingIndex].joined(separator: "\n")
+            segments.append(.rich(.init(id: nextID, kind: kind, source: body)))
             nextID += 1
-            index = cursor + 1
+            index = closingIndex + 1
         }
 
         flushMarkdown()
         return segments
     }
 
-    private struct Fence {
-        let marker: Character
-        let length: Int
-        let language: String
-    }
-
-    private static func openingFence(in line: String) -> Fence? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard let marker = trimmed.first,
-              marker.asciiValue == 96 || marker == "~" else {
-            return nil
+    private static func findClosingFenceIndex(
+        in lines: [String],
+        startingAt start: Int,
+        matching fence: LeafspanPreviewCodeFence
+    ) -> Int? {
+        var cursor = start
+        while cursor < lines.count {
+            if fence.isClosed(by: lines[cursor]) {
+                return cursor
+            }
+            cursor += 1
         }
-        let length = trimmed.prefix { $0 == marker }.count
-        guard length >= 3 else { return nil }
-        let language = trimmed
-            .dropFirst(length)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return .init(
-            marker: marker,
-            length: length,
-            language: language
-        )
-    }
-
-    private static func isClosingFence(
-        _ line: String,
-        matching fence: Fence
-    ) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.first == fence.marker else { return false }
-        let count = trimmed.prefix { $0 == fence.marker }.count
-        guard count >= fence.length else { return false }
-        return trimmed
-            .dropFirst(count)
-            .trimmingCharacters(in: .whitespaces)
-            .isEmpty
+        return nil
     }
 }

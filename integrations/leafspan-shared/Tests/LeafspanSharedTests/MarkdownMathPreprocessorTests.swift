@@ -62,4 +62,93 @@ final class MarkdownMathPreprocessorTests: XCTestCase {
         XCTAssertFalse(out.contains("```leafspan-math"))
         XCTAssertLessThan(elapsedMs, 500.0)
     }
+
+    func testCRLFMathAndMermaidRichBlocksAndCodeFenceProtection() {
+        let md = [
+            "## CRLF Note",
+            "",
+            "```swift",
+            "let price = \"$$not_math$$\"",
+            "let inline = \"$x^2$\"",
+            "```",
+            "",
+            "$$",
+            "E = mc^2",
+            "$$",
+            "",
+            "Inline $a^2 + b^2$ and $42.",
+            "",
+            "```mermaid",
+            "flowchart LR",
+            "    A --> B",
+            "```",
+        ].joined(separator: "\r\n")
+
+        let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(md)
+        XCTAssertTrue(preprocessed.contains("let price = \"$$not_math$$\""))
+        XCTAssertTrue(preprocessed.contains("let inline = \"$x^2$\""))
+        XCTAssertTrue(preprocessed.contains("```leafspan-math\nE = mc^2\n```"))
+        XCTAssertTrue(preprocessed.contains("*a² + b²*"))
+        XCTAssertTrue(preprocessed.contains("$42"))
+
+        let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
+        let richBlocks = segments.compactMap { segment -> LeafspanMarkdownRichBlock? in
+            if case .rich(let block) = segment { return block }
+            return nil
+        }
+        XCTAssertEqual(richBlocks.count, 2)
+        XCTAssertEqual(richBlocks[0].kind, .math)
+        XCTAssertEqual(richBlocks[0].source, "E = mc^2")
+        XCTAssertEqual(richBlocks[1].kind, .mermaid)
+        XCTAssertEqual(richBlocks[1].source, "flowchart LR\n    A --> B")
+    }
+
+    func testCommonMarkInlineBackticksUnclosedMathIsolationAndMultiInlineLine() {
+        let md = """
+        ```inline``` cost $5 and $x^2$
+
+        $$a$$ + $$b$$
+
+        $$
+        unclosed math before code fence
+
+        ```swift
+        $$
+        ```
+        """
+        let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(md)
+        XCTAssertTrue(preprocessed.contains("```inline``` cost $5 and *x²*"))
+        XCTAssertTrue(preprocessed.contains("$$a$$ + $$b$$"))
+
+        let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
+        let richBlocks = segments.compactMap { segment -> LeafspanMarkdownRichBlock? in
+            if case .rich(let block) = segment { return block }
+            return nil
+        }
+        XCTAssertTrue(richBlocks.isEmpty)
+    }
+
+    func testRichBlockParserIgnoresMermaidExamplesInsideNonRichCodeFences() {
+        let md = """
+        ````markdown
+        ```mermaid
+        flowchart LR
+            Example --> Ignored
+        ```
+        ````
+
+        ```mermaid
+        flowchart TD
+            Real --> Rendered
+        ```
+        """
+        let segments = LeafspanMarkdownRichBlockParser.segments(in: md)
+        let richBlocks = segments.compactMap { segment -> LeafspanMarkdownRichBlock? in
+            if case .rich(let block) = segment { return block }
+            return nil
+        }
+        XCTAssertEqual(richBlocks.count, 1)
+        XCTAssertEqual(richBlocks[0].kind, .mermaid)
+        XCTAssertEqual(richBlocks[0].source, "flowchart TD\n    Real --> Rendered")
+    }
 }
