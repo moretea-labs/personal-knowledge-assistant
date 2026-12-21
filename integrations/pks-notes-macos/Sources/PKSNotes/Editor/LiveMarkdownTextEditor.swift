@@ -89,7 +89,6 @@ struct LiveMarkdownTextEditor: View {
         cachedRichBlocks = result.richBlocks
         cachedSegments = result.segments
         cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
-        cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         if cachedReferenceDefinitions != result.referenceDefinitions { cachedReferenceDefinitions = result.referenceDefinitions }
         editingBlockIDs = result.editingBlockIDs
         lastSplicedTextHash = result.lastSplicedTextHash
@@ -185,6 +184,7 @@ struct LiveMarkdownTextEditor: View {
         ) else { return }
         cachedRichBlocks = result.richBlocks
         cachedSegments = result.segments
+        cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
         if editingBlockIDs != result.editingBlockIDs {
             editingBlockIDs = result.editingBlockIDs
         }
