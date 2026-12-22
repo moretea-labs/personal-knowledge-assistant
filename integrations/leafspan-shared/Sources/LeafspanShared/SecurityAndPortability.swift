@@ -516,13 +516,21 @@ public enum LeafspanPortableExportManager: Sendable {
         fileManager: FileManager = .default
     ) throws -> LeafspanBackupExportResult {
         let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let canonicalDestination = destinationDirectory.standardizedFileURL.resolvingSymlinksInPath()
         let effectiveIgnore = ignoreRules ?? LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fileManager)
-        let payloadDir = destinationDirectory.appendingPathComponent("payload", isDirectory: true)
+        let payloadDir = canonicalDestination.appendingPathComponent("payload", isDirectory: true)
+        if isSymbolicLink(at: destinationDirectory, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath(destinationDirectory.lastPathComponent)
+        }
+        if isSymbolicLink(at: payloadDir, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath("payload")
+        }
         try fileManager.createDirectory(at: payloadDir, withIntermediateDirectories: true)
 
         let workspaceExport = try exportWorkspaceFiles(
             from: canonicalRoot,
             to: payloadDir,
+            excludedDestination: canonicalDestination,
             ignoreRules: effectiveIgnore,
             fileManager: fileManager
         )
@@ -547,11 +555,14 @@ public enum LeafspanPortableExportManager: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let manifestData = try encoder.encode(manifest)
-        let manifestURL = destinationDirectory.appendingPathComponent("manifest.json")
-        try manifestData.write(to: manifestURL, options: [.atomic])
+        let manifestURL = canonicalDestination.appendingPathComponent("manifest.json")
+        if isSymbolicLink(at: manifestURL, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath("manifest.json")
+        }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(manifestData, to: manifestURL, fileManager: fileManager)
 
         return LeafspanBackupExportResult(
-            backupDirectory: destinationDirectory,
+            backupDirectory: canonicalDestination,
             manifestURL: manifestURL,
             manifest: manifest,
             totalBytes: totalBytes
@@ -561,6 +572,7 @@ public enum LeafspanPortableExportManager: Sendable {
     private static func exportWorkspaceFiles(
         from canonicalRoot: URL,
         to payloadDir: URL,
+        excludedDestination: URL,
         ignoreRules: LeafspanIgnoreRules,
         fileManager: FileManager
     ) throws -> (entries: [LeafspanBackupManifestEntry], totalBytes: UInt64) {
@@ -575,10 +587,14 @@ public enum LeafspanPortableExportManager: Sendable {
         }
 
         let relPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        let excludedPrefix = excludedDestination.path.hasSuffix("/")
+            ? excludedDestination.path
+            : excludedDestination.path + "/"
         while let item = enumerator.nextObject() as? URL {
             let values = try? item.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
+            let isDir = values?.isDirectory == true
             if values?.isSymbolicLink == true {
-                if values?.isDirectory == true { enumerator.skipDescendants() }
+                if isDir { enumerator.skipDescendants() }
                 continue
             }
             guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
@@ -587,24 +603,38 @@ public enum LeafspanPortableExportManager: Sendable {
                 allowSymlinks: false,
                 fileManager: fileManager
             ) else {
-                if values?.isDirectory == true { enumerator.skipDescendants() }
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+            if validatedURL.path == excludedDestination.path || validatedURL.path.hasPrefix(excludedPrefix) {
+                if isDir { enumerator.skipDescendants() }
                 continue
             }
             guard validatedURL.path.hasPrefix(relPrefix) else { continue }
             let relPath = String(validatedURL.path.dropFirst(relPrefix.count))
             guard !relPath.isEmpty else { continue }
 
-            let isDir = values?.isDirectory == true
             if ignoreRules.isIgnored(relativePath: relPath, isDirectory: isDir) {
                 if isDir { enumerator.skipDescendants() }
                 continue
             }
             if isDir || isExcludedDerivedFile(validatedURL.lastPathComponent) { continue }
+            if isHiddenICloudPlaceholderFilename(validatedURL.lastPathComponent)
+                || LeafspanCloudFileInspector.isDataless(validatedURL) {
+                continue
+            }
 
-            let data = try Data(contentsOf: validatedURL)
-            let targetFile = payloadDir.appendingPathComponent(relPath)
+            let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL, fileManager: fileManager)
+            guard case .success(let targetFile) = LeafspanPathSecurity.validateRelativePath(
+                relPath,
+                in: payloadDir,
+                allowSymlinks: false,
+                fileManager: fileManager
+            ) else {
+                throw LeafspanBackupError.unsafePath(relPath)
+            }
             try fileManager.createDirectory(at: targetFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: targetFile, options: [.atomic])
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: targetFile, fileManager: fileManager)
             entries.append(LeafspanBackupManifestEntry(
                 relativePath: relPath,
                 sha256: LeafspanSafeFileWriter.sha256Hex(data),
@@ -625,12 +655,11 @@ public enum LeafspanPortableExportManager: Sendable {
         var totalBytes: UInt64 = 0
         for (metaName, metaData) in extraUserMetadata.sorted(by: { $0.key < $1.key }) {
             let safeRel = ".leafspan/\(metaName)"
-            guard case .success = LeafspanPathSecurity.validateRelativePath(safeRel, in: payloadDir, allowSymlinks: false, fileManager: fileManager) else {
+            guard case .success(let targetFile) = LeafspanPathSecurity.validateRelativePath(safeRel, in: payloadDir, allowSymlinks: false, fileManager: fileManager) else {
                 throw LeafspanBackupError.unsafePath(safeRel)
             }
-            let targetFile = payloadDir.appendingPathComponent(safeRel)
             try fileManager.createDirectory(at: targetFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try metaData.write(to: targetFile, options: [.atomic])
+            try LeafspanCoordinatedFileIO.coordinatedWrite(metaData, to: targetFile, fileManager: fileManager)
             entries.append(LeafspanBackupManifestEntry(
                 relativePath: safeRel,
                 sha256: LeafspanSafeFileWriter.sha256Hex(metaData),
@@ -649,6 +678,44 @@ public enum LeafspanPortableExportManager: Sendable {
             || lowerName.contains(".shadow-")
     }
 
+    private static func isHiddenICloudPlaceholderFilename(_ filename: String) -> Bool {
+        filename.hasPrefix(".") && filename.hasSuffix(".icloud") && filename.count > ".icloud".count + 1
+    }
+
+    private static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
+        let standardized = url.standardizedFileURL
+        if let values = try? standardized.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? fileManager.attributesOfItem(atPath: standardized.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
+
+    private static func normalizedManifestJSONData(from data: Data) throws -> Data {
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            let stripped = Data(data.dropFirst(3))
+            guard !stripped.isEmpty, !stripped.contains(0x00) else {
+                throw LeafspanBackupError.invalidManifest
+            }
+            return stripped
+        }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+                throw LeafspanBackupError.invalidManifest
+            }
+            return Data(decoded.textNormalizedLF.utf8)
+        }
+        guard !data.contains(0x00) else {
+            throw LeafspanBackupError.invalidManifest
+        }
+        return data
+    }
+
     private static func backupItemCategory(for url: URL, relativePath: String) -> LeafspanBackupItemCategory {
         let ext = url.pathExtension.lowercased()
         if ["md", "markdown", "txt", "leafspanmap", "leafspanink"].contains(ext) {
@@ -660,6 +727,12 @@ public enum LeafspanPortableExportManager: Sendable {
         }
     }
 
+    private enum RestoreEntryOutcome {
+        case restored
+        case conflict
+        case skipped
+    }
+
     public static func restoreBackup(
         from backupDirectory: URL,
         to targetWorkspaceRoot: URL,
@@ -667,21 +740,11 @@ public enum LeafspanPortableExportManager: Sendable {
         now: Date = Date(),
         fileManager: FileManager = .default
     ) throws -> LeafspanBackupRestoreResult {
-        let manifestURL = backupDirectory.appendingPathComponent("manifest.json")
-        let payloadDir = backupDirectory.appendingPathComponent("payload", isDirectory: true)
-        guard let manifestData = try? Data(contentsOf: manifestURL) else {
-            throw LeafspanBackupError.invalidManifest
-        }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let manifest = try? decoder.decode(LeafspanUserDataBackupManifest.self, from: manifestData) else {
-            throw LeafspanBackupError.invalidManifest
-        }
+        let (manifest, payloadDir) = try loadValidatedManifest(from: backupDirectory, fileManager: fileManager)
 
-        if case .incompatibleTooNew(let found, let maxSupported) = LeafspanCompatibilityMatrix.evaluate(dataVersion: manifest.formatVersion) {
-            throw LeafspanBackupError.incompatibleVersion(dataVersion: found, maxSupportedVersion: maxSupported)
+        if isSymbolicLink(at: targetWorkspaceRoot, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath(targetWorkspaceRoot.lastPathComponent)
         }
-
         try fileManager.createDirectory(at: targetWorkspaceRoot, withIntermediateDirectories: true)
         let canonicalTargetRoot = targetWorkspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
 
@@ -692,64 +755,27 @@ public enum LeafspanPortableExportManager: Sendable {
 
         var seenRelativePaths: Set<String> = []
         for entry in manifest.entries {
+            guard entry.relativePath == entry.relativePath.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                throw LeafspanBackupError.unsafePath(entry.relativePath)
+            }
             guard seenRelativePaths.insert(entry.relativePath).inserted else {
                 throw LeafspanBackupError.invalidManifest
             }
-            let sourceValidation = LeafspanPathSecurity.validateRelativePath(
-                entry.relativePath,
-                in: payloadDir,
-                allowSymlinks: false,
-                fileManager: fileManager
-            )
-            let destValidation = LeafspanPathSecurity.validateRelativePath(
-                entry.relativePath,
-                in: canonicalTargetRoot,
-                allowSymlinks: false,
-                fileManager: fileManager
-            )
-            guard case .success(let sourceURL) = sourceValidation,
-                  case .success(let destURL) = destValidation else {
-                throw LeafspanBackupError.unsafePath(entry.relativePath)
-            }
-            var isSourceDirectory: ObjCBool = false
-            guard fileManager.fileExists(atPath: sourceURL.path, isDirectory: &isSourceDirectory),
-                  !isSourceDirectory.boolValue else {
-                throw LeafspanBackupError.missingPayloadFile(relativePath: entry.relativePath)
-            }
-            let data = try Data(contentsOf: sourceURL)
-            guard UInt64(data.count) == entry.byteCount,
-                  LeafspanSafeFileWriter.sha256Hex(data) == entry.sha256 else {
-                throw LeafspanBackupError.checksumMismatch(relativePath: entry.relativePath)
-            }
-
-            try fileManager.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-            var isDestDirectory: ObjCBool = false
-            if fileManager.fileExists(atPath: destURL.path, isDirectory: &isDestDirectory) {
-                if isDestDirectory.boolValue {
-                    throw LeafspanBackupError.unsafePath(entry.relativePath)
-                }
-                let existingData = try? Data(contentsOf: destURL)
-                if existingData == data {
-                    restoredCount += 1
-                    continue
-                }
-                switch conflictPolicy {
-                case .skipExisting:
-                    skippedCount += 1
-                    continue
-                case .createConflictCopy:
-                    let conflictURL = LeafspanSafeFileWriter.uniqueConflictURL(for: destURL, now: now, fileManager: fileManager)
-                    try data.write(to: conflictURL, options: [.atomic])
-                    conflictCount += 1
-                    conflictURLs.append(conflictURL)
-                case .overwriteExisting:
-                    try data.write(to: destURL, options: [.atomic])
-                    restoredCount += 1
-                }
-            } else {
-                try data.write(to: destURL, options: [.atomic])
+            switch try restoreEntry(
+                entry,
+                from: payloadDir,
+                to: canonicalTargetRoot,
+                conflictPolicy: conflictPolicy,
+                now: now,
+                fileManager: fileManager,
+                conflictURLs: &conflictURLs
+            ) {
+            case .restored:
                 restoredCount += 1
+            case .conflict:
+                conflictCount += 1
+            case .skipped:
+                skippedCount += 1
             }
         }
 
@@ -759,5 +785,105 @@ public enum LeafspanPortableExportManager: Sendable {
             skippedCount: skippedCount,
             conflictURLs: conflictURLs
         )
+    }
+
+    private static func loadValidatedManifest(
+        from backupDirectory: URL,
+        fileManager: FileManager
+    ) throws -> (manifest: LeafspanUserDataBackupManifest, payloadDir: URL) {
+        if isSymbolicLink(at: backupDirectory, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath(backupDirectory.lastPathComponent)
+        }
+        let canonicalBackupDir = backupDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let manifestURL = canonicalBackupDir.appendingPathComponent("manifest.json")
+        let payloadDir = canonicalBackupDir.appendingPathComponent("payload", isDirectory: true)
+        if isSymbolicLink(at: manifestURL, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath("manifest.json")
+        }
+        if isSymbolicLink(at: payloadDir, fileManager: fileManager) {
+            throw LeafspanBackupError.unsafePath("payload")
+        }
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager),
+              let rawManifestData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager),
+              let manifestData = try? normalizedManifestJSONData(from: rawManifestData) else {
+            throw LeafspanBackupError.invalidManifest
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let manifest = try? decoder.decode(LeafspanUserDataBackupManifest.self, from: manifestData) else {
+            throw LeafspanBackupError.invalidManifest
+        }
+        if case .incompatibleTooNew(let found, let maxSupported) = LeafspanCompatibilityMatrix.evaluate(dataVersion: manifest.formatVersion) {
+            throw LeafspanBackupError.incompatibleVersion(dataVersion: found, maxSupportedVersion: maxSupported)
+        }
+        return (manifest, payloadDir)
+    }
+
+    private static func restoreEntry(
+        _ entry: LeafspanBackupManifestEntry,
+        from payloadDir: URL,
+        to canonicalTargetRoot: URL,
+        conflictPolicy: LeafspanRestoreConflictPolicy,
+        now: Date,
+        fileManager: FileManager,
+        conflictURLs: inout [URL]
+    ) throws -> RestoreEntryOutcome {
+        let sourceValidation = LeafspanPathSecurity.validateRelativePath(
+            entry.relativePath,
+            in: payloadDir,
+            allowSymlinks: false,
+            fileManager: fileManager
+        )
+        let destValidation = LeafspanPathSecurity.validateRelativePath(
+            entry.relativePath,
+            in: canonicalTargetRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        )
+        guard case .success(let sourceURL) = sourceValidation,
+              case .success(let destURL) = destValidation else {
+            throw LeafspanBackupError.unsafePath(entry.relativePath)
+        }
+        var isSourceDirectory: ObjCBool = false
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: sourceURL, fileManager: fileManager),
+              fileManager.fileExists(atPath: sourceURL.path, isDirectory: &isSourceDirectory),
+              !isSourceDirectory.boolValue else {
+            throw LeafspanBackupError.missingPayloadFile(relativePath: entry.relativePath)
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: sourceURL, fileManager: fileManager)
+        guard UInt64(data.count) == entry.byteCount,
+              LeafspanSafeFileWriter.sha256Hex(data) == entry.sha256 else {
+            throw LeafspanBackupError.checksumMismatch(relativePath: entry.relativePath)
+        }
+
+        try fileManager.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        var isDestDirectory: ObjCBool = false
+        let destExists = fileManager.fileExists(atPath: destURL.path, isDirectory: &isDestDirectory)
+        let destEvicted = !destExists && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destURL, fileManager: fileManager)
+        guard destExists || destEvicted else {
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destURL, fileManager: fileManager)
+            return .restored
+        }
+        if destExists && isDestDirectory.boolValue {
+            throw LeafspanBackupError.unsafePath(entry.relativePath)
+        }
+        if destExists,
+           let existingData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: destURL, fileManager: fileManager),
+           existingData == data {
+            return .restored
+        }
+        switch conflictPolicy {
+        case .skipExisting:
+            return .skipped
+        case .createConflictCopy:
+            let conflictURL = LeafspanSafeFileWriter.uniqueConflictURL(for: destURL, now: now, fileManager: fileManager)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: conflictURL, fileManager: fileManager)
+            conflictURLs.append(conflictURL)
+            return .conflict
+        case .overwriteExisting:
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destURL, fileManager: fileManager)
+            return .restored
+        }
     }
 }

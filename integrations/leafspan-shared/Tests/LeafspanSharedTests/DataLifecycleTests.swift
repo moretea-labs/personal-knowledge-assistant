@@ -1335,6 +1335,101 @@ final class DataLifecycleTests: XCTestCase {
         }
     }
 
+    func testDL13BackupExportSkipsCloudPlaceholdersAndSelfDestinationAndRestoreProtectsEvictedAndSymlinkTargets() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-backup-cloud-\(UUID().uuidString)", isDirectory: true)
+        let ws = base.appendingPathComponent("ws", isDirectory: true)
+        let nestedBackupDir = ws.appendingPathComponent("backups/export", isDirectory: true)
+        let restoreWS = base.appendingPathComponent("restored", isDirectory: true)
+        let outsideDir = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        try fm.createDirectory(at: restoreWS, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let noteURL = ws.appendingPathComponent("Alpha.md")
+        try "# Alpha\nMaterialized".write(to: noteURL, atomically: true, encoding: .utf8)
+        let evictedStub = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: ws.appendingPathComponent("Evicted.md"))
+        try Data("bplist00_evicted_stub".utf8).write(to: evictedStub, options: .atomic)
+
+        // Exporting into a directory inside the workspace must not recurse into itself or include .icloud stubs.
+        let exportResult = try LeafspanPortableExportManager.exportBackup(
+            from: ws,
+            to: nestedBackupDir,
+            appVersion: "1.0.0",
+            coreSchemaVersion: 4
+        )
+        let exportedPaths = Set(exportResult.manifest.entries.map(\.relativePath))
+        XCTAssertEqual(exportedPaths, ["Alpha.md"])
+
+        // Restoring into a workspace where Alpha.md is evicted in iCloud must respect .skipExisting and .createConflictCopy.
+        let destAlpha = restoreWS.appendingPathComponent("Alpha.md")
+        let destPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: destAlpha)
+        try Data("bplist00_dest_evicted".utf8).write(to: destPlaceholder, options: .atomic)
+
+        let skipped = try LeafspanPortableExportManager.restoreBackup(
+            from: nestedBackupDir,
+            to: restoreWS,
+            conflictPolicy: .skipExisting
+        )
+        XCTAssertEqual(skipped.skippedCount, 1)
+        XCTAssertEqual(skipped.restoredCount, 0)
+        XCTAssertFalse(fm.fileExists(atPath: destAlpha.path))
+
+        let conflicted = try LeafspanPortableExportManager.restoreBackup(
+            from: nestedBackupDir,
+            to: restoreWS,
+            conflictPolicy: .createConflictCopy,
+            now: Date(timeIntervalSince1970: 1_766_401_000)
+        )
+        XCTAssertEqual(conflicted.conflictCount, 1)
+        XCTAssertEqual(conflicted.conflictURLs.count, 1)
+        XCTAssertFalse(fm.fileExists(atPath: destAlpha.path))
+        XCTAssertEqual(try String(contentsOf: conflicted.conflictURLs[0], encoding: .utf8), "# Alpha\nMaterialized")
+
+        // UTF-8 BOM manifest.json should still decode cleanly.
+        let originalManifestData = try Data(contentsOf: exportResult.manifestURL)
+        let bomManifestData = Data([0xEF, 0xBB, 0xBF]) + originalManifestData
+        try bomManifestData.write(to: exportResult.manifestURL, options: .atomic)
+        let bomTarget = base.appendingPathComponent("restored-bom", isDirectory: true)
+        let bomRestore = try LeafspanPortableExportManager.restoreBackup(from: nestedBackupDir, to: bomTarget)
+        XCTAssertEqual(bomRestore.restoredCount, 1)
+        XCTAssertEqual(try String(contentsOf: bomTarget.appendingPathComponent("Alpha.md"), encoding: .utf8), "# Alpha\nMaterialized")
+
+        // Untrimmed whitespace relativePath in manifest must be rejected as unsafePath.
+        let entry = try XCTUnwrap(exportResult.manifest.entries.first)
+        let whitespaceEntry = LeafspanBackupManifestEntry(
+            relativePath: " \(entry.relativePath) ",
+            sha256: entry.sha256,
+            byteCount: entry.byteCount,
+            category: entry.category
+        )
+        let whitespaceManifest = LeafspanUserDataBackupManifest(
+            formatVersion: exportResult.manifest.formatVersion,
+            appVersion: exportResult.manifest.appVersion,
+            coreSchemaVersion: exportResult.manifest.coreSchemaVersion,
+            createdAt: exportResult.manifest.createdAt,
+            workspaceFingerprint: exportResult.manifest.workspaceFingerprint,
+            entries: [whitespaceEntry]
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(whitespaceManifest).write(to: exportResult.manifestURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanPortableExportManager.restoreBackup(from: nestedBackupDir, to: bomTarget)) { error in
+            XCTAssertEqual(error as? LeafspanBackupError, .unsafePath(" \(entry.relativePath) "))
+        }
+
+        // Symlinked payload/ or manifest.json inside backup directory must be rejected.
+        let symlinkBackup = base.appendingPathComponent("symlink-backup", isDirectory: true)
+        try fm.createDirectory(at: symlinkBackup, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: symlinkBackup.appendingPathComponent("manifest.json"), withDestinationURL: exportResult.manifestURL)
+        try fm.createSymbolicLink(at: symlinkBackup.appendingPathComponent("payload"), withDestinationURL: outsideDir)
+        XCTAssertThrowsError(try LeafspanPortableExportManager.restoreBackup(from: symlinkBackup, to: bomTarget)) { error in
+            XCTAssertEqual(error as? LeafspanBackupError, .unsafePath("manifest.json"))
+        }
+    }
+
     func testDL13EncodingLineEndingsAndIgnoreRules() throws {
         // UTF-8 BOM + CRLF round-trip
         let crlfBytes = Data([0xEF, 0xBB, 0xBF]) + Data("line1\r\nline2\r\n".utf8)
