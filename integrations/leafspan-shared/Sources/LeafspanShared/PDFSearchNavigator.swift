@@ -77,14 +77,17 @@ public enum LeafspanPDFSearchNavigator {
         maxFileSizeBytes: Int = 64 * 1024 * 1024,
         maxPages: Int = 200
     ) -> Int? {
-        guard maxFileSizeBytes > 0, maxPages > 0 else { return nil }
+        guard !Task.isCancelled, maxFileSizeBytes > 0, maxPages > 0 else { return nil }
         guard !LeafspanSearchFileAccess.isDataless(url) else { return nil }
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let size = attrs[.size] as? Int,
-           size > maxFileSizeBytes {
+        let resolvedURL = url.resolvingSymlinksInPath()
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolvedURL.path),
+              (attrs[.type] as? FileAttributeType) == .typeRegular else {
             return nil
         }
-        guard let document = PDFDocument(url: url) else { return nil }
+        if let size = attrs[.size] as? Int, size > maxFileSizeBytes {
+            return nil
+        }
+        guard !Task.isCancelled, let document = PDFDocument(url: resolvedURL) else { return nil }
         return findFirstMatchingPage(for: query, in: document, maxPages: maxPages)
     }
 
@@ -95,8 +98,8 @@ public enum LeafspanPDFSearchNavigator {
         maxPages: Int = 200,
         maxMatches: Int = 6
     ) -> [LeafspanPDFPageMatch] {
-        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, maxPages > 0, maxMatches > 0 else { return [] }
+        let cleaned = collapseWhitespace(query)
+        guard !cleaned.isEmpty, maxPages > 0, maxMatches > 0, !document.isLocked else { return [] }
 
         let tokens = tokenizedTerms(from: cleaned)
         guard !tokens.isEmpty else { return [] }
@@ -106,6 +109,7 @@ public enum LeafspanPDFSearchNavigator {
         var tokenMatches: [(score: Int, match: LeafspanPDFPageMatch)] = []
 
         for pageIndex in 0..<pageLimit {
+            guard !Task.isCancelled else { break }
             guard let rawText = document.page(at: pageIndex)?.string else { continue }
             let collapsed = collapseWhitespace(rawText)
             guard !collapsed.isEmpty else { continue }
@@ -123,7 +127,7 @@ public enum LeafspanPDFSearchNavigator {
                 continue
             }
 
-            if tokens.count > 1 {
+            if tokens.count > 1 && phraseMatches.isEmpty && tokenMatches.count < maxMatches {
                 var matchedCount = 0
                 var firstRange: Range<String.Index>?
                 for token in tokens {
@@ -170,10 +174,16 @@ public enum LeafspanPDFSearchNavigator {
         let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleaned.count >= 2, maxFiles > 0, maxFileSizeBytes > 0, maxPagesPerPDF > 0, maxHits > 0 else { return [] }
 
+        let normalizedExcluded: Set<String> = Set(excludingURIs.map { raw in
+            if raw.hasPrefix("/") {
+                return URL(fileURLWithPath: raw).standardizedFileURL.path
+            }
+            return raw
+        })
         let pdfEntries: [(entry: LeafspanSearchEntry, uri: String)] = entries.compactMap { entry in
             guard entry.item.url.pathExtension.lowercased() == "pdf" else { return nil }
             let uri = entry.item.url.standardizedFileURL.path
-            guard !excludingURIs.contains(uri) else { return nil }
+            guard !normalizedExcluded.contains(uri) else { return nil }
             return (entry, uri)
         }
         guard !pdfEntries.isEmpty else { return [] }
@@ -182,15 +192,17 @@ public enum LeafspanPDFSearchNavigator {
         var scanned = 0
 
         for (entry, uri) in pdfEntries {
-            guard scanned < maxFiles, hits.count < maxHits else { break }
+            guard !Task.isCancelled, scanned < maxFiles, hits.count < maxHits else { break }
             let url = entry.item.url
             guard !LeafspanSearchFileAccess.isDataless(url) else { continue }
             if case .failure = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) {
                 continue
             }
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-               let size = attrs[.size] as? Int,
-               size > maxFileSizeBytes {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  (attrs[.type] as? FileAttributeType) == .typeRegular else {
+                continue
+            }
+            if let size = attrs[.size] as? Int, size > maxFileSizeBytes {
                 continue
             }
             scanned += 1

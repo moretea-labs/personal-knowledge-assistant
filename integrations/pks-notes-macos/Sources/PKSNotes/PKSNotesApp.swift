@@ -1899,7 +1899,8 @@ struct NotesWindow: View {
                         )
                         guard !Task.isCancelled, let resolvedPage else { return }
                         await MainActor.run {
-                            guard searchRequestedPDFURL?.standardizedFileURL == stdFile else { return }
+                            guard !Task.isCancelled,
+                                  searchRequestedPDFURL?.standardizedFileURL == stdFile else { return }
                             searchRequestedPDFPage = resolvedPage
                             searchRequestedPDFSequence &+= 1
                         }

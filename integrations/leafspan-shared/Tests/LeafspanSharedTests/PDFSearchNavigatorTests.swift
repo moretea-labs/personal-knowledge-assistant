@@ -71,5 +71,23 @@ final class PDFSearchNavigatorTests: XCTestCase {
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", maxFileSizeBytes: 0).isEmpty)
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", maxPagesPerPDF: 0).isEmpty)
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", excludingURIs: [pdfURL.standardizedFileURL.path]).isEmpty)
+
+        // Unstandardized exclusion path should still exclude the matching PDF.
+        let unstandardizedPath = root.appendingPathComponent("sub").appendingPathComponent("..").appendingPathComponent("Bounded-Sample.pdf").path
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", excludingURIs: [unstandardizedPath]).isEmpty)
+
+        // Directory named *.pdf must be skipped rather than treated as a regular PDF file.
+        let dirPDF = root.appendingPathComponent("Folder.pdf", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirPDF, withIntermediateDirectories: true)
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: dirPDF))
+        let dirEntry = LeafspanSearchEntry(item: LeafspanSearchDocument(url: dirPDF, name: "Folder", isMarkdown: false), insertionOrder: 1)
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [dirEntry], root: root, query: "local-first").isEmpty)
+    }
+
+    func testSearchPagesNormalizesWhitespaceInPhraseQuery() throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let doc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let matches = LeafspanPDFSearchNavigator.searchPages(query: "  local-first\n\t ", in: doc)
+        XCTAssertEqual(matches.first?.page, 1)
     }
 }
