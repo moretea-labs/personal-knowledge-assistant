@@ -62,6 +62,7 @@ public enum LeafspanAttachmentTrashError: Error, Equatable, LocalizedError {
     case missingSourceFile
     case invalidTrashRecord
     case missingTrashedFile
+    case cloudPlaceholderNotDownloaded
 
     public var errorDescription: String? {
         switch self {
@@ -70,6 +71,7 @@ public enum LeafspanAttachmentTrashError: Error, Equatable, LocalizedError {
         case .missingSourceFile: return "The original attachment file no longer exists."
         case .invalidTrashRecord: return "The attachment recycle bin record is invalid."
         case .missingTrashedFile: return "The trashed attachment payload is missing."
+        case .cloudPlaceholderNotDownloaded: return "The attachment is stored in the cloud and has not finished downloading yet."
         }
     }
 }
@@ -90,6 +92,9 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
         let source = orphaned.url.standardizedFileURL
 
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source, fileManager: fileManager) {
+            throw LeafspanAttachmentTrashError.cloudPlaceholderNotDownloaded
+        }
         guard let sourceMode = lstatMode(at: source) else {
             throw LeafspanAttachmentTrashError.missingSourceFile
         }
@@ -101,28 +106,13 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             throw LeafspanAttachmentTrashError.missingSourceFile
         }
 
-        let resolvedSource: URL
-        switch LeafspanPathSecurity.validateContainedURL(source, in: root, allowSymlinks: false, fileManager: fileManager) {
-        case .success(let validated):
-            resolvedSource = validated
-        case .failure(let error):
-            throw mapPathSecurityError(error)
-        }
-
-        switch LeafspanPathSecurity.validateRelativePath(
-            orphaned.relativePath,
-            in: root,
-            allowSymlinks: false,
-            fileManager: fileManager
-        ) {
-        case .success:
-            break
-        case .failure(let error):
-            throw mapPathSecurityError(error)
+        let resolvedSource = try validateSourceForTrash(source: source, relativePath: orphaned.relativePath, in: root, fileManager: fileManager)
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: resolvedSource, fileManager: fileManager) {
+            throw LeafspanAttachmentTrashError.cloudPlaceholderNotDownloaded
         }
 
         let trashDir = try validatedTrashDirectory(for: root, fileManager: fileManager)
-        let data = try Data(contentsOf: resolvedSource)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: resolvedSource, fileManager: fileManager)
         let digest = sha256Hex(of: data)
         let id = UUID().uuidString
         let fileName = resolvedSource.lastPathComponent
@@ -145,10 +135,10 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let manifestData = try encoder.encode(record)
-            try manifestData.write(to: manifestURL, options: .atomic)
-            try fileManager.moveItem(at: resolvedSource, to: trashedFileURL)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(manifestData, to: manifestURL, fileManager: fileManager)
+            try coordinatedMove(from: resolvedSource, to: trashedFileURL, fileManager: fileManager)
         } catch {
-            try? fileManager.removeItem(at: entryDir)
+            try? coordinatedRemove(at: entryDir, fileManager: fileManager)
             throw error
         }
 
@@ -187,17 +177,16 @@ public enum LeafspanAttachmentTrashManager: Sendable {
                 continue
             }
             let manifestURL = validatedEntryDir.appendingPathComponent("manifest.json", isDirectory: false)
-            guard let manifestMode = lstatMode(at: manifestURL),
+            guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager),
+                  let manifestMode = lstatMode(at: manifestURL),
                   (manifestMode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-                  let data = try? Data(contentsOf: manifestURL),
-                  let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: data),
-                  isSafeSinglePathComponent(record.id),
-                  record.id == entryID,
-                  isSafeSinglePathComponent(record.fileName) else {
+                  let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager),
+                  let record = decodeManifestRecord(from: data, decoder: decoder, expectedID: entryID) else {
                 continue
             }
             let payloadURL = validatedEntryDir.appendingPathComponent(record.fileName, isDirectory: false)
-            guard let payloadMode = lstatMode(at: payloadURL),
+            guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: payloadURL, fileManager: fileManager),
+                  let payloadMode = lstatMode(at: payloadURL),
                   (payloadMode & mode_t(S_IFMT)) == mode_t(S_IFREG),
                   case .success(let validatedPayloadURL) = LeafspanPathSecurity.validateContainedURL(
                       payloadURL,
@@ -224,6 +213,9 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         let entryDir = try validatedEntryDirectory(id: id, in: trashDir, fileManager: fileManager)
         let manifestURL = entryDir.appendingPathComponent("manifest.json", isDirectory: false)
 
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+            throw LeafspanAttachmentTrashError.cloudPlaceholderNotDownloaded
+        }
         guard let manifestMode = lstatMode(at: manifestURL),
               (manifestMode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
             throw LeafspanAttachmentTrashError.invalidTrashRecord
@@ -231,15 +223,15 @@ public enum LeafspanAttachmentTrashManager: Sendable {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: manifestURL),
-              let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: data),
-              isSafeSinglePathComponent(record.id),
-              record.id == entryDir.lastPathComponent,
-              isSafeSinglePathComponent(record.fileName) else {
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager),
+              let record = decodeManifestRecord(from: data, decoder: decoder, expectedID: entryDir.lastPathComponent) else {
             throw LeafspanAttachmentTrashError.invalidTrashRecord
         }
 
         let payloadURL = entryDir.appendingPathComponent(record.fileName, isDirectory: false)
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: payloadURL, fileManager: fileManager) {
+            throw LeafspanAttachmentTrashError.cloudPlaceholderNotDownloaded
+        }
         guard let payloadMode = lstatMode(at: payloadURL) else {
             throw LeafspanAttachmentTrashError.missingTrashedFile
         }
@@ -257,60 +249,22 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             throw LeafspanAttachmentTrashError.missingTrashedFile
         }
 
-        let intendedDestination: URL
-        switch LeafspanPathSecurity.validateRelativePath(
-            record.originalRelativePath,
+        let intendedDestination = try validateRestoreDestination(
+            relativePath: record.originalRelativePath,
             in: root,
-            allowSymlinks: true,
             fileManager: fileManager
-        ) {
-        case .success(let validated):
-            intendedDestination = validated
-        case .failure(let error):
-            throw mapPathSecurityError(error)
-        }
-        guard intendedDestination.path != root.path,
-              isSafeSinglePathComponent(intendedDestination.lastPathComponent) else {
-            throw LeafspanAttachmentTrashError.outsideWorkspace
-        }
-
+        )
         let parentDir = intendedDestination.deletingLastPathComponent()
-        switch LeafspanPathSecurity.validateContainedURL(
-            parentDir,
-            in: root,
-            allowSymlinks: false,
-            fileManager: fileManager
-        ) {
-        case .success:
-            break
-        case .failure(let error):
-            throw mapPathSecurityError(error)
-        }
         try fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
-        var finalDestination = intendedDestination
-        var disambiguated = false
-        if lstatMode(at: finalDestination) != nil {
-            let stem = intendedDestination.deletingPathExtension().lastPathComponent
-            let ext = intendedDestination.pathExtension
-            var found = false
-            for idx in 1...10_000 {
-                let candidateName = ext.isEmpty ? "\(stem)-restored-\(idx)" : "\(stem)-restored-\(idx).\(ext)"
-                let candidate = parentDir.appendingPathComponent(candidateName)
-                if lstatMode(at: candidate) == nil {
-                    finalDestination = candidate
-                    disambiguated = true
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                throw LeafspanAttachmentTrashError.invalidTrashRecord
-            }
-        }
+        let (finalDestination, disambiguated) = try uniqueRestoreDestination(
+            for: intendedDestination,
+            in: parentDir,
+            fileManager: fileManager
+        )
 
-        try fileManager.moveItem(at: validatedPayloadURL, to: finalDestination)
-        try? fileManager.removeItem(at: entryDir)
+        try coordinatedMove(from: validatedPayloadURL, to: finalDestination, fileManager: fileManager)
+        try? coordinatedRemove(at: entryDir, fileManager: fileManager)
 
         let rel = finalDestination.path.hasPrefix(rootPrefix)
             ? String(finalDestination.path.dropFirst(rootPrefix.count))
@@ -336,7 +290,167 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         if (mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
             throw LeafspanAttachmentTrashError.symbolicLinkNotAllowed
         }
-        try fileManager.removeItem(at: entryDir)
+        try coordinatedRemove(at: entryDir, fileManager: fileManager)
+    }
+
+    private static func validateSourceForTrash(
+        source: URL,
+        relativePath: String,
+        in root: URL,
+        fileManager: FileManager
+    ) throws -> URL {
+        let resolvedSource: URL
+        switch LeafspanPathSecurity.validateContainedURL(source, in: root, allowSymlinks: false, fileManager: fileManager) {
+        case .success(let validated):
+            resolvedSource = validated
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+
+        switch LeafspanPathSecurity.validateRelativePath(
+            relativePath,
+            in: root,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) {
+        case .success:
+            return resolvedSource
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+    }
+
+    private static func validateRestoreDestination(
+        relativePath: String,
+        in root: URL,
+        fileManager: FileManager
+    ) throws -> URL {
+        let intendedDestination: URL
+        switch LeafspanPathSecurity.validateRelativePath(
+            relativePath,
+            in: root,
+            allowSymlinks: true,
+            fileManager: fileManager
+        ) {
+        case .success(let validated):
+            intendedDestination = validated
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+        guard intendedDestination.path != root.path,
+              isSafeSinglePathComponent(intendedDestination.lastPathComponent) else {
+            throw LeafspanAttachmentTrashError.outsideWorkspace
+        }
+
+        let parentDir = intendedDestination.deletingLastPathComponent()
+        switch LeafspanPathSecurity.validateContainedURL(
+            parentDir,
+            in: root,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) {
+        case .success:
+            return intendedDestination
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+    }
+
+    private static func uniqueRestoreDestination(
+        for intendedDestination: URL,
+        in parentDir: URL,
+        fileManager: FileManager
+    ) throws -> (url: URL, disambiguated: Bool) {
+        if lstatMode(at: intendedDestination) == nil,
+           !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: intendedDestination, fileManager: fileManager) {
+            return (intendedDestination, false)
+        }
+        let stem = intendedDestination.deletingPathExtension().lastPathComponent
+        let ext = intendedDestination.pathExtension
+        for idx in 1...10_000 {
+            let candidateName = ext.isEmpty ? "\(stem)-restored-\(idx)" : "\(stem)-restored-\(idx).\(ext)"
+            let candidate = parentDir.appendingPathComponent(candidateName)
+            if lstatMode(at: candidate) == nil,
+               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: candidate, fileManager: fileManager) {
+                return (candidate, true)
+            }
+        }
+        throw LeafspanAttachmentTrashError.invalidTrashRecord
+    }
+
+    private static func decodeManifestRecord(
+        from data: Data,
+        decoder: JSONDecoder,
+        expectedID: String
+    ) -> LeafspanTrashedAttachmentRecord? {
+        guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            return nil
+        }
+        let utf8Data = Data(decoded.textNormalizedLF.utf8)
+        guard let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: utf8Data),
+              isSafeSinglePathComponent(record.id),
+              record.id == expectedID,
+              isSafeSinglePathComponent(record.fileName) else {
+            return nil
+        }
+        return record
+    }
+
+    private static func coordinatedMove(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        fileManager: FileManager
+    ) throws {
+        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(sourceURL, fileManager: fileManager)
+            || LeafspanCloudFileInspector.isCloudBackedURL(destinationURL, fileManager: fileManager)
+        guard needsCoordination else {
+            try fileManager.moveItem(at: sourceURL, to: destinationURL)
+            return
+        }
+        var coordinationError: NSError?
+        var moveError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: sourceURL,
+            options: [.forMoving],
+            writingItemAt: destinationURL,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { coordinatedSource, coordinatedDestination in
+            do {
+                try fileManager.moveItem(at: coordinatedSource, to: coordinatedDestination)
+                coordinator.item(at: coordinatedSource, didMoveTo: coordinatedDestination)
+            } catch {
+                moveError = error
+            }
+        }
+        if let moveError { throw moveError }
+        if let coordinationError { throw coordinationError }
+    }
+
+    fileprivate static func coordinatedRemove(at url: URL, fileManager: FileManager) throws {
+        guard LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) else {
+            try fileManager.removeItem(at: url)
+            return
+        }
+        var coordinationError: NSError?
+        var removeError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: url,
+            options: [.forDeleting],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                if fileManager.fileExists(atPath: coordinatedURL.path) {
+                    try fileManager.removeItem(at: coordinatedURL)
+                }
+            } catch {
+                removeError = error
+            }
+        }
+        if let removeError { throw removeError }
+        if let coordinationError { throw coordinationError }
     }
 
     private static func isSafeSinglePathComponent(_ value: String) -> Bool {
@@ -348,7 +462,7 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             && !value.contains("\0")
     }
 
-    private static func lstatMode(at url: URL) -> mode_t? {
+    static func lstatMode(at url: URL) -> mode_t? {
         var info = Darwin.stat()
         guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else {
             return nil
@@ -438,6 +552,30 @@ public enum LeafspanAttachmentImporter: Sendable {
         deduplicateSameScopeContent: Bool = true,
         fileManager: FileManager = .default
     ) -> LeafspanStoredAttachmentResult? {
+        storeAttachment(
+            data,
+            for: noteURL,
+            in: workspaceRoot,
+            stem: stem,
+            fileExtension: fileExtension,
+            allowedExtensions: allowedExtensions,
+            deduplicateSameScopeContent: deduplicateSameScopeContent,
+            fileManager: fileManager,
+            writeToHandle: { try $0.write(contentsOf: $1) }
+        )
+    }
+
+    static func storeAttachment(
+        _ data: Data,
+        for noteURL: URL,
+        in workspaceRoot: URL,
+        stem: String,
+        fileExtension: String,
+        allowedExtensions: Set<String> = ["png", "pdf"],
+        deduplicateSameScopeContent: Bool = true,
+        fileManager: FileManager = .default,
+        writeToHandle: (FileHandle, Data) throws -> Void
+    ) -> LeafspanStoredAttachmentResult? {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
         let note = noteURL.standardizedFileURL
         let ext = fileExtension.lowercased()
@@ -474,53 +612,129 @@ public enum LeafspanAttachmentImporter: Sendable {
                 return nil
             }
 
-            if deduplicateSameScopeContent {
-                if let existing = findIdenticalAttachment(
-                    matching: data,
-                    extension: ext,
-                    in: resolvedFolder,
-                    fileManager: fileManager
-                ) {
-                    return LeafspanStoredAttachmentResult(
-                        relativePath: "attachments/" + existing.lastPathComponent,
-                        fileURL: existing,
-                        deduplicated: true
-                    )
-                }
+            if deduplicateSameScopeContent,
+               let existing = findIdenticalAttachment(
+                   matching: data,
+                   extension: ext,
+                   in: resolvedFolder,
+                   fileManager: fileManager
+               ) {
+                return LeafspanStoredAttachmentResult(
+                    relativePath: "attachments/" + existing.lastPathComponent,
+                    fileURL: existing,
+                    deduplicated: true
+                )
             }
 
-            for index in 1...10_000 {
-                let suffix = index == 1 ? "" : "-\(index)"
-                let filename = stem + suffix + "." + ext
-                let destination = resolvedFolder.appendingPathComponent(filename)
-                let descriptor = destination.path.withCString {
-                    Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
-                }
-                if descriptor < 0 {
-                    if errno == EEXIST { continue }
-                    return nil
-                }
-                let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-                do {
-                    try handle.write(contentsOf: data)
-                    try handle.close()
-                    return LeafspanStoredAttachmentResult(
-                        relativePath: "attachments/" + filename,
-                        fileURL: destination.standardizedFileURL,
-                        deduplicated: false
-                    )
-                } catch {
-                    try? handle.close()
-                    if (try? Data(contentsOf: destination)) == data {
-                        try? fileManager.removeItem(at: destination)
-                    }
-                    return nil
-                }
-            }
+            return writeUniqueAttachment(
+                data,
+                stem: stem,
+                ext: ext,
+                in: resolvedFolder,
+                fileManager: fileManager,
+                writeToHandle: writeToHandle
+            )
         } catch {
             return nil
         }
+    }
+
+    private static func writeUniqueAttachment(
+        _ data: Data,
+        stem: String,
+        ext: String,
+        in resolvedFolder: URL,
+        fileManager: FileManager,
+        writeToHandle: (FileHandle, Data) throws -> Void
+    ) -> LeafspanStoredAttachmentResult? {
+        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(resolvedFolder, fileManager: fileManager)
+        for index in 1...10_000 {
+            let suffix = index == 1 ? "" : "-\(index)"
+            let filename = stem + suffix + "." + ext
+            let destination = resolvedFolder.appendingPathComponent(filename)
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
+                continue
+            }
+            switch writeExclusiveAttachment(
+                data,
+                to: destination,
+                needsCoordination: needsCoordination,
+                fileManager: fileManager,
+                writeToHandle: writeToHandle
+            ) {
+            case .written:
+                return LeafspanStoredAttachmentResult(
+                    relativePath: "attachments/" + filename,
+                    fileURL: destination.standardizedFileURL,
+                    deduplicated: false
+                )
+            case .collision:
+                continue
+            case .failed:
+                return nil
+            }
+        }
         return nil
+    }
+
+    private enum ExclusiveWriteOutcome {
+        case written
+        case collision
+        case failed
+    }
+
+    private static func writeExclusiveAttachment(
+        _ data: Data,
+        to destination: URL,
+        needsCoordination: Bool,
+        fileManager: FileManager,
+        writeToHandle: (FileHandle, Data) throws -> Void
+    ) -> ExclusiveWriteOutcome {
+        guard needsCoordination else {
+            return writeExclusivePOSIX(data, to: destination, fileManager: fileManager, writeToHandle: writeToHandle)
+        }
+        var coordinationError: NSError?
+        var outcome: ExclusiveWriteOutcome = .failed
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: destination,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { coordinatedURL in
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedURL, fileManager: fileManager) {
+                outcome = .collision
+                return
+            }
+            outcome = writeExclusivePOSIX(data, to: coordinatedURL, fileManager: fileManager, writeToHandle: writeToHandle)
+        }
+        if coordinationError != nil {
+            return .failed
+        }
+        return outcome
+    }
+
+    private static func writeExclusivePOSIX(
+        _ data: Data,
+        to destination: URL,
+        fileManager: FileManager,
+        writeToHandle: (FileHandle, Data) throws -> Void
+    ) -> ExclusiveWriteOutcome {
+        let descriptor = destination.path.withCString {
+            Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
+        }
+        if descriptor < 0 {
+            return errno == EEXIST ? .collision : .failed
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try writeToHandle(handle, data)
+            try handle.close()
+            return .written
+        } catch {
+            try? handle.close()
+            try? fileManager.removeItem(at: destination)
+            return .failed
+        }
     }
 
     private static func findIdenticalAttachment(
@@ -541,18 +755,29 @@ public enum LeafspanAttachmentImporter: Sendable {
 
         for candidate in contents.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard candidate.pathExtension.lowercased() == ext,
-                  let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  case .success(let validatedCandidate) = LeafspanPathSecurity.validateContainedURL(
+                      candidate,
+                      in: folder,
+                      allowSymlinks: false,
+                      fileManager: fileManager
+                  ),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedCandidate, fileManager: fileManager),
+                  let mode = LeafspanAttachmentTrashManager.lstatMode(at: validatedCandidate),
+                  (mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  let values = try? validatedCandidate.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                   values.isSymbolicLink != true,
                   values.isRegularFile == true,
                   values.fileSize == targetCount else {
                 continue
             }
-            guard let candidateData = try? Data(contentsOf: candidate) else { continue }
+            guard let candidateData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedCandidate, fileManager: fileManager) else {
+                continue
+            }
             if targetHash == nil {
                 targetHash = LeafspanAttachmentTrashManager.sha256Hex(of: data)
             }
             if LeafspanAttachmentTrashManager.sha256Hex(of: candidateData) == targetHash {
-                return candidate.standardizedFileURL
+                return validatedCandidate.standardizedFileURL
             }
         }
         return nil

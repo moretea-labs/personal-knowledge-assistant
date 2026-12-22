@@ -1748,4 +1748,117 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(report.scannedAttachments, 1)
         XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["attachments/target.png"])
     }
+
+    func testAttachmentTrashProtectsEvictedCloudPlaceholdersAndDecodesUTF16AndBOMManifests() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachTrashCloud-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        // 1. Evicted cloud placeholder cannot be moved to trash.
+        let evictedURL = attDir.appendingPathComponent("evicted.png")
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedURL)
+        try Data("bplist00_evicted".utf8).write(to: evictedPlaceholder, options: .atomic)
+        let evictedOrphan = LeafspanOrphanedAttachment(url: evictedURL, relativePath: "attachments/evicted.png", byteSize: 16)
+        XCTAssertThrowsError(try LeafspanAttachmentTrashManager.moveToTrash(orphaned: evictedOrphan, workspaceRoot: root)) { error in
+            XCTAssertEqual(error as? LeafspanAttachmentTrashError, .cloudPlaceholderNotDownloaded)
+        }
+        XCTAssertTrue(fm.fileExists(atPath: evictedPlaceholder.path))
+
+        // 2. UTF-16LE and UTF-8 BOM trash manifests decode cleanly, and restore disambiguates against evicted destination placeholders.
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x42])
+        let localURL = attDir.appendingPathComponent("cloud-collision.png")
+        try payload.write(to: localURL)
+        let orphan = LeafspanOrphanedAttachment(url: localURL, relativePath: "attachments/cloud-collision.png", byteSize: UInt64(payload.count))
+        let trashed = try LeafspanAttachmentTrashManager.moveToTrash(orphaned: orphan, workspaceRoot: root)
+
+        let entryDir = LeafspanAttachmentTrashManager.trashDirectoryURL(for: root).appendingPathComponent(trashed.id, isDirectory: true)
+        let manifestURL = entryDir.appendingPathComponent("manifest.json", isDirectory: false)
+        let originalManifestUTF8 = try String(contentsOf: manifestURL, encoding: .utf8)
+        let utf16Data = LeafspanTextEncodingPolicy.encode(originalManifestUTF8, preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+        try utf16Data.write(to: manifestURL, options: .atomic)
+        XCTAssertEqual(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).map(\.id), [trashed.id])
+
+        let bomData = LeafspanTextEncodingPolicy.encode(originalManifestUTF8, preservingLineEnding: .lf, encoding: .utf8BOM)
+        try bomData.write(to: manifestURL, options: .atomic)
+        XCTAssertEqual(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).map(\.id), [trashed.id])
+
+        let destPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: localURL)
+        try Data("bplist00_dest".utf8).write(to: destPlaceholder, options: .atomic)
+        let restored = try LeafspanAttachmentTrashManager.restore(trashed.id, workspaceRoot: root)
+        XCTAssertTrue(restored.disambiguated)
+        XCTAssertEqual(restored.restoredRelativePath, "attachments/cloud-collision-restored-1.png")
+        XCTAssertFalse(fm.fileExists(atPath: localURL.path))
+        XCTAssertTrue(fm.fileExists(atPath: destPlaceholder.path))
+        XCTAssertEqual(try Data(contentsOf: restored.restoredURL), payload)
+
+        // 3. Evicted payload inside trash is skipped by listTrashed and rejected by restore.
+        let evictedEntryID = UUID().uuidString
+        let evictedEntryDir = LeafspanAttachmentTrashManager.trashDirectoryURL(for: root).appendingPathComponent(evictedEntryID, isDirectory: true)
+        try fm.createDirectory(at: evictedEntryDir, withIntermediateDirectories: true)
+        let evictedManifest = """
+        {
+          "byteSize": 5,
+          "fileName": "pending.png",
+          "id": "\(evictedEntryID)",
+          "originalRelativePath": "attachments/pending.png",
+          "sha256": "deadbeef",
+          "trashedAt": "2026-12-23T00:00:00Z"
+        }
+        """
+        try evictedManifest.write(to: evictedEntryDir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try Data("bplist00_payload".utf8).write(to: evictedEntryDir.appendingPathComponent(".pending.png.icloud"))
+        XCTAssertTrue(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).isEmpty)
+        XCTAssertThrowsError(try LeafspanAttachmentTrashManager.restore(evictedEntryID, workspaceRoot: root)) { error in
+            XCTAssertEqual(error as? LeafspanAttachmentTrashError, .cloudPlaceholderNotDownloaded)
+        }
+    }
+
+    func testAttachmentImporterCleansPartialWriteAndAvoidsEvictedCloudPlaceholderCollision() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachImportHard-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Note.md")
+        try "# Note\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03, 0x04])
+
+        // 1. Partial write failure must not leave behind a corrupt partial file.
+        struct SimulatedWriteError: Error {}
+        let failed = LeafspanAttachmentImporter.storeAttachment(
+            png,
+            for: noteURL,
+            in: root,
+            stem: "broken",
+            fileExtension: "png",
+            deduplicateSameScopeContent: false,
+            fileManager: fm
+        ) { handle, _ in
+            try handle.write(contentsOf: Data([0x89, 0x50]))
+            throw SimulatedWriteError()
+        }
+        XCTAssertNil(failed)
+        XCTAssertFalse(fm.fileExists(atPath: attDir.appendingPathComponent("broken.png").path))
+
+        // 2. Evicted placeholder at attachments/.image.png.icloud must force disambiguation to image-2.png
+        //    and must be skipped during deduplication.
+        let evictedPlaceholder = attDir.appendingPathComponent(".image.png.icloud")
+        try Data("bplist00_evicted".utf8).write(to: evictedPlaceholder, options: .atomic)
+        let stored = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            png,
+            for: noteURL,
+            in: root,
+            stem: "image",
+            fileExtension: "png",
+            deduplicateSameScopeContent: true
+        ))
+        XCTAssertFalse(stored.deduplicated)
+        XCTAssertEqual(stored.relativePath, "attachments/image-2.png")
+        XCTAssertTrue(fm.fileExists(atPath: evictedPlaceholder.path))
+        XCTAssertFalse(fm.fileExists(atPath: attDir.appendingPathComponent("image.png").path))
+    }
 }
