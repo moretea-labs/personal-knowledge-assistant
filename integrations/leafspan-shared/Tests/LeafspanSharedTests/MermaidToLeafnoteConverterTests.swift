@@ -44,6 +44,9 @@ final class MermaidToLeafnoteConverterTests: XCTestCase {
         XCTAssertEqual(created.lastPathComponent, "Release Flow.leafnote")
         let loadedOptional = try await LeafspanInkPackageStore(rootURL: created).loadDocument()
         let loaded = try XCTUnwrap(loadedOptional)
+        XCTAssertEqual(loaded.canvasMode, .infinite)
+        XCTAssertEqual(loaded.paperPreset, .infinite)
+        XCTAssertEqual(loaded.orientation, .landscape)
         XCTAssertEqual(loaded.nodes.count, 2)
         XCTAssertEqual(loaded.connectors.count, 1)
     }
@@ -148,5 +151,14 @@ final class MermaidToLeafnoteConverterTests: XCTestCase {
         )
         XCTAssertEqual(created.lastPathComponent, "Flowchart Canvas.leafnote")
         XCTAssertEqual(created.deletingLastPathComponent().standardizedFileURL, dir.standardizedFileURL)
+    }
+
+    func testParsesUTF8BOMHeaderAndRoundTripsMultilineEdgeAndNodeLabels() {
+        let bomMermaid = "\u{FEFF}flowchart LR\r\n    A[\"Step 1<br/>Init\"] -->|Phase 1<br/>Ready| B([\"Done\"])"
+        let parsed = LeafspanMermaidToLeafnoteConverter.parseFlowchart(source: bomMermaid)
+        XCTAssertEqual(parsed.direction, .leftRight)
+        XCTAssertEqual(parsed.nodes.count, 2)
+        XCTAssertEqual(parsed.nodes.first(where: { $0.id == "mermaid-A" })?.title, "Step 1\nInit")
+        XCTAssertEqual(parsed.connectors.first?.label, "Phase 1\nReady")
     }
 }

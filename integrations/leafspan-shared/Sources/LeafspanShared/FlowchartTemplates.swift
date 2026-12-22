@@ -175,18 +175,13 @@ public enum LeafspanCrossDocumentLinkBuilder {
         chinese: Bool = false,
         fileManager: FileManager = .default
     ) async throws -> URL {
-        let trimmed = baseTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = chinese ? "流程图" : "Flowchart"
-        let sanitized = (trimmed.isEmpty ? fallback : trimmed)
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-
-        var candidate = directory.appendingPathComponent("\(sanitized).leafnote", isDirectory: true)
-        var suffix = 2
-        while fileManager.fileExists(atPath: candidate.path) {
-            candidate = directory.appendingPathComponent("\(sanitized) \(suffix).leafnote", isDirectory: true)
-            suffix += 1
-        }
+        let candidate = uniqueLeafnotePackageURL(
+            baseTitle: baseTitle,
+            fallbackTitle: fallback,
+            in: directory,
+            fileManager: fileManager
+        )
 
         let pageID = LeafspanInkPageID(rawValue: "page-1")
         let canvasSize = LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
@@ -212,7 +207,57 @@ public enum LeafspanCrossDocumentLinkBuilder {
             labels: labels
         )
 
-        let descriptor = LeafspanInkDocumentDescriptor(
+        let descriptor = makeInfiniteLeafnoteDescriptor(
+            pageID: pageID,
+            canvasSize: canvasSize,
+            nodes: starter.nodes,
+            connectors: starter.connectors
+        )
+
+        let store = LeafspanInkPackageStore(rootURL: candidate)
+        try await store.saveDocument(descriptor)
+        return candidate
+    }
+
+    static func uniqueLeafnotePackageURL(
+        baseTitle: String,
+        fallbackTitle: String,
+        in directory: URL,
+        fileManager: FileManager
+    ) -> URL {
+        var cleaned = baseTitle
+            .replacingOccurrences(of: "\0", with: "")
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\\", with: "-")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip leading dots/spaces so package names like "." / ".." / ".hidden" never create hidden dotfiles.
+        while let first = cleaned.first, first == "." || first.isWhitespace {
+            cleaned.removeFirst()
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitized = cleaned.isEmpty ? fallbackTitle : cleaned
+        var candidate = directory.appendingPathComponent("\(sanitized).leafnote", isDirectory: true)
+        var suffix = 2
+        while fileManager.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(sanitized) \(suffix).leafnote", isDirectory: true)
+            suffix += 1
+        }
+        return candidate
+    }
+
+    static func makeInfiniteLeafnoteDescriptor(
+        pageID: LeafspanInkPageID,
+        canvasSize: LeafspanInkCanvasSize,
+        nodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector]
+    ) -> LeafspanInkDocumentDescriptor {
+        LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
             pages: [
                 LeafspanInkPageDescriptor(
                     id: pageID,
@@ -225,12 +270,8 @@ public enum LeafspanCrossDocumentLinkBuilder {
                     pageID: pageID
                 )
             ],
-            nodes: starter.nodes,
-            connectors: starter.connectors
+            nodes: nodes,
+            connectors: connectors
         )
-
-        let store = LeafspanInkPackageStore(rootURL: candidate)
-        try await store.saveDocument(descriptor)
-        return candidate
     }
 }

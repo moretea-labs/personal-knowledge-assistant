@@ -152,20 +152,16 @@ public enum LeafspanMermaidToLeafnoteConverter {
             )
         }
 
-        let candidate = uniquePackageURL(baseTitle: baseTitle, in: directory, chinese: chinese, fileManager: fileManager)
-        let descriptor = LeafspanInkDocumentDescriptor(
-            pages: [
-                LeafspanInkPageDescriptor(
-                    id: pageID,
-                    coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: canvasSize)
-                )
-            ],
-            layers: [
-                LeafspanInkLayerDescriptor(
-                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
-                    pageID: pageID
-                )
-            ],
+        let fallback = chinese ? "流程图画布" : "Flowchart Canvas"
+        let candidate = LeafspanCrossDocumentLinkBuilder.uniqueLeafnotePackageURL(
+            baseTitle: baseTitle,
+            fallbackTitle: fallback,
+            in: directory,
+            fileManager: fileManager
+        )
+        let descriptor = LeafspanCrossDocumentLinkBuilder.makeInfiniteLeafnoteDescriptor(
+            pageID: pageID,
+            canvasSize: canvasSize,
             nodes: parsed.nodes,
             connectors: parsed.connectors
         )
@@ -175,34 +171,10 @@ public enum LeafspanMermaidToLeafnoteConverter {
         return candidate
     }
 
-    private static func uniquePackageURL(
-        baseTitle: String,
-        in directory: URL,
-        chinese: Bool,
-        fileManager: FileManager
-    ) -> URL {
-        let trimmed = baseTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallback = chinese ? "流程图画布" : "Flowchart Canvas"
-        let replaced = trimmed
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .replacingOccurrences(of: "\\", with: "-")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let sanitized = (replaced.isEmpty || replaced == "." || replaced == "..") ? fallback : replaced
-        var candidate = directory.appendingPathComponent("\(sanitized).leafnote", isDirectory: true)
-        var suffix = 2
-        while fileManager.fileExists(atPath: candidate.path) {
-            candidate = directory.appendingPathComponent("\(sanitized) \(suffix).leafnote", isDirectory: true)
-            suffix += 1
-        }
-        return candidate
-    }
-
     private static func extractGraph(from source: String) -> ExtractedGraph {
         var graph = ExtractedGraph()
-        for rawLine in LeafspanPreviewCodeFence.splitLinesNormalized(source) {
+        let cleanedSource = source.hasPrefix("\u{FEFF}") ? String(source.dropFirst()) : source
+        for rawLine in LeafspanPreviewCodeFence.splitLinesNormalized(cleanedSource) {
             let trimmedLine = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedLine.isEmpty,
                   !trimmedLine.hasPrefix("%%"),
@@ -621,8 +593,9 @@ public enum LeafspanMermaidToLeafnoteConverter {
         guard closePipe < chars.count else {
             return (start, nil)
         }
-        let raw = String(chars[(lookahead + 1)..<closePipe]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return (closePipe + 1, raw.isEmpty ? nil : raw)
+        let raw = String(chars[(lookahead + 1)..<closePipe])
+        let normalized = replaceBreakTags(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (closePipe + 1, normalized.isEmpty ? nil : normalized)
     }
 
     private static func matchInlineLabelEdge(
@@ -651,7 +624,8 @@ public enum LeafspanMermaidToLeafnoteConverter {
                         cursor += 1
                         continue
                     }
-                    let label = String(chars[textStart..<cursor]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let label = replaceBreakTags(String(chars[textStart..<cursor]))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !label.isEmpty else { return nil }
                     return (closeEnd, label)
                 }
@@ -659,6 +633,15 @@ public enum LeafspanMermaidToLeafnoteConverter {
             cursor += 1
         }
         return nil
+    }
+
+    private static func replaceBreakTags(_ raw: String) -> String {
+        let rawNS = raw as NSString
+        return brTagRegex?.stringByReplacingMatches(
+            in: raw,
+            range: NSRange(location: 0, length: rawNS.length),
+            withTemplate: "\n"
+        ) ?? raw
     }
 
     private static func parseNodeToken(_ rawToken: String) -> RawNode {
@@ -674,13 +657,7 @@ public enum LeafspanMermaidToLeafnoteConverter {
             if let match = item.regex.firstMatch(in: token, range: full) {
                 let id = ns.substring(with: match.range(at: 1))
                 let rawCaptured = ns.substring(with: match.range(at: 2))
-                let rawNS = rawCaptured as NSString
-                let normalizedBreaks = brTagRegex?.stringByReplacingMatches(
-                    in: rawCaptured,
-                    range: NSRange(location: 0, length: rawNS.length),
-                    withTemplate: "\n"
-                ) ?? rawCaptured
-                let rawTitle = normalizedBreaks
+                let rawTitle = replaceBreakTags(rawCaptured)
                     .trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
                 return RawNode(id: id, title: rawTitle.isEmpty ? id : rawTitle, shape: item.shape)
             }

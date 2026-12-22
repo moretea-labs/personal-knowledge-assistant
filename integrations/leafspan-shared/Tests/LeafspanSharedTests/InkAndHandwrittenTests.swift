@@ -366,6 +366,25 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertTrue(mermaid.contains("flowchart TD"))
         XCTAssertTrue(mermaid.contains("-.->|Retry?|"))
 
+        // Mermaid export normalizes CRLF/CR/newlines in node titles & edge labels and falls back on empty node title
+        let blankNode = LeafspanCanvasNode(pageID: p1, shape: .rectangle, title: "   \r\n ", x: 100, y: 100)
+        let multiNode = LeafspanCanvasNode(pageID: p1, shape: .rounded, title: "Line 1\r\nLine 2\rLine 3", x: 100, y: 220)
+        let multiConn = LeafspanCanvasConnector(
+            pageID: p1,
+            fromNodeID: blankNode.id,
+            toNodeID: multiNode.id,
+            label: "Yes|\r\nGo",
+            style: .curved
+        )
+        let exported = LeafspanDiagramExporter.mermaid(nodes: [blankNode, multiNode], connectors: [multiConn])
+        XCTAssertFalse(exported.contains("\r"))
+        XCTAssertTrue(exported.contains("N1[\"N1\"]"))
+        XCTAssertTrue(exported.contains("N2([\"Line 1<br/>Line 2<br/>Line 3\"])"))
+        XCTAssertTrue(exported.contains("N1 -->|Yes-<br/>Go| N2"))
+        let roundTripped = LeafspanMermaidToLeafnoteConverter.parseFlowchart(source: exported)
+        XCTAssertEqual(roundTripped.nodes.count, 2)
+        XCTAssertEqual(roundTripped.connectors.first?.label, "Yes-\nGo")
+
         // Deleting node removes attached connectors
         LeafspanDiagramMutator.deleteNode(n3.id, in: &desc)
         LeafspanDiagramMutator.deleteNode(n1.id, in: &desc)

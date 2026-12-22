@@ -434,9 +434,8 @@ public enum LeafspanDiagramExporter {
         for (idx, node) in nodes.enumerated() {
             let mID = "N\(idx + 1)"
             idMap[node.id] = mID
-            let escaped = node.title
-                .replacingOccurrences(of: "\"", with: "'")
-                .replacingOccurrences(of: "\n", with: "<br/>")
+            let cleaned = escapeMermaidText(node.title, escapePipes: false)
+            let escaped = cleaned.isEmpty ? mID : cleaned
             let decl: String
             switch node.shape {
             case .rounded:
@@ -461,15 +460,27 @@ public enum LeafspanDiagramExporter {
         for conn in connectors {
             guard let fromID = idMap[conn.fromNodeID], let toID = idMap[conn.toNodeID] else { continue }
             let arrow = conn.style == .dashed ? "-.->" : "-->"
-            if let raw = conn.label?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                let safeLabel = raw.replacingOccurrences(of: "|", with: "-")
-                lines.append("    \(fromID) \(arrow)|\(safeLabel)| \(toID)")
-            } else {
-                lines.append("    \(fromID) \(arrow) \(toID)")
+            if let raw = conn.label {
+                let safeLabel = escapeMermaidText(raw, escapePipes: true)
+                if !safeLabel.isEmpty {
+                    lines.append("    \(fromID) \(arrow)|\(safeLabel)| \(toID)")
+                    continue
+                }
             }
+            lines.append("    \(fromID) \(arrow) \(toID)")
         }
         lines.append("```")
         return lines.joined(separator: "\n")
+    }
+
+    private static func escapeMermaidText(_ raw: String, escapePipes: Bool) -> String {
+        var text = LeafspanLineEnding.normalizeToLF(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\"", with: "'")
+        if escapePipes {
+            text = text.replacingOccurrences(of: "|", with: "-")
+        }
+        return text.replacingOccurrences(of: "\n", with: "<br/>")
     }
 }
 

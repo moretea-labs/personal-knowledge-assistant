@@ -51,8 +51,33 @@ final class FlowchartTemplatesTests: XCTestCase {
 
         let loadedOptional = try await LeafspanInkPackageStore(rootURL: first).loadDocument()
         let loaded = try XCTUnwrap(loadedOptional)
+        XCTAssertEqual(loaded.canvasMode, .infinite)
+        XCTAssertEqual(loaded.paperPreset, .infinite)
+        XCTAssertEqual(loaded.orientation, .landscape)
         XCTAssertFalse(loaded.nodes.isEmpty)
         XCTAssertFalse(loaded.connectors.isEmpty)
         XCTAssertEqual(loaded.nodes.first?.title, "开始")
+    }
+
+    func testCreateEmbeddedFlowchartPackageSanitizesDotAndControlTitles() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("leafspan-flow-sanitize-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let dotTitle = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
+            baseTitle: "..",
+            in: tempDir,
+            chinese: false
+        )
+        XCTAssertEqual(dotTitle.lastPathComponent, "Flowchart.leafnote")
+
+        let hiddenTitle = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
+            baseTitle: ".secret\\flow\nline",
+            in: tempDir,
+            chinese: false
+        )
+        XCTAssertEqual(hiddenTitle.lastPathComponent, "secret-flow line.leafnote")
+        XCTAssertFalse(hiddenTitle.lastPathComponent.hasPrefix("."))
     }
 }
