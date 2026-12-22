@@ -25,14 +25,37 @@ public enum LeafspanOPMLMindMapImport {
         }
     }
 
+    public static func markdown(from url: URL) throws -> String {
+        guard url.pathExtension.lowercased() == "opml" else {
+            throw Failure.invalid
+        }
+        guard let values = try? url.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        ),
+        values.isRegularFile == true,
+        values.isSymbolicLink != true else {
+            throw Failure.invalid
+        }
+        guard let size = values.fileSize, size <= 5 * 1024 * 1024 else {
+            throw Failure.tooLarge
+        }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        guard data.count <= 5 * 1024 * 1024 else {
+            throw Failure.tooLarge
+        }
+        guard data.count == size else {
+            throw Failure.invalid
+        }
+        return try markdown(from: data)
+    }
+
     public static func markdown(from data: Data) throws -> String {
         guard data.count <= 5 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
 
-        // Reject DTD/entity declarations before XMLParser sees untrusted input.
-        let raw = String(decoding: data, as: UTF8.self).uppercased()
-        guard !raw.contains("<!DOCTYPE"), !raw.contains("<!ENTITY") else {
+        // Reject DTD/entity declarations across UTF-8, UTF-16, and UTF-32 before XMLParser sees untrusted input.
+        guard !LeafspanMindMapImportSupport.containsForbiddenXMLDeclaration(data) else {
             throw Failure.invalid
         }
 
@@ -57,7 +80,7 @@ public enum LeafspanOPMLMindMapImport {
         let indentAdjustment: Int
 
         if rootCount == 1 {
-            prefix = "# \(escapeInlineText(entries[0].text))"
+            prefix = "# \(LeafspanMindMapImportSupport.escapeInlineText(entries[0].text))"
             indentAdjustment = 1
         } else {
             prefix = "# Mind Map"
@@ -70,43 +93,60 @@ public enum LeafspanOPMLMindMapImport {
             lines.append(
                 String(repeating: "  ", count: depth)
                 + "- "
-                + escapeInlineText(entry.text)
+                + LeafspanMindMapImportSupport.escapeInlineText(entry.text)
             )
         }
         return lines.joined(separator: "\n") + "\n"
     }
+}
 
-    private static func escapeInlineText(_ text: String) -> String {
-        let flattened = text
-            .components(separatedBy: .newlines)
+internal enum LeafspanMindMapImportSupport {
+    static func containsForbiddenXMLDeclaration(_ data: Data) -> Bool {
+        if let utf8 = String(data: data, encoding: .utf8) {
+            let upper = utf8.uppercased()
+            if upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY") {
+                return true
+            }
+        }
+        // Strip NUL bytes so UTF-16LE/BE and UTF-32 payloads (with or without BOM)
+        // cannot hide <!DOCTYPE or <!ENTITY from a UTF-8 substring check.
+        let nonZero = Data(data.filter { $0 != 0 })
+        let asciiUpper = String(decoding: nonZero, as: UTF8.self).uppercased()
+        return asciiUpper.contains("<!DOCTYPE") || asciiUpper.contains("<!ENTITY")
+    }
+
+    static func splitLinesNormalized(_ text: String) -> [String] {
+        LeafspanLineEnding.normalizeToLF(text).components(separatedBy: "\n")
+    }
+
+    static func flattenOneLine(_ text: String) -> String {
+        splitLinesNormalized(text)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
+    static func escapeInlineText(_ text: String) -> String {
+        let flattened = flattenOneLine(text)
         let entitySafe = flattened.replacingOccurrences(
             of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
             with: "&amp;",
             options: .regularExpression
         )
-        let startsOrderedList = flattened.range(
-            of: #"^\d{1,9}[.)]\s"#,
-            options: .regularExpression
-        ) != nil
+        let orderedDelimiterOffset = orderedListDelimiterOffset(in: flattened)
         let punctuation: Set<Character> = [
             "\\", "`", "*", "_", "{", "}", "[", "]",
             "#", "+", "-", "!", "|", "~"
         ]
 
         var escaped = ""
-        for character in entitySafe {
+        for (index, character) in entitySafe.enumerated() {
             switch character {
             case "<":
                 escaped += "&lt;"
             case ">":
                 escaped += "&gt;"
             default:
-                let orderedMarker = startsOrderedList
-                    && (character == "." || character == ")")
-                if punctuation.contains(character) || orderedMarker {
+                if punctuation.contains(character) || index == orderedDelimiterOffset {
                     escaped.append("\\")
                 }
                 escaped.append(character)
@@ -114,9 +154,89 @@ public enum LeafspanOPMLMindMapImport {
         }
         return escaped
     }
+
+    private static func orderedListDelimiterOffset(in flattened: String) -> Int? {
+        guard let match = flattened.range(
+            of: #"^\d{1,9}[.)](?=\s)"#,
+            options: .regularExpression
+        ) else {
+            return nil
+        }
+        let prefixLength = flattened.distance(from: flattened.startIndex, to: match.upperBound)
+        return prefixLength > 0 ? prefixLength - 1 : nil
+    }
 }
 
-private final class LeafspanOPMLOutlineCollector: NSObject, XMLParserDelegate {
+internal class LeafspanSafeXMLDelegate: NSObject, XMLParserDelegate {
+    func rejectForbiddenXMLDeclaration(on parser: XMLParser) {
+        parser.abortParsing()
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundNotationDeclarationWithName name: String,
+        publicID: String?,
+        systemID: String?
+    ) {
+        rejectForbiddenXMLDeclaration(on: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundUnparsedEntityDeclarationWithName name: String,
+        publicID: String?,
+        systemID: String?,
+        notationName: String?
+    ) {
+        rejectForbiddenXMLDeclaration(on: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundAttributeDeclarationWithName attributeName: String,
+        forElement elementName: String,
+        type: String?,
+        defaultValue: String?
+    ) {
+        rejectForbiddenXMLDeclaration(on: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundElementDeclarationWithName elementName: String,
+        model: String
+    ) {
+        rejectForbiddenXMLDeclaration(on: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundInternalEntityDeclarationWithName name: String,
+        value: String?
+    ) {
+        rejectForbiddenXMLDeclaration(on: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundExternalEntityDeclarationWithName name: String,
+        publicID: String?,
+        systemID: String?
+    ) {
+        rejectForbiddenXMLDeclaration(on: parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        resolveExternalEntityName name: String,
+        systemID: String?
+    ) -> Data? {
+        rejectForbiddenXMLDeclaration(on: parser)
+        return nil
+    }
+}
+
+private final class LeafspanOPMLOutlineCollector: LeafspanSafeXMLDelegate {
     struct Entry {
         let depth: Int
         let text: String
@@ -129,6 +249,11 @@ private final class LeafspanOPMLOutlineCollector: NSObject, XMLParserDelegate {
     var sawOPML = false
     var invalid = false
     var exceededDepth = false
+
+    override func rejectForbiddenXMLDeclaration(on parser: XMLParser) {
+        invalid = true
+        super.rejectForbiddenXMLDeclaration(on: parser)
+    }
 
     func parser(
         _ parser: XMLParser,
@@ -144,10 +269,9 @@ private final class LeafspanOPMLOutlineCollector: NSObject, XMLParserDelegate {
             inBody = true
             sawBody = true
         case "outline" where inBody:
-            let text = (attributeDict["text"] ?? attributeDict["title"] ?? "")
-                .components(separatedBy: .newlines)
-                .joined(separator: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = LeafspanMindMapImportSupport.flattenOneLine(
+                attributeDict["text"] ?? attributeDict["title"] ?? ""
+            )
 
             if depth >= 64 {
                 exceededDepth = true

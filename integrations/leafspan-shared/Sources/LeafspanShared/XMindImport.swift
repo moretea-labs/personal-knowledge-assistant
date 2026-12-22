@@ -129,10 +129,7 @@ public enum LeafspanXMindImport {
     }
 
     private static func oneLine(_ value: String) -> String {
-        value
-            .components(separatedBy: .newlines)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        LeafspanMindMapImportSupport.flattenOneLine(value)
     }
 
     private static func hrefParagraph(_ href: String) -> String {
@@ -146,7 +143,10 @@ public enum LeafspanXMindImport {
         case "http", "https":
             let target = value
                 .replacingOccurrences(of: " ", with: "%20")
+                .replacingOccurrences(of: "(", with: "%28")
                 .replacingOccurrences(of: ")", with: "%29")
+                .replacingOccurrences(of: "<", with: "%3C")
+                .replacingOccurrences(of: ">", with: "%3E")
             return "[Open link](\(target))"
         case "xmind":
             return escapeInlineText("XMind topic reference: \(url.fragment ?? value)")
@@ -265,7 +265,9 @@ public enum LeafspanXMindImport {
         var paragraphs: [String] = []
         var imageMarkers: [String] = []
         if let plain = ((object["notes"] as? [String: Any])?["plain"] as? [String: Any])?["content"] as? String {
-            paragraphs.append(contentsOf: plain.components(separatedBy: .newlines).map(escapeInlineText))
+            paragraphs.append(
+                contentsOf: LeafspanMindMapImportSupport.splitLinesNormalized(plain).map(escapeInlineText)
+            )
         }
 
         if let labels = object["labels"] as? String {
@@ -384,43 +386,10 @@ public enum LeafspanXMindImport {
     }
 
     private static func escapeInlineText(_ text: String) -> String {
-        let flattened = text
-            .components(separatedBy: .newlines)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let safe = flattened.replacingOccurrences(
-            of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
-            with: "&amp;",
-            options: .regularExpression
-        )
-        let startsOrderedList = flattened.range(
-            of: #"^\d{1,9}[.)]\s"#,
-            options: .regularExpression
-        ) != nil
-        let punctuation: Set<Character> = [
-            "\\", "`", "*", "_", "{", "}", "[", "]",
-            "#", "+", "-", "!", "|", "~"
-        ]
-
-        var escaped = ""
-        for character in safe {
-            switch character {
-            case "<":
-                escaped += "&lt;"
-            case ">":
-                escaped += "&gt;"
-            default:
-                let ordered = startsOrderedList && (character == "." || character == ")")
-                if punctuation.contains(character) || ordered {
-                    escaped.append("\\")
-                }
-                escaped.append(character)
-            }
-        }
-        return escaped
+        LeafspanMindMapImportSupport.escapeInlineText(text)
     }
 
-    private final class LegacyParser: NSObject, XMLParserDelegate {
+    private final class LegacyParser: LeafspanSafeXMLDelegate {
         private final class MutableTopic {
             var title = ""
             var note = ""
@@ -445,8 +414,7 @@ public enum LeafspanXMindImport {
         }
 
         func parse(_ data: Data) throws -> [Topic] {
-            let upper = String(decoding: data, as: UTF8.self).uppercased()
-            guard !upper.contains("<!DOCTYPE"), !upper.contains("<!ENTITY") else {
+            guard !LeafspanMindMapImportSupport.containsForbiddenXMLDeclaration(data) else {
                 throw Failure.malformed
             }
 
@@ -464,7 +432,7 @@ public enum LeafspanXMindImport {
             func freeze(_ node: MutableTopic) -> Topic {
                 var paragraphs = node.note.isEmpty
                     ? []
-                    : node.note.components(separatedBy: .newlines).map(escapeInlineText)
+                    : LeafspanMindMapImportSupport.splitLinesNormalized(node.note).map(escapeInlineText)
                 paragraphs.append(contentsOf: node.imageReferences.map(escapeInlineText))
                 return .init(
                     title: node.title,
@@ -547,10 +515,7 @@ public enum LeafspanXMindImport {
         ) {
             let key = elementName.split(separator: ":").last.map(String.init) ?? elementName
             if key == "title", let titleBuffer, let topic = stack.last {
-                topic.title = titleBuffer
-                    .components(separatedBy: .newlines)
-                    .joined(separator: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                topic.title = LeafspanMindMapImportSupport.flattenOneLine(titleBuffer)
                 self.titleBuffer = nil
             } else if key == "plain", let noteBuffer, let topic = stack.last {
                 topic.note = noteBuffer
@@ -558,6 +523,11 @@ public enum LeafspanXMindImport {
             } else if key == "topic", !stack.isEmpty {
                 stack.removeLast()
             }
+        }
+
+        override func rejectForbiddenXMLDeclaration(on parser: XMLParser) {
+            failure = .malformed
+            super.rejectForbiddenXMLDeclaration(on: parser)
         }
     }
 }
