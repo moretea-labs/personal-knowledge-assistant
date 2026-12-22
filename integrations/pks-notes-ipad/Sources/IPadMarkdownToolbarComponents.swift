@@ -125,7 +125,7 @@ struct IPadMarkdownQuickInsertBar: View {
                 .padding(.trailing, 4)
             }
             }
-            .frame(maxWidth: isCompact ? .infinity : 508)
+            .frame(maxWidth: isCompact ? .infinity : 660)
         }
     }
 
