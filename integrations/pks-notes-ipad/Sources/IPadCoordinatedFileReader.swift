@@ -85,11 +85,61 @@ enum IPadCoordinatedFileReader {
         return LeafspanMarkdownDocumentState(fileURL: url, draft: text)
     }
 
+    static func decodePrefixText(from data: Data) -> String {
+        decodeText(from: trimIncompleteTrailingUTF8(from: data))
+    }
+
+    static func trimIncompleteTrailingUTF8(from data: Data) -> Data {
+        guard !data.isEmpty else { return data }
+        let bytes = Array(data.suffix(4))
+        let count = bytes.count
+        var leadIndex: Int?
+        for offset in 1...min(4, count) {
+            let byte = bytes[count - offset]
+            if (byte & 0xC0) != 0x80 {
+                leadIndex = count - offset
+                break
+            }
+        }
+        guard let idx = leadIndex else {
+            return data.dropLast(min(3, data.count))
+        }
+        let lead = bytes[idx]
+        let expectedLength: Int
+        if (lead & 0x80) == 0 {
+            expectedLength = 1
+        } else if (lead & 0xE0) == 0xC0 {
+            expectedLength = 2
+        } else if (lead & 0xF0) == 0xE0 {
+            expectedLength = 3
+        } else if (lead & 0xF8) == 0xF0 {
+            expectedLength = 4
+        } else {
+            return data
+        }
+        let actualLength = count - idx
+        if actualLength < expectedLength {
+            return data.dropLast(actualLength)
+        }
+        return data
+    }
+
+    private static func looksLikeUTF16(_ data: Data) -> Bool {
+        if data.count >= 2 {
+            let b0 = data[data.startIndex]
+            let b1 = data[data.index(after: data.startIndex)]
+            if (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF) {
+                return true
+            }
+        }
+        return data.contains(0x00)
+    }
+
     static func decodeText(from data: Data) -> String {
         if let utf8 = String(data: data, encoding: .utf8) {
             return stripUTF8BOM(utf8)
         }
-        if let utf16 = String(data: data, encoding: .utf16) {
+        if looksLikeUTF16(data), let utf16 = String(data: data, encoding: .utf16) {
             return utf16
         }
         let gb18030 = String.Encoding(

@@ -292,9 +292,11 @@ enum IPadShortNoteService {
         // Quick prefix check for YAML frontmatter without loading huge unrelated files unnecessarily.
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let headData = try? handle.read(upToCount: 512),
-              let head = String(data: headData, encoding: .utf8),
-              head.hasPrefix("---") else {
+        guard let headData = try? handle.read(upToCount: 512), !headData.isEmpty else {
+            return nil
+        }
+        let head = IPadCoordinatedFileReader.decodePrefixText(from: headData)
+        guard head.hasPrefix("---") else {
             return nil
         }
         let lower = head.lowercased()

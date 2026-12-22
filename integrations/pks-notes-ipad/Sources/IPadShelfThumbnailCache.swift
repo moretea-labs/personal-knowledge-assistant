@@ -581,7 +581,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         guard let data = try? handle.read(upToCount: 768), !data.isEmpty else {
             return nil
         }
-        let raw = IPadCoordinatedFileReader.decodeText(from: data)
+        let raw = IPadCoordinatedFileReader.decodePrefixText(from: data)
         var lines: [String] = []
         var inFrontmatter = false
         for (idx, rawLine) in raw.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
