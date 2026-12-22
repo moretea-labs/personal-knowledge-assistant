@@ -65,8 +65,9 @@ public enum LeafspanShortNoteParser {
 
     public static func isShortNote(markdown: String, relativePath: String) -> Bool {
         guard relativePath.lowercased().hasSuffix(".md") else { return false }
-        let parsed = splitFrontmatter(markdown)
-        if let typeValue = parsed.properties["type"]?.lowercased(), typeValue == shortNoteTypeValue {
+        let metadata = LeafspanTagAndFrontmatterParser.parse(markdown: markdown, path: relativePath)
+        if let typeValue = metadata.frontmatter?.firstValue(forKey: "type")?.lowercased(),
+           typeValue == shortNoteTypeValue {
             return true
         }
         return isInShortNotesFolder(relativePath: relativePath)
@@ -77,13 +78,20 @@ public enum LeafspanShortNoteParser {
         relativePath: String,
         modifiedAt: Date = Date()
     ) -> LeafspanShortNote? {
-        guard isShortNote(markdown: markdown, relativePath: relativePath) else { return nil }
+        let metadata = LeafspanTagAndFrontmatterParser.parse(markdown: markdown, path: relativePath)
+        let typeValue = metadata.frontmatter?.firstValue(forKey: "type")?.lowercased()
+        let isExplicitShortNote = (typeValue == shortNoteTypeValue)
+        guard relativePath.lowercased().hasSuffix(".md"),
+              isExplicitShortNote || isInShortNotesFolder(relativePath: relativePath) else {
+            return nil
+        }
+
         let parsed = splitFrontmatter(markdown)
         let body = parsed.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isPinned = parseBool(parsed.properties["pinned"])
-        let createdAt = parseISODate(parsed.properties["created"]) ?? modifiedAt
-        let source = parsed.properties["source"]
-        let tags = mergeTags(frontmatterTags: parsed.tags, body: body)
+        let isPinned = parseBool(metadata.frontmatter?.firstValue(forKey: "pinned"))
+        let createdAt = parseISODate(metadata.frontmatter?.firstValue(forKey: "created")) ?? modifiedAt
+        let source = metadata.frontmatter?.firstValue(forKey: "source")
+        let tags = metadata.allTags
         let preview = makePreviewText(from: body, maxLines: 4, maxCharacters: 220)
         let title = makeTitle(from: body, relativePath: relativePath)
         return LeafspanShortNote(
@@ -107,7 +115,7 @@ public enum LeafspanShortNoteParser {
         isPinned: Bool = false,
         source: String? = nil
     ) -> String {
-        let normalizedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedBody = normalizeLineEndings(stripBOM(body)).trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedTags = LeafspanFrontmatterTagEditor.normalizedTags(tags)
         var yaml: [String] = [
             "---",
@@ -117,11 +125,14 @@ public enum LeafspanShortNoteParser {
         if isPinned {
             yaml.append("pinned: true")
         }
-        if let source, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            yaml.append("source: \(source.trimmingCharacters(in: .whitespacesAndNewlines))")
+        if let source {
+            let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSource.isEmpty {
+                yaml.append("source: \(formatYAMLString(trimmedSource))")
+            }
         }
         if !cleanedTags.isEmpty {
-            let quoted = cleanedTags.map { "\"\($0.replacingOccurrences(of: "\"", with: "\\\""))\"" }
+            let quoted = cleanedTags.map { formatQuotedYAMLString($0) }
             yaml.append("tags: [\(quoted.joined(separator: ", "))]")
         }
         yaml.append("---")
@@ -133,38 +144,46 @@ public enum LeafspanShortNoteParser {
 
     public static func updatingPinned(in markdown: String, isPinned: Bool) -> String {
         let parsed = splitFrontmatter(markdown)
-        var lines = parsed.yamlLines.filter { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces).lowercased()
-            return !trimmed.hasPrefix("pinned:")
-        }
+        var lines = removingTopLevelYAMLKeys(["pinned"], from: parsed.yamlLines)
         if lines.isEmpty {
             lines.append("type: \(shortNoteTypeValue)")
         }
         if isPinned {
             lines.append("pinned: true")
         }
-        return rebuildMarkdown(yamlLines: lines, body: parsed.body)
+        return rebuildMarkdown(
+            yamlLines: lines,
+            body: parsed.body,
+            bomPrefix: parsed.hasBOM ? "\u{FEFF}" : "",
+            newline: parsed.newline
+        )
     }
 
     public static func promoteToLongNoteMarkdown(_ markdown: String, fallbackTitle: String) -> String {
         let parsed = splitFrontmatter(markdown)
-        let remainingYAML = parsed.yamlLines.filter { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces).lowercased()
-            return !trimmed.hasPrefix("type:") && !trimmed.hasPrefix("pinned:")
-        }
+        let remainingYAML = removingTopLevelYAMLKeys(["type", "pinned"], from: parsed.yamlLines)
         var body = parsed.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasHeading = body.split(separator: "\n").first?.trimmingCharacters(in: .whitespaces).hasPrefix("# ") ?? false
+        let firstNonEmptyLine = body
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        let hasHeading = firstNonEmptyLine.map { atxHeadingContent(in: $0) != nil } ?? false
         if !hasHeading {
             let title = fallbackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty {
-                body = "# \(title)\n\n" + body
+                body = body.isEmpty ? "# \(title)" : "# \(title)\n\n" + body
             }
         }
-        return rebuildMarkdown(yamlLines: remainingYAML, body: body)
+        return rebuildMarkdown(
+            yamlLines: remainingYAML,
+            body: body,
+            bomPrefix: parsed.hasBOM ? "\u{FEFF}" : "",
+            newline: parsed.newline
+        )
     }
 
     public static func splitLegacyQuickCapture(_ markdown: String) -> [LeafspanShortNoteDraft] {
-        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        let normalized = normalizeLineEndings(stripBOM(markdown))
         let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var drafts: [LeafspanShortNoteDraft] = []
         var currentDate: Date?
@@ -183,7 +202,7 @@ public enum LeafspanShortNoteParser {
 
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("## "), let parsedDate = parseLegacyHeaderDate(String(line.dropFirst(3))) {
+            if trimmed.hasPrefix("## "), let parsedDate = parseLegacyHeaderDate(String(trimmed.dropFirst(3))) {
                 flushCurrent()
                 currentDate = parsedDate
             } else if trimmed.hasPrefix("- **"),
@@ -212,104 +231,96 @@ public enum LeafspanShortNoteParser {
         return "\(base).md"
     }
 
-    private struct ParsedFrontmatter {
+    private struct SplitFrontmatter {
         let yamlLines: [String]
-        let properties: [String: String]
-        let tags: [String]
         let body: String
+        let hasBOM: Bool
+        let newline: String
     }
 
-    private static func splitFrontmatter(_ markdown: String) -> ParsedFrontmatter {
-        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+    private static func stripBOM(_ text: String) -> String {
+        text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+    }
+
+    private static func normalizeLineEndings(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    private static func splitFrontmatter(_ markdown: String) -> SplitFrontmatter {
+        let hasBOM = markdown.hasPrefix("\u{FEFF}")
+        let withoutBOM = stripBOM(markdown)
+        let newline = withoutBOM.contains("\r\n") ? "\r\n" : "\n"
+        let normalized = normalizeLineEndings(withoutBOM)
         let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard let first = lines.first, first.trimmingCharacters(in: .whitespaces) == "---",
               let closeIndex = lines.dropFirst().firstIndex(where: {
                   let t = $0.trimmingCharacters(in: .whitespaces)
                   return t == "---" || t == "..."
               }) else {
-            return ParsedFrontmatter(yamlLines: [], properties: [:], tags: [], body: normalized)
+            return SplitFrontmatter(yamlLines: [], body: normalized, hasBOM: hasBOM, newline: newline)
         }
         let yamlLines = Array(lines[1..<closeIndex])
         let body = lines[(closeIndex + 1)...].joined(separator: "\n")
-        let (props, tags) = parseYAMLProperties(yamlLines)
-        return ParsedFrontmatter(yamlLines: yamlLines, properties: props, tags: tags, body: body)
+        return SplitFrontmatter(yamlLines: yamlLines, body: body, hasBOM: hasBOM, newline: newline)
     }
 
-    private static func parseYAMLProperties(_ yamlLines: [String]) -> ([String: String], [String]) {
-        var props: [String: String] = [:]
-        var tags: [String] = []
-        var collectingTags = false
-        for line in yamlLines {
+    private static func removingTopLevelYAMLKeys(_ keys: Set<String>, from yamlLines: [String]) -> [String] {
+        yamlLines.filter { line in
+            guard !line.hasPrefix(" ") && !line.hasPrefix("\t") else { return true }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-            if collectingTags, trimmed.hasPrefix("- ") {
-                tags.append(cleanYAMLValue(String(trimmed.dropFirst(2))))
-                continue
-            }
-            collectingTags = false
-            guard let colon = trimmed.firstIndex(of: ":") else { continue }
+            guard let colon = trimmed.firstIndex(of: ":") else { return true }
             let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let rawValue = trimmed[trimmed.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if key == "tags" || key == "tag" {
-                if rawValue.isEmpty {
-                    collectingTags = true
-                } else {
-                    tags.append(contentsOf: parseInlineYAMLArray(rawValue))
-                }
-            } else {
-                props[key] = cleanYAMLValue(rawValue)
-            }
+            return !keys.contains(key)
         }
-        return (props, LeafspanFrontmatterTagEditor.normalizedTags(tags))
     }
 
-    private static func parseInlineYAMLArray(_ raw: String) -> [String] {
-        var value = raw.trimmingCharacters(in: .whitespaces)
-        if value.hasPrefix("[") && value.hasSuffix("]") {
-            value = String(value.dropFirst().dropLast())
-        }
-        return value.split(separator: ",").map { cleanYAMLValue(String($0)) }.filter { !$0.isEmpty }
+    private static func formatQuotedYAMLString(_ value: String) -> String {
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\n", with: "\\n")
+        return "\"\(escaped)\""
     }
 
-    private static func cleanYAMLValue(_ raw: String) -> String {
-        var v = raw.trimmingCharacters(in: .whitespaces)
-        if (v.hasPrefix("\"") && v.hasSuffix("\"")) || (v.hasPrefix("'") && v.hasSuffix("'")) {
-            if v.count >= 2 { v = String(v.dropFirst().dropLast()) }
-        }
-        return v
+    private static func formatYAMLString(_ value: String) -> String {
+        let specialCharacters = CharacterSet(charactersIn: ":,[]{}#\"'\\&*!|>%@`\r\n")
+        let needsQuoting = value.isEmpty
+            || value.hasPrefix("-")
+            || value.hasPrefix("?")
+            || value.first?.isWhitespace == true
+            || value.last?.isWhitespace == true
+            || value.rangeOfCharacter(from: specialCharacters) != nil
+        return needsQuoting ? formatQuotedYAMLString(value) : value
     }
 
-    private static func rebuildMarkdown(yamlLines: [String], body: String) -> String {
+    private static func rebuildMarkdown(
+        yamlLines: [String],
+        body: String,
+        bomPrefix: String = "",
+        newline: String = "\n"
+    ) -> String {
         let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let nonEmptyYAML = yamlLines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let rendered: String
         if nonEmptyYAML.isEmpty {
-            return trimmedBody.isEmpty ? "" : trimmedBody + "\n"
+            rendered = trimmedBody.isEmpty ? "" : trimmedBody + "\n"
+        } else {
+            var lines = ["---"]
+            lines.append(contentsOf: nonEmptyYAML)
+            lines.append("---")
+            rendered = trimmedBody.isEmpty
+                ? lines.joined(separator: "\n") + "\n"
+                : lines.joined(separator: "\n") + "\n\n" + trimmedBody + "\n"
         }
-        var lines = ["---"]
-        lines.append(contentsOf: nonEmptyYAML)
-        lines.append("---")
-        if trimmedBody.isEmpty {
-            return lines.joined(separator: "\n") + "\n"
-        }
-        return lines.joined(separator: "\n") + "\n\n" + trimmedBody + "\n"
-    }
-
-    private static func mergeTags(frontmatterTags: [String], body: String) -> [String] {
-        let inline = extractInlineTags(from: body)
-        return LeafspanFrontmatterTagEditor.normalizedTags(frontmatterTags + inline)
+        let converted = newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+        return bomPrefix + converted
     }
 
     private static func extractInlineTags(from text: String) -> [String] {
-        var found: [String] = []
-        let pattern = #"(?:^|\s)#([A-Za-z0-9_\-\u4e00-\u9fff]+)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        for match in regex.matches(in: text, range: range) {
-            if let r = Range(match.range(at: 1), in: text) {
-                found.append(String(text[r]))
-            }
-        }
-        return LeafspanFrontmatterTagEditor.normalizedTags(found)
+        // Leading newline prevents text starting with `---` from being parsed as YAML frontmatter.
+        LeafspanTagAndFrontmatterParser.parse(markdown: "\n" + text).inlineTags
     }
 
     private static func makePreviewText(from body: String, maxLines: Int, maxCharacters: Int) -> String {
@@ -322,14 +333,30 @@ public enum LeafspanShortNoteParser {
         return String(joined.prefix(maxCharacters - 1)) + "…"
     }
 
+    private static func atxHeadingContent(in line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let level = trimmed.prefix(while: { $0 == "#" }).count
+        guard (1...6).contains(level) else { return nil }
+        let afterHashes = trimmed.dropFirst(level)
+        guard afterHashes.first == " " || afterHashes.first == "\t" else { return nil }
+        var title = String(afterHashes.drop(while: { $0 == " " || $0 == "\t" }))
+        let closingCount = title.reversed().prefix { $0 == "#" }.count
+        if closingCount > 0 {
+            let beforeClosing = title.dropLast(closingCount)
+            if beforeClosing.isEmpty || beforeClosing.last == " " || beforeClosing.last == "\t" {
+                title = String(beforeClosing).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return title.isEmpty ? nil : title
+    }
+
     private static func makeTitle(from body: String, relativePath: String) -> String {
-        let firstLine = body
+        let nonEmptyLines = body
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-        if var line = firstLine {
-            while line.hasPrefix("#") { line.removeFirst() }
-            let cleaned = line.trimmingCharacters(in: .whitespaces)
+            .filter { !$0.isEmpty }
+        if let firstLine = nonEmptyLines.first {
+            let cleaned = atxHeadingContent(in: firstLine) ?? firstLine
             if !cleaned.isEmpty {
                 return cleaned.count > 48 ? String(cleaned.prefix(47)) + "…" : cleaned
             }
@@ -394,7 +421,7 @@ public enum LeafspanShortNoteParser {
         if mergedTags.isEmpty {
             return body + "\n"
         }
-        let tagList = mergedTags.map { "\"\($0)\"" }.joined(separator: ", ")
+        let tagList = mergedTags.map { formatQuotedYAMLString($0) }.joined(separator: ", ")
         return rebuildMarkdown(yamlLines: ["tags: [\(tagList)]"], body: body)
     }
 
@@ -420,10 +447,11 @@ public enum LeafspanShortNoteStore {
     }
 
     public static func scanShortNotes(in workspaceRoot: URL) -> [Entry] {
-        let rootPath = workspaceRoot.standardizedFileURL.path
+        let standardizedRoot = workspaceRoot.standardizedFileURL
+        let rootPath = standardizedRoot.path
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
-            at: workspaceRoot,
+            at: standardizedRoot,
             includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
@@ -488,7 +516,7 @@ public enum LeafspanShortNoteStore {
     public static func togglePin(at url: URL) throws -> Bool {
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         let current = String(decoding: data, as: UTF8.self)
-        let wasPinned = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.lastPathComponent)?.isPinned ?? false
+        let wasPinned = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.standardizedFileURL.path)?.isPinned ?? false
         let nextPinned = !wasPinned
         let updated = LeafspanShortNoteParser.updatingPinned(in: current, isPinned: nextPinned)
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: url)
@@ -498,7 +526,7 @@ public enum LeafspanShortNoteStore {
     public static func promoteToLongNote(at url: URL, workspaceRoot: URL, fallbackName: String = "Note") throws -> URL {
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         let current = String(decoding: data, as: UTF8.self)
-        let parsed = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.lastPathComponent)
+        let parsed = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.standardizedFileURL.path)
         let fallbackTitle = parsed?.title ?? url.deletingPathExtension().lastPathComponent
         let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(current, fallbackTitle: fallbackTitle)
 
@@ -600,8 +628,9 @@ public enum LeafspanShortNoteStore {
 
     private static func relativePath(for url: URL, rootPath: String) -> String {
         let full = url.standardizedFileURL.path
-        if full.hasPrefix(rootPath + "/") {
-            return String(full.dropFirst(rootPath.count + 1))
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        if full.hasPrefix(prefix) {
+            return String(full.dropFirst(prefix.count))
         }
         return url.lastPathComponent
     }
@@ -613,9 +642,13 @@ public enum LeafspanShortNoteStore {
         }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        let prefixData = (try? handle.read(upToCount: 512)) ?? Data()
-        let prefix = String(decoding: prefixData, as: UTF8.self)
-        guard prefix.hasPrefix("---"), prefix.localizedCaseInsensitiveContains("short-note") else {
+        let prefixData = (try? handle.read(upToCount: 2048)) ?? Data()
+        var prefix = String(decoding: prefixData, as: UTF8.self)
+        if prefix.hasPrefix("\u{FEFF}") {
+            prefix.removeFirst()
+        }
+        let trimmedPrefix = prefix.drop(while: { $0 == " " || $0 == "\t" })
+        guard trimmedPrefix.hasPrefix("---"), prefix.localizedCaseInsensitiveContains("short-note") else {
             return nil
         }
         guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }

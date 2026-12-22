@@ -176,4 +176,106 @@ struct ShortNoteKitTests {
         #expect(FileManager.default.fileExists(atPath: firstURL.path))
         #expect(FileManager.default.fileExists(atPath: secondURL.path))
     }
+
+    @Test("Handles UTF-8 BOM, CRLF, YAML block lists, and quoted/escaped source and tags")
+    func bomCrlfAndYamlRoundTrip() throws {
+        let bomCrlfMarkdown = "\u{FEFF}---\r\n"
+            + "type: short-note\r\n"
+            + "created: 2026-12-20T08:30:00Z\r\n"
+            + "pinned: true # keep on widget\r\n"
+            + "source: \"voice: memo #1\"\r\n"
+            + "tags:\r\n"
+            + "  - \"work/swift\" # project tag\r\n"
+            + "  - 'ios-26'\r\n"
+            + "---\r\n\r\n"
+            + "#idea Review CRLF & BOM handling\r\n"
+
+        #expect(LeafspanShortNoteParser.isShortNote(markdown: bomCrlfMarkdown, relativePath: "Inbox/bom-note.md"))
+        let parsed = LeafspanShortNoteParser.parse(markdown: bomCrlfMarkdown, relativePath: "Inbox/bom-note.md")
+        #expect(parsed != nil)
+        #expect(parsed?.isPinned == true)
+        #expect(parsed?.source == "voice: memo #1")
+        #expect(parsed?.tags == ["work/swift", "ios-26", "idea"])
+        // Leading inline tag must not have its `#` stripped as an ATX heading.
+        #expect(parsed?.title == "#idea Review CRLF & BOM handling")
+        #expect(parsed?.body.hasPrefix("---\n") == false)
+
+        let unpinned = LeafspanShortNoteParser.updatingPinned(in: bomCrlfMarkdown, isPinned: false)
+        #expect(unpinned.hasPrefix("\u{FEFF}---\r\n"))
+        let reparsed = LeafspanShortNoteParser.parse(markdown: unpinned, relativePath: "Inbox/bom-note.md")
+        #expect(reparsed?.isPinned == false)
+        #expect(reparsed?.source == "voice: memo #1")
+
+        let rendered = LeafspanShortNoteParser.renderMarkdown(
+            body: "Check special YAML chars",
+            tags: ["project/alpha", "cjk/中文"],
+            isPinned: false,
+            source: "https://example.com/a#b \"quoted\" \\ slash"
+        )
+        let renderedParsed = LeafspanShortNoteParser.parse(markdown: rendered, relativePath: "Short Notes/special.md")
+        #expect(renderedParsed?.source == "https://example.com/a#b \"quoted\" \\ slash")
+        #expect(renderedParsed?.tags == ["project/alpha", "cjk/中文"])
+
+        if let renderedParsed {
+            let merged = LeafspanShortNoteParser.mergeToLongNoteMarkdown(notes: [renderedParsed], title: "Merged")
+            let mergedMeta = LeafspanTagAndFrontmatterParser.parse(markdown: merged, path: "Merged.md")
+            #expect(mergedMeta.frontmatterTags == ["project/alpha", "cjk/中文"])
+        }
+    }
+
+    @Test("Excludes code/URL hashes from tags, respects ATX headings, and unpins folder notes without type")
+    func tagExclusionsHeadingsAndFolderTogglePin() throws {
+        let noteBody = """
+        ## Weekly Focus ###
+
+        Track #work/ios and avoid #123 #FF00AA `#inline_code` [link](other.md#anchor)
+
+        ```swift
+        // #code_fence_tag
+        ```
+        """
+        let markdown = LeafspanShortNoteParser.renderMarkdown(body: noteBody)
+        let parsed = LeafspanShortNoteParser.parse(markdown: markdown, relativePath: "Short Notes/weekly.md")
+        #expect(parsed?.title == "Weekly Focus")
+        #expect(parsed?.tags == ["work/ios"])
+
+        let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(markdown, fallbackTitle: "Fallback")
+        #expect(!promoted.contains("# Fallback"))
+        #expect(promoted.contains("## Weekly Focus ###"))
+
+        let legacyWithCode = """
+        \u{FEFF}# Quick Capture\r
+        \r
+        ## 2026-12-14 09:30\r
+        \r
+        Keep #real/tag ignore `#fake_inline` and #2026\r
+        """
+        let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(legacyWithCode)
+        #expect(drafts.count == 1)
+        #expect(drafts[0].tags == ["real/tag"])
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-shortnote-edge-\(UUID().uuidString)", isDirectory: true)
+        let folder = tempRoot.appendingPathComponent("Short Notes", isDirectory: true)
+        let inbox = tempRoot.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        // Folder short note without explicit `type: short-note` must still toggle off pin cleanly.
+        let folderNoteURL = folder.appendingPathComponent("pinned-folder-note.md")
+        try "---\npinned: true\n---\n\nFolder note body\n".write(to: folderNoteURL, atomically: true, encoding: .utf8)
+        let nextPin = try LeafspanShortNoteStore.togglePin(at: folderNoteURL)
+        #expect(nextPin == false)
+        let updatedText = try String(contentsOf: folderNoteURL, encoding: .utf8)
+        #expect(LeafspanShortNoteParser.parse(markdown: updatedText, relativePath: "Short Notes/pinned-folder-note.md")?.isPinned == false)
+
+        // Outside-folder short note with BOM + >512B frontmatter before `type: short-note` must be scanned.
+        let padding = String(repeating: "x", count: 600)
+        let externalURL = inbox.appendingPathComponent("bom-external.md")
+        let externalMD = "\u{FEFF}---\nsummary: \(padding)\ntype: short-note\n---\n\nExternal short note\n"
+        try externalMD.write(to: externalURL, atomically: true, encoding: .utf8)
+        let scanned = LeafspanShortNoteStore.scanShortNotes(in: tempRoot)
+        #expect(scanned.contains(where: { $0.note.relativePath == "Inbox/bom-external.md" }))
+    }
 }
